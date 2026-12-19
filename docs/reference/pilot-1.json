@@ -1,0 +1,1059 @@
+{
+  "examples": [
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "account",
+        "owner": "owner-a",
+        "term": "term-a",
+        "revision": 1,
+        "plan": "ultra",
+        "short": {
+          "state": "absent"
+        }
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "account",
+        "owner": "owner-a",
+        "term": "term-a",
+        "revision": 1,
+        "plan": "plus",
+        "short": {
+          "state": "unopened",
+          "next": "first",
+          "usedBps": 0
+        }
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "account",
+        "owner": "owner-a",
+        "term": "term-a",
+        "revision": 1,
+        "plan": "plus",
+        "short": {
+          "state": "unopened",
+          "next": "next",
+          "usedBps": 0
+        }
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "account",
+        "owner": "owner-a",
+        "term": "term-a",
+        "revision": 1,
+        "plan": "plus",
+        "short": {
+          "state": "active",
+          "interval": "interval-a",
+          "start": "2026-12-19T13:55:00Z",
+          "reset": "2026-12-19T18:55:00Z",
+          "usedBps": 0
+        }
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "account",
+        "owner": "owner-a",
+        "term": "term-a",
+        "revision": 1,
+        "plan": "plus",
+        "short": {
+          "state": "active",
+          "interval": "interval-a",
+          "start": "2026-12-19T13:55:00Z",
+          "reset": "2026-12-19T18:55:00Z",
+          "usedBps": 3800
+        }
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "account",
+        "owner": "owner-a",
+        "term": "term-a",
+        "revision": 1,
+        "plan": "plus",
+        "short": {
+          "state": "exhausted",
+          "interval": "interval-a",
+          "start": "2026-12-19T13:55:00Z",
+          "reset": "2026-12-19T18:55:00Z",
+          "usedBps": 10000
+        }
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "account",
+        "owner": "owner-a",
+        "term": "term-a",
+        "revision": 1,
+        "plan": "plus",
+        "short": {
+          "state": "uncertain",
+          "operation": "op-a",
+          "candidate": "2026-12-19T13:55:00Z"
+        }
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "challenge",
+        "challenge": "challenge-a",
+        "verification": "https://portal.invalid/device",
+        "pollSeconds": 5,
+        "expires": "2026-12-19T14:05:00Z"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "device",
+        "owner": "owner-a",
+        "device": "device-a",
+        "challenge": "challenge-a",
+        "state": "pending"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "device",
+        "owner": "owner-a",
+        "device": "device-a",
+        "challenge": "challenge-a",
+        "state": "approved"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "device",
+        "owner": "owner-a",
+        "device": "device-a",
+        "challenge": "challenge-a",
+        "state": "consumed"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "device",
+        "owner": "owner-a",
+        "device": "device-a",
+        "challenge": "challenge-a",
+        "state": "denied"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "device",
+        "owner": "owner-a",
+        "device": "device-a",
+        "challenge": "challenge-a",
+        "state": "expired"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "device",
+        "owner": "owner-a",
+        "device": "device-a",
+        "challenge": "challenge-a",
+        "state": "revoked"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "device",
+        "owner": "owner-a",
+        "device": "device-a",
+        "challenge": "challenge-a",
+        "state": "cancelled"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "device",
+        "owner": "owner-a",
+        "device": "device-a",
+        "challenge": "challenge-a",
+        "state": "slowdown"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "public",
+        "offer": "offer-a",
+        "release": "release-a",
+        "state": "available"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "public",
+        "offer": "offer-a",
+        "release": "release-a",
+        "state": "withdrawn"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "offer",
+        "offer": "offer-a",
+        "release": "release-a",
+        "owner": "owner-a",
+        "route": "route-a",
+        "price": "price-a",
+        "basis": {
+          "kind": "ceiling",
+          "currency": "USD",
+          "maximum": "0.010001"
+        },
+        "expires": "2026-12-19T14:05:00Z"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "offer",
+        "offer": "offer-a",
+        "release": "release-a",
+        "owner": "owner-a",
+        "route": "route-a",
+        "price": "price-a",
+        "basis": {
+          "kind": "included",
+          "term": "term-a",
+          "proof": "basis-a"
+        },
+        "expires": "2026-12-19T14:05:00Z"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "admission",
+        "offer": "offer-a",
+        "release": "release-a",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "route": "route-a",
+        "price": "price-a",
+        "basis": {
+          "kind": "ceiling",
+          "currency": "USD",
+          "maximum": "0.010001"
+        },
+        "policyRevision": 1
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "frame",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "sequence": 1,
+        "phase": "ack"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "frame",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "sequence": 2,
+        "phase": "progress"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "frame",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "sequence": 3,
+        "phase": "usage"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "frame",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "sequence": 4,
+        "phase": "complete"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "frame",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "sequence": 1,
+        "phase": "ack"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "frame",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "sequence": 2,
+        "phase": "interrupted"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "lookup",
+        "owner": "owner-a",
+        "operation": "op-a"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "status",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "state": "unknown",
+        "action": "lookup"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "status",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "state": "settled",
+        "action": "none"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "usage",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "attempt": "attempt-a",
+        "posting": "post-a",
+        "price": "price-a",
+        "source": "purchased",
+        "deductedUSD": "0.010000"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "receipt",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "outcome": "applied",
+        "receipt": "receipt-a"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "receipt",
+        "owner": "owner-a",
+        "operation": "op-a",
+        "outcome": "duplicate",
+        "receipt": "receipt-a"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "refund",
+        "owner": "owner-a",
+        "term": "term-a",
+        "case": "case-a",
+        "payment": "payment-a",
+        "revision": 1,
+        "frozenUSD": "16.000000",
+        "state": "pending",
+        "plan": "free",
+        "payout": "none",
+        "paused": true
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "withdraw",
+        "owner": "owner-a",
+        "operation": "withdraw-a",
+        "case": "case-a",
+        "expected": 1,
+        "consent": "withdraw-only"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "refund",
+        "owner": "owner-a",
+        "term": "term-a",
+        "case": "case-a",
+        "payment": "payment-a",
+        "revision": 2,
+        "frozenUSD": "16.000000",
+        "state": "withdrawn",
+        "restoredTerm": "term-a",
+        "payout": "none"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "refund",
+        "owner": "owner-a",
+        "term": "term-a",
+        "case": "case-a",
+        "payment": "payment-a",
+        "revision": 2,
+        "frozenUSD": "16.000000",
+        "state": "denied",
+        "restoredTerm": "term-a",
+        "payout": "none"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "refund",
+        "owner": "owner-a",
+        "term": "term-a",
+        "case": "case-a",
+        "payment": "payment-a",
+        "revision": 2,
+        "frozenUSD": "16.000000",
+        "state": "approved",
+        "plan": "free",
+        "payout": {
+          "id": "payout-a",
+          "state": "pending"
+        }
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "order",
+        "owner": "owner-a",
+        "operation": "buy-a",
+        "quote": "quote-a",
+        "order": "order-a",
+        "amountUSD": "34.000000",
+        "consent": "pay-only"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "payment",
+        "owner": "owner-a",
+        "operation": "buy-a",
+        "order": "order-a",
+        "event": "event-a",
+        "payment": "payment-b",
+        "amountUSD": "34.000000",
+        "state": "pending",
+        "occurred": "2026-12-19T14:00:00Z"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "error",
+        "correlation": "ref-a",
+        "reason": "unauthenticated"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "error",
+        "correlation": "ref-a",
+        "reason": "denied"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "error",
+        "correlation": "ref-a",
+        "reason": "stale"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "error",
+        "correlation": "ref-a",
+        "reason": "conflict"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "error",
+        "correlation": "ref-a",
+        "reason": "unsupported"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "error",
+        "correlation": "ref-a",
+        "reason": "expired"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "error",
+        "correlation": "ref-a",
+        "reason": "cancelled"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "error",
+        "correlation": "ref-a",
+        "reason": "unavailable"
+      }
+    }
+  ],
+  "controls": {
+    "initial": {
+      "version": "pilot-1",
+      "owner": "owner-a",
+      "revision": 1,
+      "effectiveAt": "2026-12-19T14:00:00Z",
+      "saved": {
+        "extra": false,
+        "fallback": false,
+        "monthly": null,
+        "daily": null,
+        "recharge": null,
+        "backup": null
+      },
+      "effective": {
+        "extra": {
+          "enabled": false,
+          "reason": "disabled"
+        },
+        "fallback": {
+          "enabled": false,
+          "reason": "disabled"
+        },
+        "monthly": {
+          "enabled": false,
+          "reason": "disabled"
+        },
+        "daily": {
+          "enabled": false,
+          "reason": "disabled"
+        },
+        "recharge": {
+          "enabled": false,
+          "reason": "disabled"
+        },
+        "backup": {
+          "enabled": false,
+          "reason": "disabled"
+        }
+      },
+      "limits": {
+        "daily": {
+          "currency": "USD",
+          "unit": "microUSD",
+          "reset": "2026-12-20T00:00:00Z",
+          "committed": "7000000",
+          "pending": "1000000",
+          "remaining": null
+        },
+        "monthly": {
+          "currency": "USD",
+          "unit": "microUSD",
+          "reset": "2027-01-01T00:00:00Z",
+          "committed": "2000000",
+          "pending": "1000000",
+          "remaining": null
+        },
+        "automatic": {
+          "currency": "USD",
+          "unit": "microUSD",
+          "reset": "2027-01-01T00:00:00Z",
+          "committed": "0",
+          "pending": "0",
+          "remaining": null
+        }
+      }
+    },
+    "changes": [
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "operation": "change-0",
+        "expected": 1,
+        "consent": "change-control",
+        "change": {
+          "control": "extra",
+          "enabled": true
+        }
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "operation": "change-1",
+        "expected": 2,
+        "consent": "change-control",
+        "change": {
+          "control": "monthly",
+          "capUSD": "10.000000",
+          "stopFallback": false
+        }
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "operation": "change-2",
+        "expected": 3,
+        "consent": "change-control",
+        "change": {
+          "control": "fallback",
+          "enabled": true
+        }
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "operation": "change-3",
+        "expected": 4,
+        "consent": "change-control",
+        "change": {
+          "control": "daily",
+          "capUSD": "10.000000"
+        }
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "operation": "change-4",
+        "expected": 5,
+        "consent": "change-control",
+        "change": {
+          "control": "recharge",
+          "settings": {
+            "thresholdUSD": "2.000000",
+            "amountUSD": "10.000000",
+            "monthlyUSD": "20.000000",
+            "method": "default-a"
+          }
+        }
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "operation": "change-5",
+        "expected": 6,
+        "consent": "change-control",
+        "change": {
+          "control": "backup",
+          "method": "backup-a"
+        }
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "operation": "change-6",
+        "expected": 7,
+        "consent": "change-control",
+        "change": {
+          "control": "extra",
+          "enabled": false
+        }
+      }
+    ],
+    "final": {
+      "version": "pilot-1",
+      "owner": "owner-a",
+      "revision": 8,
+      "effectiveAt": "2026-12-19T14:00:00Z",
+      "saved": {
+        "extra": false,
+        "fallback": true,
+        "monthly": "10.000000",
+        "daily": "10.000000",
+        "recharge": {
+          "thresholdUSD": "2.000000",
+          "amountUSD": "10.000000",
+          "monthlyUSD": "20.000000",
+          "method": "default-a"
+        },
+        "backup": "backup-a"
+      },
+      "effective": {
+        "extra": {
+          "enabled": false,
+          "reason": "disabled"
+        },
+        "fallback": {
+          "enabled": false,
+          "reason": "blocked"
+        },
+        "monthly": {
+          "enabled": true,
+          "reason": "allowed"
+        },
+        "daily": {
+          "enabled": true,
+          "reason": "allowed"
+        },
+        "recharge": {
+          "enabled": true,
+          "reason": "allowed"
+        },
+        "backup": {
+          "enabled": true,
+          "reason": "allowed"
+        }
+      },
+      "limits": {
+        "daily": {
+          "currency": "USD",
+          "unit": "microUSD",
+          "reset": "2026-12-20T00:00:00Z",
+          "committed": "7000000",
+          "pending": "1000000",
+          "remaining": "2000000"
+        },
+        "monthly": {
+          "currency": "USD",
+          "unit": "microUSD",
+          "reset": "2027-01-01T00:00:00Z",
+          "committed": "2000000",
+          "pending": "1000000",
+          "remaining": "7000000"
+        },
+        "automatic": {
+          "currency": "USD",
+          "unit": "microUSD",
+          "reset": "2027-01-01T00:00:00Z",
+          "committed": "0",
+          "pending": "0",
+          "remaining": "20000000"
+        }
+      }
+    },
+    "notifications": [
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "control": "extra",
+        "revision": 2
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "control": "monthly",
+        "revision": 3
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "control": "fallback",
+        "revision": 4
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "control": "daily",
+        "revision": 5
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "control": "recharge",
+        "revision": 6
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "control": "backup",
+        "revision": 7
+      },
+      {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "control": "extra",
+        "revision": 8
+      }
+    ],
+    "conflict": {
+      "version": "pilot-1",
+      "owner": "owner-a",
+      "operation": "change-0",
+      "expected": 1,
+      "consent": "change-control",
+      "change": {
+        "control": "extra",
+        "enabled": false
+      }
+    },
+    "revokedAfterHold": {
+      "reservedAt": 7,
+      "dispatchAt": 8,
+      "outcome": "blocked"
+    }
+  },
+  "status": {
+    "traffic": {
+      "schema": "1.0",
+      "id": "evt-1797688800000",
+      "producer": "aggregate",
+      "series": "route-a-stream",
+      "map": "map-seven",
+      "release": "build-nine",
+      "start": "2026-12-19T14:00:00Z",
+      "observed": "2026-12-19T14:01:00Z",
+      "revision": 1,
+      "kind": "traffic",
+      "region": "all",
+      "complete": true,
+      "counts": {
+        "ok": 19,
+        "supplier": 0,
+        "service": 0,
+        "throttle": 0,
+        "timeout": 0,
+        "interrupted": 0,
+        "uncertain": 1,
+        "limit": 2,
+        "balance": 1,
+        "invalid": 0,
+        "cancel": 0
+      }
+    },
+    "zero": {
+      "schema": "1.0",
+      "id": "evt-1797688860000",
+      "producer": "aggregate",
+      "series": "route-a-stream",
+      "map": "map-seven",
+      "release": "build-nine",
+      "start": "2026-12-19T14:01:00Z",
+      "observed": "2026-12-19T14:02:00Z",
+      "revision": 1,
+      "kind": "traffic",
+      "region": "all",
+      "complete": true,
+      "counts": {
+        "ok": 0,
+        "supplier": 0,
+        "service": 0,
+        "throttle": 0,
+        "timeout": 0,
+        "interrupted": 0,
+        "uncertain": 0,
+        "limit": 0,
+        "balance": 0,
+        "invalid": 0,
+        "cancel": 0
+      }
+    },
+    "missing": "2026-12-19T14:02:00Z",
+    "unsupported": {
+      "schema": "2.0",
+      "id": "evt-1797688800000",
+      "producer": "aggregate",
+      "series": "route-a-stream",
+      "map": "map-seven",
+      "release": "build-nine",
+      "start": "2026-12-19T14:00:00Z",
+      "observed": "2026-12-19T14:01:00Z",
+      "revision": 1,
+      "kind": "traffic",
+      "region": "all",
+      "complete": true,
+      "counts": {
+        "ok": 19,
+        "supplier": 0,
+        "service": 0,
+        "throttle": 0,
+        "timeout": 0,
+        "interrupted": 0,
+        "uncertain": 1,
+        "limit": 2,
+        "balance": 1,
+        "invalid": 0,
+        "cancel": 0
+      }
+    },
+    "withdrawn": {
+      "schema": "1.0",
+      "id": "evt-1797688800000",
+      "producer": "aggregate",
+      "series": "route-a-stream",
+      "map": "map-old",
+      "release": "build-nine",
+      "start": "2026-12-19T14:00:00Z",
+      "observed": "2026-12-19T14:01:00Z",
+      "revision": 1,
+      "kind": "traffic",
+      "region": "all",
+      "complete": true,
+      "counts": {
+        "ok": 19,
+        "supplier": 0,
+        "service": 0,
+        "throttle": 0,
+        "timeout": 0,
+        "interrupted": 0,
+        "uncertain": 1,
+        "limit": 2,
+        "balance": 1,
+        "invalid": 0,
+        "cancel": 0
+      }
+    }
+  }
+}

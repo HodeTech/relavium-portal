@@ -67,6 +67,90 @@ importers:
         specifier: 1.5.0
         version: 1.5.0
 
+  apps/admin:
+    dependencies:
+      '@portal/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@portal/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+
+  apps/api:
+    dependencies:
+      '@portal/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@portal/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      hono:
+        specifier: 5.0.3
+        version: 5.0.3
+
+  apps/gateway:
+    dependencies:
+      '@portal/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@portal/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      hono:
+        specifier: 5.0.3
+        version: 5.0.3
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
+  apps/portal:
+    dependencies:
+      '@portal/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@portal/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+
+  apps/worker:
+    dependencies:
+      '@portal/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@portal/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+
+  packages/config:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
+  packages/contracts:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
+  packages/ui:
+    dependencies:
+      '@portal/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+
 packages:
 
   '@biomejs/biome@2.6.11':

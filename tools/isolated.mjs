@@ -97,9 +97,7 @@ async function withWriter(bin, dir, test) {
 try {
   assert.equal(process.versions.node, "22.23.1");
   execute("tests/isolation.ts");
-  if (process.argv[2] === "stack") {
-    await database("tests/stack.ts");
-    if (interrupted) throw Error("Interrupted during test");
+  function browser(file) {
     const browsers =
       process.env.PLAYWRIGHT_BROWSERS_PATH ||
       resolve(
@@ -111,11 +109,25 @@ try {
               "ms-playwright",
             ),
       );
-    execFileSync(process.execPath, ["tools/web-probe.mjs"], {
+    execFileSync(process.execPath, [file], {
       env: { ...env, PLAYWRIGHT_BROWSERS_PATH: browsers },
       stdio: "inherit",
       timeout: 30000,
     });
+  }
+  if (process.argv[2] === "stack") {
+    await database("tests/stack.ts");
+    if (interrupted) throw Error("Interrupted during test");
+    browser("tools/web-probe.mjs");
+  } else if (process.argv[2] === "test") {
+    execute("tests/contracts.ts");
+    execFileSync(process.execPath, [resolve("tools/build.mjs")], {
+      cwd: "tests/prior",
+      env,
+      stdio: "inherit",
+    });
+    execute("tools/rollback.mjs");
+    browser("tools/browser.mjs");
   } else throw Error("Unknown isolated check");
 } finally {
   if (safeToRemove) rmSync(work, { recursive: true, force: true });

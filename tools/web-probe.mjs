@@ -4,7 +4,7 @@ import { build } from "vite";
 
 const [result] = await build({
   configFile: false,
-  envFile: false,
+  envDir: false,
   logLevel: "error",
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: { write: false, lib: { entry: "tests/button.tsx", formats: ["iife"], name: "test" } },

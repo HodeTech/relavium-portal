@@ -19,3 +19,5 @@ These are pre-development semantic contracts. They describe what consumers must 
 | [Integration evidence](integration-evidence.md) | Per-route and per-vendor permission and compatibility checks |
 
 Business amounts and the approved formula live in [product decisions](../analysis/private/product-decisions.md). The [architecture index](../architecture/README.md) explains how these contracts fit together. Every future machine-readable contract should have one named owner, version, compatibility fixtures and a link here.
+
+For P01 isolated consumers use the [pilot-1 profile](service-contracts.md#isolated-pilot-1), [machine-readable examples](pilot-1.json) and [private contracts package](../../packages/contracts/src/index.ts). No endpoint is provisioned.

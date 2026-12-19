@@ -10,7 +10,10 @@
     "format": "biome format --write .",
     "lint": "biome check .",
     "typecheck": "tsc --noEmit",
-    "test:stack": "node tools/isolated.mjs stack"
+    "test:stack": "node tools/isolated.mjs stack",
+    "build": "node tools/releases.mjs",
+    "test": "node tools/isolated.mjs test",
+    "ci": "pnpm lint && pnpm typecheck && pnpm test:stack && pnpm build && pnpm test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

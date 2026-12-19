@@ -17,7 +17,7 @@
 
 Round one on `4dfbb2e` (stack1 and decision1) invalidated the original attribution through sibling module links and the original fixture-only startup claim. At 15:23 UTC the client rerun above archived the entire pinned source and rebuilt all six libraries from its own frozen offline dependency graph. Module paths resolved under that archive. The isolated authority comes from Portal ADR-0007 and the current Relavium working documents (roadmap working-file fingerprint `5532071d`, ADR-0252 `950a3feb`), separate from the older code revision. The revised stack test consumes the checked inputs, initiates drain before disconnect and requires both abort and cancel. The clean archive test by stack1 covered the original server subset. Temporary candidate observations are exploratory and supply no reusable approval. Use the [runbook](../runbooks/development-environment.md) for repeatable checks.
 
- No client artifact is certified. P01-03 consumes only the observed local provider selection, cost ceiling and usage semantics for offline examples. No Managed transport version is supported by this baseline. Relavium owns provider discovery, host budget decisions, device custody and the reader. Portal owns account, prices, permissions, admission, status and settlement. No conversion of private procurement cost into a client price. Keep legacy login, domain and ownership differences at P00-05/R5-00. Repeat on the client owner's reviewed baseline before interoperability claims.
+No client artifact is certified. P01-03 consumes only the observed local provider selection, cost ceiling and usage semantics for offline examples. No Managed transport version is supported by this baseline. Relavium owns provider discovery, host budget decisions, device custody and the reader. Portal owns account, prices, permissions, admission, status and settlement. No conversion of private procurement cost into a client price. Keep legacy login, domain and ownership differences at P00-05/R5-00. Repeat on the client owner's reviewed baseline before interoperability claims.
 
 Round two on `44027e8` (stack2 and inputs2) verified the rebuilt source closure and repeated the normal stack check. A SIGTERM left PostgreSQL running on that revision. The correction supervises the foreground writer through exit. The reviewed R5-01 subset is limited to workflow provider preflight ordering and deduplication, bounded local estimation with invalid input refusal, catalog capability lookup and preservation of terminal usage observations after source mutation. None is a host implementation of a Managed reader.
 
@@ -26,3 +26,14 @@ Round two on `44027e8` (stack2 and inputs2) verified the rebuilt source closure 
 | Interrupt Node launcher after postmaster PID creation and again during active check | SIGTERM then SIGINT on separate launches. Both exited nonzero, writer PID absent, private directory removed. | PASS |
 | `pnpm lint`, `pnpm typecheck`, `pnpm test:stack` | Malformed effective settings refused, no cancellation before client abort, both signals afterward, offline browser focus verified. P01-02 and P01-03 can use this local stack. | PASS |
 | `sh tools/client-baseline.sh` after tool and environment pinning | Same 43 + 11 source checks. P01-03 may use the limited offline input above. | PASS |
+
+## Applications and offline examples
+
+P01-02 and P01-03 consume the reviewed isolated subset at `1168116`. Check with `pnpm run ci` on the matching lock. Initial run 15:31 UTC.
+
+| Local check | Expected and observed | Verdict |
+| --- | --- | --- |
+| Shared graph and rollback | Five builds from the contract filter. Gateway test stream continued across an atomic switch to a synthetic prior portal. Admin bytes unchanged and prior reader rendered a current account example. Missing or mixed substitutes rejected. | PASS |
+| Portal and staff Chromium preview | At 320 CSS pixels six EN/TR examples fit. Checked keyboard focus, touch language switch and status display. No account cache or real grant. | PASS |
+| Offline examples | 48 service envelopes round-tripped, strict version, expiry and owner refusal, separate controls and interruption cases. [Examples](../reference/pilot-1.json) also cover status bucket, missing slot and mapping refusal. | PASS |
+| Joint readers, screen reader hardware and integrated delivery | No existing deployed client pair. Repeat with Relavium, Catalog, accessibility reviewers and StatusTide at consuming milestones. | NOT RUN |

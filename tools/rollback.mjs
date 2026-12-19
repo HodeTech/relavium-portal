@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync, symlinkSync } from "node:fs";
+import { api } from "../apps/api/dist/main.js";
+import { gateway, lookup } from "../apps/gateway/dist/main.js";
+import { worker } from "../apps/worker/dist/main.js";
+
+const config = {
+  environment: "local",
+  mail: "memory",
+  provider: "memory",
+  payment: "memory",
+  identity: "memory",
+  status: "memory",
+};
+function validate(app) {
+  const base = app === "current" ? `${process.env.HOME}/current/` : `apps/${app}/dist/`;
+  const release = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
+  for (const [file, digest] of Object.entries(release.files)) {
+    assert.equal(
+      createHash("sha256")
+        .update(readFileSync(base + file))
+        .digest("hex"),
+      digest,
+    );
+  }
+  return release;
+}
+const admin = validate("admin");
+const current = validate("portal");
+for (const app of ["api", "gateway", "worker"]) assert.equal(validate(app).lock, current.lock);
+for (const factory of [api, gateway, worker]) {
+  for (const extra of [
+    { provider: undefined },
+    { payment: "live" },
+    { callback: "external" },
+    { environment: "production" },
+  ])
+    assert.throws(() => factory({ ...config, ...extra }));
+}
+const account = api(config);
+const stream = gateway(config);
+const task = worker(config);
+const fixtures = JSON.parse(readFileSync("docs/reference/pilot-1.json", "utf8"));
+assert.equal(task.decode(fixtures.controls.notifications[0]).revision, 2);
+assert.throws(() => task.decode({}));
+assert.equal((await account.request("/version")).status, 200);
+const channel = new TransformStream();
+stream.get("/sample", () => new Response(channel.readable));
+const reader = (await stream.request("/sample")).body.getReader();
+const writer = channel.writable.getWriter();
+async function send(value) {
+  const [frame] = await Promise.all([reader.read(), writer.write(new TextEncoder().encode(value))]);
+  assert.equal(new TextDecoder().decode(frame.value), value);
+}
+await send("ack");
+const live = `${process.env.HOME}/current`;
+symlinkSync(`${process.cwd()}/apps/portal/dist`, live);
+assert.deepEqual(validate("current"), current);
+symlinkSync(`${process.cwd()}/tests/prior/dist`, `${live}-prior`);
+const { renameSync } = await import("node:fs");
+renameSync(`${live}-prior`, live);
+const prior = validate("current");
+assert.equal(prior.name, "prior");
+assert.equal(prior.contract, current.contract);
+assert.notDeepEqual(prior.files, current.files);
+assert.deepEqual(validate("admin"), admin);
+assert.equal((await (await account.request("/version")).json()).revision, prior.contract);
+await send("complete");
+await writer.close();
+assert.equal((await reader.read()).done, true);
+console.log("Rollback compatible across five artifacts");
+
+const session = { owner: "owner-a", device: "device-a", active: true, capability: "status" };
+const messages = fixtures.examples.map((item) => item.body);
+const status = messages.find((m) => m.kind === "status");
+const request = messages.find((m) => m.kind === "lookup");
+assert.equal(lookup(session, request, status).action, "lookup");
+assert.equal(lookup({ ...session, active: false }, request, status), "unauthenticated");
+assert.equal(lookup({ ...session, owner: "owner-b" }, request, status), "denied");
+assert.equal(lookup(session, { ...request, operation: "other" }, status), "denied");
