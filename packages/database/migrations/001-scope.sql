@@ -10,7 +10,8 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA pilot;
 REVOKE ALL ON SCHEMA pilot FROM PUBLIC;
 GRANT USAGE ON SCHEMA pilot TO p_account,p_receipts,p_worker,p_gateway,p_correct,p_effect;
-SET LOCAL search_path = pilot,pg_catalog;
+SET LOCAL search_path = pilot,pg_catalog,pg_temp;
+DO $$ BEGIN EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC',current_database()); END $$;
 
 CREATE DOMAIN opaque AS text CHECK (VALUE ~ '^[a-z][a-z0-9-]{0,63}$');
 CREATE TABLE owners (
@@ -39,16 +40,18 @@ REVOKE ALL ON authority FROM PUBLIC;
 GRANT SELECT ON authority TO p_effect;
 GRANT UPDATE(active) ON authority TO p_effect;
 CREATE FUNCTION authorized(target uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog,pilot AS $$
-  SELECT EXISTS (SELECT 1 FROM authority a
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
+  SELECT current_setting('transaction_isolation')='read committed'
+    AND EXISTS (SELECT 1 FROM pilot.authority a
     WHERE principal=session_user AND active AND scope=target
       AND pg_has_role(session_user,a.purpose,'member'))
 $$;
 CREATE FUNCTION require_scope(service name) RETURNS uuid
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
 DECLARE target uuid;
 BEGIN
-  SELECT scope INTO target FROM authority a
+  IF current_setting('transaction_isolation') <> 'read committed' THEN RAISE insufficient_privilege; END IF;
+  SELECT scope INTO target FROM pilot.authority a
     WHERE principal=session_user AND active AND a.purpose=service
       AND pg_has_role(session_user,service,'member') FOR SHARE;
   IF target IS NULL THEN RAISE insufficient_privilege; END IF;
@@ -70,6 +73,7 @@ CREATE TABLE receipts (
   scope uuid NOT NULL,
   event_id opaque NOT NULL,
   purchase uuid NOT NULL,
+  occurred_at timestamptz NOT NULL,
   received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY(scope,event_id), FOREIGN KEY(scope,purchase) REFERENCES purchases
 );
@@ -101,6 +105,7 @@ CREATE TABLE postings (
   purchase uuid NOT NULL,
   purpose text NOT NULL CHECK(purpose IN ('fund','usage','correction')),
   operation opaque NOT NULL,
+  device uuid,
   attempt opaque,
   rate opaque,
   original uuid,
@@ -113,6 +118,8 @@ CREATE TABLE postings (
   FOREIGN KEY(scope,purchase,original) REFERENCES postings(scope,purchase,posting),
   UNIQUE NULLS NOT DISTINCT(scope,purpose,operation,attempt),
   UNIQUE(scope,original),
+  FOREIGN KEY(scope,device) REFERENCES devices,
+  CHECK ((purpose='usage')=(device IS NOT NULL)),
   CHECK ((purpose='fund' AND micro_usd>0 AND attempt IS NULL AND original IS NULL AND rate IS NULL)
       OR (purpose='usage' AND micro_usd<0 AND attempt IS NOT NULL AND original IS NULL AND rate IS NOT NULL)
       OR (purpose='correction' AND micro_usd>0 AND attempt IS NULL AND original IS NOT NULL AND rate IS NULL))
@@ -137,37 +144,37 @@ GRANT SELECT (scope,posting,purchase,purpose,operation,attempt,original,micro_us
 GRANT SELECT ON outbox,delivered TO p_worker;
 
 -- One intent per payment. Repeated provider event IDs and repeated economic outcomes are separate checks.
-CREATE FUNCTION receive(expected_owner opaque,order_ref opaque,ev opaque,external_ref opaque,op opaque,amount bigint) RETURNS uuid
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot AS $$
-DECLARE s uuid:=require_scope('p_receipts'); p uuid;
+CREATE FUNCTION receive(expected_owner opaque,order_ref opaque,ev opaque,external_ref opaque,op opaque,amount bigint,occurred timestamptz) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
+DECLARE s uuid:=pilot.require_scope('p_receipts'); p uuid;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM owners WHERE scope=s AND owner_ref=expected_owner)
+  IF NOT EXISTS (SELECT 1 FROM pilot.owners WHERE scope=s AND owner_ref=expected_owner)
     THEN RAISE insufficient_privilege; END IF;
-  INSERT INTO purchases(scope,external_id,order_id,operation,micro_usd) VALUES(s,external_ref,order_ref,op,amount)
+  INSERT INTO pilot.purchases(scope,external_id,order_id,operation,micro_usd) VALUES(s,external_ref,order_ref,op,amount)
     ON CONFLICT DO NOTHING RETURNING purchase INTO p;
   IF p IS NULL THEN
-    SELECT purchase INTO STRICT p FROM purchases
+    SELECT purchase INTO STRICT p FROM pilot.purchases
       WHERE scope=s AND external_id=external_ref AND order_id=order_ref AND operation=op AND micro_usd=amount;
   ELSE
-    INSERT INTO invoices(scope,purchase) VALUES(s,p);
-    INSERT INTO outbox(scope,purchase) VALUES(s,p);
+    INSERT INTO pilot.invoices(scope,purchase) VALUES(s,p);
+    INSERT INTO pilot.outbox(scope,purchase) VALUES(s,p);
   END IF;
-  INSERT INTO receipts(scope,event_id,purchase) VALUES(s,ev,p) ON CONFLICT DO NOTHING;
-  IF NOT EXISTS (SELECT 1 FROM receipts WHERE scope=s AND event_id=ev AND purchase=p)
+  INSERT INTO pilot.receipts(scope,event_id,purchase,occurred_at) VALUES(s,ev,p,occurred) ON CONFLICT DO NOTHING;
+  IF NOT EXISTS (SELECT 1 FROM pilot.receipts WHERE scope=s AND event_id=ev AND purchase=p AND occurred_at=occurred)
     THEN RAISE EXCEPTION 'conflict'; END IF;
   RETURN p;
 END
 $$;
 
 CREATE FUNCTION deliver(id uuid) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot AS $$
-DECLARE s uuid:=require_scope('p_worker'); p purchases%ROWTYPE;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
+DECLARE s uuid:=pilot.require_scope('p_worker'); p pilot.purchases%ROWTYPE;
 BEGIN
-  SELECT a.* INTO STRICT p FROM outbox o JOIN purchases a USING(scope,purchase)
+  SELECT a.* INTO STRICT p FROM pilot.outbox o JOIN pilot.purchases a USING(scope,purchase)
     WHERE o.scope=s AND o.event=id AND o.revision=1;
-  INSERT INTO delivered(scope,event) VALUES(s,id) ON CONFLICT DO NOTHING;
+  INSERT INTO pilot.delivered(scope,event) VALUES(s,id) ON CONFLICT DO NOTHING;
   IF NOT FOUND THEN RETURN false; END IF;
-  INSERT INTO postings(scope,purchase,purpose,operation,micro_usd,reason)
+  INSERT INTO pilot.postings(scope,purchase,purpose,operation,micro_usd,reason)
     VALUES(s,p.purchase,'fund',p.operation,p.micro_usd,'confirmed');
   RETURN true;
 END
@@ -175,39 +182,38 @@ $$;
 
 -- A finalized synthetic measurement, never an admission mechanism.
 CREATE FUNCTION consume(device_id uuid, lot uuid, op opaque, physical opaque, price opaque, amount bigint) RETURNS uuid
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot AS $$
-DECLARE s uuid:=require_scope('p_gateway'); prior postings%ROWTYPE; result uuid;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
+DECLARE s uuid:=pilot.require_scope('p_gateway'); prior pilot.postings%ROWTYPE; result uuid;
 BEGIN
-  PERFORM 1 FROM devices WHERE scope=s AND device=device_id AND active FOR SHARE;
+  PERFORM 1 FROM pilot.devices WHERE scope=s AND device=device_id AND active FOR SHARE;
   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
-  IF current_setting('transaction_isolation') <> 'read committed' THEN RAISE EXCEPTION 'unsupported isolation'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(s::text,0));
-  SELECT * INTO prior FROM postings WHERE scope=s AND purpose='usage' AND operation=op AND attempt=physical;
+  SELECT * INTO prior FROM pilot.postings WHERE scope=s AND purpose='usage' AND operation=op AND attempt=physical;
   IF FOUND THEN
-    IF ROW(prior.purchase,prior.rate,prior.micro_usd) IS DISTINCT FROM ROW(lot,price,-amount)
+    IF ROW(prior.device,prior.purchase,prior.rate,prior.micro_usd) IS DISTINCT FROM ROW(device_id,lot,price,-amount)
       THEN RAISE EXCEPTION 'conflict'; END IF;
     RETURN prior.posting;
   END IF;
   IF amount IS NULL OR amount<=0 OR
-    (SELECT coalesce(sum(micro_usd),0) FROM postings WHERE scope=s AND purchase=lot)<amount
+    (SELECT coalesce(sum(micro_usd),0) FROM pilot.postings WHERE scope=s AND purchase=lot)<amount
     THEN RAISE EXCEPTION 'unavailable'; END IF;
-  INSERT INTO postings(scope,purchase,purpose,operation,attempt,rate,micro_usd,reason)
-    VALUES(s,lot,'usage',op,physical,price,-amount,'measured') RETURNING posting INTO result;
+  INSERT INTO pilot.postings(scope,purchase,purpose,operation,device,attempt,rate,micro_usd,reason)
+    VALUES(s,lot,'usage',op,device_id,physical,price,-amount,'measured') RETURNING posting INTO result;
   RETURN result;
 END
 $$;
 
 CREATE FUNCTION correct(target uuid,op opaque,amount bigint,why text) RETURNS uuid
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot AS $$
-DECLARE s uuid:=require_scope('p_correct'); result uuid; lot uuid;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
+DECLARE s uuid:=pilot.require_scope('p_correct'); result uuid; lot uuid;
 BEGIN
-  SELECT purchase INTO STRICT lot FROM postings WHERE scope=s AND posting=target AND purpose='usage'
+  SELECT purchase INTO STRICT lot FROM pilot.postings WHERE scope=s AND posting=target AND purpose='usage'
     AND amount BETWEEN 1 AND -micro_usd AND why IN ('duplicate-meter','wrong-rate');
-  INSERT INTO postings(scope,purchase,purpose,operation,original,micro_usd,reason)
+  INSERT INTO pilot.postings(scope,purchase,purpose,operation,original,micro_usd,reason)
     VALUES(s,lot,'correction',op,target,amount,why)
     ON CONFLICT(scope,original) DO NOTHING RETURNING posting INTO result;
   IF NOT FOUND THEN
-    SELECT posting INTO STRICT result FROM postings WHERE scope=s AND original=target AND operation=op
+    SELECT posting INTO STRICT result FROM pilot.postings WHERE scope=s AND original=target AND operation=op
       AND micro_usd=amount AND reason=why;
   END IF;
   RETURN result;

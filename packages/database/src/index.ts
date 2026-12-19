@@ -15,7 +15,7 @@ export async function receiveConfirmed(db: Sql, owner: string, value: unknown) {
     throw Error("Unconfirmed payment");
   const amount = BigInt(payment.amountUSD.replace(".", ""));
   const rows =
-    await db`select pilot.receive(${owner},${payment.order},${payment.event},${payment.payment},${payment.operation},${String(amount)}) as id`;
+    await db`select pilot.receive(${owner},${payment.order},${payment.event},${payment.payment},${payment.operation},${String(amount)},${payment.occurred}) as id`;
   return id.parse(rows[0]?.id);
 }
 export async function deliver(db: Sql, event: string) {

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { deliver, receiveConfirmed } from "../packages/database/src/index.ts";
 import { environment } from "./environment.ts";
 import { fixtures } from "./fixtures/examples.ts";
+import { legacy } from "./fixtures/outbox-v1.ts";
 
 const config = environment();
 const connections: postgres.Sql[] = [];
@@ -73,6 +74,12 @@ async function setup() {
   assert.equal(a, replay);
   assert.notEqual(a, b);
   assert.equal(await receive(payment), a);
+  await assert.rejects(receive({ ...payment, occurred: "2026-12-19T14:02:00Z" }), {
+    code: "P0001",
+  });
+  await assert.rejects(receive({ ...payment, event: "event-c", order: "order-other" }), {
+    code: "P0002",
+  });
   await assert.rejects(receive({ ...payment, amountUSD: "2.000000" }));
   await assert.rejects(
     receive({ ...payment, payment: "payment-c", order: "order-c", operation: "buy-c" }),
@@ -81,17 +88,29 @@ async function setup() {
   assert.equal(await count(account, "invoices"), 1);
   assert.equal(await count(other, "invoices"), 1);
   assert.equal(await count(worker, "outbox"), 1);
+  const before = await legacy(worker);
   await assert.rejects(migrate("002-expand", true), /simulated interruption/);
   await assert.rejects(root`select contract from pilot.outbox`);
   await migrate("002-expand");
+  assert.deepEqual(await legacy(worker), before);
   assert.equal((await worker`select contract from pilot.outbox`)[0]?.contract, "pilot-1");
   const device = uuid.parse((await account`select device from pilot.devices`)[0]?.device);
   const foreign = uuid.parse((await other`select device from pilot.devices`)[0]?.device);
   await account`select set_config('app.owner','other',false)`;
   assert.equal((await account`select purchase from pilot.purchases where purchase=${b}`).length, 0);
   assert.equal((await account`select purchase from pilot.purchases`)[0]?.purchase, a);
-  await assert.rejects(account`set role p_worker`);
-  const job = uuid.parse((await worker`select event from pilot.outbox`)[0]?.event);
+  await assert.rejects(account`set role p_worker`, { code: "42501" });
+  assert.equal(
+    (await account`select has_database_privilege(current_database(),'TEMP') as temp`)[0]?.temp,
+    false,
+  );
+  assert.equal(
+    (
+      await root`select count(*) as n from pg_proc where pronamespace='pilot'::regnamespace and prosecdef and not (proconfig @> array['search_path=pg_catalog, pilot, pg_temp'])`
+    )[0]?.n,
+    "0",
+  );
+  const job = (await legacy(worker)).event;
   await assert.rejects(deliver(account, job));
   await assert.rejects(deliver(connect("worker_b"), job));
   await root`update pilot.authority set active=false where principal='worker_a'`;
@@ -127,7 +146,13 @@ async function setup() {
   const op = z.string().parse(usage?.operation);
   const posting = uuid.parse(usage?.posting);
   assert.equal((await use(device, a, op, 1000000))[0]?.id, posting);
-  await assert.rejects(use(device, a, op, 1));
+  await assert.rejects(use(device, a, op, 1), { code: "P0001" });
+  const second = uuid.parse(
+    (
+      await root`insert into pilot.devices(scope) select scope from pilot.devices where device=${device} returning device`
+    )[0]?.device,
+  );
+  await assert.rejects(use(second, a, op, 1000000), { code: "P0001" });
   assert.equal(await balance(account), "0");
   const correct = (db: postgres.Sql, n: number) =>
     db`select pilot.correct(${posting},'fix-a',${n},'wrong-rate') as id`;
@@ -140,19 +165,23 @@ async function setup() {
   await assert.rejects(correct(staff, 1));
   await assert.rejects(staff`delete from pilot.postings`);
   await assert.rejects(account`update pilot.postings set micro_usd=0`);
-  await root`update pilot.devices set active=false where device=${device}`;
+  await root`update pilot.devices set active=false where scope=(select scope from pilot.devices where device=${device})`;
   await assert.rejects(use(device, a, "op-c", 1));
-  await root`update pilot.authority set active=false where principal='account_a'`;
+  await account.begin("isolation level repeatable read", async (tx) => {
+    assert.equal((await tx`select count(*) as n from pilot.invoices`)[0]?.n, "0");
+    await root`update pilot.authority set active=false where principal='account_a'`;
+    assert.equal((await tx`select count(*) as n from pilot.invoices`)[0]?.n, "0");
+  });
   assert.equal(await count(account, "invoices"), 0);
   await root`update pilot.authority set active=true where principal='account_a'`;
 }
 async function check() {
-  const job = uuid.parse((await worker`select event from pilot.outbox`)[0]?.event);
+  const job = (await legacy(worker)).event;
   assert.equal(await deliver(worker, job), false);
   assert.equal(await count(account, "postings"), 3);
   assert.equal(await balance(account), "125000");
   assert.equal(await count(other, "postings"), 0);
-  assert.equal((await account`select active from pilot.devices`)[0]?.active, false);
+  assert.equal((await account`select active from pilot.devices where active`).length, 0);
   assert.equal(
     (
       await account`select a.micro_usd as debit from pilot.postings a join pilot.postings b on a.scope=b.scope and a.posting=b.original`
