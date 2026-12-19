@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -30,10 +31,18 @@ function run(program, args) {
 function execute(file) {
   run(bun, ["--no-env-file", "--no-install", file]);
 }
-function database(test) {
+let interrupted = false;
+let safeToRemove = true;
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    interrupted = true;
+    process.exitCode = 1;
+  });
+}
+async function database(test) {
   const bin = resolve(`node_modules/@embedded-postgres/${platform}/native/bin/`);
   const dir = `${work}/cluster`;
-  const control = (...args) => run(resolve(bin, "pg_ctl"), ["-D", dir, "-w", "-t", "10", ...args]);
+
   run(resolve(bin, "initdb"), [
     "-D",
     dir,
@@ -45,23 +54,62 @@ function database(test) {
     "--auth-local=trust",
     "--auth-host=reject",
   ]);
-  control("-l", `${work}/postgres.log`, "-o", `-h '' -k ${work}`, "start");
+  await withWriter(bin, dir, test);
+}
+
+async function withWriter(bin, dir, test) {
+  if (interrupted) throw Error("Interrupted before startup");
+  const writer = spawn(resolve(bin, "postgres"), ["-D", dir, "-h", "", "-k", work], {
+    env: { ...env, LC_ALL: "C" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  safeToRemove = false;
+  const exit = once(writer, "exit");
+  const ready = Promise.withResolvers();
+  let line = "";
+  writer.stderr.on("data", (chunk) => {
+    line = (line + chunk).slice(-4096);
+    if (line.includes("database system is ready to accept connections")) ready.resolve();
+  });
+  const timeout = setTimeout(() => ready.reject(Error("Local database startup timed out")), 15000);
   try {
+    await Promise.race([
+      ready.promise,
+      exit.then(() => {
+        throw Error("Local database stopped");
+      }),
+    ]);
+    if (interrupted) throw Error("Interrupted at startup");
     execute(test);
   } finally {
-    control("-m", "fast", "stop");
+    clearTimeout(timeout);
+    writer.kill("SIGINT");
+    const stop = setTimeout(() => writer.kill("SIGQUIT"), 10000);
+    try {
+      const [code] = await exit;
+      safeToRemove = true;
+      assert.equal(code, 0, "Unclean database stop");
+    } finally {
+      clearTimeout(stop);
+    }
   }
 }
 try {
   assert.equal(process.versions.node, "22.23.1");
   execute("tests/isolation.ts");
   if (process.argv[2] === "stack") {
-    database("tests/stack.ts");
+    await database("tests/stack.ts");
+    if (interrupted) throw Error("Interrupted during test");
     const browsers =
       process.env.PLAYWRIGHT_BROWSERS_PATH ||
       resolve(
         process.env.HOME,
-        process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright",
+        process.platform === "darwin"
+          ? "Library/Caches/ms-playwright"
+          : resolve(
+              process.env.XDG_CACHE_HOME || resolve(process.env.HOME, ".cache"),
+              "ms-playwright",
+            ),
       );
     execFileSync(process.execPath, ["tools/web-probe.mjs"], {
       env: { ...env, PLAYWRIGHT_BROWSERS_PATH: browsers },
@@ -70,5 +118,5 @@ try {
     });
   } else throw Error("Unknown isolated check");
 } finally {
-  rmSync(work, { recursive: true, force: true });
+  if (safeToRemove) rmSync(work, { recursive: true, force: true });
 }

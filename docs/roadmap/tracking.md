@@ -50,7 +50,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P01-01 Test the stack and record the choices](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) | P00-08 | In progress | Codex · 2026-12-19 · [isolated input](p01-evidence.md#stack-and-client-input) |
+| [P01-01 Test the stack and record the choices](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) | P00-08 | Review | Codex · 2026-12-19 · [isolated input](p01-evidence.md#stack-and-client-input) |
 | [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Planned | — |
 | [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | Planned | — |
 | [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | Planned | — |

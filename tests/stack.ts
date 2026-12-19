@@ -26,6 +26,7 @@ try {
 }
 const app = new Hono();
 let pulls = 0;
+let signals = 0;
 const cancelled = Promise.withResolvers<void>();
 const closed = Promise.withResolvers<void>();
 app.get(
@@ -34,7 +35,10 @@ app.get(
     new Response(
       new ReadableStream<Uint8Array>({
         start() {
-          c.req.raw.signal.addEventListener("abort", () => closed.resolve());
+          c.req.raw.signal.addEventListener("abort", () => {
+            signals++;
+            closed.resolve();
+          });
         },
         async pull(x) {
           pulls++;
@@ -42,6 +46,7 @@ app.get(
           await Bun.sleep(1);
         },
         cancel() {
+          signals++;
           cancelled.resolve();
         },
       }),
@@ -72,6 +77,7 @@ try {
   });
   await Bun.sleep(30);
   assert.equal(drained, false);
+  assert.equal(signals, 0);
   controller.abort();
   await Promise.race([
     Promise.all([closed.promise, cancelled.promise]),

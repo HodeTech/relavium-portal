@@ -6,13 +6,20 @@ revision=e18cd3bce9b49dc265990871873f51ece4a564a5
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git -C "$client" archive "$revision"  > "$work/source.tar"
+git -C "$client" archive "$revision" > "$work/source.tar"
 tar -xf "$work/source.tar" -C "$work"
 mkdir "$work/home"
 cd "$work"
 # Install from the existing store only. Rebuild internal modules from the pinned tree.
-pnpm install --ignore-scripts --offline --frozen-lockfile
-pnpm --filter 'relavium^...' run build
+store=$(pnpm store path)
+test "$(node -v)" = v22.23.1
+test "$(pnpm -v)" = 9.12.3
+local_pnpm() {
+  env -i HOME="$work/home" PATH="$PATH" COREPACK_ENABLE_NETWORK=0 \
+    COREPACK_HOME="${COREPACK_HOME:-$HOME/.cache/node/corepack}" CI=1 pnpm "$@"
+}
+local_pnpm install --store-dir "$(dirname "$store")" --ignore-scripts --offline --frozen-lockfile
+local_pnpm --filter 'relavium^...' run build
 cd "$work/apps/cli"
 node --input-type=module <<'JS'
 import {realpathSync} from 'node:fs'

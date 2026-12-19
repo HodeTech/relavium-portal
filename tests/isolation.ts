@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { environment, isolated } from "./environment.ts";
+import { environment } from "./environment.ts";
 
 const config = environment();
 for (const extra of [
@@ -10,6 +10,8 @@ for (const extra of [
   { hostname: "external.invalid" },
   { socket: "/tmp" },
 ]) {
-  assert.equal(isolated.safeParse({ ...config, ...extra }).success, false);
+  assert.throws(() =>
+    environment({ ...process.env, PORTAL_TEST: JSON.stringify({ ...config, ...extra }) }),
+  );
 }
 console.log("Isolated inputs verified");
