@@ -4,7 +4,7 @@ import { z } from "zod";
 const receipt = z.strictObject({ id: z.string(), state: z.enum(["stored", "duplicate"]) });
 const rejection = z.strictObject({
   status: z.int().min(400).max(599),
-  retryAfterSeconds: z.int().min(0).max(86400).optional(),
+  retryAfterSeconds: z.int().min(0).optional(),
 });
 type Sink = (event: Traffic, signal: AbortSignal) => Promise<unknown>;
 type Entry = { event: Traffic; tries: number; queued: number; next: number };
@@ -24,8 +24,9 @@ export class Exporter {
     return { buffered: this.queue.length, lost: this.loss };
   }
   enqueue(value: unknown) {
-    const item = traffic.safeParse(value);
     const now = this.clock();
+    this.prune(now);
+    const item = traffic.safeParse(value);
     if (
       !item.success ||
       this.queue.length >= 60 ||
@@ -51,10 +52,19 @@ export class Exporter {
     this.queue.shift();
     this.loss++;
   }
+  private prune(now: number) {
+    for (let i = this.queue.length - 1; i >= (this.busy ? 1 : 0); i--) {
+      const entry = this.queue[i];
+      if (entry && this.expired(entry, now)) {
+        this.queue.splice(i, 1);
+        this.loss++;
+      }
+    }
+  }
   async tick() {
     if (this.busy) return;
     const now = this.clock();
-    while (this.queue[0] && this.expired(this.queue[0], now)) this.drop();
+    this.prune(now);
     const entry = this.queue[0];
     if (!entry || this.sending || now < this.allowed || now < entry.next) return;
     this.busy = true;
@@ -95,7 +105,10 @@ export class Exporter {
         entry.tries === 1 ? 2000 : 5000,
         error.success ? (error.data.retryAfterSeconds ?? 0) * 1000 : 0,
       );
-      if (error.success && error.data.status === 429)
+      if (
+        error.success &&
+        (error.data.status === 429 || (error.data.retryAfterSeconds !== undefined && !permanent))
+      )
         this.allowed = Math.max(this.allowed, end + wait);
       if (permanent || entry.tries >= 3 || end < now || this.expired(entry, end)) this.drop();
       else entry.next = end + wait;

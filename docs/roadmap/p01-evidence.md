@@ -81,3 +81,11 @@ Local P01-06 consumes the storage and rehearsal behavior through `bb47ddd`. Comp
 | H4 subset | 60 buffered, one overflow, one stalled send, 61 losses after expiry including overflow. Both handlers returned a bounded response during a hung refresh. | PASS |
 | H6 subset | Account read, simulator admission and concurrent PostgreSQL funding succeeded with absent acknowledgement. One correction record survived restore, restricted from all application roles. | PASS |
 | Joint P10 H1–H7, deployment and external checks | Portal, Relavium, StatusTide and infrastructure owners must qualify paired systems at authorized milestones. | NOT RUN |
+
+Round one on `d873982` (observations1, health1) showed that the services and metrics were tested separately. Two owners could collide, a healthy gateway could lose coverage when only a route was silent, a withdrawn map could return, and backoff could be lost on expiry.
+
+| Round one correction · local `pnpm run ci` | Expected and observed | Verdict |
+| --- | --- | --- |
+| Simulator to private receiver | One interrupted and 19 completed streams gave degraded status with a ready ingress. Matched scope-local IDs counted separately. A delayed minute close retained the next sample. | PASS |
+| Delivery recovery | Expired queue freed before intake. Both 429 and 503 held later events through head expiry. Exact receipts survived withdrawal without live evidence. | PASS |
+| History and isolation | Aborted correction left the original balance intact. Pre-expansion correction survived interrupted migration, retry and restore. A pending delivery in the same composition left account read, simulated stream and funding available. | PASS |

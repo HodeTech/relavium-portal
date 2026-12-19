@@ -33,9 +33,9 @@ console.log("Private simulator passed admission, saturation, cancellation and in
 
 import { api } from "../apps/api/src/main.ts";
 import { gateway } from "../apps/gateway/src/main.ts";
-import { Exporter, Minute } from "../apps/worker/src/main.ts";
+import { worker } from "../apps/worker/src/main.ts";
 import { bucket, empty } from "../packages/contracts/src/index.ts";
-import { availability, Readiness } from "../packages/operations/src/index.ts";
+import { availability, Exporter, Minute, Readiness } from "../packages/operations/src/index.ts";
 import { authority, Receiver } from "./fixtures/receiver.ts";
 
 const start = Date.UTC(2026, 11, 19);
@@ -84,6 +84,7 @@ for (const service of [api, gateway]) {
 const values = { reservationAgeMs: 300000, paymentLagMs: 300001, releaseDrift: true };
 const minute = new Minute(start);
 const terminal = {
+  scope: "test-a",
   operation: "op-a",
   attempt: "try-a",
   ended: start + 9,
@@ -101,6 +102,7 @@ assert.ok(!minute.observe({ ...terminal, result: "uncertain" }));
 for (const [i, result] of ["limit", "limit", "balance"].entries()) {
   assert.ok(
     minute.observe({
+      scope: "test-a",
       operation: "excluded",
       attempt: `try-${i}`,
       ended: start + 200,
@@ -140,13 +142,17 @@ for (const [first, total] of [
   [10, 50],
   [5, 45],
 ] as const) {
-  const report = availability(43200, slots(0, 10), slots(first, 40), new Set());
+  const report = availability(43200, slots(0, 10), slots(first, 40), new Set(), new Set());
   assert.equal(report.gatewayLost, 10);
   assert.equal(report.routeLost, total);
-  assert.equal(report.covered, 43200);
+  assert.equal(report.gatewayCovered, 43200);
+  assert.equal(report.routeCovered, 43200);
 }
-assert.equal(availability(1, new Set(), new Set(), new Set([0])).gatewayAvailability, null);
-assert.throws(() => availability(1, new Set([0]), new Set(), new Set([0])));
+assert.equal(
+  availability(1, new Set(), new Set(), new Set([0]), new Set()).gatewayAvailability,
+  null,
+);
+assert.throws(() => availability(1, new Set([0]), new Set(), new Set([0]), new Set()));
 console.log(
   "Readiness, probe isolation, attempt metrics, incident routing and interval coverage passed",
 );
@@ -200,11 +206,13 @@ assert.deepEqual(receive(zero), { status: 422 });
 assert.equal(receiver.current(), null);
 now = start + 120000;
 assert.deepEqual(receiver.current(), observation.counts);
-receiver.activeMap = false;
-assert.equal(receiver.current(), null);
-assert.deepEqual(receive(), { id, state: "duplicate" });
-assert.deepEqual(receive(zero), { status: 422 });
-receiver.activeMap = true;
+const withdrawn = new Receiver(clock);
+assert.deepEqual(withdrawn.receive(authority, id, observation), { id, state: "stored" });
+withdrawn.withdraw();
+assert.equal(withdrawn.current(), null);
+assert.deepEqual(withdrawn.receive(authority, id, observation), { id, state: "duplicate" });
+assert.deepEqual(withdrawn.receive(authority, zero.id, zero), { status: 422 });
+assert.equal(withdrawn.current(), null);
 assert.deepEqual(receive(zero), { id: zero.id, state: "stored" });
 now += 60000;
 assert.deepEqual(receiver.current(), empty());
@@ -259,3 +267,95 @@ assert.equal(conflict.status().lost, 1);
 console.log(
   "Aggregate-only export, lost acknowledgement, expired map, replay, backlog and silent gaps passed",
 );
+
+const sparse = availability(1, new Set(), new Set(), new Set(), new Set([0]));
+assert.equal(sparse.gatewayAvailability, 1);
+assert.equal(sparse.routeAvailability, null);
+const inherited = availability(2, new Set([0]), new Set([1]), new Set([1]), new Set([0]));
+assert.equal(inherited.gatewayCovered, 1);
+assert.equal(inherited.routeCovered, 2);
+assert.equal(inherited.routeMissing, 1);
+assert.equal(inherited.routeAvailability, 0);
+
+import { observed } from "./fixtures/observed.ts";
+
+const scoped = new Minute(start);
+scoped.observe(terminal);
+scoped.observe({ ...terminal, scope: "test-b" });
+const independent = scoped.close(start + 60000, values);
+assert.equal(independent.internal.eligible, 2);
+assert.deepEqual(independent.observation, bucket(start, { ...empty(), ok: 2 }));
+now = start;
+const localReceiver = new Receiver(clock);
+const sink = {
+  environment: rehearsal.environment,
+  accept: async (value: typeof observation) => localReceiver.receive(authority, value.id, value),
+};
+assert.throws(() => worker({ ...rehearsal, environment: "ci" }).observations(clock, sink));
+const site = observed(clock, sink);
+await site.pulse(values);
+assert.equal((await site.ingress.request("/health/ready")).status, 200);
+for (let i = 0; i < 19; i++) await site.lab.provider(choice).bytes();
+await assert.rejects(site.lab.provider({ ...choice, result: "interrupt" }).bytes(), /unknown/);
+let incident: Awaited<ReturnType<typeof site.pulse>>;
+for (now = start + 5000; now <= start + 60000; now += 5000) incident = await site.pulse(values);
+assert.equal(incident?.internal.health, "degraded");
+assert.equal(incident?.internal.firstMs.n, 20);
+assert.deepEqual(incident?.internal.alerts, ["gateway", "reconciliation", "publication"]);
+assert.equal(incident?.queued, true);
+assert.equal(site.status().buffered, 1);
+await site.tick();
+assert.equal(site.status().buffered, 0);
+assert.equal((await site.ingress.request("/health/ready")).status, 200);
+now = start + 120000;
+assert.deepEqual(localReceiver.current(), { ...empty(), ok: 19, uncertain: 1 });
+assert.equal((await site.ingress.request("/health/ready")).status, 503);
+assert.equal(site.lab.attempts(), 20);
+now = start + 180000;
+assert.equal((await site.pulse(values))?.missed, 1);
+console.log("Simulator interruption reached private alerts and scoped local worker delivery");
+
+const expires = new Exporter(clock, async (event) => ({ id: event.id, state: "stored" }));
+for (let i = 1; i <= 60; i++) assert.ok(expires.enqueue(bucket(now - i * 60000, empty())));
+now += 60000;
+assert.ok(expires.enqueue(bucket(now - 60000, empty())));
+assert.deepEqual(expires.status(), { buffered: 1, lost: 60 });
+await expires.tick();
+assert.equal(expires.status().buffered, 0);
+let limited = 0;
+const rateLimited = new Exporter(clock, async () => {
+  limited++;
+  return { status: 429, retryAfterSeconds: 86401 };
+});
+assert.ok(rateLimited.enqueue(observation));
+await rateLimited.tick();
+now += 2000;
+await rateLimited.tick();
+assert.equal(limited, 1);
+for (const status of [429, 503]) {
+  let calls = 0;
+  const retry = new Exporter(clock, async () => {
+    calls++;
+    return { status, retryAfterSeconds: 90 };
+  });
+  assert.ok(retry.enqueue(observation));
+  await retry.tick();
+  now += 59000;
+  assert.ok(retry.enqueue(zero));
+  now += 1000;
+  await retry.tick();
+  assert.equal(calls, 1);
+  now += 30000;
+  await retry.tick();
+  assert.equal(calls, 2);
+}
+now = start;
+const delayed = worker(rehearsal).observations(clock, sink);
+now += 60001;
+assert.ok(delayed.terminal({ ...terminal, ended: now }));
+assert.equal(delayed.finish(values).internal.eligible, 0);
+now += 60000;
+assert.equal(delayed.finish(values).internal.eligible, 1);
+const partial = worker(rehearsal).observations(clock, sink);
+now += 60000;
+assert.equal(partial.finish(values).internal.complete, false);

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 const ms = z.int().min(0).max(86400000);
 const sample = z.strictObject({
+  scope: ref,
   operation: ref,
   attempt: ref,
   ended: z.int().positive(),
@@ -38,6 +39,9 @@ export class Minute {
     )
       throw Error("Expected UTC minute");
   }
+  invalidate() {
+    this.complete = false;
+  }
   observe(input: unknown) {
     if (this.closed) return false;
     const parsed = sample.safeParse(input);
@@ -46,8 +50,11 @@ export class Minute {
       return false;
     }
     const event = parsed.data;
-    if (event.ended < this.start || event.ended >= this.start + 60000) return false;
-    const key = `${event.operation}/${event.attempt}`;
+    if (event.ended < this.start || event.ended >= this.start + 60000) {
+      this.complete = false;
+      return false;
+    }
+    const key = `${event.scope}/${event.operation}/${event.attempt}`;
     const previous = this.samples.get(key);
     if (previous) {
       if (JSON.stringify(previous) !== JSON.stringify(event)) this.complete = false;
@@ -105,24 +112,35 @@ export class Minute {
     };
   }
 }
+// Gateway and direct route observations can have different holes.
+// A confirmed failure of either required dependency takes priority over a gap.
 export function availability(
   minutes: number,
   gateway: ReadonlySet<number>,
   route: ReadonlySet<number>,
-  missing: ReadonlySet<number>,
+  gatewayMissing: ReadonlySet<number>,
+  routeMissing: ReadonlySet<number>,
 ) {
   if (!Number.isSafeInteger(minutes) || minutes < 1) throw Error("Invalid interval");
   const downtime = new Set([...gateway, ...route]);
-  for (const slot of [...downtime, ...missing])
+  const gaps = new Set([...gatewayMissing, ...routeMissing]);
+  for (const slot of [...downtime, ...gaps])
     if (!Number.isInteger(slot) || slot < 0 || slot >= minutes) throw Error("Invalid slot");
-  if ([...missing].some((slot) => downtime.has(slot))) throw Error("Ambiguous coverage");
-  const covered = minutes - missing.size;
+  if (
+    [...gatewayMissing].some((slot) => gateway.has(slot)) ||
+    [...routeMissing].some((slot) => route.has(slot))
+  )
+    throw Error("Ambiguous coverage");
+  const gatewayCovered = minutes - gatewayMissing.size;
+  const routeCovered = minutes - [...gaps].filter((slot) => !downtime.has(slot)).length;
   return {
-    covered,
-    unknown: missing.size,
+    gatewayCovered,
+    routeCovered,
+    gatewayMissing: gatewayMissing.size,
+    routeMissing: routeMissing.size,
     gatewayLost: gateway.size,
     routeLost: downtime.size,
-    gatewayAvailability: covered ? 1 - gateway.size / covered : null,
-    routeAvailability: covered ? 1 - downtime.size / covered : null,
+    gatewayAvailability: gatewayCovered ? 1 - gateway.size / gatewayCovered : null,
+    routeAvailability: routeCovered ? 1 - downtime.size / routeCovered : null,
   };
 }

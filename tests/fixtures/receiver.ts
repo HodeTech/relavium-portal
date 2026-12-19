@@ -1,21 +1,28 @@
 import { type Traffic, traffic } from "../../packages/contracts/src/index.ts";
 
 // Test double for validated JSON objects only. No HTTP, identity, storage or publication.
-export const authority = {
+export const authority = Object.freeze({
   environment: "staging-rehearsal",
   audience: "test-ingest",
   producer: "aggregate",
-  active: true,
-};
+  active: true as boolean,
+});
 type RecordEntry = { value: Traffic; received: number };
 export class Receiver {
   private readonly rows = new Map<string, RecordEntry>();
-  activeMap = true;
+  private activeMap = true;
+  withdraw() {
+    this.activeMap = false;
+  }
   constructor(private readonly clock: () => number) {}
-  receive(grant: typeof authority, key: string, input: unknown) {
+  receive(
+    grant: { environment: string; audience: string; producer: string; active: boolean },
+    key: string,
+    input: unknown,
+  ) {
     const now = this.clock();
     if (
-      !grant.active ||
+      grant.active !== true ||
       grant.environment !== authority.environment ||
       grant.audience !== authority.audience ||
       grant.producer !== authority.producer

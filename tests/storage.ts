@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { z } from "zod";
-import { Exporter } from "../apps/worker/src/main.ts";
-import { bucket, empty } from "../packages/contracts/src/index.ts";
+
 import { deliver, receiveConfirmed } from "../packages/database/src/index.ts";
 import { environment } from "./environment.ts";
 import { fixtures } from "./fixtures/examples.ts";
-import { laboratory, rehearsal } from "./fixtures/lab.ts";
+import { rehearsal } from "./fixtures/lab.ts";
+import { observed } from "./fixtures/observed.ts";
 import { legacy } from "./fixtures/outbox-v1.ts";
 
 const config = environment();
@@ -131,19 +131,26 @@ async function setup() {
   const minute = Date.UTC(2026, 11, 19);
   const blocked = Promise.withResolvers<never>();
   let waiting = false;
-  const exporter = new Exporter(
-    () => minute + 60000,
-    () => {
+  let now = minute;
+  const exporter = observed(() => now, {
+    environment: rehearsal.environment,
+    accept: () => {
       waiting = true;
       return blocked.promise;
     },
-  );
-  assert.ok(exporter.enqueue(bucket(minute, empty())));
+  });
+  const gauges = { reservationAgeMs: 0, paymentLagMs: 0, releaseDrift: false };
+  await exporter.pulse(gauges);
+  await exporter.lab.provider({ parts: 1, result: "complete" }).bytes();
+  now += 60000;
+  assert.ok((await exporter.pulse(gauges))?.queued);
   const pending = exporter.tick();
   await Promise.resolve();
   assert.ok(waiting);
   assert.equal(await count(account, "invoices"), 1);
-  const simulated = laboratory(rehearsal).provider({ parts: 1, result: "complete" });
+  assert.equal((await exporter.account.request("/health/ready")).status, 200);
+  assert.equal((await exporter.ingress.request("/health/ready")).status, 200);
+  const simulated = exporter.lab.provider({ parts: 1, result: "complete" });
   assert.equal(simulated.status, 200);
   await simulated.bytes();
   const results = await Promise.all([deliver(worker, job), deliver(worker, job)]);
@@ -183,12 +190,23 @@ async function setup() {
   await assert.rejects(correct(account, 1));
   await assert.rejects(correct(connect("correct_b"), 1));
   await assert.rejects(correct(staff, 1000001));
-  await assert.rejects(migrate("003-audit", true), /simulated interruption/);
-  await migrate("003-audit");
+  await assert.rejects(
+    staff.begin(async (tx) => {
+      await tx`select pilot.correct(${posting},'rolled-back',1,'wrong-rate')`;
+      throw Error("rolled back");
+    }),
+    /rolled back/,
+  );
+  assert.equal(await balance(account), "0");
+  assert.equal(await count(account, "postings"), 2);
   const corrections = await Promise.all([
     correct(staff, 125000),
     correct(connect("correct_a"), 125000),
   ]);
+  await assert.rejects(migrate("003-audit", true), /simulated interruption/);
+  await assert.rejects(root`select * from pilot.correction_audit`, { code: "42P01" });
+  await migrate("003-audit");
+  assert.equal(await count(root, "correction_audit"), 1);
   const correction = corrections[0][0]?.id;
   assert.equal(corrections[1][0]?.id, correction);
   assert.ok(correction);
