@@ -67,3 +67,17 @@ Round one on `f416130` (ledger1, resilience1) found stale transaction authority 
 | `9ba6892` clean `pnpm run ci` · Codex | Both storage phases passed, as did configuration rejection on built staging-rehearsal modules. Checkout, callback and inference routes returned 404 without fetch. | PASS |
 
 P01-06 may consume local storage and simulator results only. The operator retains full staging, replica failover, archive independence, load and restore objectives for authorized P10 work.
+
+## Safeguards and local receiver
+
+Local P01-06 consumes the storage and rehearsal behavior through `bb47ddd`. Compare [operating rules](../reference/operations.md#isolated-observation-profile) and [draft handoff](../reference/statustide.md) with StatusTide `74494f9488fc51dfacd4eab52d43421a1e0fc52b`, v1.0 and M1. One synthetic route, map-seven and build-nine. There is no preceding deployed reader.
+
+| Local check · 2026-12-19 | Expected and observed | Verdict |
+| --- | --- | --- |
+| First rollback check with readiness | Test registered its synthetic stream after the first request had frozen the router. Moved registration before the first read. | FAIL |
+| Revised `pnpm run ci` · H1 subset | Union lost 50 and 45 minutes with gateway loss fixed at 10. All unknown gives no availability. | PASS |
+| H2 subset | 19 completions and one uncertain failure give 95% with three exclusions. Private queues, first output, age and drift visible. Only aggregate counters exported. | PASS |
+| H3 subset | Replay after missing acknowledgement counted once. Conflict, withdrawn mapping, revoked grant, unsupported input, explicit zero, late receipt and silence distinguished. | PASS |
+| H4 subset | 60 buffered, one overflow, one stalled send, 61 losses after expiry including overflow. Both handlers returned a bounded response during a hung refresh. | PASS |
+| H6 subset | Account read, simulator admission and concurrent PostgreSQL funding succeeded with absent acknowledgement. One correction record survived restore, restricted from all application roles. | PASS |
+| Joint P10 H1–H7, deployment and external checks | Portal, Relavium, StatusTide and infrastructure owners must qualify paired systems at authorized milestones. | NOT RUN |

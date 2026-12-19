@@ -73,6 +73,11 @@ assert.throws(() => task.decode({}));
 assert.equal((await account.request("/version")).status, 200);
 const channel = new TransformStream();
 stream.get("/sample", () => new Response(channel.readable));
+for (const service of [account, stream]) {
+  const response = await service.request("/health/ready");
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { ready: false });
+}
 const reader = (await stream.request("/sample")).body.getReader();
 const writer = channel.writable.getWriter();
 async function send(value) {

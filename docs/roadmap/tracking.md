@@ -55,7 +55,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | Review | Codex · 2026-12-19 · [private checks](p01-evidence.md#applications-and-offline-examples) |
 | [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | Review | Codex · 2026-12-19 · [storage checks](p01-evidence.md#storage-and-environments) |
 | [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [infrastructure owner · real staging](p01-evidence.md#storage-and-environments) |
-| [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | Planned | — |
+| [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | In progress | Codex · 2026-12-19 |
 
 ## P02
 

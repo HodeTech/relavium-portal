@@ -1,9 +1,11 @@
 import { scope } from "@portal/config";
 import { revision } from "@portal/contracts";
+import { Readiness } from "@portal/operations";
 import { Hono } from "hono";
-export function gateway(input: unknown) {
+export function gateway(input: unknown, health = new Readiness()) {
   scope(input, "gateway");
   const app = new Hono();
+  app.get("/health/ready", () => health.response());
   app.get("/version", (c) => c.json({ revision }));
   app.onError((_, c) => c.body(null, 500));
   return app;

@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { z } from "zod";
+import { Exporter } from "../apps/worker/src/main.ts";
+import { bucket, empty } from "../packages/contracts/src/index.ts";
 import { deliver, receiveConfirmed } from "../packages/database/src/index.ts";
 import { environment } from "./environment.ts";
 import { fixtures } from "./fixtures/examples.ts";
+import { laboratory, rehearsal } from "./fixtures/lab.ts";
 import { legacy } from "./fixtures/outbox-v1.ts";
 
 const config = environment();
@@ -125,9 +128,30 @@ async function setup() {
   );
   assert.equal(await count(worker, "delivered"), 0);
   assert.equal(await count(account, "postings"), 0);
+  const minute = Date.UTC(2026, 11, 19);
+  const blocked = Promise.withResolvers<never>();
+  let waiting = false;
+  const exporter = new Exporter(
+    () => minute + 60000,
+    () => {
+      waiting = true;
+      return blocked.promise;
+    },
+  );
+  assert.ok(exporter.enqueue(bucket(minute, empty())));
+  const pending = exporter.tick();
+  await Promise.resolve();
+  assert.ok(waiting);
+  assert.equal(await count(account, "invoices"), 1);
+  const simulated = laboratory(rehearsal).provider({ parts: 1, result: "complete" });
+  assert.equal(simulated.status, 200);
+  await simulated.bytes();
   const results = await Promise.all([deliver(worker, job), deliver(worker, job)]);
   assert.deepEqual(results.sort(), [false, true]);
   assert.equal(await balance(account), "1000000");
+  assert.equal(exporter.status().buffered, 1);
+  blocked.reject(Error("synthetic"));
+  await pending;
   const use = (id: string, lot: string, op: string, amount: number) =>
     gateway`select pilot.consume(${id},${lot},${op},'attempt-a','price-a',${amount}) as id`;
   await assert.rejects(use(foreign, a, "other", 1));
@@ -159,6 +183,8 @@ async function setup() {
   await assert.rejects(correct(account, 1));
   await assert.rejects(correct(connect("correct_b"), 1));
   await assert.rejects(correct(staff, 1000001));
+  await assert.rejects(migrate("003-audit", true), /simulated interruption/);
+  await migrate("003-audit");
   const corrections = await Promise.all([
     correct(staff, 125000),
     correct(connect("correct_a"), 125000),
@@ -168,6 +194,10 @@ async function setup() {
   assert.ok(correction);
   assert.equal((await correct(staff, 125000))[0]?.id, correction);
   await assert.rejects(correct(staff, 1));
+  for (const db of [staff, account, other, worker, gateway, input]) {
+    await assert.rejects(db`select * from pilot.correction_audit`, { code: "42501" });
+    await assert.rejects(db`delete from pilot.correction_audit`, { code: "42501" });
+  }
   await assert.rejects(staff`delete from pilot.postings`);
   await assert.rejects(account`update pilot.postings set micro_usd=0`);
   await root`update pilot.devices set active=false where scope=(select scope from pilot.devices where device=${device})`;
@@ -181,6 +211,10 @@ async function setup() {
   await root`update pilot.authority set active=true where principal='account_a'`;
 }
 async function check() {
+  assert.equal(await count(root, "correction_audit"), 1);
+  const trail =
+    await root`select a.* from pilot.correction_audit a join pilot.postings p on a.scope=p.scope and a.target=p.posting join pilot.postings c on a.scope=c.scope and a.result=c.posting where p.purpose='usage' and c.original=p.posting and a.actor='correct_a' and a.operation='fix-a' and a.action='correction' and a.outcome='posted' and a.reason='wrong-rate' and a.posted_at=c.posted_at`;
+  assert.equal(trail.length, 1);
   const job = (await legacy(worker)).event;
   assert.equal(await deliver(worker, job), false);
   assert.equal(await count(account, "postings"), 3);
