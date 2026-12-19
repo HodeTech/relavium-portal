@@ -3,15 +3,27 @@
 set -eu
 client=$(cd "${1:-../Relavium}" && pwd)
 revision=e18cd3bce9b49dc265990871873f51ece4a564a5
-test "$(git -C "$client" rev-parse HEAD)" = "$revision"
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git -C "$client" archive "$revision" tsconfig.base.json apps/cli packages/llm > "$work/source.tar"
+git -C "$client" archive "$revision"  > "$work/source.tar"
 tar -xf "$work/source.tar" -C "$work"
 mkdir "$work/home"
+cd "$work"
+# Install from the existing store only. Rebuild internal modules from the pinned tree.
+pnpm install --ignore-scripts --offline --frozen-lockfile
+pnpm --filter 'relavium^...' run build
+cd "$work/apps/cli"
+node --input-type=module <<'JS'
+import {realpathSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+for(const name of ['shared','llm','core','db','mcp','authoring']){
+  const path=realpathSync(fileURLToPath(import.meta.resolve('@relavium/'+name)))
+  if(!path.startsWith(realpathSync('../../packages')+'/')) throw Error('Unpinned module')
+}
+JS
 for unit in packages/llm apps/cli; do
   cd "$work/$unit"
-  ln -s "$client/$unit/node_modules" node_modules
   if [ "$unit" = packages/llm ]; then
     set -- src/budget-estimator.test.ts src/catalog/lookup.test.ts src/usage-observation.test.ts
   else

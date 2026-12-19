@@ -5,9 +5,12 @@ import { Hono } from "hono";
 import postgres from "postgres";
 import { z } from "zod";
 
+import { environment } from "./environment.ts";
+
+const config = environment();
 assert.equal(Bun.version, "1.5.0");
 const db = postgres({
-  host: process.env.HOME ?? assert.fail(),
+  host: config.socket,
   database: "postgres",
   username: "pilot",
   max: 1,
@@ -23,6 +26,7 @@ try {
 }
 const app = new Hono();
 let pulls = 0;
+const cancelled = Promise.withResolvers<void>();
 const closed = Promise.withResolvers<void>();
 app.get(
   "/",
@@ -38,13 +42,13 @@ app.get(
           await Bun.sleep(1);
         },
         cancel() {
-          closed.resolve();
+          cancelled.resolve();
         },
       }),
     ),
 );
 app.get("/ok", (c) => c.json(z.literal(true).parse(true)));
-const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+const server = Bun.serve({ hostname: config.hostname, port: 0, fetch: app.fetch });
 try {
   const controller = new AbortController();
   const response = await fetch(server.url, { signal: controller.signal, redirect: "error" });
@@ -62,12 +66,18 @@ try {
     ).json(),
     true,
   );
+  let drained = false;
+  const drain = server.stop(false).then(() => {
+    drained = true;
+  });
+  await Bun.sleep(30);
+  assert.equal(drained, false);
   controller.abort();
   await Promise.race([
-    closed.promise,
+    Promise.all([closed.promise, cancelled.promise]),
     Bun.sleep(1500).then(() => assert.fail("disconnect timeout")),
   ]);
-  await server.stop(false);
+  await drain;
   console.log("PostgreSQL, backpressure, concurrent read, cancellation and drain passed");
 } finally {
   await server.stop(true);

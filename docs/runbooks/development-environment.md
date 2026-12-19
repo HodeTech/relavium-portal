@@ -2,9 +2,15 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
-Use this sequence for P01 under [P00-08](../roadmap/entry-review.md#isolated-development). It documents the expected environment and checks. No application install command exists at the planning baseline.
+Use this sequence for P01 under [P00-08](../roadmap/entry-review.md#isolated-development). Run as a non-root user. The [toolchain](../decisions/0008-isolated-toolchain.md) is pinned for private builds.
 
-## Today
+## Reproduce locally
+
+Use Node 22.23.1 with Corepack and pnpm 10.34.10. Prepare dependencies with `pnpm install --frozen-lockfile` and `pnpm exec playwright install chromium --only-shell`. Once cached, add `--offline` to the install and reuse that browser. The Darwin PostgreSQL wrapper has an empty symlink list and its install script stays disabled. Linux x64 is a separate target. No Docker daemon is required.
+
+Run `pnpm lint`, `pnpm typecheck` and `pnpm test:stack`. Use `pnpm format` for source formatting. The launcher creates and removes a private cluster and temporary HOME. It requires a loopback socket, a writable /tmp and no product secrets. Run `sh tools/client-baseline.sh` separately with the pinned Relavium Git object, cached pnpm 9.12.3 and its offline store. No sibling is required for Portal builds.
+
+## Background
 
 Read the three roadmap indexes from the [repository guide](../../README.md), identify the task and inspect local changes. Markdown work needs no customer data, credentials, infrastructure or dependency installation. Use the actual repository layout and treat the [proposed workspace](../project-structure.md) as future structure.
 
