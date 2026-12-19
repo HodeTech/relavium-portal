@@ -1,34 +1,40 @@
-# First development environment
+# Private development environment
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-19 · P00-08**
 
-Use this sequence for P01 under [P00-08](../roadmap/entry-review.md#isolated-development). Run as a non-root user. The [toolchain](../decisions/0008-isolated-toolchain.md) is pinned for private builds.
+Read the [current position](../roadmap/current.md), [task inputs](../roadmap/tracking.md) and [workspace map](../project-structure.md). Keep actual environments, external sandboxes and publication outside these checks. No production credentials, Docker daemon or sibling checkout are needed for the Portal suite.
 
 ## Reproduce locally
 
-Use Node 22.23.1 with Corepack and pnpm 10.34.10. Prepare dependencies with `pnpm install --frozen-lockfile` and `pnpm exec playwright install chromium --only-shell`. Once cached, add `--offline` to the install and reuse that browser. The Darwin PostgreSQL wrapper has an empty symlink list and its install script stays disabled. Linux x64 is a separate target. No Docker daemon is required.
+Run from the root of a Git checkout as a non-root user. [ADR-0008](../decisions/0008-isolated-toolchain.md) pins Node 22.23.1 with Corepack and pnpm 10.34.10. Darwin arm64 is the tested host. Linux x64 needs separate qualification, including the native PostgreSQL package and browser prerequisites. Use a trusted dependency cache. For initial preparation run `pnpm install --frozen-lockfile` and `pnpm exec playwright install chromium --only-shell`. The Darwin database wrapper needs no install script.
 
-Run `pnpm lint`, `pnpm typecheck` and `pnpm test:stack`. Use `pnpm format` for source formatting. The launcher creates and removes a private cluster and temporary HOME. It requires a loopback socket, a writable /tmp and no product secrets. Run `sh tools/client-baseline.sh` separately with the pinned Relavium Git object, cached pnpm 9.12.3 and its offline store. No sibling is required for Portal builds.
+After [checking isolation](#isolation-check), run the following with the dependencies, package manager and browser cached.
 
-## Background
+```sh
+pnpm install --offline --frozen-lockfile
+pnpm run ci
+```
 
-Read the three roadmap indexes from the [repository guide](../../README.md), identify the task and inspect local changes. Markdown work needs no customer data, credentials, infrastructure or dependency installation. Use the actual repository layout and treat the [proposed workspace](../project-structure.md) as future structure.
+This local CI entry point runs the checks below in order. The lock and application manifests govern the graph. No remote runner or deployment job is enabled.
+
+| Command | Check |
+| --- | --- |
+| `pnpm lint` and `pnpm typecheck` | Biome checks including formatting and strict TypeScript validation. Use `pnpm format` to rewrite formatting and inspect the diff. |
+| `pnpm test:stack` | Reject unsafe configuration, start a private database, verify Bun, Hono, PostgreSQL, Drizzle, stream backpressure, concurrent read, disconnect and drain. Build and keyboard-check a browser fixture. |
+| `pnpm build` | Rebuild all five contract consumers into independent `apps/*/dist` directories with local artifact manifests. For a single target use `pnpm build portal`, substituting admin, api, gateway or worker as needed. |
+| `pnpm test` | Check [versioned examples](../reference/service-contracts.md#isolated-pilot-1), permission races, simulator and local telemetry. Exercise prior and current readers during a portal-only reversal with an active gateway stream. Check EN/TR previews in offline Chromium. |
+| `pnpm test:storage` | Apply [transactional migrations](../../packages/database/migrations) inside a disposable writer. Test role scope, concurrency and replay. Restart from an encrypted cold copy and recheck balances, privileged corrections and pending work. |
+
+Rebuild all five consumers before `pnpm test` when the commit, clean or dirty state, inputs or lock changes. A mismatched artifact is a failed check. Inspect the manifest before rebuilding. Preserve the prior release and follow the [reversal procedure](private-environments.md#sizing-and-reversal) for any incompatible deployable change.
+
+For the separate R5-01 input use `sh tools/client-baseline.sh` with the [pinned Relavium source](../roadmap/p01-evidence.md#stack-and-client-input), cached pnpm 9.12.3 and its offline store. The script archives that Git object in a temporary directory and rebuilds its library dependencies there. A missing cache or source leaves this check unverified.
 
 ## Isolation check
 
-Before running a service, inspect effective configuration without printing secrets. Limit application connections to the named local substitutes. No inherited provider, payment, identity or production credentials may be available. Verify with a local test that an unmapped destination, callback or missing substitute stops the request before any external call. Record the revision and result. Keep remote deployment and publication jobs disabled. Treat isolation failure as a stop condition.
+Inspect effective configuration without printing secrets. Use only a private writable temporary directory, loopback and the [approved memory substitutes](private-environments.md#access-and-custody). Do not expose a real account, callback, production queue or funds. The isolated launcher creates a new HOME under `/tmp`, checks the environment, and starts PostgreSQL on its own Unix socket. Missing substitutes, mixed destinations and unmapped callbacks must fail before an external request. Stop on a failed isolation check.
 
-## Local work as components become available
+The launcher stops the writer and cleans up its scratch directory on normal completion. If shutdown cannot be confirmed, identify the exact isolated process and directory and verify exit before removing that directory. Retain redacted failure evidence. Build output stays in the ignored application directories. No persistent migration or recovery command targets an existing database.
 
-1. Record the approved runtime, package manager, lockfile, workspace toolchain and supported host platforms in [technology evaluation](../tech-stack.md). Verify a clean checkout using the approved versions. Record the real install, format, lint, typecheck, migration, test, build and teardown commands here once they exist.
-2. Isolate local databases, transient state, mail capture, simulated upstream and simulated merchant. Give each environment a distinct namespace and disposable identities. No production account, callback, payment method, queue or provider credit may be reachable by default.
-3. Create synthetic customers with different owners, one CLI device each, one limited staff role, an alternative deployment and a separate organization fixture. Use a deterministic clock and independent initial balances. Confirm one account cannot read another's documents.
-4. Start with identity and contract examples. Then introduce a verified offer, reserve a bounded call, interrupt the stream and reconcile by operation identity. Record the result before enabling customer-facing payment flows.
-5. Exercise a simulated payment twice with the same business reference. Verify a single activation, one settlement and history on the correct owner. Change the display currency and verify that posted USD does not move.
-6. Confirm that rebuilding short-lived state preserves pending holds and withdrawals. Clean up only the named disposable resources. Record setup duration, host, revisions, reproducibility and failures.
+## Further checks
 
-## Automation expected from P01
-
-A clean isolated job should validate source formatting, types, tests and dependency direction. Detect affected consumers of shared contracts. Add isolated storage, accessibility and compatibility tests to the relevant changes. Build independent artifacts and record their revisions. After [P00-07](../roadmap/entry-review.md#real-integration) run a separate approved staging workflow for integration checks requiring external service access. No pull-request check should need production credentials.
-
-Return the actual commands, observed results, approved exceptions and rollback procedure to the owning tasks. Until those commands exist, report documentation verification alone.
+Use the [evidence record](../roadmap/p01-evidence.md) for tested boundaries. Account linking, real host recovery, deployed routes, remote delivery, real spending and full site recovery require the applicable task and [integration prerequisites](../roadmap/entry-review.md#real-integration). Preserve separate simulated, staged and live verdicts.

@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p01) · [Verification](verification.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p01) · [Verification](verification.md) · [Local results and review record](p01-evidence.md)
 
 Start with one portal workspace. Maintain separate deployable applications and a small set of shared packages. Treat the [stack and hosting review](../pilot-launch-review.md#4-mimari-yayın-ve-işletme) as a proposal until qualified.
 

@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
-A logical model for migration and contract review. Storage types, identifiers, retention periods and indexes await P00 and P01 review. No schema or migration has shipped.
+Use this logical model for migration and contract review. [ADR-0009](../decisions/0009-private-recovery.md) and the [SQL migrations](../../packages/database/migrations) cover the isolated subset. See [storage evidence](../roadmap/p01-evidence.md#storage-and-environments) for restore and role tests and the [correction audit](operations.md#isolated-observation-profile) for traceability. Production types, retention and access require separate review.
 
 | Record family | Writer | Ownership and uniqueness | Recovery source |
 | --- | --- | --- | --- |

@@ -16,7 +16,7 @@ Relavium Portal will manage customer accounts, subscriptions and metered model c
 
 The documentation is readable directly as Markdown. For cross-repository links place `Relavium`, `relavium-catalog`, `relavium-portal` and the private `StatusTide` checkout side by side. The [roadmap](docs/roadmap/README.md#repository-boundaries) identifies the upstream repositories. Use revision-specific evidence when accepting work.
 
-There is no runnable workspace yet. No setup, test or deployment command is available. The [stack assessment](docs/tech-stack.md) lists choices awaiting validation. [P00-08](docs/decisions/0007-isolated-development.md) opens P01-01 with local substitutes. Check the [owner deadlines and real integration requirements](docs/roadmap/entry-review.md) before working with external services.
+The [local runbook](docs/runbooks/development-environment.md) covers prerequisites and isolation. Use `pnpm run ci` for the five private builds, browser previews, integration checks against local substitutes and disposable PostgreSQL recovery. See [P01 results](docs/roadmap/p01-evidence.md) and the [stack decision](docs/decisions/0008-isolated-toolchain.md). Check the [owner deadlines and real integration requirements](docs/roadmap/entry-review.md) before working with external services.
 
 ## Planning material
 

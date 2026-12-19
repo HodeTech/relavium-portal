@@ -26,7 +26,7 @@ On 2026-12-19 the owner approved Option B for both [F14 · voluntary refund with
 | --- | --- | --- |
 | P00 and R5-00 | Seller, MoR, route rights, data classes, legacy routing and system safety policy | [Entry review](../roadmap/p00-entry-conditions.md) and [proposed product amendment](../../../Relavium/docs/decisions/0251-align-managed-clients-and-account-ownership.md) |
 | P00-06 | Free anchors, calendar exceptions, rounding, mixed plan changes, excess value, credits, unresolved payment and usage | Signed examples including [the upgrade cases](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) |
-| P01 | Exact runtimes, storage and identity choices, environment isolation, retention and supported client versions | [Technology evaluation](../tech-stack.md) and consumer examples |
+| P01 | Deployment runtime, durable storage, identity, real environment isolation, retention and supported client versions beyond the private pins | [Technology evaluation](../tech-stack.md) and consumer examples |
 | P03 and P10 | Delivery protocol, safe refresh timing, actual Free models, recommended offers, access and recovery targets | Joint revisions, measurement and rollout record |
 | P01 and P10 with StatusTide | Readiness criteria, signal contract, public labels, coverage, thresholds, outage fallback and cost allocation | [Integration checks](../roadmap/verification.md#statustide-acceptance) |
 | P08 and P09 | Grandfathering, price notification dates and first-renewal denominator | Reviewed policy and before/after customer examples |

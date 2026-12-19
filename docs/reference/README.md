@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
-These are pre-development semantic contracts. They describe what consumers must agree on. Wire paths, database schemas, dependencies and operating credentials have not been provisioned. Check the [decision queue](../decisions/README.md) before making proposals effective.
+The contracts describe required behavior. The isolated [pilot-1 examples](pilot-1.json), [migrations](../../packages/database/migrations) and [operational checks](operations.md#isolated-observation-profile) cover a subset. See [P01 evidence](../roadmap/p01-evidence.md) for scope and the [decision queue](../decisions/README.md) for open choices. No integration credentials are provisioned.
 
 | Contract | Use it for |
 | --- | --- |

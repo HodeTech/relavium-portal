@@ -9,7 +9,8 @@ inference with local execution.
 | [Current work](roadmap/current.md) | Start isolated work and check [commercial dependencies](roadmap/entry-review.md#owner-checkpoints). |
 | [Product scope and journeys](product-scope.md) | Trace each audience to a verifiable outcome. |
 | [Glossary](glossary.md) | Identify the owner, scope and financial unit. |
-| [Project structure](project-structure.md) | Distinguish present files from proposed workspaces. |
+| [Project structure](project-structure.md) | Find the private applications, packages, tests and proposed extensions. |
+| [P01 checks](roadmap/p01-evidence.md) | Reproduce the [private builds](runbooks/development-environment.md) and inspect failure and recovery evidence. |
 | [Technology evaluation](tech-stack.md) | Compare candidates and required evidence before adoption. |
 | [Decision records](decisions/README.md) | Separate accepted boundaries, pending choices and product amendments. |
 | [Reference contracts](reference/README.md) | Locate authority, rules, state transitions, units and errors. |

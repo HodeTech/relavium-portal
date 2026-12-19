@@ -15,6 +15,8 @@ Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.m
 
 ## Direct dependencies across repositories
 
+For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#stack-and-client-input) and [P01-03 examples](../reference/pilot-1.json). The baseline is a tested client source subset. Relavium still owns real reader and host compatibility. No supported Managed client range is inferred.
+
 | Producer | Consumers | Evidence to exchange |
 | --- | --- | --- |
 | [P00-05](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | [R5-00](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) | Review list of legacy decisions, contract owners and commercial differences. |
@@ -60,6 +62,8 @@ Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.m
 | [P10-04/06/07](tracking.md#p10) | Release owner verifies matched revisions before approval, rechecks production separately and reviews actual operation. | Supply release reference, active map, publication and delivery results, incident history and observed costs. |
 
 If either side is late, exchange redacted fixtures and proceed on independent work. Mark a missing joint check **BLOCKED** at its due milestone. Escalate to both owners and hold the affected release until mandatory evidence is available. Portal controls its launch. Preserve the [release sequence](verification.md#statustide-acceptance), including the separate live checkout decision.
+
+**Isolated exchange · 2026-12-19.** [P01-06 results](p01-evidence.md#safeguards-and-local-receiver) identify the draft revision used with the local receiver. No live credentials, paired delivery, public readback or production compatibility was exercised.
 
 **Planning snapshot · 2026-12-19.** The initial StatusTide brief cited the earlier Portal planning tree. Review both updated copies together before accepting any version. At review time the separate checkout was uncommitted. SHA-256 prefixes for the files read were `8b59b88baefe` (brief), `80512dec5298` (interfaces), `ca3be5bdc53c` (measurement) and `c52194e3163b` (examples). These identify planning inputs only. Use immutable candidate references for actual verification.
 
