@@ -1,0 +1,28 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+(preview) {
+	bind 127.0.0.1
+	@wrong not host {args[0]}.localhost
+	respond @wrong 404
+	root * /opt/relavium-previews/portal/current/{args[0]}
+	header {
+		Cache-Control "no-store"
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	file_server
+}
+
+http://:18788 {
+	import preview portal
+}
+
+http://:18789 {
+	import preview admin
+}

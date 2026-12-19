@@ -1,0 +1,11 @@
+[Unit]
+Description=Combined budget for private test services
+
+[Slice]
+CPUQuota=200%
+CPUWeight=20
+MemoryHigh=2500M
+MemoryMax=3G
+MemorySwapMax=0
+TasksMax=192
+IOWeight=20

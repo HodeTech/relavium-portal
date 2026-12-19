@@ -1,0 +1,37 @@
+[Unit]
+Description=Relavium Portal and Admin offline previews
+After=network.target
+
+[Service]
+Slice=previews.slice
+DynamicUser=yes
+WorkingDirectory=/opt/relavium-previews/portal/current
+Environment=HOME=/run/portal-preview
+RuntimeDirectory=portal-preview
+ExecStart=/usr/bin/caddy run --config Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=48
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp:18788
+SocketBindAllow=ipv4:tcp:18789
+InaccessiblePaths=-/srv -/etc/caddy -/etc/ssh -/var/lib/caddy -/opt/relavium-previews/statustide
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
