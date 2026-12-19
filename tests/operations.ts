@@ -6,9 +6,11 @@ environment();
 for (const key of ["payment", "mail", "identity", "provider", "status", "callback", "credential"]) {
   assert.throws(() => laboratory({ ...rehearsal, [key]: "live" }));
 }
-const stage = laboratory(rehearsal);
-const local = laboratory({ ...rehearsal, environment: "local" });
+const shared = new Set<string>();
+const stage = laboratory(rehearsal, shared);
+const local = laboratory({ ...rehearsal, environment: "local" }, shared);
 stage.capture("sample");
+assert.ok(laboratory(rehearsal, shared).confirmed("sample"));
 assert.notEqual(local.namespace, stage.namespace);
 assert.ok(!local.confirmed("sample"));
 const choice = { parts: 2, result: "complete" };

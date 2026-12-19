@@ -57,3 +57,13 @@ P01-04 and P01-05 consume `f53de87` after a clean `pnpm run ci`. [ADR-0009](../d
 | Revised `pnpm test:storage` | Two scopes shared an external payment label. Concurrent deliveries produced one grant, one last-unit debit won and one linked correction left 125,000 micro-USD. Role refusal, rollback, device revocation, encrypted cold archive, wrong key, restored worker replay and second pending grant passed. | PASS |
 | Local `pnpm test` after build | Closed simulator denied mixed destinations, isolated staging receipts, held 64 streams, rejected excess, cancelled one, completed 63 and detected an interruption. No real calls. | PASS |
 | Actual stock, signed quote, network controls and off-site recovery | Infrastructure owner must reprice and verify at authorized provisioning. Real rollout and continuity follow P00-07 and P10. | NOT RUN |
+
+Round one on `f416130` (ledger1, resilience1) found stale transaction authority and incomplete device binding. `acd95b4` fixes those issues, restricts privileged SQL resolution, binds the receipt time and checks the earlier explicit-column reader before and after expansion and restoration. Round two (records2, environment2) found a competing uniqueness check for concurrent corrections and limited environment coverage.
+
+| Isolated retest · 15:46 UTC | Expected and observed | Verdict |
+| --- | --- | --- |
+| `acd95b4` independent concurrent corrections · records2 | 48 of 800 exact calls failed to return the prior result during contention. | FAIL |
+| `9ba6892` corrected SQL · records2 | 800 calls converged on 100 correction IDs and 100 micro-USD. All 199 conflicting changes refused. | PASS |
+| `9ba6892` clean `pnpm run ci` · Codex | Both storage phases passed, as did configuration rejection on built staging-rehearsal modules. Checkout, callback and inference routes returned 404 without fetch. | PASS |
+
+P01-06 may consume local storage and simulator results only. The operator retains full staging, replica failover, archive independence, load and restore objectives for authorized P10 work.

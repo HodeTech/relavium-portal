@@ -15,18 +15,18 @@ export const rehearsal = {
 };
 
 // A closed set of in-process substitutes. There is no network transport or user-supplied callback.
-export function laboratory(input: unknown) {
+export function laboratory(input: unknown, receipts = new Set<string>()) {
   const { namespace } = scope(input, "gateway");
   const pending = new Set<number>();
-  const receipts = new Set<string>();
+  const key = (order: string) => `${scope(input, "api").namespace}/${order}`;
   let attempts = 0;
   return {
     namespace,
     capture(order: string) {
-      receipts.add(order);
+      receipts.add(key(order));
     },
     confirmed(order: string) {
-      return receipts.has(order);
+      return receipts.has(key(order));
     },
     active: () => pending.size,
     attempts: () => attempts,
