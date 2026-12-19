@@ -19,9 +19,29 @@ export class Policy {
   private readonly receipts = new Map<string, { intent: string; revision: number }>();
   readonly events = [] as ReturnType<typeof notice.parse>[];
   revision = 1;
-  readonly daily = { committed: 7000000n, pending: 1000000n, reset: "2026-12-20T00:00:00Z" };
-  readonly monthly = { committed: 2000000n, pending: 1000000n, reset: "2027-01-01T00:00:00Z" };
+  readonly daily = { committed: 7000000n, pending: 0n, reset: "2026-12-20T00:00:00Z" };
+  readonly monthly = { committed: 2000000n, pending: 0n, reset: "2027-01-01T00:00:00Z" };
   readonly automatic = { committed: 0n, pending: 0n, reset: this.monthly.reset };
+  private hold: { operation: string; revision: number; amount: bigint } | undefined;
+  reserveFallback(principal: string, operation: string, amount: bigint) {
+    const current = this.read(principal);
+    if (this.hold || amount <= 0n || !current.effective.fallback.enabled) return false;
+    for (const period of [current.limits.daily, current.limits.monthly]) {
+      if (period.remaining !== null && amount > BigInt(period.remaining)) return false;
+    }
+    this.daily.pending += amount;
+    this.monthly.pending += amount;
+    this.hold = { operation, amount, revision: this.revision };
+    return true;
+  }
+  dispatch(principal: string, operation: string) {
+    if (!this.hold || this.hold.operation !== operation || principal !== owner) return "denied";
+    const { revision } = this.hold;
+    if (revision !== this.revision || !this.choices.extra || !this.choices.fallback)
+      return "blocked";
+    this.hold = undefined;
+    return "sent";
+  }
   read(principal: string) {
     if (principal !== owner) throw Error("denied");
     const c = this.choices;

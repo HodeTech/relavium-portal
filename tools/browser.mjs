@@ -18,6 +18,11 @@ try {
     page.on("pageerror", () => errors.push("script"));
     await page.route("**/*", (route) => {
       const url = new URL(route.request().url());
+      if (name === "prior" && url.href === "https://sample.invalid/snapshot")
+        return route.fulfill({
+          contentType: "application/json",
+          path: `${process.env.HOME}/snapshot`,
+        });
       const file = url.pathname.slice(1) || "index.html";
       if (url.origin !== "https://sample.invalid" || !Object.hasOwn(manifest.files, file)) {
         errors.push("unmapped");
@@ -39,12 +44,45 @@ try {
     await page.getByRole("button", { name: "English" }).waitFor();
     await page.keyboard.press("Tab");
     assert.equal(await page.locator(":focus").evaluate((el) => el.tagName), "SELECT");
+    assert.notEqual(
+      await page.locator(":focus").evaluate((x) => getComputedStyle(x).outlineStyle),
+      "none",
+    );
+    await page.keyboard.press("e");
+    assert.equal(await page.getByRole("combobox").inputValue(), "6");
     for (const lang of ["tr", "en"]) {
-      for (let index = 0; index < 6; index++) {
+      for (let index = 0; index < 8; index++) {
         await page.getByRole("combobox").selectOption({ index });
         const status = page.getByRole("status");
-        assert.equal(await status.locator("meter").count(), index >= 4 ? 0 : 1);
-        assert.equal((await status.innerText()).includes("UTC"), index === 0 || index === 3);
+        assert.equal(await status.locator("meter").count(), index === 4 || index === 5 ? 0 : 1);
+        assert.equal((await status.innerText()).includes("UTC"), [0, 3, 6, 7].includes(index));
+        const text = await status.innerText();
+        const expected =
+          lang === "en"
+            ? [
+                "38%",
+                "first included",
+                "next included",
+                "100%",
+                "Wait for confirmation",
+                "Ultra",
+                "0%",
+                "99.99%",
+              ]
+            : [
+                "%38",
+                "İlk paket",
+                "Sonraki paket",
+                "%100",
+                "sonucu bekleyin",
+                "Ultra",
+                "%0",
+                "%99,99",
+              ];
+        assert.ok(text.includes(expected[index]), text);
+        assert.equal(await status.locator("h2").count(), index === 5 ? 0 : 1);
+        if (index === 7) assert.ok(text.includes("02:10:30"));
+        assert.ok((await page.title()).includes(await page.locator("h1").innerText()));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       }
       await page.getByRole("button").tap();

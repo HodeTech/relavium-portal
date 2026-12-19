@@ -29,6 +29,7 @@ export type Choices = {
 };
 export type Period = { committed: bigint; pending: bigint; reset: string };
 export function capacity(cap: string | null, period: Period) {
+  if (period.committed < 0n || period.pending < 0n) throw Error("Negative exposure");
   const available =
     cap === null
       ? null
@@ -45,9 +46,7 @@ export function capacity(cap: string | null, period: Period) {
 export const notice = obj({
   version: z.literal("pilot-1"),
   owner: ref,
-  control: changes.options[0].shape.control.or(
-    z.enum(["fallback", "monthly", "daily", "recharge", "backup"]),
-  ),
+  control: z.enum(["extra", "fallback", "monthly", "daily", "recharge", "backup"]),
   revision: z.int().positive(),
 });
 
@@ -64,7 +63,7 @@ const effective = z.discriminatedUnion("enabled", [
   obj({ enabled: z.literal(true), reason: z.literal("allowed") }),
   obj({ enabled: z.literal(false), reason: z.enum(["disabled", "blocked"]) }),
 ]);
-export const permissions = obj({
+const snapshot = obj({
   version: z.literal("pilot-1"),
   owner: ref,
   revision: z.int().positive(),
@@ -86,29 +85,54 @@ export const permissions = obj({
     backup: effective,
   }),
   limits: obj({ daily: totals, monthly: totals, automatic: totals }),
-}).refine(({ saved, effective: e, limits: l, effectiveAt }) => {
-  for (const key of ["daily", "monthly", "automatic"] as const) {
-    const record = l[key];
-    const cap = key === "automatic" ? (saved.recharge?.monthlyUSD ?? null) : saved[key];
-    if (
-      record.reset <= effectiveAt ||
-      record.remaining !==
-        capacity(cap, {
-          committed: BigInt(record.committed),
-          pending: BigInt(record.pending),
-          reset: record.reset,
-        }).remaining
-    )
-      return false;
-  }
-  if (saved.fallback && !saved.monthly) return false;
-  if (e.extra.enabled && (!saved.extra || l.daily.remaining === "0")) return false;
-  if (e.fallback.enabled && (!saved.fallback || !e.extra.enabled || l.monthly.remaining === "0"))
-    return false;
-  return (
-    (!e.recharge.enabled || (!!saved.recharge && l.automatic.remaining !== "0")) &&
-    (!e.backup.enabled || !!saved.backup) &&
-    e.monthly.enabled === !!saved.monthly &&
-    e.daily.enabled === !!saved.daily
-  );
 });
+// Run arithmetic only after the complete wire shape passes, including all digit constraints.
+export const permissions = snapshot.pipe(
+  z.custom<z.infer<typeof snapshot>>().refine(({ saved, effective: e, limits: l, effectiveAt }) => {
+    for (const key of ["daily", "monthly", "automatic"] as const) {
+      const record = l[key];
+      const cap = key === "automatic" ? (saved.recharge?.monthlyUSD ?? null) : saved[key];
+      if (
+        record.reset <= effectiveAt ||
+        record.remaining !==
+          capacity(cap, {
+            committed: BigInt(record.committed),
+            pending: BigInt(record.pending),
+            reset: record.reset,
+          }).remaining
+      )
+        return false;
+    }
+    if (saved.fallback && !saved.monthly) return false;
+    if (e.extra.enabled && (!saved.extra || l.daily.remaining === "0")) return false;
+    if (e.fallback.enabled && (!saved.fallback || !e.extra.enabled || l.monthly.remaining === "0"))
+      return false;
+    return (
+      (!e.recharge.enabled || (!!saved.recharge && l.automatic.remaining !== "0")) &&
+      (!e.backup.enabled || !!saved.backup) &&
+      e.monthly.enabled === !!saved.monthly &&
+      e.daily.enabled === !!saved.daily
+    );
+  }),
+);
+
+export function readPermissions(
+  input: unknown,
+  owner: string,
+  minimumRevision: number,
+  at: number,
+) {
+  const result = permissions.safeParse(input);
+  if (!result.success) return "unsupported";
+  const s = result.data;
+  if (s.owner !== owner) return "denied";
+  if (
+    !Number.isFinite(at) ||
+    !Number.isSafeInteger(minimumRevision) ||
+    s.revision < minimumRevision ||
+    Date.parse(s.effectiveAt) > at ||
+    Object.values(s.limits).some((l) => Date.parse(l.reset) <= at)
+  )
+    return "stale";
+  return s;
+}

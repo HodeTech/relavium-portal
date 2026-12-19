@@ -52,6 +52,8 @@ for (const m of fixtures.controls.changes) {
   assert.equal(p.events.length, m.expected);
   assert.equal(p.change(owner, { ...m, operation: "other" }), "stale");
   if (p.revision === 7) {
+    assert.equal(p.reserveFallback(owner, "op-held", 3000001n), false);
+    assert.ok(p.reserveFallback(owner, "op-held", 1000000n));
     const held = p.read(owner);
     assert.equal(held.limits.daily.remaining, "2000000");
     assert.ok(held.effective.fallback.enabled && held.effective.extra.enabled);
@@ -59,6 +61,8 @@ for (const m of fixtures.controls.changes) {
 }
 assert.equal(p.change(owner, fixtures.controls.conflict), "conflict");
 assert.equal(p.change(owner, fixtures.controls.changes[0]), 2);
+assert.equal(p.dispatch("other", "op-held"), "denied");
+assert.equal(p.dispatch(owner, "op-held"), "blocked");
 const current = p.read(owner);
 assert.equal(current.revision, 8);
 assert.ok(!current.effective.extra.enabled && !current.effective.fallback.enabled);
@@ -94,4 +98,32 @@ for (const snapshot of [fixtures.controls.initial, current]) {
       effective: { ...snapshot.effective, extra: { enabled: true, reason: "allowed" } },
     }),
   );
+}
+
+for (const pending of ["invalid", "-1", "1.1", ""]) {
+  const malformed = structuredClone(current);
+  malformed.limits.daily.pending = pending;
+  assert.equal(permissions.safeParse(malformed).success, false);
+}
+
+import { readPermissions } from "../packages/contracts/src/permissions.ts";
+
+assert.equal(readPermissions(fixtures.controls.initial, owner, current.revision, clock), "stale");
+assert.equal(read(fixtures.examples[0], clock, owner, versions, 2), "stale");
+for (const decision of bodies) {
+  if (decision.kind !== "refund" || decision.state === "pending") continue;
+  if (decision.state === "withdrawn" || decision.state === "denied") {
+    const w = decision.short;
+    if (w.state !== "active") assert.fail();
+    assert.equal(w.usedBps, 3800);
+    assert.equal(Date.parse(w.reset) - clock, 295 * 60000);
+    assert.equal(decision.remainingDays / decision.originalDays, 0.8);
+    assert.equal(decision.monthlyRemainingBps, 9000);
+  }
+  if (decision.state === "denied") continue;
+  const order = bodies.find((m) => m.kind === "order" && m.afterDecision === decision.state);
+  if (order?.kind !== "order") assert.fail();
+  assert.equal(order.afterCase, decision.case);
+  assert.equal(order.caseRevision, decision.revision);
+  assert.equal(order.amountUSD, decision.state === "approved" ? "50.000000" : "34.000000");
 }

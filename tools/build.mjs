@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { build } from "vite";
+import { checkBrowser } from "./boundaries.mjs";
 
 const name = basename(process.cwd());
 if (!["prior", "admin", "portal", "worker", "api", "gateway"].includes(name))
@@ -13,17 +14,13 @@ if (web) {
   await build({
     configFile: false,
     envDir: false,
+    envPrefix: [],
+    publicDir: false,
     plugins: [
       {
         name: "browser-scope",
         moduleParsed({ id }) {
-          if (
-            id.includes("/packages/") &&
-            !id.includes("/node_modules/") &&
-            !id.startsWith(`${resolve("../../packages/ui")}/`) &&
-            !id.startsWith(`${resolve("../../packages/contracts")}/`)
-          )
-            throw Error("Private dependency in browser build");
+          checkBrowser(id, process.cwd());
         },
       },
     ],

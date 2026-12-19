@@ -7,7 +7,12 @@ export const usd = z.string().regex(/^(0|[1-9]\d{0,11})\.\d{6}$/);
 export const positive = usd.refine((x) => x !== "0.000000");
 const seq = z.int().positive();
 const percent = z.int().min(0).max(10000);
-const timed = { interval: ref, start: instant, reset: instant };
+const timed = {
+  interval: ref,
+  start: instant,
+  reset: instant,
+  pausedSeconds: z.int().positive().max(31536000).optional(),
+};
 export const windowState = z
   .discriminatedUnion("state", [
     obj({ state: z.literal("absent") }),
@@ -16,7 +21,11 @@ export const windowState = z
     obj({ state: z.literal("active"), ...timed, usedBps: percent.max(9999) }),
     obj({ state: z.literal("exhausted"), ...timed, usedBps: z.literal(10000) }),
   ])
-  .refine((w) => !("start" in w) || Date.parse(w.reset) - Date.parse(w.start) === 18000000);
+  .refine(
+    (w) =>
+      !("start" in w) ||
+      Date.parse(w.reset) - Date.parse(w.start) === 18000000 + 1000 * (w.pausedSeconds ?? 0),
+  );
 export type WindowState = z.infer<typeof windowState>;
 export const account = obj({
   kind: z.literal("account"),
@@ -50,6 +59,13 @@ export const message = z.union([
     verification: z.literal("https://portal.invalid/device"),
     pollSeconds: z.int().min(5).max(60),
     expires: instant,
+  }),
+  obj({
+    kind: z.literal("approval"),
+    ...customer,
+    challenge: ref,
+    device: ref,
+    action: z.enum(["approve", "deny", "consume", "disconnect"]),
   }),
   obj({
     kind: z.literal("device"),
@@ -91,7 +107,7 @@ export const message = z.union([
     ...frame,
     phase: z.enum(["ack", "progress", "usage", "complete", "interrupted"]),
   }),
-  obj({ kind: z.literal("lookup"), ...customer }),
+  obj({ kind: z.literal("lookup"), ...dispatch }),
   obj({
     kind: z.literal("status"),
     ...dispatch,
@@ -131,8 +147,12 @@ export const message = z.union([
     ...refund,
     state: z.enum(["withdrawn", "denied"]),
     restoredTerm: ref,
+    short: windowState,
+    monthlyRemainingBps: percent,
+    remainingDays: seq,
+    originalDays: seq,
     payout: z.literal("none"),
-  }).refine((x) => x.restoredTerm === x.term),
+  }).refine((x) => x.restoredTerm === x.term && x.remainingDays <= x.originalDays),
   obj({
     kind: z.literal("refund"),
     ...refund,
@@ -151,6 +171,9 @@ export const message = z.union([
     kind: z.literal("order"),
     ...customer,
     quote: ref,
+    afterCase: ref,
+    caseRevision: seq,
+    afterDecision: z.enum(["withdrawn", "denied", "approved"]),
     order: ref,
     amountUSD: positive,
     consent: z.literal("pay-only"),
@@ -188,7 +211,7 @@ export const envelope = obj({
 }).refine((x) => {
   const b = x.body;
   if (x.expires <= x.asOf || ("expires" in b && b.expires < x.expires)) return false;
-  if (b.kind !== "account") return true;
+  if (!("short" in b)) return true;
   const w = b.short;
   if (w.state === "uncertain") return w.candidate <= x.asOf;
   return !("start" in w) || (w.start <= x.asOf && x.expires <= w.reset);
@@ -198,12 +221,18 @@ export function read(
   now: number,
   owner: string | null,
   versions: readonly string[],
+  minimumRevision = 1,
 ) {
   const parsed = envelope.safeParse(input);
   if (!parsed.success || !versions.includes(parsed.data.version)) return "unsupported";
   const { body, expires, asOf } = parsed.data;
   if (!Number.isFinite(now) || now < Date.parse(asOf) || now >= Date.parse(expires)) return "stale";
   if ("owner" in body && (!owner || body.owner !== owner)) return "denied";
+  if (
+    "revision" in body &&
+    (!Number.isSafeInteger(minimumRevision) || body.revision < minimumRevision)
+  )
+    return "stale";
   return body;
 }
 export function ordered(frames: unknown[]) {

@@ -57,6 +57,21 @@ const bodies = [
     pollSeconds: 5,
     expires,
   },
+  ...["approve", "deny", "consume", "disconnect"].map((action) => ({
+    kind: "approval",
+    owner,
+    operation: `device-${action}`,
+    device: "device-a",
+    challenge: "challenge-a",
+    action,
+  })),
+  ...["applied", "duplicate"].map((outcome) => ({
+    kind: "receipt",
+    owner,
+    operation: "device-consume",
+    receipt: "consume-a",
+    outcome,
+  })),
   ...[
     "pending",
     "approved",
@@ -84,7 +99,7 @@ const bodies = [
   { kind: "admission", ...quote, ...attempt, policyRevision: 1 },
   ...stream,
   ...interrupted,
-  { kind: "lookup", ...logical },
+  { kind: "lookup", ...attempt },
   { kind: "status", ...attempt, state: "unknown", action: "lookup" },
   { kind: "status", ...attempt, state: "settled", action: "none" },
   {
@@ -120,6 +135,16 @@ const bodies = [
     revision: 2,
     state,
     restoredTerm: "term-a",
+    short: {
+      ...interval,
+      start: "2026-12-17T13:55:00Z",
+      pausedSeconds: 172800,
+      state: "active",
+      usedBps: 3800,
+    },
+    monthlyRemainingBps: 9000,
+    remainingDays: 24,
+    originalDays: 30,
     payout: "none",
   })),
   {
@@ -135,8 +160,23 @@ const bodies = [
     owner,
     operation: "buy-a",
     quote: "quote-a",
+    afterDecision: "withdrawn",
+    afterCase: "case-a",
+    caseRevision: 2,
     order: "order-a",
     amountUSD: "34.000000",
+    consent: "pay-only",
+  },
+  {
+    kind: "order",
+    owner,
+    operation: "buy-b",
+    quote: "quote-b",
+    afterDecision: "approved",
+    afterCase: "case-a",
+    caseRevision: 2,
+    order: "order-b",
+    amountUSD: "50.000000",
     consent: "pay-only",
   },
   {
@@ -192,7 +232,11 @@ const changes = [
 );
 const policy = new Policy();
 const initial = policy.read(owner);
-for (const m of changes) policy.change(owner, m);
+for (const m of changes) {
+  policy.change(owner, m);
+  if (policy.revision === 7 && !policy.reserveFallback(owner, "op-held", 1000000n))
+    throw Error("reservation");
+}
 const final = policy.read(owner);
 const start = Date.parse(now);
 const traffic = bucket(start, { ...empty(), ok: 19, uncertain: 1, limit: 2, balance: 1 });
@@ -204,7 +248,12 @@ export const fixtures = {
     final,
     notifications: policy.events,
     conflict: { ...changes[0], change: { control: "extra", enabled: false } },
-    revokedAfterHold: { reservedAt: 7, dispatchAt: 8, outcome: "blocked" },
+    revokedAfterHold: {
+      operation: "op-held",
+      reservedAt: 7,
+      dispatchAt: policy.revision,
+      outcome: policy.dispatch(owner, "op-held"),
+    },
   },
   status: {
     traffic,

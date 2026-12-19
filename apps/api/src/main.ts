@@ -8,3 +8,17 @@ export function api(input: unknown) {
   app.onError((_, c) => c.body(null, 500));
   return app;
 }
+
+import { envelope } from "@portal/contracts";
+export function projectAccount(snapshot: unknown, owner: string, clock: number) {
+  const value = envelope.parse(snapshot);
+  if (
+    value.body.kind !== "account" ||
+    value.body.owner !== owner ||
+    !Number.isFinite(clock) ||
+    clock < Date.parse(value.asOf) ||
+    clock >= Date.parse(value.expires)
+  )
+    throw Error("unavailable");
+  return value;
+}

@@ -34,7 +34,8 @@ export function lookup(session: unknown, request: unknown, record: unknown) {
   if (
     grant.data.owner !== query.data.owner ||
     state.data.owner !== grant.data.owner ||
-    query.data.operation !== state.data.operation
+    query.data.operation !== state.data.operation ||
+    query.data.attempt !== state.data.attempt
   )
     return "denied";
   return state.data;

@@ -18,13 +18,14 @@ const copy = {
       "Exhausted",
       "Awaiting confirmation",
       "No five-hour limit",
+      "Active, no usage",
+      "Almost exhausted",
     ],
     first: "Starts with your first included request",
     next: "Starts with your next included request",
     used: "used",
     until: "Resets at",
     pending: "Checking the request status. Wait for confirmation before trying again.",
-    none: "This plan has no five-hour limit.",
     foot: "This sample uses fictional data. No account is connected.",
     plan: "Plan",
   },
@@ -41,13 +42,14 @@ const copy = {
       "Limit doldu",
       "Doğrulama bekleniyor",
       "Beş saatlik sınır yok",
+      "Etkin, kullanım yok",
+      "Limit dolmak üzere",
     ],
     first: "İlk paket içi kullanımınızda başlayacak",
     next: "Sonraki paket içi kullanımınızda başlayacak",
     used: "kullanıldı",
     until: "Yenilenme saati",
     pending: "İsteğin durumu kontrol ediliyor. Tekrar denemeden önce sonucu bekleyin.",
-    none: "Bu planda beş saatlik sınır yok.",
     foot: "Bu örnekte kurgusal veriler kullanılır. Bağlı bir hesap yok.",
     plan: "Plan",
   },
@@ -64,6 +66,14 @@ const samples: WindowState[] = [
   { state: "exhausted", ...interval, usedBps: 10000 },
   { state: "uncertain", operation: "sample", candidate: interval.start },
   { state: "absent" },
+  { state: "active", ...interval, usedBps: 0 },
+  {
+    state: "active",
+    ...interval,
+    usedBps: 9999,
+    start: "2026-12-19T21:10:30Z",
+    reset: "2026-12-20T02:10:30Z",
+  },
 ];
 function Preview({ screen, revision }: { screen: Screen; revision: string }) {
   const [lang, setLang] = useState<"en" | "tr">("en");
@@ -90,6 +100,7 @@ function Preview({ screen, revision }: { screen: Screen; revision: string }) {
           onClick={() => {
             const next = lang === "en" ? "tr" : "en";
             document.documentElement.lang = next;
+            document.title = `Relavium · ${copy[next].title[screen]}`;
             setLang(next);
           }}
         >
@@ -114,7 +125,7 @@ function Preview({ screen, revision }: { screen: Screen; revision: string }) {
           </label>
           <div role="status" aria-atomic="true">
             <div className="row">
-              <h2>{t.heading}</h2>
+              {sample.state !== "absent" && <h2>{t.heading}</h2>}
               <span>
                 {t.plan} · {sample.state === "absent" ? "Ultra" : "Plus"}
               </span>
@@ -122,20 +133,34 @@ function Preview({ screen, revision }: { screen: Screen; revision: string }) {
             {amount !== null && (
               <>
                 <p className="metric">
-                  {new Intl.NumberFormat(lang, { style: "percent" }).format(amount / 10000)}{" "}
+                  {new Intl.NumberFormat(lang, {
+                    style: "percent",
+                    maximumFractionDigits: 2,
+                  }).format(amount / 10000)}{" "}
                   <small>{t.used}</small>
                 </p>
                 <meter aria-label={t.heading} value={amount} max={10000} />
               </>
             )}
             <p>
-              {sample.state === "uncertain"
-                ? t.pending
-                : sample.state === "absent"
-                  ? t.none
-                  : sample.state === "unopened"
-                    ? t[sample.next]
-                    : `${t.until} ${sample.reset.slice(11, 16)} UTC`}
+              {sample.state === "uncertain" ? (
+                t.pending
+              ) : sample.state === "absent" ? null : sample.state === "unopened" ? (
+                t[sample.next]
+              ) : (
+                <>
+                  {t.until}{" "}
+                  <time dateTime={sample.reset}>
+                    {new Intl.DateTimeFormat(lang, {
+                      timeZone: "UTC",
+                      dateStyle: "medium",
+                      timeStyle: "medium",
+                      hourCycle: "h23",
+                    }).format(new Date(sample.reset))}{" "}
+                    UTC
+                  </time>
+                </>
+              )}
             </p>
           </div>
         </section>

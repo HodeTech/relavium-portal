@@ -140,6 +140,82 @@
       "asOf": "2026-12-19T14:00:00Z",
       "expires": "2026-12-19T14:05:00Z",
       "body": {
+        "kind": "approval",
+        "owner": "owner-a",
+        "operation": "device-approve",
+        "challenge": "challenge-a",
+        "device": "device-a",
+        "action": "approve"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "approval",
+        "owner": "owner-a",
+        "operation": "device-deny",
+        "challenge": "challenge-a",
+        "device": "device-a",
+        "action": "deny"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "approval",
+        "owner": "owner-a",
+        "operation": "device-consume",
+        "challenge": "challenge-a",
+        "device": "device-a",
+        "action": "consume"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "approval",
+        "owner": "owner-a",
+        "operation": "device-disconnect",
+        "challenge": "challenge-a",
+        "device": "device-a",
+        "action": "disconnect"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "receipt",
+        "owner": "owner-a",
+        "operation": "device-consume",
+        "outcome": "applied",
+        "receipt": "consume-a"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "receipt",
+        "owner": "owner-a",
+        "operation": "device-consume",
+        "outcome": "duplicate",
+        "receipt": "consume-a"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
         "kind": "device",
         "owner": "owner-a",
         "device": "device-a",
@@ -397,7 +473,8 @@
       "body": {
         "kind": "lookup",
         "owner": "owner-a",
-        "operation": "op-a"
+        "operation": "op-a",
+        "attempt": "attempt-a"
       }
     },
     {
@@ -510,6 +587,17 @@
         "frozenUSD": "16.000000",
         "state": "withdrawn",
         "restoredTerm": "term-a",
+        "short": {
+          "state": "active",
+          "interval": "interval-a",
+          "start": "2026-12-17T13:55:00Z",
+          "reset": "2026-12-19T18:55:00Z",
+          "pausedSeconds": 172800,
+          "usedBps": 3800
+        },
+        "monthlyRemainingBps": 9000,
+        "remainingDays": 24,
+        "originalDays": 30,
         "payout": "none"
       }
     },
@@ -527,6 +615,17 @@
         "frozenUSD": "16.000000",
         "state": "denied",
         "restoredTerm": "term-a",
+        "short": {
+          "state": "active",
+          "interval": "interval-a",
+          "start": "2026-12-17T13:55:00Z",
+          "reset": "2026-12-19T18:55:00Z",
+          "pausedSeconds": 172800,
+          "usedBps": 3800
+        },
+        "monthlyRemainingBps": 9000,
+        "remainingDays": 24,
+        "originalDays": 30,
         "payout": "none"
       }
     },
@@ -559,8 +658,28 @@
         "owner": "owner-a",
         "operation": "buy-a",
         "quote": "quote-a",
+        "afterCase": "case-a",
+        "caseRevision": 2,
+        "afterDecision": "withdrawn",
         "order": "order-a",
         "amountUSD": "34.000000",
+        "consent": "pay-only"
+      }
+    },
+    {
+      "version": "pilot-1",
+      "asOf": "2026-12-19T14:00:00Z",
+      "expires": "2026-12-19T14:05:00Z",
+      "body": {
+        "kind": "order",
+        "owner": "owner-a",
+        "operation": "buy-b",
+        "quote": "quote-b",
+        "afterCase": "case-a",
+        "caseRevision": 2,
+        "afterDecision": "approved",
+        "order": "order-b",
+        "amountUSD": "50.000000",
         "consent": "pay-only"
       }
     },
@@ -707,7 +826,7 @@
           "unit": "microUSD",
           "reset": "2026-12-20T00:00:00Z",
           "committed": "7000000",
-          "pending": "1000000",
+          "pending": "0",
           "remaining": null
         },
         "monthly": {
@@ -715,7 +834,7 @@
           "unit": "microUSD",
           "reset": "2027-01-01T00:00:00Z",
           "committed": "2000000",
-          "pending": "1000000",
+          "pending": "0",
           "remaining": null
         },
         "automatic": {
@@ -940,6 +1059,7 @@
       }
     },
     "revokedAfterHold": {
+      "operation": "op-held",
       "reservedAt": 7,
       "dispatchAt": 8,
       "outcome": "blocked"
