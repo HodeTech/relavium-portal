@@ -1,0 +1,18 @@
+---
+name: portal-review-access
+description: Review Portal tenant isolation, device authority, staff actions, privacy, revocation and audit evidence in design or authorized changes.
+---
+
+# Portal review access
+
+Identify actor, selected owner, resource, action, processing location and intended recipient under the [authority matrix](../../../docs/reference/access-control.md). Mark which facts come from trusted current state.
+
+Compare the permitted journey with a second tenant, removed membership and revoked staff grant using authorized synthetic examples. Inspect read, mutation, queued continuation, download, email and cache projections. Check that support notes and private rates cannot enter customer views.
+
+For [spending permissions](../../../docs/reference/service-contracts.md#spending-permissions), revoke authority after queueing or reserving and verify that a stale view cannot permit new spending. For Enterprise compare an authorized payer with a technical contact, administrator without the funding grant and a payer from another organization.
+
+For [F14](../../../docs/reference/commerce.md#subscription-refund-review), exercise the personal billing owner's pending withdrawal. Refuse a support agent acting as the owner, a second tenant, a stale case revision and a customer attempting payout approval. Check that withdrawal cannot restore revoked spending authority or grant payment consent.
+
+Trace credentials, model payloads, media and payment details through [data handling](../../../docs/standards/security-and-privacy.md), including logs and recovery. Verify the decision remains attributable without storing sensitive input.
+
+Report evidence, uncertainty and required containment privately under [security reporting](../../../SECURITY.md). Limit review to the requested material and authorized environment.

@@ -1,0 +1,31 @@
+# Relavium Portal documentation
+
+The [product decisions](analysis/private/product-decisions.md) track the approved scope
+and the remaining pilot decisions. **Product Phase 2 · Build Phase 5** covers Managed
+inference with local execution.
+
+| Document | Purpose |
+| --- | --- |
+| [Current work](roadmap/current.md) | Start isolated work and check [commercial dependencies](roadmap/entry-review.md#owner-checkpoints). |
+| [Product scope and journeys](product-scope.md) | Trace each audience to a verifiable outcome. |
+| [Glossary](glossary.md) | Identify the owner, scope and financial unit. |
+| [Project structure](project-structure.md) | Distinguish present files from proposed workspaces. |
+| [Technology evaluation](tech-stack.md) | Compare candidates and required evidence before adoption. |
+| [Decision records](decisions/README.md) | Separate accepted boundaries, pending choices and product amendments. |
+| [Reference contracts](reference/README.md) | Locate authority, rules, state transitions, units and errors. |
+| [Development standards](standards/README.md) | Apply engineering, data, interface, test and review standards. |
+| [Operating procedures](runbooks/README.md) | Rehearse release, incident response, recovery and reconciliation. |
+| [Templates](templates/README.md) | Record a decision, contract change, test, incident or release verdict. |
+| [Agent guidance](../AGENTS.md) and [skills](../.agents/README.md) | Select a focused workflow. |
+| [Review actions](roadmap/review-actions.md) | Follow the 23 review findings through verification. |
+| [Managed inference roadmap](roadmap/README.md) | Start here for release boundaries, sequencing and the Portal, Relavium and Catalog plans. |
+| [Task register](roadmap/tracking.md) | Follow dependencies, progress, blockers and evidence for the three Managed repositories. |
+| [StatusTide profile](reference/statustide.md) | Check public status ownership, data boundaries and the separate [parallel handoff](roadmap/handoffs.md#statustide-in-parallel). |
+| [Decision coverage](roadmap/decisions.md) | Trace product questions 1–136 to delivery tasks and outstanding decisions. |
+| [Cross-repository handoffs](roadmap/handoffs.md) | Check producer and consumer responsibilities and find the previous Phase 5 tasks. |
+| [Pilot verification](roadmap/verification.md) | Match the 48 pilot scenarios and additional failure checks to a release candidate. |
+| [Pilot launch review, 2026-12-19](pilot-launch-review.md) | Commercial options for the project owner, who is handling company formation and payments in parallel. The review is in Turkish. |
+| [Model families and recommendations](pilot-launch-review.md#3-model-erişimi-free-listesi-ve-iki-öneri-grubu) | Coverage targets, Catalog examples, route qualification, Free access and first sign-in suggestions. |
+| [Pilot infrastructure](pilot-launch-review.md#4-mimari-yayın-ve-işletme) | Proposed Hetzner layout, request flow, deployment, costs and recovery. |
+| [Relavium provider compatibility, 2026-12-19](catalog-audit-2026-12-19.md) | Check whether the existing Catalog and CLI can accept the official Relavium provider. |
+| [Architecture proposals](architecture/README.md) | Review ownership and synchronization of Relavium's own model list. |

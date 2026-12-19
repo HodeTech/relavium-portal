@@ -1,0 +1,25 @@
+# Relavium Portal
+
+**Product Phase 2 · Build Phase 5 · Isolated development authorized**
+
+Relavium Portal will manage customer accounts, subscriptions and metered model calls for locally running agents and workflows. A customer can use a personal provider key without an account. Managed access starts with an approved device, an explicit model choice and a request. Portal coordinates the three Managed repositories. HodeTech develops [StatusTide for public service health](docs/reference/statustide.md) in parallel.
+
+| If you need to… | Start here |
+| --- | --- |
+| Resume work after a handoff | [Current position](docs/roadmap/current.md) and [shared register](docs/roadmap/tracking.md) |
+| Check a product rule | [Product decisions](docs/analysis/private/product-decisions.md) and [decision coverage](docs/roadmap/decisions.md) |
+| Review service design | [Documentation map](docs/README.md), [architecture](docs/architecture/README.md) and [contracts](docs/reference/README.md) |
+| Plan an integration | [Roadmap](docs/roadmap/README.md) and [handoffs](docs/roadmap/handoffs.md) |
+| Contribute or review | [Contributing](CONTRIBUTING.md), [agent guide](AGENTS.md), [Claude entry](CLAUDE.md) and [security reporting](SECURITY.md) |
+
+## Working locally
+
+The documentation is readable directly as Markdown. For cross-repository links place `Relavium`, `relavium-catalog`, `relavium-portal` and the private `StatusTide` checkout side by side. The [roadmap](docs/roadmap/README.md#repository-boundaries) identifies the upstream repositories. Use revision-specific evidence when accepting work.
+
+There is no runnable workspace yet. No setup, test or deployment command is available. The [stack assessment](docs/tech-stack.md) lists choices awaiting validation. [P00-08](docs/decisions/0007-isolated-development.md) opens P01-01 with local substitutes. Check the [owner deadlines and real integration requirements](docs/roadmap/entry-review.md) before working with external services.
+
+## Planning material
+
+Links to the product decision record, Enterprise pricing study and financial workbooks require local copies in `docs/analysis/private/`. Git excludes this directory from new checkouts.
+
+The [pilot study](docs/pilot-launch-review.md), [compatibility audit](docs/catalog-audit-2026-12-19.md), [individual forecast](docs/analysis/private/relavium-karlilik.xlsx), [Enterprise study](docs/analysis/private/enterprise-fiyatlandirma-analizi.md) and [Enterprise forecast](docs/analysis/private/enterprise-ekonomi.xlsx) inform decisions. Internal forecasts and provider costs are unsuitable for publication in public assets or customer responses.

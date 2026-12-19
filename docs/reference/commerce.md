@@ -1,0 +1,60 @@
+# Commercial state changes
+
+**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+
+## Orders and plan terms
+
+Capture owner, plan and billing cadence, economic value, campaign holds, taxes, currency, consent, quote deadline, original term and policy revision. Preview allows normal use. At confirmation serialize against open reservations and competing changes. Recompute and request confirmation again if terms differ. Keep one pending operation across callbacks. An abandoned browser does not prove cancellation.
+
+| Event | Effect | Evidence and failure behavior |
+| --- | --- | --- |
+| Initial purchase | Start the selected paid term only after verified success | A duplicate grants no second allowance. Retain prior Free history. |
+| Immediate upgrade | Apply [decision 25](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) once. Preserve unstarted months and transferred paid value. | Protect old rights until success. Show both remaining fractions, credit, net payment, new windows and renewal. No extra processor proration. |
+| Scheduled change | Keep the term until the [effective date](../analysis/private/product-decisions.md#2427-subscription-changes-and-cancellation) | Confirm overlapping tier and cadence choices under P00-06. Never silently discard excess credit. |
+| Renewal | Notify under [decision 123](../analysis/private/product-decisions.md#123-individual-renewal-reminders). Use backup only after default failure with separate authorization. | Preserve a paid term through expiry. During retry apply Free and pause recharge. A late success within the window starts on successful payment. Isolate conflicting outcomes after closure. |
+| Cancellation | Stop renewal and remaining reminders. Allow withdrawal before expiry. | Turn off recharge at effective cancellation. Preserve purchases and history. |
+| Voluntary subscription refund | Use one preview for support and history. Confirmation freezes value and applies Free immediately. | Preserve a timely filing. [Customer withdrawal or denial](#subscription-refund-review) restores rights and lost time. Approval pays the confirmed amount once. Check [eligibility](../analysis/private/product-decisions.md#114-seven-day-subscription-refund-eligibility). |
+| Top-up refund | Protect the exact purchase lot during review. Check [complete non-use](../analysis/private/product-decisions.md#2831-refunds) against finalized usage, open holds and corrections. | A pending charge preserves the claim. Never issue cash while exposure remains unresolved. Disable recharge on refund of an automatic purchase. |
+| Correction or goodwill | Correct only verified error at its source or issue a separately authorized expiring grant. | Record the reason and original reference. A correction cannot exceed the error. Goodwill changes no purchase history. |
+
+## Subscription refund review
+
+Apply [decision 115 and the F14 amendment](../analysis/private/product-decisions.md#refund-withdrawal-and-plan-changes) to voluntary individual subscription refunds. Bind the case to the payer, paid term and source payment. Separate the case decision from the merchant's payout state and from any subsequent order.
+
+| Event | Required transition and checks |
+| --- | --- |
+| Preview or support link | Recheck authority. Use the same case and calculation as payment history. Preserve current rights. |
+| Confirmation | Preserve timely filing while unresolved usage is reconciled. Reconfirm a changed amount. Atomically fix the amount, time, original service duration, paid and transferred value, unused months, balances, window counters and remaining durations. Apply Free once. |
+| Pending | Show the amount, suspended actions and choices to keep or withdraw the case. Save a plan selection only as uncharged intent. Pause renewals, retries, reminders, scheduled changes and recharge. Respect revocation and future cancellation. Allow Free, BYOK, authorized independent spending and manual funding. |
+| Customer withdrawal | Require explicit confirmation from the billing owner on a pending case. Record withdrawal and restore the original paid rights once. Neither the refund filing deadline nor the original payment date changes. Do not reopen the case if a subsequent purchase fails. |
+| Staff denial | Require refund authority and record the reason. Use the same restoration calculation as withdrawal. No payout. |
+| Staff approval | Require refund authority. Keep Free, retire suspended changes and turn off recharge. Issue the frozen amount once against its original payment. A pending or failed payout remains visible for reconciliation. Approval prevents withdrawal even before bank posting. |
+| Prior order succeeds late | Match the original payment. Isolate a conflicting receipt, reconcile or reverse it under authority and resolve the conflict before further collection. Do not activate overlapping terms. |
+| New order | After restoration, reprice using the current rights. After approval, quote a new purchase once the refund is independently accounted for. Bank posting may still be outstanding. Require separate confirmation. A failed payment preserves the resulting plan. An uncertain payment permits status lookup only. |
+
+Only one pending-to-final transition can win. Serialize withdrawal, approval and denial against the same case revision. Return the recorded outcome for an authorized repeat. Reject a stale or competing action, refresh both views and never repeat a financial effect. Track repeated withdrawal patterns for review. A customer cannot approve a payout, and a staff decision cannot stand in for customer withdrawal or payment consent.
+
+**Restoration.** Stop the paid service clock at confirmation. Restore exactly the unused service time, unstarted months and included counters. Shift paid deadlines by the pause. A [short window](money-and-entitlements.md#five-hour-boundary) with two hours left resumes with two hours left. An unstarted one waits for an included dispatch. Keep Free activity, purchased spending, grant expiries and spending limits on their own histories. Recompute reminders and schedules with current authority. Do not backfill missed collections. Exclude the pause from elapsed service and preserve the original service-month duration when repricing.
+
+### F14 acceptance examples
+
+Use [scenario 27](../analysis/private/product-decisions.md#pilot-walkthrough-and-acceptance-checks) and the [transfer formula](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade). Assume no tax or discount beyond the stated term, two days in review and immediate confirmation of any new quote unless specified. Round only the final amount.
+
+| Case | Expected result |
+| --- | --- |
+| Plus, 24 of 30 days and 90% monthly left | Freeze the lesser of $16 and $18. Approval refunds $16 once. A fresh Pro purchase costs $50. |
+| Denial or withdrawal | Restore Plus with 24 days and 90%. A separate immediate Pro upgrade charges $34 and pays no refund. The fraction stays 24/30. Using 24/32 would lose $1. |
+| Usage binds first | With 70% monthly left, restore $14 of transferable value. The immediate upgrade costs $36. |
+| Later confirmation | After another paid service day with 90% left, refresh the quote using 23/30. The Pro payment becomes $34.67 at cent precision. Show the change and require confirmation again. |
+| Annual Plus to annual Pro | At the same point in the first 30-day service month, preserve 11 unstarted months. Use ($200 ÷ 12) × (11 + 24/30) before rounding. Display $196.67 transferable and charge $303.33 on the $500 upgrade. |
+| Race, interruption or failure | Exercise both race orders, duplicate confirmations, an interrupted withdrawal, a delayed merchant receipt and a failed upgrade. Reconcile the restored term or the payout once. Verify revoked permissions stay revoked and no second seven-day period opens on withdrawal. |
+
+## Campaign transactions
+
+Reserve the last redemption, account eligibility and budget for each selected benefit together. Require both campaigns to permit a mixed pair. Keep a pending hold when the payment outcome is unknown. On authoritative success consume once and issue any grant with its own expiry. On definitive failure release once. Quarantine contradictory late success against the order. Do not silently charge the regular price or take another buyer's slot.
+
+Show the [contribution warning](../analysis/private/product-decisions.md#133-reviewing-campaign-costs-before-launch) before publishing a loss-making discount. Deduct realized provider cost only once in [reports](../analysis/private/product-decisions.md#131-campaign-performance-reports). Retain both redemption records for a combined sale while deduplicating its payment, customer, costs, refunds and subscription. Record external expenses separately.
+
+## Documents and saved methods
+
+Bind the invoice recipient to the billing profile at payment. Changing from personal to business confers no organization role. Use protected receipt links. Keep one default method and a separately authorized renewal backup. No backup top-up. A displayed local estimate has no role in balance posting. See [customer presentation](../standards/frontend-and-localization.md).
