@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
+import { restore } from "./restore.mjs";
 
 const platform = `${process.platform}-${process.arch}`;
 const binary = new Map([
@@ -28,11 +29,12 @@ const env = {
 function run(program, args) {
   execFileSync(program, args, { env, stdio: "inherit", timeout: 60000 });
 }
-function execute(file) {
-  run(bun, ["--no-env-file", "--no-install", file]);
+function execute(file, ...args) {
+  run(bun, ["--no-env-file", "--no-install", file, ...args]);
 }
 let interrupted = false;
 let safeToRemove = true;
+
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     interrupted = true;
@@ -54,10 +56,14 @@ async function database(test) {
     "--auth-local=trust",
     "--auth-host=reject",
   ]);
-  await withWriter(bin, dir, test);
+  if (test === "tests/storage.ts") {
+    await withWriter(bin, dir, test, "seed");
+    const restored = restore(work, env);
+    await withWriter(bin, restored, test, "restore");
+  } else await withWriter(bin, dir, test);
 }
 
-async function withWriter(bin, dir, test) {
+async function withWriter(bin, dir, test, ...args) {
   if (interrupted) throw Error("Interrupted before startup");
   const writer = spawn(resolve(bin, "postgres"), ["-D", dir, "-h", "", "-k", work], {
     env: { ...env, LC_ALL: "C" },
@@ -80,7 +86,7 @@ async function withWriter(bin, dir, test) {
       }),
     ]);
     if (interrupted) throw Error("Interrupted at startup");
-    execute(test);
+    execute(test, ...args);
   } finally {
     clearTimeout(timeout);
     writer.kill("SIGINT");
@@ -88,6 +94,7 @@ async function withWriter(bin, dir, test) {
     try {
       const [code] = await exit;
       safeToRemove = true;
+
       assert.equal(code, 0, "Unclean database stop");
     } finally {
       clearTimeout(stop);
@@ -119,8 +126,11 @@ try {
     await database("tests/stack.ts");
     if (interrupted) throw Error("Interrupted during test");
     browser("tools/web-probe.mjs");
+  } else if (process.argv[2] === "storage") {
+    await database("tests/storage.ts");
   } else if (process.argv[2] === "test") {
     execute("tests/contracts.ts");
+    execute("tests/operations.ts");
     execFileSync(process.execPath, [resolve("tools/build.mjs")], {
       cwd: "tests/prior",
       env,

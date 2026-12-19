@@ -13,7 +13,8 @@
     "test:stack": "node tools/isolated.mjs stack",
     "build": "node tools/releases.mjs",
     "test": "node tools/isolated.mjs test",
-    "ci": "pnpm lint && pnpm typecheck && pnpm test:stack && pnpm build && pnpm test"
+    "ci": "pnpm lint && pnpm typecheck && pnpm test:stack && pnpm build && pnpm test && pnpm test:storage",
+    "test:storage": "node tools/isolated.mjs storage"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

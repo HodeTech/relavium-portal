@@ -46,3 +46,14 @@ Round one (release1, contracts1, browser1) on `34d82de` found weak reader isolat
 | `pnpm typecheck` and contract suite | 55 envelopes. Status lookup rejects another attempt. Held exposure survives revocation until proven non-dispatch, releases once and permits a fresh reservation. Stale capacity rejected even at the same policy revision. Pending, stale and unrelated cases cannot match the separate order. | PASS |
 
 P01-04 can consume the isolated identity, operation, amount and event shape. P01-05 can consume the five private artifacts. Full client and rollout decisions remain with their producers. Repeat on any changed revision.
+
+## Storage and environments
+
+P01-04 and P01-05 consume `f53de87` after a clean `pnpm run ci`. [ADR-0009](../decisions/0009-private-recovery.md) and [private operating matrix](../runbooks/private-environments.md). Codex · 15:42 UTC.
+
+| Check | Expected and observed | Verdict |
+| --- | --- | --- |
+| Initial simultaneous callback and initial cold copy | Duplicate encountered a second unique constraint. First file copy had excessive directory access and PostgreSQL rejected startup. | FAIL |
+| Revised `pnpm test:storage` | Two scopes shared an external payment label. Concurrent deliveries produced one grant, one last-unit debit won and one linked correction left 125,000 micro-USD. Role refusal, rollback, device revocation, encrypted cold archive, wrong key, restored worker replay and second pending grant passed. | PASS |
+| Local `pnpm test` after build | Closed simulator denied mixed destinations, isolated staging receipts, held 64 streams, rejected excess, cancelled one, completed 63 and detected an interruption. No real calls. | PASS |
+| Actual stock, signed quote, network controls and off-site recovery | Infrastructure owner must reprice and verify at authorized provisioning. Real rollout and continuity follow P00-07 and P10. | NOT RUN |
