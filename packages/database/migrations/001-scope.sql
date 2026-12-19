@@ -211,7 +211,7 @@ BEGIN
     AND amount BETWEEN 1 AND -micro_usd AND why IN ('duplicate-meter','wrong-rate');
   INSERT INTO pilot.postings(scope,purchase,purpose,operation,original,micro_usd,reason)
     VALUES(s,lot,'correction',op,target,amount,why)
-    ON CONFLICT(scope,original) DO NOTHING RETURNING posting INTO result;
+    ON CONFLICT DO NOTHING RETURNING posting INTO result;
   IF NOT FOUND THEN
     SELECT posting INTO STRICT result FROM pilot.postings WHERE scope=s AND original=target AND operation=op
       AND micro_usd=amount AND reason=why;

@@ -159,7 +159,12 @@ async function setup() {
   await assert.rejects(correct(account, 1));
   await assert.rejects(correct(connect("correct_b"), 1));
   await assert.rejects(correct(staff, 1000001));
-  const correction = (await correct(staff, 125000))[0]?.id;
+  const corrections = await Promise.all([
+    correct(staff, 125000),
+    correct(connect("correct_a"), 125000),
+  ]);
+  const correction = corrections[0][0]?.id;
+  assert.equal(corrections[1][0]?.id, correction);
   assert.ok(correction);
   assert.equal((await correct(staff, 125000))[0]?.id, correction);
   await assert.rejects(correct(staff, 1));

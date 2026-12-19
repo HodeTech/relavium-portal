@@ -122,3 +122,34 @@ assert.equal(
   lookup(session, request, { ...status, attempt: "old", state: "settled", action: "none" }),
   "denied",
 );
+
+const rehearsal = { ...config, environment: "staging-rehearsal" };
+const fetchOutside = globalThis.fetch;
+let external = 0;
+try {
+  globalThis.fetch = () => {
+    external++;
+    throw Error("external route disabled");
+  };
+  for (const factory of [api, gateway, worker]) {
+    for (const key of [
+      "identity",
+      "mail",
+      "payment",
+      "provider",
+      "status",
+      "credentials",
+      "callback",
+    ]) {
+      assert.throws(() => factory({ ...rehearsal, [key]: "live" }));
+    }
+  }
+  for (const app of [api(rehearsal), gateway(rehearsal)]) {
+    for (const path of ["/checkout", "/callbacks", "/inference"])
+      assert.equal((await app.request(path, { method: "POST" })).status, 404);
+  }
+  assert.notEqual(worker(rehearsal).config.namespace, task.config.namespace);
+  assert.equal(external, 0);
+} finally {
+  globalThis.fetch = fetchOutside;
+}
