@@ -37,3 +37,12 @@ P01-02 and P01-03 consume the reviewed isolated subset at `1168116`. Check with 
 | Portal and staff Chromium preview | At 320 CSS pixels six EN/TR examples fit. Checked keyboard focus, touch language switch and status display. No account cache or real grant. | PASS |
 | Offline examples | 48 service envelopes round-tripped, strict version, expiry and owner refusal, separate controls and interruption cases. [Examples](../reference/pilot-1.json) also cover status bucket, missing slot and mapping refusal. | PASS |
 | Joint readers, screen reader hardware and integrated delivery | No existing deployed client pair. Repeat with Relavium, Catalog, accessibility reviewers and StatusTide at consuming milestones. | NOT RUN |
+
+Round one (release1, contracts1, browser1) on `34d82de` found weak reader isolation, mixed manifests, ambiguous lookup, simulated rather than exercised revocation and missing window cases. `3302d7b` separated the reader, bound lookup to attempts and added synthetic reservations, restoration and localized states. Round two (applications2 and agreements2) found stale capacity, held exposure after proven refusal, partial prior-reader coverage and insufficient order and provenance checks. The second correction was checked against both reviews by Codex at 15:37 UTC.
+
+| Isolated recheck | Expected and observed | Verdict |
+| --- | --- | --- |
+| `pnpm build` and `pnpm test` | Five input fingerprints, independent prior reader consuming seven projected states and rejecting an unsupported version, uninterrupted test stream. Eight browser states in EN/TR. Splitting the revision export reduced portal JavaScript from 96.39 to 69.92 kB gzip. | PASS |
+| `pnpm typecheck` and contract suite | 55 envelopes. Status lookup rejects another attempt. Held exposure survives revocation until proven non-dispatch, releases once and permits a fresh reservation. Stale capacity rejected even at the same policy revision. Pending, stale and unrelated cases cannot match the separate order. | PASS |
+
+P01-04 can consume the isolated identity, operation, amount and event shape. P01-05 can consume the five private artifacts. Full client and rollout decisions remain with their producers. Repeat on any changed revision.

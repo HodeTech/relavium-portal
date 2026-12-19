@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { build } from "vite";
 import { checkBrowser } from "./boundaries.mjs";
+import { fingerprint } from "./source.mjs";
 
 const name = basename(process.cwd());
 if (!["prior", "admin", "portal", "worker", "api", "gateway"].includes(name))
@@ -57,6 +58,7 @@ writeFileSync(
     {
       name,
       contract: "pilot-1",
+      inputs: fingerprint(),
       dirty: Boolean(execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim()),
       source: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
       lock: hash(readFileSync("../../pnpm-lock.yaml")),

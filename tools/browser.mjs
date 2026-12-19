@@ -33,7 +33,10 @@ try {
     await page.goto("https://sample.invalid");
     await page.getByRole("heading", { level: 1 }).waitFor();
     if (name === "prior") {
-      assert.match(await page.locator("output").innerText(), /first included/);
+      assert.equal(
+        await page.locator("output[data-loaded]").innerText(),
+        "absent,first,next,active,active,exhausted,uncertain,Unavailable",
+      );
       assert.deepEqual(errors, []);
       await page.close();
       continue;

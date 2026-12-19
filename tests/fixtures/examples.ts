@@ -14,7 +14,7 @@ const windows = [
   { state: "active", ...interval, usedBps: 0 },
   { state: "active", ...interval, usedBps: 3800 },
   { state: "exhausted", ...interval, usedBps: 10000 },
-  { state: "uncertain", operation: "op-a", candidate: interval.start },
+  { state: "uncertain", operation: "op-a", attempt: "attempt-a", candidate: interval.start },
 ];
 const logical = { owner, operation: "op-a" },
   attempt = { ...logical, attempt: "attempt-a" };
@@ -253,6 +253,7 @@ export const fixtures = {
       reservedAt: 7,
       dispatchAt: policy.revision,
       outcome: policy.dispatch(owner, "op-held"),
+      afterRefusal: policy.read(owner),
     },
   },
   status: {

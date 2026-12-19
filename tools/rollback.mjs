@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { api, projectAccount } from "../apps/api/dist/main.js";
 import { gateway, lookup } from "../apps/gateway/dist/main.js";
 import { worker } from "../apps/worker/dist/main.js";
+import { fingerprint } from "./source.mjs";
 
 const config = {
   environment: "local",
@@ -17,6 +18,7 @@ const config = {
 const expected = {
   dirty: Boolean(execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim()),
   contract: "pilot-1",
+  inputs: fingerprint(),
   source: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   lock: createHash("sha256").update(readFileSync("pnpm-lock.yaml")).digest("hex"),
 };
@@ -49,7 +51,7 @@ function validate(app, expectedName = app) {
 }
 const admin = validate("admin");
 const current = validate("portal");
-for (const field of ["source", "contract", "lock", "name", "dirty"])
+for (const field of ["source", "inputs", "contract", "lock", "name", "dirty"])
   assert.throws(() => provenance({ ...admin, [field]: "mixed" }, "admin"));
 
 for (const app of ["api", "gateway", "worker"]) assert.equal(validate(app).lock, current.lock);
@@ -90,7 +92,12 @@ const clock = Date.parse(input.asOf);
 assert.throws(() => projectAccount(input, "other", clock));
 writeFileSync(
   `${process.env.HOME}/snapshot`,
-  JSON.stringify(projectAccount(input, "owner-a", clock)),
+  JSON.stringify([
+    ...fixtures.examples
+      .filter((x) => x.body.kind === "account")
+      .map((x) => projectAccount(x, "owner-a", clock)),
+    { ...input, version: "future" },
+  ]),
 );
 assert.equal(prior.name, "prior");
 assert.equal(prior.contract, current.contract);

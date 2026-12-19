@@ -68,6 +68,7 @@ const snapshot = obj({
   owner: ref,
   revision: z.int().positive(),
   effectiveAt: instant,
+  sequence: z.int().positive(),
   saved: obj({
     extra: z.boolean(),
     fallback: z.boolean(),
@@ -121,12 +122,15 @@ export function readPermissions(
   owner: string,
   minimumRevision: number,
   at: number,
+  minimumSequence: number,
 ) {
   const result = permissions.safeParse(input);
   if (!result.success) return "unsupported";
   const s = result.data;
   if (s.owner !== owner) return "denied";
   if (
+    !Number.isSafeInteger(minimumSequence) ||
+    s.sequence < minimumSequence ||
     !Number.isFinite(at) ||
     !Number.isSafeInteger(minimumRevision) ||
     s.revision < minimumRevision ||

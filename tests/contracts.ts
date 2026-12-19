@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import {
   capacity,
   eligible,
+  matchesOrder,
   message,
   ordered,
   read,
   traffic,
 } from "../packages/contracts/src/index.ts";
+import { readPermissions } from "../packages/contracts/src/permissions.ts";
 import { fixtures } from "./fixtures/examples.ts";
 import { now, owner, Policy } from "./fixtures/policy.ts";
 
@@ -52,31 +54,44 @@ for (const m of fixtures.controls.changes) {
   assert.equal(p.events.length, m.expected);
   assert.equal(p.change(owner, { ...m, operation: "other" }), "stale");
   if (p.revision === 7) {
+    const before = p.read(owner);
     assert.equal(p.reserveFallback(owner, "op-held", 3000001n), false);
     assert.ok(p.reserveFallback(owner, "op-held", 1000000n));
     const held = p.read(owner);
+    assert.equal(readPermissions(before, owner, held.revision, clock, held.sequence), "stale");
     assert.equal(held.limits.daily.remaining, "2000000");
     assert.ok(held.effective.fallback.enabled && held.effective.extra.enabled);
   }
 }
 assert.equal(p.change(owner, fixtures.controls.conflict), "conflict");
 assert.equal(p.change(owner, fixtures.controls.changes[0]), 2);
+assert.equal(p.read(owner).limits.daily.pending, "1000000");
 assert.equal(p.dispatch("other", "op-held"), "denied");
 assert.equal(p.dispatch(owner, "op-held"), "blocked");
 const current = p.read(owner);
 assert.equal(current.revision, 8);
 assert.ok(!current.effective.extra.enabled && !current.effective.fallback.enabled);
 assert.ok(current.effective.backup.enabled && current.effective.recharge.enabled);
-assert.equal(current.limits.daily.pending, "1000000");
+assert.equal(p.dispatch(owner, "op-held"), "blocked");
+assert.equal(current.limits.daily.pending, "0");
+assert.equal(current.limits.monthly.remaining, "8000000");
+assert.equal(
+  p.change(owner, { ...fixtures.controls.changes[0], expected: 8, operation: "again" }),
+  9,
+);
+assert.equal(p.reserveFallback(owner, "op-held", 1n), false);
+assert.ok(p.reserveFallback(owner, "op-new", 1n));
+assert.equal(p.dispatch(owner, "op-new"), "sent");
+assert.equal(p.dispatch(owner, "op-new"), "sent");
 assert.equal(capacity("7.000000", p.daily).remaining, "0");
 const remove = {
   ...fixtures.controls.changes[0],
   operation: "remove",
-  expected: 8,
+  expected: 9,
   change: { control: "monthly", capUSD: null, stopFallback: false },
 };
 assert.equal(p.change(owner, remove), "denied");
-assert.equal(p.change(owner, { ...remove, change: { ...remove.change, stopFallback: true } }), 9);
+assert.equal(p.change(owner, { ...remove, change: { ...remove.change, stopFallback: true } }), 10);
 assert.equal(p.read(owner).saved.fallback, false);
 assert.equal(eligible(traffic.parse(suite.status.traffic).counts), 20);
 assert.equal(eligible(traffic.parse(suite.status.zero).counts), 0);
@@ -106,9 +121,10 @@ for (const pending of ["invalid", "-1", "1.1", ""]) {
   assert.equal(permissions.safeParse(malformed).success, false);
 }
 
-import { readPermissions } from "../packages/contracts/src/permissions.ts";
-
-assert.equal(readPermissions(fixtures.controls.initial, owner, current.revision, clock), "stale");
+assert.equal(
+  readPermissions(fixtures.controls.initial, owner, current.revision, clock, current.sequence),
+  "stale",
+);
 assert.equal(read(fixtures.examples[0], clock, owner, versions, 2), "stale");
 for (const decision of bodies) {
   if (decision.kind !== "refund" || decision.state === "pending") continue;
@@ -123,6 +139,25 @@ for (const decision of bodies) {
   if (decision.state === "denied") continue;
   const order = bodies.find((m) => m.kind === "order" && m.afterDecision === decision.state);
   if (order?.kind !== "order") assert.fail();
+  const quote = {
+    owner,
+    case: decision.case,
+    revision: 2,
+    decision: decision.state,
+    quote: order.quote,
+    amountUSD: order.amountUSD,
+    expires: "2026-12-19T14:05:00Z",
+  };
+  assert.ok(matchesOrder(order, decision, quote, owner, clock));
+  for (const invalid of [
+    bodies.find((x) => x.kind === "refund" && x.state === "pending"),
+    { ...decision, case: "other" },
+    { ...decision, revision: 3 },
+    { ...decision, owner: "different" },
+  ])
+    assert.equal(matchesOrder(order, invalid, quote, owner, clock), false);
+  assert.equal(matchesOrder(order, decision, quote, owner, clock + 300000), false);
+  assert.equal(matchesOrder(order, decision, quote, "staff", clock), false);
   assert.equal(order.afterCase, decision.case);
   assert.equal(order.caseRevision, decision.revision);
   assert.equal(order.amountUSD, decision.state === "approved" ? "50.000000" : "34.000000");

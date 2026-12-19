@@ -64,7 +64,7 @@ const samples: WindowState[] = [
   { state: "unopened", next: "first", usedBps: 0 },
   { state: "unopened", next: "next", usedBps: 0 },
   { state: "exhausted", ...interval, usedBps: 10000 },
-  { state: "uncertain", operation: "sample", candidate: interval.start },
+  { state: "uncertain", operation: "sample", attempt: "sample", candidate: interval.start },
   { state: "absent" },
   { state: "active", ...interval, usedBps: 0 },
   {

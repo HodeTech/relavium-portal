@@ -17,7 +17,7 @@ export const windowState = z
   .discriminatedUnion("state", [
     obj({ state: z.literal("absent") }),
     obj({ state: z.literal("unopened"), next: z.enum(["first", "next"]), usedBps: z.literal(0) }),
-    obj({ state: z.literal("uncertain"), operation: ref, candidate: instant }),
+    obj({ state: z.literal("uncertain"), operation: ref, attempt: ref, candidate: instant }),
     obj({ state: z.literal("active"), ...timed, usedBps: percent.max(9999) }),
     obj({ state: z.literal("exhausted"), ...timed, usedBps: z.literal(10000) }),
   ])
@@ -249,4 +249,51 @@ export function ordered(frames: unknown[]) {
     ended = f.phase === "complete" || f.phase === "interrupted";
   }
   return ended;
+}
+
+// Match a new payment command to trusted current evidence. This never executes the order.
+export function matchesOrder(
+  input: unknown,
+  currentCase: unknown,
+  quote: unknown,
+  principal: string,
+  clock: number,
+) {
+  const order = message.safeParse(input);
+  const current = message.safeParse(currentCase);
+  const fresh = obj({
+    owner: ref,
+    case: ref,
+    revision: seq,
+    decision: z.enum(["withdrawn", "approved", "denied"]),
+    quote: ref,
+    amountUSD: positive,
+    expires: instant,
+  }).safeParse(quote);
+  if (
+    !order.success ||
+    order.data.kind !== "order" ||
+    !current.success ||
+    current.data.kind !== "refund" ||
+    !fresh.success
+  )
+    return false;
+  const o = order.data,
+    c = current.data,
+    q = fresh.data;
+  return (
+    principal === o.owner &&
+    principal === c.owner &&
+    principal === q.owner &&
+    c.case === o.afterCase &&
+    q.case === c.case &&
+    c.state === o.afterDecision &&
+    q.decision === c.state &&
+    c.revision === o.caseRevision &&
+    c.revision === q.revision &&
+    q.quote === o.quote &&
+    q.amountUSD === o.amountUSD &&
+    Number.isFinite(clock) &&
+    clock < Date.parse(q.expires)
+  );
 }

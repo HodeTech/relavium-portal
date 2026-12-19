@@ -119,6 +119,7 @@
         "short": {
           "state": "uncertain",
           "operation": "op-a",
+          "attempt": "attempt-a",
           "candidate": "2026-12-19T13:55:00Z"
         }
       }
@@ -785,6 +786,7 @@
       "version": "pilot-1",
       "owner": "owner-a",
       "revision": 1,
+      "sequence": 1,
       "effectiveAt": "2026-12-19T14:00:00Z",
       "saved": {
         "extra": false,
@@ -936,6 +938,7 @@
       "version": "pilot-1",
       "owner": "owner-a",
       "revision": 8,
+      "sequence": 9,
       "effectiveAt": "2026-12-19T14:00:00Z",
       "saved": {
         "extra": false,
@@ -1062,7 +1065,79 @@
       "operation": "op-held",
       "reservedAt": 7,
       "dispatchAt": 8,
-      "outcome": "blocked"
+      "outcome": "blocked",
+      "afterRefusal": {
+        "version": "pilot-1",
+        "owner": "owner-a",
+        "revision": 8,
+        "sequence": 10,
+        "effectiveAt": "2026-12-19T14:00:00Z",
+        "saved": {
+          "extra": false,
+          "fallback": true,
+          "monthly": "10.000000",
+          "daily": "10.000000",
+          "recharge": {
+            "thresholdUSD": "2.000000",
+            "amountUSD": "10.000000",
+            "monthlyUSD": "20.000000",
+            "method": "default-a"
+          },
+          "backup": "backup-a"
+        },
+        "effective": {
+          "extra": {
+            "enabled": false,
+            "reason": "disabled"
+          },
+          "fallback": {
+            "enabled": false,
+            "reason": "blocked"
+          },
+          "monthly": {
+            "enabled": true,
+            "reason": "allowed"
+          },
+          "daily": {
+            "enabled": true,
+            "reason": "allowed"
+          },
+          "recharge": {
+            "enabled": true,
+            "reason": "allowed"
+          },
+          "backup": {
+            "enabled": true,
+            "reason": "allowed"
+          }
+        },
+        "limits": {
+          "daily": {
+            "currency": "USD",
+            "unit": "microUSD",
+            "reset": "2026-12-20T00:00:00Z",
+            "committed": "7000000",
+            "pending": "0",
+            "remaining": "3000000"
+          },
+          "monthly": {
+            "currency": "USD",
+            "unit": "microUSD",
+            "reset": "2027-01-01T00:00:00Z",
+            "committed": "2000000",
+            "pending": "0",
+            "remaining": "8000000"
+          },
+          "automatic": {
+            "currency": "USD",
+            "unit": "microUSD",
+            "reset": "2027-01-01T00:00:00Z",
+            "committed": "0",
+            "pending": "0",
+            "remaining": "20000000"
+          }
+        }
+      }
     }
   },
   "status": {
