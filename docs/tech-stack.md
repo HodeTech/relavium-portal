@@ -19,3 +19,5 @@ Use the [original proposal](analysis/private/product-decisions.md#deployment-and
 ## Selection record
 
 At [P01-01](roadmap/p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) record version, support window, license, runtime and platform constraints, owner, alternatives, evidence and fallback in an ADR. Establish exact pins in the eventual workspace metadata and link them here. Check installed tool documentation before changing build behavior. Validate release economics again at [P10](roadmap/p10-pilot-release.md).
+
+[ADR-0008](decisions/0008-isolated-toolchain.md) records the isolated subset and remaining evaluations. [Workspace pins](../package.json) and the [lockfile](../pnpm-lock.yaml) govern private builds. See [P01 evidence](roadmap/p01-evidence.md) before expanding that scope.

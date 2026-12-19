@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { Hono } from "hono";
+import postgres from "postgres";
+import { z } from "zod";
+
+assert.equal(Bun.version, "1.5.0");
+const db = postgres({
+  host: process.env.HOME ?? assert.fail(),
+  database: "postgres",
+  username: "pilot",
+  max: 1,
+});
+try {
+  const rows = await drizzle(db).execute(
+    sql`select current_setting('server_version_num') as version, inet_server_addr() as address`,
+  );
+  assert.equal(rows[0]?.version, "160016");
+  assert.equal(rows[0]?.address, null);
+} finally {
+  await db.end();
+}
+const app = new Hono();
+let pulls = 0;
+const closed = Promise.withResolvers<void>();
+app.get(
+  "/",
+  (c) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start() {
+          c.req.raw.signal.addEventListener("abort", () => closed.resolve());
+        },
+        async pull(x) {
+          pulls++;
+          x.enqueue(new Uint8Array(65536));
+          await Bun.sleep(1);
+        },
+        cancel() {
+          closed.resolve();
+        },
+      }),
+    ),
+);
+app.get("/ok", (c) => c.json(z.literal(true).parse(true)));
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+try {
+  const controller = new AbortController();
+  const response = await fetch(server.url, { signal: controller.signal, redirect: "error" });
+  assert.equal((await response.body?.getReader().read())?.done, false);
+  await Bun.sleep(250);
+  const before = pulls;
+  await Bun.sleep(150);
+  assert.ok(pulls - before < 10, "stream did not slow down");
+  assert.equal(
+    await (
+      await fetch(new URL("/ok", server.url), {
+        redirect: "error",
+        signal: AbortSignal.timeout(1000),
+      })
+    ).json(),
+    true,
+  );
+  controller.abort();
+  await Promise.race([
+    closed.promise,
+    Bun.sleep(1500).then(() => assert.fail("disconnect timeout")),
+  ]);
+  await server.stop(false);
+  console.log("PostgreSQL, backpressure, concurrent read, cancellation and drain passed");
+} finally {
+  await server.stop(true);
+}

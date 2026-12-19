@@ -50,7 +50,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P01-01 Test the stack and record the choices](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) | P00-08 | Planned | — |
+| [P01-01 Test the stack and record the choices](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) | P00-08 | In progress | Codex · 2026-12-19 · [isolated input](p01-evidence.md#stack-and-client-input) |
 | [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Planned | — |
 | [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | Planned | — |
 | [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | Planned | — |
@@ -222,7 +222,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
 | [R5-00 Reconcile product decisions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) | P00-05 | Planned | — |
-| [R5-01 Baseline the client and assign contracts](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts) | P00-08 | Planned | — |
+| [R5-01 Baseline the client and assign contracts](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts) | P00-08 | In progress | Codex · 2026-12-19 · [isolated input](p01-evidence.md#stack-and-client-input) |
 | [R5-02 Define the official provider reader](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-02-define-the-official-provider-reader) | R5-01 | Planned | — |
 | [R5-03 Resolve and persist model choices](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-03-resolve-and-persist-model-choices) | R5-02, P01-03 | Planned | — |
 | [R5-04 Connect from Home and the CLI](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-04-connect-from-home-and-the-cli) | R5-01, P01-03 | Planned | — |

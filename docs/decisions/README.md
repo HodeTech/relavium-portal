@@ -13,6 +13,7 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0005 | [Deploy account and streaming services independently](0005-release-isolation.md) | Proposed |
 | Portal ADR-0006 | [Use StatusTide for independent public status](0006-statustide.md) | Accepted · product and ownership only |
 | Portal ADR-0007 | [Start isolated individual pilot development](0007-isolated-development.md) | Accepted · isolated development only |
+| Portal ADR-0008 | [Private builds and local test services](0008-isolated-toolchain.md) | Accepted · P01 isolation only |
 
 ## Approved product amendments
 
