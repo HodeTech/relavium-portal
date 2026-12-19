@@ -134,8 +134,11 @@ async function setup() {
   let now = minute;
   const exporter = observed(() => now, {
     environment: rehearsal.environment,
-    accept: () => {
+    accept: (_, signal) => {
       waiting = true;
+      signal.addEventListener("abort", () => {
+        waiting = false;
+      });
       return blocked.promise;
     },
   });
@@ -144,7 +147,9 @@ async function setup() {
   await exporter.lab.provider({ parts: 1, result: "complete" }).bytes();
   now += 60000;
   assert.ok((await exporter.pulse(gauges))?.queued);
-  const pending = exporter.tick();
+  const pending = exporter.tick().finally(() => {
+    waiting = false;
+  });
   await Promise.resolve();
   assert.ok(waiting);
   assert.equal(await count(account, "invoices"), 1);
@@ -157,6 +162,7 @@ async function setup() {
   assert.deepEqual(results.sort(), [false, true]);
   assert.equal(await balance(account), "1000000");
   assert.equal(exporter.status().buffered, 1);
+  assert.ok(waiting, "funding must finish while send is outstanding");
   blocked.reject(Error("synthetic"));
   await pending;
   const use = (id: string, lot: string, op: string, amount: number) =>

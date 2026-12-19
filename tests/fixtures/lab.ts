@@ -18,7 +18,11 @@ export const rehearsal = {
 export function laboratory(
   input: unknown,
   receipts = new Set<string>(),
-  monitor?: { clock: () => number; terminal: (event: unknown) => boolean },
+  monitor?: {
+    clock: () => number;
+    terminal: (event: unknown) => boolean;
+    capacityRefusal: (ended: number, delay: number) => boolean;
+  },
 ) {
   const { namespace } = scope(input, "gateway");
   const pending = new Set<number>();
@@ -38,7 +42,11 @@ export function laboratory(
     provider(value: unknown) {
       const queued = monitor?.clock() ?? 0;
       const { parts, result } = request.parse(value);
-      if (pending.size >= 64) return new Response(null, { status: 429 });
+      if (pending.size >= 64) {
+        const ended = monitor?.clock() ?? 0;
+        monitor?.capacityRefusal(ended, ended - queued);
+        return new Response(null, { status: 429 });
+      }
       const id = ++attempts;
       const dispatched = monitor?.clock() ?? 0;
       let first: number | undefined;

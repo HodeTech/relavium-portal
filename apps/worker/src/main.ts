@@ -1,6 +1,6 @@
 import { scope } from "@portal/config";
 import { notice, type Traffic } from "@portal/contracts";
-import { Exporter, Minute } from "@portal/operations";
+import { Exporter, Minute, terminalTime } from "@portal/operations";
 
 // Supplied by the private harness. A serialized service setting cannot install a sink.
 type Receiver = {
@@ -20,13 +20,31 @@ export function worker(input: unknown) {
       let current = new Minute(Math.floor(created / 60000) * 60000);
       if (created !== current.start) current.invalidate();
       let following: Minute | undefined;
+      let rejected = 0;
+      function select(ended: number | undefined) {
+        const now = clock();
+        if (!Number.isSafeInteger(now) || ended === undefined || ended > now) {
+          current.invalidate();
+          rejected++;
+          return undefined;
+        }
+        const slot = Math.floor(ended / 60000) * 60000;
+        if (slot === current.start) return current;
+        // Only an open minute may change. Never attribute a late callback to its arrival minute.
+        if (slot < current.start || slot !== Math.floor(now / 60000) * 60000) {
+          rejected++;
+          return undefined;
+        }
+        if (!following || slot > following.start) following = new Minute(slot);
+        return following;
+      }
       return {
         terminal(value: unknown) {
-          const slot = Math.floor(clock() / 60000) * 60000;
-          if (slot <= current.start) return current.observe(value);
-          // A terminal callback may beat the minute-close timer. Keep both windows bounded.
-          if (!following || slot > following.start) following = new Minute(slot);
-          return following.observe(value);
+          const slot = select(terminalTime(value));
+          return slot?.observe(value, slot === current ? following : current) ?? false;
+        },
+        capacityRefusal(ended: number, delay: number) {
+          return select(ended)?.capacityRefusal(delay) ?? false;
         },
         finish(gauges: unknown) {
           const now = clock();
@@ -38,7 +56,7 @@ export function worker(input: unknown) {
           return { internal, missed, queued: exporter.enqueue(observation) };
         },
         tick: () => exporter.tick(),
-        status: () => exporter.status(),
+        status: () => ({ ...exporter.status(), rejected }),
       };
     },
   };

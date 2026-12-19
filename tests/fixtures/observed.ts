@@ -14,7 +14,11 @@ export function observed(
   const monitor = platform.observations(clock, receiver);
   const admission = new Readiness(clock);
   const accounts = new Readiness(clock);
-  const lab = laboratory(rehearsal, new Set(), { clock, terminal: monitor.terminal });
+  const lab = laboratory(rehearsal, new Set(), {
+    clock,
+    terminal: monitor.terminal,
+    capacityRefusal: monitor.capacityRefusal,
+  });
   const ingress = gateway(rehearsal, admission);
   const account = api(rehearsal, accounts);
   let next = (Math.floor(clock() / 60000) + 1) * 60000;
@@ -24,15 +28,15 @@ export function observed(
     lab,
     async pulse(gauges: unknown) {
       const at = clock();
+      await Promise.all([
+        admission.refresh(async () => lab.available()),
+        accounts.refresh(async () => platform.config.environment === rehearsal.environment),
+      ]);
       let record: ReturnType<typeof monitor.finish> | undefined;
       if (at >= next) {
         record = monitor.finish(gauges);
         next = (Math.floor(at / 60000) + 1) * 60000;
       }
-      await Promise.all([
-        admission.refresh(async () => lab.available()),
-        accounts.refresh(async () => platform.config.environment === rehearsal.environment),
-      ]);
       return record;
     },
     tick: monitor.tick,

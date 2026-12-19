@@ -1,7 +1,9 @@
 import { scope } from "@portal/config";
-import { revision } from "@portal/contracts";
+import { message, ref, revision } from "@portal/contracts";
 import { Readiness } from "@portal/operations";
 import { Hono } from "hono";
+import { z } from "zod";
+
 export function gateway(input: unknown, health = new Readiness()) {
   scope(input, "gateway");
   const app = new Hono();
@@ -10,9 +12,6 @@ export function gateway(input: unknown, health = new Readiness()) {
   app.onError((_, c) => c.body(null, 500));
   return app;
 }
-
-import { message, ref } from "@portal/contracts";
-import { z } from "zod";
 
 const reader = z.strictObject({
   owner: ref,

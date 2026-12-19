@@ -4,10 +4,15 @@ type Probe = (signal: AbortSignal) => Promise<boolean>;
 export class Readiness {
   private checked: number | null = null;
   private busy = false;
-  constructor(private readonly clock: () => number = Date.now) {}
+  constructor(private readonly clock: () => number = () => performance.now()) {}
   ready() {
     const now = this.clock();
-    return this.checked !== null && now >= this.checked && now - this.checked < 15000;
+    if (this.checked === null) return false;
+    if (!Number.isFinite(now) || now < this.checked || now - this.checked >= 15000) {
+      this.checked = null;
+      return false;
+    }
+    return true;
   }
   async refresh(check: Probe) {
     if (this.busy) return false;

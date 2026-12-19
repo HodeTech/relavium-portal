@@ -89,3 +89,11 @@ Round one on `d873982` (observations1, health1) showed that the services and met
 | Simulator to private receiver | One interrupted and 19 completed streams gave degraded status with a ready ingress. Matched scope-local IDs counted separately. A delayed minute close retained the next sample. | PASS |
 | Delivery recovery | Expired queue freed before intake. Both 429 and 503 held later events through head expiry. Exact receipts survived withdrawal without live evidence. | PASS |
 | History and isolation | Aborted correction left the original balance intact. Pre-expansion correction survived interrupted migration, retry and restore. A pending delivery in the same composition left account read, simulated stream and funding available. | PASS |
+
+Round two on `8dca29f` (reliability2, evidence2) reproduced wrong-minute attribution, stale readiness after clock rollback, premature refusal during active buffer expiry and missing local rejection metrics. A bad private gauge also interrupted the readiness rehearsal. The earlier storage assertion could pass after a timeout. It now checks that the send remains active through the direct SQL operations.
+
+| Round two correction · local `pnpm run ci` | Expected and observed | Verdict |
+| --- | --- | --- |
+| Boundary and clock | A callback delivered 2 ms across the boundary stayed in its original open minute. Sealed replay rejected, conflicting time across two open minutes invalidated both. Expiry remained false after clock rollback. | PASS |
+| Loss and saturation | Expired active item freed capacity. Its late receipt left 60 eligible buffered with one loss. Two invalid gauge intervals left readiness available. Local capacity denied one of 65 requests. A subsequent supplier throttle counted only in route attempts. | PASS |
+| Independence | In-process health reads, SQL invoice read, synthetic admission and one committed funding effect completed during the outstanding send, before its timeout. No deployed service or HTTP inference claim. | PASS |

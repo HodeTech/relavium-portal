@@ -53,7 +53,7 @@ export class Exporter {
     this.loss++;
   }
   private prune(now: number) {
-    for (let i = this.queue.length - 1; i >= (this.busy ? 1 : 0); i--) {
+    for (let i = this.queue.length - 1; i >= 0; i--) {
       const entry = this.queue[i];
       if (entry && this.expired(entry, now)) {
         this.queue.splice(i, 1);
@@ -90,6 +90,7 @@ export class Exporter {
       const end = this.clock();
       const ack = receipt.safeParse(result);
       if (
+        this.queue[0] === entry &&
         ack.success &&
         ack.data.id === entry.event.id &&
         end >= now &&
@@ -109,7 +110,11 @@ export class Exporter {
         error.success &&
         (error.data.status === 429 || (error.data.retryAfterSeconds !== undefined && !permanent))
       )
-        this.allowed = Math.max(this.allowed, end + wait);
+        this.allowed = Math.max(
+          this.allowed,
+          (Number.isSafeInteger(end) ? Math.max(end, now) : now) + wait,
+        );
+      if (this.queue[0] !== entry) return;
       if (permanent || entry.tries >= 3 || end < now || this.expired(entry, end)) this.drop();
       else entry.next = end + wait;
     } finally {

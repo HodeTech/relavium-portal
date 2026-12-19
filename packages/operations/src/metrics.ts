@@ -11,6 +11,10 @@ const sample = z.strictObject({
   queueMs: ms,
   firstMs: ms.optional(),
 });
+const time = sample.pick({ ended: true }).strip();
+export function terminalTime(input: unknown) {
+  return time.safeParse(input).data?.ended;
+}
 const gauge = z.strictObject({
   reservationAgeMs: z.int().nonnegative(),
   paymentLagMs: z.int().nonnegative(),
@@ -28,6 +32,8 @@ function distribution(values: number[]) {
 // One collector per registered series and UTC minute. Attempt keys never leave this object.
 export class Minute {
   private readonly samples = new Map<string, z.infer<typeof sample>>();
+  private readonly refused: number[] = [];
+  private refusalLoss = 0;
   private complete = true;
   private closed = false;
   constructor(readonly start: number) {
@@ -42,7 +48,16 @@ export class Minute {
   invalidate() {
     this.complete = false;
   }
-  observe(input: unknown) {
+  capacityRefusal(delay: number) {
+    if (this.closed) return false;
+    if (!ms.safeParse(delay).success || this.refused.length >= 10000) {
+      this.refusalLoss++;
+      return false;
+    }
+    this.refused.push(delay);
+    return true;
+  }
+  observe(input: unknown, adjacent?: Minute) {
     if (this.closed) return false;
     const parsed = sample.safeParse(input);
     if (!parsed.success) {
@@ -55,6 +70,11 @@ export class Minute {
       return false;
     }
     const key = `${event.scope}/${event.operation}/${event.attempt}`;
+    if (adjacent?.samples.has(key)) {
+      adjacent.invalidate();
+      this.invalidate();
+      return false;
+    }
     const previous = this.samples.get(key);
     if (previous) {
       if (JSON.stringify(previous) !== JSON.stringify(event)) this.complete = false;
@@ -71,7 +91,7 @@ export class Minute {
     if (this.closed || !Number.isFinite(at) || at < this.start + 60000)
       throw Error("Minute unavailable");
     const g = gauge.safeParse(values);
-    if (!g.success) throw Error("Invalid measurement");
+
     this.closed = true;
     const totals = empty(),
       queue: number[] = [],
@@ -93,16 +113,27 @@ export class Minute {
             ? "degraded"
             : "operational";
     const alerts = [];
-    if (!this.complete || (failures > 0 && health !== "operational")) alerts.push("gateway");
-    if (g.data.paymentLagMs >= 300000 || g.data.reservationAgeMs >= 300000)
+    if (
+      this.refused.length > 0 ||
+      this.refusalLoss > 0 ||
+      !this.complete ||
+      (failures > 0 && health !== "operational")
+    )
+      alerts.push("gateway");
+    if (!g.success || g.data.paymentLagMs >= 300000 || g.data.reservationAgeMs >= 300000)
       alerts.push("reconciliation");
-    if (g.data.releaseDrift) alerts.push("publication");
+    if (!g.success || g.data.releaseDrift) alerts.push("publication");
     return {
       internal: {
-        ...g.data,
+        ...(g.success
+          ? g.data
+          : { paymentLagMs: null, reservationAgeMs: null, releaseDrift: null }),
+        gaugesAvailable: g.success,
         health,
         alerts,
         queueMs: distribution(queue),
+        capacityRefusalMs: distribution(this.refused),
+        refusalLoss: this.refusalLoss,
         firstMs: distribution(first),
         totals,
         eligible: n,

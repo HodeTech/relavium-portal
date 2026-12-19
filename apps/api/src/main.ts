@@ -1,7 +1,8 @@
 import { scope } from "@portal/config";
-import { revision } from "@portal/contracts";
+import { envelope, revision } from "@portal/contracts";
 import { Readiness } from "@portal/operations";
 import { Hono } from "hono";
+
 export function api(input: unknown, health = new Readiness()) {
   scope(input, "api");
   const app = new Hono();
@@ -11,7 +12,6 @@ export function api(input: unknown, health = new Readiness()) {
   return app;
 }
 
-import { envelope } from "@portal/contracts";
 export function projectAccount(snapshot: unknown, owner: string, clock: number) {
   const value = envelope.parse(snapshot);
   if (
