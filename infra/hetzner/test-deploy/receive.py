@@ -20,6 +20,7 @@ import time
 BASE = Path("/opt/relavium-previews")
 LIB = Path(__file__).resolve().parent
 READER_PORT = 18792
+READER_HOST = "relavium-review.localhost"
 MAX = 16 * 1024 * 1024
 RELEASE = re.compile(r"release-[0-9a-f]{40}-[a-z0-9_]{6,12}")
 COMMAND = re.compile(r"publish ([0-9a-f]{40}) ([0-9a-f]{64})")
@@ -35,6 +36,52 @@ READER = re.compile(
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def web_files(release):
+    """Use the same six-file contract for a new upload, an installed pair and rollback."""
+    files = {}
+    for ui in ("portal", "admin"):
+        root = release / ui
+        assets = root / "assets"
+        require(root.is_dir() and assets.is_dir() and not root.is_symlink()
+                and not assets.is_symlink(), "Missing UI root")
+        paths = [root / "index.html", *assets.iterdir()]
+        require(len(paths) == 3, "Incomplete UI")
+        for file in paths:
+            name = file.relative_to(release).as_posix()
+            require(WEB.fullmatch(name) and not file.is_symlink() and file.is_file()
+                    and 0 < file.stat().st_size <= MAX, "Invalid UI file")
+            files[name] = file.read_bytes()
+        html = files[f"{ui}/index.html"].decode()
+        for ext, attr in ((".js", "src"), (".css", "href")):
+            names = [p.name for p in paths if p.suffix == ext]
+            require(len(names) == 1 and f'{attr}="/assets/{names[0]}"' in html, "Incomplete UI")
+    return files
+
+
+def reader_identity(release):
+    fixture = release / "fixture"
+    binding = json.loads((fixture / "public-bindings" / f"{READER_HOST}.json").read_bytes())
+    require(binding["hostname"] == READER_HOST and binding["envId"] == "relavium-review"
+            and re.fullmatch(r"page-[0-9a-f-]{36}", binding["pageId"]), "Wrong reader binding")
+    snapshots = fixture / "snapshots" / "relavium-review" / binding["pageId"]
+    pointer = json.loads((snapshots / "current.json").read_bytes())
+    revision, digest = pointer["revision"], pointer["digest"]
+    require(type(revision) is int and revision > 0 and re.fullmatch("[0-9a-f]{64}", digest),
+            "Invalid reader pointer")
+    raw = (snapshots / f"revision-{revision}-{digest}.json").read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == digest, "Wrong reader snapshot")
+    snapshot = json.loads(raw)
+    require(snapshot["revision"] == revision and snapshot["pageKey"] == binding["publicKey"]
+            and {"id": binding["id"], "generation": binding["generation"]} in snapshot["bindings"],
+            "Wrong reader revision or page")
+    # Match UptimeFinch bindingIdentity and its exact compact JSON encoding.
+    identity = [binding[k] for k in ("hostname", "envId", "pageId", "id", "generation")]
+    if binding.get("trial"):
+        identity.append(binding["trial"])
+    encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest(), binding["publicKey"], revision
 
 
 def unpack(app, data, dest):
@@ -63,11 +110,7 @@ def unpack(app, data, dest):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
     if app == "portal":
-        for ui in ("portal", "admin"):
-            html = (dest / ui / "index.html").read_text()
-            for ext in ("js", "css"):
-                files = list((dest / ui / "assets").glob("*." + ext))
-                require(len(files) == 1 and f'"/assets/{files[0].name}"' in html, "Incomplete UI")
+        web_files(dest)
         # A deployment never supplies a Caddy configuration.
         shutil.copyfile(LIB / "Caddyfile", dest / "Caddyfile")
     else:
@@ -77,17 +120,20 @@ def unpack(app, data, dest):
         for filename in seen:
             if filename.endswith(".json"):
                 json.loads((dest / filename).read_bytes())
+        reader_identity(dest)
 
 
-def get(port, host, path, status=200, *, reader=False):
+def get(port, host, path, status=200, *, reader=False, binding=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
         conn.request("GET", path, headers={"Host": host, "Accept-Encoding": "identity"})
         response = conn.getresponse()
         require(response.status == status, "Unexpected origin response")
-        if reader:
+        if reader or binding:
             require(response.getheader("X-UptimeFinch-Preview") == "synthetic",
                     "Unexpected preview reader")
+        if binding:
+            require(response.getheader("X-UptimeFinch-Binding") == binding, "Stale reader binding")
         return response.read(MAX + 1)
     finally:
         conn.close()
@@ -97,28 +143,33 @@ def check(app, root, release):
     current = root / "current"
     require(current.samefile(release), "Wrong test pointer")
     if app == "portal":
+        files = web_files(release)
         for ui, port in (("portal", 18788), ("admin", 18789)):
             host = f"{ui}.localhost:{port}"
-            for file in (release / ui).rglob("*"):
-                if file.is_file() and not file.name.startswith("._"):
-                    name = file.relative_to(release / ui).as_posix()
+            for name, content in files.items():
+                if name.startswith(ui + "/"):
+                    name = name.removeprefix(ui + "/")
                     path = "/" if name == "index.html" else "/" + name
-                    require(get(port, host, path) == file.read_bytes(), "Wrong web content")
+                    require(get(port, host, path) == content, "Wrong web content")
             get(port, host, "/artifact.json", 404)
     elif app == "uptimefinch":
+        binding, page, revision = reader_identity(release)
         subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart",
                         "uptimefinch-preview.service"], check=True, timeout=25)
-        host = "relavium-review.localhost"
+        host = READER_HOST
         for attempt in range(30):
             try:
-                require(b"TEST " in get(READER_PORT, host, "/?lang=tr", reader=True), "Missing preview banner")
+                require(b"TEST " in get(READER_PORT, host, "/?lang=tr", binding=binding), "Missing preview banner")
                 break
             except (OSError, http.client.HTTPException):
                 if attempt == 29:
                     raise
                 time.sleep(0.3)
-        require("components" in json.loads(get(READER_PORT, host, "/v1/status")), "Invalid reader")
-        get(READER_PORT, host, "/history")
+        status = json.loads(get(READER_PORT, host, "/v1/status", binding=binding))
+        require(status.get("page") == page and status.get("revision") == revision
+                and isinstance(status.get("components"), list), "Invalid reader")
+        get(READER_PORT, host, "/history", binding=binding)
+        get(READER_PORT, host, "/bulletin", reader=True)
         get(READER_PORT, host, "/staff/login", 404)
     else:
         # Original operator snapshots can be traversed only by the Caddy group.
@@ -171,9 +222,18 @@ def activate(app, root, name):
     current = root / "ci/active"
     previous = root / "ci/previous"
     old = os.readlink(current)
+    prior = os.readlink(previous) if previous.is_symlink() else None
     old_release = resolve_release(root, old)
     new_release = resolve_release(root, name)
     require((root / "current").samefile(old_release), "Unexpected operator override")
+    if app == "portal" and web_files(new_release) == web_files(old_release):
+        check(app, root, old_release)
+        verify_edge(app)
+        print(f"{app} unchanged active={old}", flush=True)
+        return False
+    if app == "uptimefinch":
+        reader_identity(new_release)
+        reader_identity(old_release)
     try:
         point(current, name)
         check(app, root, new_release)
@@ -181,9 +241,14 @@ def activate(app, root, name):
         point(previous, old)
     except BaseException:
         point(current, old)
+        if prior is None:
+            previous.unlink(missing_ok=True)
+        else:
+            point(previous, prior)
         check(app, root, old_release)
         raise
     print(f"{app} active={name} previous={old}", flush=True)
+    return True
 
 
 def publish(app, root, data, commit, digest):
@@ -196,11 +261,14 @@ def publish(app, root, data, commit, digest):
             require(not entry.is_symlink(), "Invalid link")
             entry.chmod(0o755 if entry.is_dir() else 0o644)
         stage.chmod(0o755)
-        activate(app, root, stage.name)
+        changed = activate(app, root, stage.name)
     except BaseException:
         if os.readlink(ci / "active") != stage.name:
             shutil.rmtree(stage)
         raise
+    if not changed:
+        shutil.rmtree(stage)
+        return
     # Keep three most recent releases plus both pointers and the operator baseline.
     keep = {os.readlink(ci / name) for name in ("active", "previous")}
     versions = sorted((p for p in ci.iterdir() if RELEASE.fullmatch(p.name) and not p.is_symlink()),

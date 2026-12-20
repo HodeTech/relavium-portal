@@ -1,12 +1,13 @@
 """Run with python3 -B -m unittest in the receiver directory. No network or SSH."""
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import receive
 
@@ -26,11 +27,29 @@ def archive(files):
     return out.getvalue()
 
 
-def ui():
+def ui(script=b"fixture"):
     for name in ("portal", "admin"):
         yield name + "/index.html", b'<script src="/assets/index-1.js"></script><link href="/assets/index-1.css">'
-        yield name + "/assets/index-1.js", b"fixture"
+        yield name + "/assets/index-1.js", script
         yield name + "/assets/index-1.css", b"body{}"
+
+
+def reader(generation=1):
+    page = "page-11111111-2222-3333-4444-555555555555"
+    route = {"id": "review", "generation": generation}
+    binding = dict(route, envId="relavium-review", pageId=page,
+                   hostname="relavium-review.localhost", publicKey="example")
+    path = f"fixture/snapshots/relavium-review/{page}"
+    snapshot = json.dumps(dict(revision=1, pageKey="example", bindings=[route])).encode()
+    digest = hashlib.sha256(snapshot).hexdigest()
+    return [
+        ("reader.mjs", b"// synthetic reader"),
+        ("fixture/clock", b"1796119200000"),
+        ("fixture/public-bindings/relavium-review.localhost.json", json.dumps(binding).encode()),
+        ("fixture/bulletins/relavium-bulletin.localhost.json", b'{"title":"Example"}'),
+        (f"{path}/current.json", json.dumps(dict(revision=1, digest=digest)).encode()),
+        (f"{path}/revision-1-{digest}.json", snapshot),
+    ]
 
 
 class Receipt(unittest.TestCase):
@@ -48,9 +67,10 @@ class Receipt(unittest.TestCase):
         lib = patch.object(receive, "LIB", self.root)
         lib.start()
         self.addCleanup(lib.stop)
+        receive.unpack("portal", archive(ui(b"baseline")), self.root / "original")
 
-    def publish(self):
-        data = archive(ui())
+    def publish(self, script=b"fixture"):
+        data = archive(ui(script))
         receive.publish("portal", self.root, data, "a" * 40, hashlib.sha256(data).hexdigest())
 
     def test_reject_invalid_payloads(self):
@@ -70,25 +90,54 @@ class Receipt(unittest.TestCase):
         with self.assertRaises(ValueError):
             receive.resolve_release(self.root, "../../outside")
 
+    def test_reader_needs_current_and_matching_snapshot(self):
+        for files in (reader()[:4], reader()[:5], reader()[:5] + [(reader()[-1][0], b"{}")],
+                      reader(2)[:4] + reader()[4:]):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises((ValueError, FileNotFoundError)):
+                    receive.unpack("uptimefinch", archive(files), Path(tmp))
+
     @patch.object(receive, "verify_edge")
-    @patch.object(receive, "get", side_effect=[b"TEST ", b'{"components":[]}', b"", b""])
+    @patch.object(receive, "get", side_effect=[
+        b"TEST ", b'{"page":"example","revision":1,"components":[]}', b"", b"Bulletin", b""])
     @patch.object(receive.subprocess, "run")
     def test_uptimefinch_reader(self, run, get, edge):
-        data = archive([
-            ("reader.mjs", b"// synthetic reader"),
-            ("fixture/clock", b"1796119200000"),
-            ("fixture/public-bindings/relavium-review.localhost.json", b"{}"),
-            ("fixture/bulletins/relavium-bulletin.localhost.json", b"{}"),
-        ])
+        receive.unpack("uptimefinch", archive(reader()), self.root / "original")
+        data = archive(reader(2))
         receive.publish("uptimefinch", self.root, data, "a" * 40, hashlib.sha256(data).hexdigest())
         edge.assert_called_once_with("uptimefinch")
         run.assert_called_once_with(
             ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "uptimefinch-preview.service"],
             check=True, timeout=25,
         )
-        self.assertEqual([c.args[0] for c in get.call_args_list], [18792] * 4)
-        self.assertEqual(get.call_args_list[0].kwargs, {"reader": True})
+        self.assertEqual([c.args[0] for c in get.call_args_list], [18792] * 5)
+        self.assertEqual(get.call_args_list[0].kwargs,
+                         {"binding": receive.reader_identity(self.root / "current")[0]})
+        get.assert_any_call(18792, "relavium-review.localhost", "/bulletin", reader=True)
         get.assert_called_with(18792, "relavium-review.localhost", "/staff/login", 404)
+
+    @patch.object(receive, "verify_edge")
+    @patch.object(receive.http.client, "HTTPConnection")
+    @patch.object(receive.subprocess, "run")
+    def test_stale_reader_restarts_previous_release(self, run, connection, edge):
+        receive.unpack("uptimefinch", archive(reader()), self.root / "original")
+        old, _, _ = receive.reader_identity(self.root / "original")
+        response = connection.return_value.getresponse.return_value
+        response.getheader.side_effect = {
+            "X-UptimeFinch-Preview": "synthetic", "X-UptimeFinch-Binding": old
+        }.get
+        response.read.side_effect = [b"TEST ", b'{"page":"example","revision":1,"components":[]}',
+                                     b"History", b"Bulletin", b""]
+        # First response is the old binding. Only the restored release may serve it.
+        connection.return_value.getresponse.side_effect = [
+            response, response, response, response, response, Mock(status=404)]
+        response.status = 200
+        data = archive(reader(2))
+        with self.assertRaisesRegex(ValueError, "Stale reader binding"):
+            receive.publish("uptimefinch", self.root, data, "b" * 40, hashlib.sha256(data).hexdigest())
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(os.readlink(self.ci / "active"), "../original")
+        edge.assert_not_called()
 
     @patch.object(receive.http.client, "HTTPSConnection")
     def test_edge_checks_only_the_publishing_product(self, connect):
@@ -155,3 +204,55 @@ class Receipt(unittest.TestCase):
         with self.assertRaises(InterruptedError):
             self.publish()
         self.assertEqual(os.readlink(self.ci / "active"), "../original")
+
+    @patch.object(receive, "verify_edge")
+    @patch.object(receive, "check")
+    def test_interruption_after_previous_update(self, _check, _edge):
+        real = receive.point
+
+        def replace_then_interrupt(link, destination):
+            real(link, destination)
+            if link.name == "previous" and destination == active:
+                raise InterruptedError()
+
+        for previous in (None, "../original"):
+            active = os.readlink(self.ci / "active")
+            with patch.object(receive, "point", replace_then_interrupt), self.assertRaises(InterruptedError):
+                self.publish(b"different")
+            self.assertEqual(os.readlink(self.ci / "active"), active)
+            if previous:
+                self.assertEqual(os.readlink(self.ci / "previous"), previous)
+            else:
+                self.assertFalse((self.ci / "previous").is_symlink())
+                self.publish()
+
+    @patch.object(receive, "verify_edge")
+    @patch.object(receive, "get")
+    def test_retry_checks_both_origins_without_replacing_rollback(self, get, edge):
+        def served(port, host, path, status=200):
+            app = {18788: "portal", 18789: "admin"}[port]
+            self.assertEqual(host, f"{app}.localhost:{port}")
+            if path == "/artifact.json":
+                self.assertEqual(status, 404)
+                return b""
+            return (self.root / "current" / app / (path[1:] or "index.html")).read_bytes()
+
+        get.side_effect = served
+        self.publish()
+        active = os.readlink(self.ci / "active")
+        self.publish()
+        self.assertEqual(get.call_count, 16)
+        self.assertEqual(edge.call_count, 2)
+        self.assertEqual(os.readlink(self.ci / "active"), active)
+        self.assertEqual(os.readlink(self.ci / "previous"), "../original")
+        self.assertEqual(list(self.ci.glob("release-*")), [self.ci / active])
+        for file in ("assets/index-1.js", "index.html", "assets/index-1.css", "assets", ""):
+            path = self.root / "original/admin" / file
+            if path.is_dir():
+                path.rmdir()
+            else:
+                path.unlink()
+            with self.assertRaises(ValueError):
+                receive.activate("portal", self.root, "../original")
+            self.assertEqual(os.readlink(self.ci / "active"), active)
+        self.assertEqual(get.call_count, 16)
