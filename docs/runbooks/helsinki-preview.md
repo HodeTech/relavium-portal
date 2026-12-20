@@ -24,8 +24,8 @@ Each test name follows `test-<service>.<domain>`. Use the operator inventory for
 | `test-api.relavium.ai` | `api.netrc` | 503 pending account API deployment |
 | `test-gateway.relavium.ai` | `gateway.netrc` | 503 pending metered gateway deployment |
 | [test-status.relavium.ai](https://test-status.relavium.ai/?lang=tr) | `status.netrc` | Earlier synthetic Relavium reader. Keep separate from the dedicated UptimeFinch deployment |
-| [test-www.relavium.ai](https://test-www.relavium.ai/) | `www.netrc` | [Website snapshot](../../../Relavium/docs/runbooks/deploy-website-to-hetzner.md#shared-host-and-isolated-tests) |
-| [test-catalog.relavium.ai/catalog/](https://test-catalog.relavium.ai/catalog/) | `catalog.netrc` | [Catalog browser snapshot](../../../relavium-catalog/docs/runbooks/deploy-catalog-to-hetzner.md#current-host-and-test-environments) |
+| [test-www.relavium.ai](https://test-www.relavium.ai/) | `www.netrc` | [Website snapshot](../architecture/helsinki-test.md#static-previews) |
+| [test-catalog.relavium.ai/catalog/](https://test-catalog.relavium.ai/catalog/) | `catalog.netrc` | [Catalog browser snapshot](../architecture/helsinki-test.md#static-previews) |
 
 There is one test name per service. Use `test-api.relavium.ai` consistently. No `test.api.relavium.ai` alias exists. The worker and databases have no browser address. Future cloud UI naming is undecided. The production names in the [product plan](../analysis/private/product-decisions.md#deployment-and-architecture-context) remain separate.
 
@@ -71,7 +71,7 @@ gh workflow run helsinki-test.yml --repo HodeTech/relavium-portal --ref developm
 gh run list --repo HodeTech/relavium-portal --workflow helsinki-test.yml --event workflow_dispatch --limit 3
 ```
 
-The workflow runs `pnpm run ci` on Node 22.23.1 with the frozen lock, Bun, Chromium and disposable PostgreSQL. The [preview check](../../tools/preview.mjs) runs through `pnpm run check:preview` and verifies both UI manifests, revision, input fingerprint, lock digest and all six file hashes. Portal and Admin move together. The private Caddyfile stays under operator control. Neither the worker nor API, gateway, database or test credentials enter the bundle. API and gateway keep their authenticated 503 responses. Before enabling either endpoint, qualify its separate runtime, identity, data isolation, health check and rollback under P00-07. Never copy a Bun service into a static UI root.
+The workflow runs `pnpm run ci` on Node 22.23.1 with the frozen lock, Bun, [sandboxed Chrome](development-environment.md#reproduce-locally) and disposable PostgreSQL. The [preview check](../../tools/preview.mjs) runs through `pnpm run check:preview` and verifies both UI manifests, revision, input fingerprint, lock digest and all six file hashes. Portal and Admin move together. The private Caddyfile stays under operator control. Neither the worker nor API, gateway, database or test credentials enter the bundle. API and gateway keep their authenticated 503 responses. Before enabling either endpoint, qualify its separate runtime, identity, data isolation, health check and rollback under P00-07. Never copy a Bun service into a static UI root.
 
 The deployment job downloads the checked archive, verifies SHA-256, rejects stale commits and uses `test-portal` on TCP 2224. Only the GitHub environment holds `TEST_DEPLOY_KEY`. Its variables are `TEST_DEPLOY_HOST` and `TEST_KNOWN_HOSTS`. Never use operator keys or browser passwords in Actions. The archive expires after seven days. The runner verifies the expected anonymous HTTPS 401. Run `sh infra/hetzner/check-preview.sh` on the operator workstation to confirm authenticated behavior.
 

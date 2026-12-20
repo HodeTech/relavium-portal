@@ -208,6 +208,28 @@ Clean offline reruns on 2026-12-20 passed the original CI scripts at `34d82de` (
 
 See [the preview authority and dispatch checks](../runbooks/helsinki-preview.md#scope-of-authority). The current operator session has no verified SSH result. A workflow run cannot demonstrate the installed listener, root ownership, firewall or recovery on the host.
 
+#### Corrections and repeat checks
+
+Two rounds with independent reviewers examined `c538fa5` and `9f4a341`. The first led to corrections for delayed refusals, recovery and build inputs in `9f4a341`. The second led to `d23d469` and the runner follow-up `83fdb76`. The results below cover the latter code revision on 2026-12-20. GitHub checks the PR merge tree. Use the [PR checks](https://github.com/HodeTech/relavium-portal/pull/1/checks) for subsequent heads.
+
+| Environment and input | Check and result | Verdict |
+| --- | --- | --- |
+| [Ubuntu, 9f4a341](https://github.com/HodeTech/relavium-portal/actions/runs/50634498467) | Chromium could not start its sandbox. The runner now selects its installed Chrome with the sandbox enabled. | FAIL |
+| [Ubuntu, d23d469](https://github.com/HodeTech/relavium-portal/actions/runs/50635386324) | A fixed delay sampled the stream before it slowed. The test now requires two consecutive slow intervals within ten samples and a 32 MiB budget. | FAIL |
+| Darwin arm64, clean offline checkout | Frozen installation, `pnpm run ci`, `pnpm run check:preview`, 30 offline receiver and operator tests, ShellCheck and actionlint passed. Five builds, 57 contract examples, eight EN/TR states, rollback and PostgreSQL restore passed. 800 corrections converged on 100 results and all 199 conflicts were refused. | PASS |
+| Darwin, disposable prior-reader build | At manifest write, edit and restore a source file, then repeat with a new commit. Both builds failed, removed staging and preserved the previous manifest. Typecheck also exercises unstaged deletion and transient configuration files. | PASS |
+| Darwin, `pnpm run test:status` | All four pinned UptimeFinch archives matched their expected behaviors. At 24 hours a new event returned 202 and replay returned 200. At 24 hours plus 1 ms the first three readers accepted a new event and `9a32958` returned 422. Interrupting a separate comparison stopped the child and removed the private directory. | PASS |
+| [Ubuntu x64, PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/50635532351) | Chrome 158.0.8127.88, local CI, 30 receiver and operator tests and packaging of both UI roots passed. Upload and deployment were skipped. | PASS |
+| [SonarCloud, 83fdb76](https://github.com/HodeTech/relavium-portal/runs/156244041717) | Reliability, security and maintainability A. No outstanding bugs or vulnerabilities. Duplication 0.6%. All hotspots reviewed. 30 nonblocking maintenance findings remain, including repeated PostgreSQL role literals analyzed as PL/SQL and style and complexity suggestions. No exclusions, suppressions or gate changes. | PASS |
+| Test deployment controls | GitHub restricts the environment to `development` but lacks independent required reviewers and branch protection. [Keep manual publication on hold](../runbooks/helsinki-preview.md#publish-to-helsinki-test). Installed configuration and resource usage still require operator evidence. | BLOCKED |
+| Live deployment, connected staging, production provisioning | No host changes, real credentials, payments or service integrations exercised by these tests. | NOT RUN |
+
+**Review dispositions.** Retain the approved [Option B](../architecture/production.md) and its cost assumptions. The application roles share VMs with separate identities and resource limits. Simultaneous site losses outside the approved capacity envelope remain stop and recovery cases. Preserve the original [pilot-1 data](../reference/pilot-1.json). The [replay instructions and supplement](../reference/service-contracts.md#isolated-pilot-1) distinguish the pending reservation from the four revised contracts. `1168116` exists but predates the application examples. The older six-file baseline remains historical after deliberate UI changes.
+
+Keep the explicit local rollback command and reject an inherited SSH command. Ordinary publication still requires a healthy active pair. Only rollback may recover a missing active directory. The reported key comparison needs no change because the validated restricted-key line places key material in field three. Retain explicit SQL policies and the tested live region. The static analysis suggestions do not establish a behavior defect in those cases. Full F14/F17 concurrency, a deployed prior reader, connected failover and off-site recovery require their owning acceptance checks. Synthetic evidence cannot establish those outcomes.
+
+**Workflow review.** The [development runbook](../runbooks/development-environment.md#reproduce-locally) records the runner-specific browser selection and the [publication procedure](../runbooks/helsinki-preview.md#publish-to-helsinki-test) distinguishes a reviewed byte difference from a failed health check. The existing implementation workflow still applies. Local checks remain within P00-08. A real integration still requires P00-07.
+
 ### Remaining P01 acceptance
 
 - **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
