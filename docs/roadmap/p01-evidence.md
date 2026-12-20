@@ -160,6 +160,13 @@ Second follow-up review on `d0d5ffa` (status_check2 and preview_check2) covered 
 
 First rename review of `c7243d6` identified an omitted restriction on the [previous reader directory](../runbooks/private-environments.md#uptimefinch-preview-transition) and a banner shared by both readers. The previous path stays denied through rollback retention. Compare public names and scope with [ADR-0006](../decisions/0006-uptimefinch.md). The implementation skill now routes work to the renamed owner. Local synthetic comparisons remain permitted under P00-08. The rename does not grant P00-07 or authorize a remote switch.
 
+Second rename review of `150ca1f` confirmed the new reader marker and rollback behavior with a simulated service restart. Both reader units use port 18787 and declare the same boot target. The [transition](../runbooks/private-environments.md#uptimefinch-preview-transition) now covers boot settings in both directions. No remote service or reboot was tested.
+
+| Local verification on `150ca1f` | Expected and observed | Verdict |
+| --- | --- | --- |
+| Clean development copy | Frozen offline install, `pnpm run ci`, `pnpm run check:preview --baseline` and all three reader comparisons passed. A missing local checkout stopped the comparison. | PASS |
+| Configuration consistency | The four reader and management hosts agree across the draft receiver, UptimeFinch workflow and Caddy configuration. The receiver account and permitted restart target match the renamed unit. | PASS |
+
 ### Remaining P01 acceptance
 
 - **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
