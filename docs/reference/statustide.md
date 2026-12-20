@@ -69,7 +69,7 @@ Use [the local comparison](../runbooks/development-environment.md#preview-and-st
 
 Only the [fixture generator](../../tests/status-profile.ts) applies the second set of labels, with no private timing samples. The worker still accepts just the generic profile. Never relabel queued traffic, translate unknown input or submit to a preview host. Roll back by dropping the review fixture and returning to the generic local receiver. A real writer requires a separately approved map, per-environment identity and reader-first rollout.
 
-**Unresolved admission difference.** The [draft](../../../StatusTide/docs/reference/contracts.md#private-observation-submission) expects 422 for a new event older than 24 hours from minute start. The pinned [consumer](../../../StatusTide/src/services/intake.ts) stores it beyond that limit and limits revised evaluation separately. Keep the Portal 24-hour ceiling and short retry window. Have StatusTide reconcile storage and evaluation semantics, then repeat the boundary and replay checks before pairing candidates. A receipt never implies display.
+**Unresolved admission difference.** The [draft](../../../StatusTide/docs/reference/contracts.md#private-observation-submission) expects 422 for a new event older than 24 hours from minute start. Both pinned [consumer versions](../../../StatusTide/src/services/intake.ts) stored a new event at 24 hours plus 1 ms. They limit revised evaluation separately. Keep the Portal 24-hour ceiling and short retry window. Have StatusTide reconcile storage and evaluation semantics, then repeat the boundary and replay checks before pairing candidates. A receipt never implies display.
 
 ### Example for joint review
 

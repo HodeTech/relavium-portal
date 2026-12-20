@@ -136,3 +136,23 @@ First follow-up review on `3f745da` (offline_pair1 and preview1) reproduced a bl
 | First historical build through the macOS temporary path alias | TypeScript resolved the private readiness class via two paths. The rerun used the physical path. The current factories depend only on the response method. | FAIL |
 | Clean `1143552` reproduction | Offline install and full CI passed. Retained six SHA-256 digests of UI files, excluding manifests. | PASS |
 | Operator draft in isolation | Copies of working files at SHA-256 prefixes `e0692f1448cc504d` (package), `a21e41bcddf6c203` (receiver) and `5d46c760ebf405b4` (tests) passed five local unit tests and a separate pack and unpack of the rebuilt six files. Receiver supplied the configuration. SSH and edge checks were simulated. Recheck on each operator revision. | PASS |
+
+Second follow-up review on `d0d5ffa` (status_check2 and preview_check2) covered the Portal producer against `be95cb0`. The display alone could hide wrong totals or a swapped workspace. A partial Git checkout could trigger a lazy fetch. The [contract workflow](../../.agents/skills/portal-contract-change/SKILL.md) and [UI workflow](../../.agents/skills/portal-review-ui/SKILL.md) now check these boundaries. The implementation workflow retains the [runbook](../runbooks/development-environment.md#preview-and-status-checks) as its command source. P00-08 permits both disposable checks. P00-07 remains necessary for remote binding. No acceptance or authorization changed.
+
+| Final Portal code `dc70e55` · Codex · 2026-12-20 · Darwin arm64 | Expected and observed | Verdict |
+| --- | --- | --- |
+| Clean frozen offline install and `pnpm run ci` | Five builds, 55 contract examples, scoped reads and delivery, stream interruption, rollback, EN/TR, PostgreSQL seed and restore passed. Repeated typecheck using the temporary directory alias after the readiness type correction. | PASS |
+| `pnpm run check:preview --baseline` | Six files matched the independent `1143552` rebuild. Current artifacts also survived local packing and unpacking. Offline Chromium loaded both actual UIs under the local Caddy policy. It rejected an Admin script substituted into Portal and a comment-only script even after matching the local manifests to the altered bytes. | PASS |
+| `pnpm run test:status` on `be95cb08c967341544a8e3da1af9e33ee8a4d17d` and `c3ab37ae7f5f42f952e26dffa3daff0edc310ced` | Separate local stores used identical vectors. The observed mixed minute had 20 eligible, one failure and three excluded on one source. Explicit zero, absent source and incomplete source remained distinct. Both languages removed B at cutover and after replay. A was accepted on the replacement map. Both reproduced the late admission discrepancy above. | PASS |
+| Missing reader objects and independent client subset | A disposable partial clone failed locally with lazy fetching disabled. `sh tools/client-baseline.sh` passed 43 and 11 source tests with 45 filtered. | PASS |
+| P01-05 deployment evidence | The actual two-site environment, host access and cost approval, deployed outbound restrictions and recovery still require the infrastructure owner. No remote runner, SSH, protected HTTPS or operational release was exercised in this follow-up. | NOT RUN |
+
+### Remaining P01 acceptance
+
+- **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
+- **P01-03** needs Relavium's complete R5-01 baseline, approved ownership and compatible host versions. Review the paired examples with StatusTide and resolve the late-event discrepancy before real exchange.
+- **P01-04** awaits review of scope isolation, recovery, audit and replay against accepted application and contract inputs.
+- **P01-05** remains in progress. Reconcile the preview with the [intended deployment](../runbooks/private-environments.md), confirm actual sizing, costs, operator access, private routes and backup destinations, then demonstrate staging isolation and reversal under the appropriate authority.
+- **P01-06** awaits review of the local incident and delivery evidence and acceptance of P01-04 and P01-05. Keep independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#statustide-acceptance).
+
+**Review prompt.** Compare the follow-up from `8bdbaa3` through `dc70e55`. Check the actual workspace identity after a script swap and the source totals after repeated receipts. Confirm that stored history cannot reinstate a retired public family. Preserve the late-event finding until a pinned reader and its draft agree.

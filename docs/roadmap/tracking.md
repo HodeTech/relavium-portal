@@ -46,7 +46,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P01
 
-**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks
+**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Helsinki and StatusTide follow-up](p01-evidence.md#helsinki-and-statustide-follow-up)
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
