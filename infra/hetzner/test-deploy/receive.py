@@ -25,6 +25,7 @@ INDEX = "index.html"
 READER_PORT = 18792
 READER_HOST = "relavium-review.localhost"
 MAX = 16 * 1024 * 1024
+VERIFY_SECONDS = 60
 RELEASE = re.compile(r"release-[0-9a-f]{40}-[a-z0-9_]{6,12}")
 COMMAND = re.compile(r"publish ([0-9a-f]{40}) ([0-9a-f]{64})")
 WEB = re.compile(r"(portal|admin)/(index\.html|assets/index-[a-zA-Z0-9_-]+\.(?:css|js))")
@@ -146,51 +147,82 @@ def get(port, host, path, status=200, *, reader=False, binding=None):
         conn.close()
 
 
-def check(app, root, release):
-    current = root / "current"
-    require(current.samefile(release), "Wrong test pointer")
-    if app == "portal":
-        files = web_files(release)
-        for ui, port in (("portal", 18788), ("admin", 18789)):
-            host = f"{ui}.localhost:{port}"
-            for name, content in files.items():
-                if name.startswith(ui + "/"):
-                    name = name.removeprefix(ui + "/")
-                    path = "/" if name == INDEX else "/" + name
-                    require(get(port, host, path) == content, "Wrong web content")
-            get(port, host, "/artifact.json", 404)
-            get(port, host, "/Caddyfile", 404)
-            get(port, "wrong.localhost", "/", 404)
-    elif app == "uptimefinch":
-        binding, page, revision = reader_identity(release)
-        subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart",
-                        "uptimefinch-preview.service"], check=True, timeout=25)
-        host = READER_HOST
-        for attempt in range(30):
-            try:
-                require(b"TEST " in get(READER_PORT, host, "/?lang=tr", binding=binding), "Missing preview banner")
-                break
-            except InterruptedError:
-                # Cancellation from the receiver's signal handler must restore the old release.
+class VerificationTimeout(RuntimeError):
+    """Keep deadline expiry outside the reader's retryable socket errors."""
+
+
+@contextmanager
+def verification_deadline():
+    # The receiver is a single-threaded process. Bound the entire check, including
+    # trickling headers/bodies and reader retries. Never arm a timer around link writes.
+    def expire(*_):
+        raise VerificationTimeout("Preview verification timed out")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, VERIFY_SECONDS)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def check_portal(release):
+    files = web_files(release)
+    for ui, port in (("portal", 18788), ("admin", 18789)):
+        host = f"{ui}.localhost:{port}"
+        for name, content in files.items():
+            if name.startswith(ui + "/"):
+                name = name.removeprefix(ui + "/")
+                path = "/" if name == INDEX else "/" + name
+                require(get(port, host, path) == content, "Wrong web content")
+        get(port, host, "/artifact.json", 404)
+        get(port, host, "/Caddyfile", 404)
+        get(port, "wrong.localhost", "/", 404)
+
+
+def check_reader(release):
+    binding, page, revision = reader_identity(release)
+    subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart",
+                    "uptimefinch-preview.service"], check=True, timeout=25)
+    host = READER_HOST
+    for attempt in range(30):
+        try:
+            require(b"TEST " in get(READER_PORT, host, "/?lang=tr", binding=binding), "Missing preview banner")
+            break
+        except InterruptedError:
+            # Cancellation from the receiver's signal handler must restore the old release.
+            raise
+        except (OSError, http.client.HTTPException):
+            if attempt == 29:
                 raise
-            except (OSError, http.client.HTTPException):
-                if attempt == 29:
-                    raise
-                time.sleep(0.3)
-        status = json.loads(get(READER_PORT, host, "/v1/status", binding=binding))
-        require(status.get("page") == page and status.get("revision") == revision
-                and isinstance(status.get("components"), list), "Invalid reader")
-        require(get(READER_PORT, host, "/history", binding=binding).strip(), "Empty history")
-        require(get(READER_PORT, host, "/bulletin", reader=True).strip(), "Empty bulletin")
-        get(READER_PORT, host, "/staff/login", 404)
+            time.sleep(0.3)
+    status = json.loads(get(READER_PORT, host, "/v1/status", binding=binding))
+    require(status.get("page") == page and status.get("revision") == revision
+            and isinstance(status.get("components"), list), "Invalid reader")
+    require(get(READER_PORT, host, "/history", binding=binding).strip(), "Empty history")
+    require(get(READER_PORT, host, "/bulletin", reader=True).strip(), "Empty bulletin")
+    get(READER_PORT, host, "/staff/login", 404)
+
+
+def check_static(app, root, release):
+    # Original operator snapshots can be traversed only by the Caddy group.
+    if release.parent == root / "ci":
+        entry = INDEX if app == "website" else "catalog/index.html"
+        require((release / entry).is_file(), "Missing static entry point")
+        for file in release.rglob("*"):
+            if file.is_file():
+                require(file.stat().st_mode & 0o004 and file.stat().st_size, "Unreadable asset")
+
+
+def check(app, root, release):
+    require((root / "current").samefile(release), "Wrong test pointer")
+    if app == "portal":
+        check_portal(release)
+    elif app == "uptimefinch":
+        check_reader(release)
     else:
-        # Original operator snapshots can be traversed only by the Caddy group.
-        if release.parent == root / "ci":
-            entry = INDEX if app == "website" else "catalog/index.html"
-            require((release / entry).is_file(), "Missing static entry point")
-            for file in release.rglob("*"):
-                if file.is_file():
-                    require(file.stat().st_mode & 0o004 and file.stat().st_size, "Unreadable asset")
+        check_static(app, root, release)
 
 
 HOSTS = {
@@ -283,27 +315,32 @@ def restore_links(current, old, previous, prior):
             point(previous, prior)
 
 
-def activate(app, root, name, *, rollback=False):
-    current = root / ACTIVE
-    previous = root / "ci/previous"
-    old = os.readlink(current)
-    prior = os.readlink(previous) if previous.is_symlink() else None
+def active_release(root, current, old, prior, name, rollback):
     if rollback:
         require(name == prior and name != old, "No distinct rollback target")
         outer = root / "current"
         require(outer.is_symlink() and os.readlink(outer) == ACTIVE, "Unexpected operator override")
         require(old == "../" + os.readlink(root / "baseline") or RELEASE.fullmatch(old),
                 "Unknown active release")
-        old_release = resolve_release(root, old) if current.exists() else None
-    else:
-        old_release = resolve_release(root, old)
-        require((root / "current").samefile(old_release), "Unexpected operator override")
+        return resolve_release(root, old) if current.exists() else None
+    old_release = resolve_release(root, old)
+    require((root / "current").samefile(old_release), "Unexpected operator override")
+    return old_release
+
+
+def activate(app, root, name, *, rollback=False):
+    current = root / ACTIVE
+    previous = root / "ci/previous"
+    old = os.readlink(current)
+    prior = os.readlink(previous) if previous.is_symlink() else None
+    old_release = active_release(root, current, old, prior, name, rollback)
     new_release = resolve_release(root, name)
     if app == "portal":
         proposed = web_files(new_release)
         if not rollback and proposed == web_files(old_release):
-            check(app, root, old_release)
-            verify_edge(app)
+            with verification_deadline():
+                check(app, root, old_release)
+                verify_edge(app)
             print(f"{app} unchanged active={old}", flush=True)
             return False
     if app == "uptimefinch":
@@ -314,9 +351,10 @@ def activate(app, root, name, *, rollback=False):
         try:
             point(current, name)
             checkpoint()
-            check(app, root, new_release)
-            checkpoint()
-            verify_edge(app)
+            with verification_deadline():
+                check(app, root, new_release)
+                checkpoint()
+                verify_edge(app)
             checkpoint()
             if old_release is None:
                 previous.unlink()
@@ -329,7 +367,8 @@ def activate(app, root, name, *, rollback=False):
                 restore_links(current, old, previous, prior)
             finally:
                 if old_release is not None:
-                    check(app, root, old_release)
+                    with verification_deadline():
+                        check(app, root, old_release)
             checkpoint()
             raise
     print(f"{app} active={name} previous={old if old_release else 'unavailable'}", flush=True)
@@ -389,7 +428,8 @@ def main():
         if command == "probe":
             active = os.readlink(root / ACTIVE)
             require((root / "current").samefile(resolve_release(root, active)), "Unexpected layout")
-            verify_edge(app)
+            with verification_deadline():
+                verify_edge(app)
             print(f"{app} ready {active}")
             return
         match = COMMAND.fullmatch(command)

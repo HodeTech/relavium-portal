@@ -241,7 +241,9 @@ async function stressCorrections() {
   assert.equal(await count(connect("audit_stress"), "correction_audit"), 100);
   assert.equal(await balance(reader), "100");
   assert.equal(await balance(account), "125000");
-  console.log("800 correction calls, 100 results, 199 conflicts refused");
+  console.log(
+    "800 correction calls, 100 results, 100 second corrections and 99 mismatched retries refused",
+  );
 }
 
 async function setup() {

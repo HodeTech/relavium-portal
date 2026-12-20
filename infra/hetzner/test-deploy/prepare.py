@@ -13,6 +13,7 @@ import tempfile
 HOME = "/var/empty/test-deploy"
 APPS = ("website", "catalog", "portal", "uptimefinch")
 ROOT_UID = 0
+ACTIVE = "ci/active"
 
 
 def check_account(name, account):
@@ -58,7 +59,7 @@ def inspect_root(root, account, receiver):
         raise ValueError("Expected an operator-owned preview root")
     current, ci, baseline = root / "current", root / "ci", root / "baseline"
     target = os.readlink(current)
-    if target == "ci/active":
+    if target == ACTIVE:
         if (not account or ci.is_symlink() or ci.stat().st_uid != account.pw_uid
                 or ci.stat().st_gid != account.pw_gid or ci.stat().st_mode & 0o022):
             raise ValueError("Unexpected receiver directory")
@@ -76,7 +77,7 @@ def inspect_root(root, account, receiver):
 
 def initialize(root, account, before):
     current, ci, baseline = root / "current", root / "ci", root / "baseline"
-    if os.readlink(current) == "ci/active":
+    if os.readlink(current) == ACTIVE:
         return
     # Stage in a private parent. Only replace current once both links resolve.
     with tempfile.TemporaryDirectory(dir=root) as temp:
@@ -94,10 +95,10 @@ def initialize(root, account, before):
             if (ci / "active").resolve(strict=True) != before:
                 raise ValueError("Unexpected initial pointer")
             candidate = stage / "current"
-            candidate.symlink_to("ci/active")
+            candidate.symlink_to(ACTIVE)
             candidate.replace(current)
         finally:
-            if os.readlink(current) != "ci/active":
+            if os.readlink(current) != ACTIVE:
                 if ci.exists():
                     ci.rename(directory)
                 baseline.unlink()

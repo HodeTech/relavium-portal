@@ -70,7 +70,7 @@ function checkWire() {
   assert.equal(read(bytes(`${padded} `), clock, owner, versions), "unsupported");
   assert.equal(
     read(
-      bytes(JSON.stringify(first).replace('"owner":', '"owner":"owner-b","own\\u0065r":')),
+      bytes(JSON.stringify(first).replace('"owner":', String.raw`"owner":"owner-b","own\u0065r":`)),
       clock,
       owner,
       versions,
@@ -82,7 +82,7 @@ function checkWire() {
     "false",
     "null",
     '{"k":1,"k":2}',
-    '{"nested":[{"k":0,"\\u006b":0}]}',
+    String.raw`{"nested":[{"k":0,"\u006b":0}]}`,
     '{"k":1,"k":2,}',
     '{"a":1}{}',
     '{"k":"é"}'.padEnd(8192),

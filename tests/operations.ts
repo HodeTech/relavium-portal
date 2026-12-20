@@ -367,7 +367,8 @@ now = start;
 const localReceiver = new Receiver(clock);
 const sink = {
   environment: rehearsal.environment,
-  accept: async (value: typeof observation) => localReceiver.receive(authority, value.id, value),
+  accept: (value: typeof observation) =>
+    Promise.resolve(localReceiver.receive(authority, value.id, value)),
 };
 assert.throws(() => worker({ ...rehearsal, environment: "ci" }).observations(clock, sink));
 now = start - 60000;
@@ -487,6 +488,18 @@ assert.ok(monotonic.ready());
 now -= 13999;
 assert.ok(!monotonic.ready());
 assert.ok(await monotonic.refresh(async () => true));
+for (const broken of [Number.NaN, now - 1]) {
+  const delayedProbe = Promise.withResolvers<boolean>();
+  const before = now;
+  const refresh = monotonic.refresh(() => delayedProbe.promise);
+  now = broken;
+  assert.ok(!monotonic.ready());
+  now = before;
+  delayedProbe.resolve(true);
+  assert.ok(!(await refresh));
+  assert.ok(!monotonic.ready());
+  assert.ok(await monotonic.refresh(async () => true));
+}
 const stable = new Readiness(clock);
 assert.ok(await stable.refresh(async () => true));
 now += 16000;
@@ -738,6 +751,27 @@ assert.equal(recovered.internal.capacityRefusalMs.n, 0);
 assert.equal(recovered.internal.complete, false);
 
 now = start;
+// Move the minute boundary through every sample of a single pulse. A slot
+// already counted as missed cannot close twice, and an open slot must close.
+for (let crossing = 0; crossing < 16; crossing++) {
+  let samples = 0;
+  const ticking = observed(() => {
+    if (now > start && samples++ === crossing) now = start + 120000;
+    return now;
+  }, sink);
+  now = start + 119999;
+  const first = await ticking.pulse(healthy);
+  assert.ok(first);
+  now = start + 120000;
+  const second = await ticking.pulse(healthy);
+  if (first.missed === 0) assert.equal(second?.missed, 0);
+  else {
+    assert.equal(first.missed, 1);
+    assert.equal(second, undefined);
+  }
+  assert.equal(await ticking.pulse(healthy), undefined);
+  now = start;
+}
 const rollover = worker(rehearsal).observations(() => now++, sink);
 now = start + 119999;
 assert.equal(rollover.finish(healthy).missed, 1);

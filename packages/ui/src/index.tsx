@@ -77,7 +77,7 @@ function WindowMessage({ lang, sample }: Readonly<{ lang: Language; sample: Wind
 }
 function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: string }>) {
   const [lang, setLang] = useState<Language>("en");
-  const [index, select] = useState(0);
+  const [index, setIndex] = useState(0);
   const t = copy[lang];
   useLayoutEffect(() => {
     document.documentElement.lang = lang;
@@ -116,7 +116,7 @@ function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: stri
         <section>
           <label>
             {t.select}
-            <select value={index} onChange={(e) => select(e.target.selectedIndex)}>
+            <select value={index} onChange={(e) => setIndex(e.target.selectedIndex)}>
               {t.choice.map((v, i) => (
                 <option key={v} value={i}>
                   {v}

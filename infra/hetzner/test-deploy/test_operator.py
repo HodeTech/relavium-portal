@@ -1,5 +1,7 @@
 """Offline checks of the operator scripts using disposable commands and filesystem fixtures."""
+import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -149,3 +151,31 @@ esac
         self.env["FAULT"] = ""
         (self.root / "admin.netrc").unlink()
         self.assertEqual(self.execute(script, "--compare").returncode, 2)
+
+
+class Dispatch(unittest.TestCase):
+    def test_environment_policy(self):
+        source = (HETZNER.parents[1] / ".github/workflows/helsinki-test.yml").read_text()
+        env, branch = re.findall(r"jq -e '([^']+)' >/dev/null", source)
+
+        def permits(predicate, payload):
+            result = subprocess.run(["jq", "-e", predicate], input=json.dumps(payload),
+                                    capture_output=True, text=True, timeout=5)
+            self.assertIn(result.returncode, (0, 1), result.stderr)
+            return result.returncode == 0
+
+        rule = dict(type="required_reviewers", prevent_self_review=True, reviewers=[{"id": 1}])
+        policy = dict(deployment_branch_policy={"custom_branch_policies": True},
+                      protection_rules=[rule])
+        self.assertFalse(permits(env, policy))
+        self.assertFalse(permits(env, dict(policy, can_admins_bypass=True)))
+        policy["can_admins_bypass"] = False
+        self.assertTrue(permits(env, policy))
+        for rules in ([], [dict(rule, reviewers=[])], [dict(rule, prevent_self_review=False)]):
+            self.assertFalse(permits(env, dict(policy, protection_rules=rules)))
+
+        development = dict(name="development", type="branch")
+        self.assertTrue(permits(branch, dict(total_count=1, branch_policies=[development])))
+        for targets in ([], [dict(development, type="tag")], [dict(development, name="Master")],
+                        [development, dict(development, name="*")]):
+            self.assertFalse(permits(branch, dict(total_count=len(targets), branch_policies=targets)))

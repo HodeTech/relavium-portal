@@ -27,11 +27,11 @@ jobs:
           github.event_name == 'workflow_dispatch' &&
           (github.repository != 'HodeTech/relavium-portal' ||
            github.ref != 'refs/heads/development' ||
-           !github.ref_protected ||
+           github.event.repository.private != true ||
            github.actor != 'cemililik' ||
            github.triggering_actor != 'cemililik')
         run: |
-          echo "::error::Dispatch from protected development as the approved maintainer."
+          echo "::error::Dispatch from development in the private repository as the approved maintainer."
           exit 1
       - name: Confirm independent deployment approval is configured
         if: github.event_name == 'workflow_dispatch'
@@ -41,6 +41,7 @@ jobs:
           set -euo pipefail
           env_path="repos/$GITHUB_REPOSITORY/environments/helsinki-test"
           gh api "$env_path" | jq -e '
+            .can_admins_bypass == false and
             .deployment_branch_policy.custom_branch_policies == true and
             any(.protection_rules[]; .type == "required_reviewers" and
               .prevent_self_review == true and (.reviewers | length) > 0)' >/dev/null
@@ -98,7 +99,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'HodeTech/relavium-portal' &&
       github.ref == 'refs/heads/development' &&
-      github.ref_protected &&
+      github.event.repository.private == true &&
       github.actor == 'cemililik' &&
       github.triggering_actor == 'cemililik'
     runs-on: ubuntu-24.04

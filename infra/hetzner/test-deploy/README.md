@@ -3,8 +3,10 @@
 This directory belongs to the Portal repository and holds the shared operator configuration.
 Application workflows cannot update it. The [test runbook](../../../docs/runbooks/helsinki-preview.md#publish-to-helsinki-test)
 covers the manual GitHub release and operator rollback. No release is triggered by a push.
-Require a separate `helsinki-test` environment in each repository, limited to protected
-`development` and independently reviewed deployments. Verify those settings and the
+Require a separate `helsinki-test` environment in each repository, limited to
+`development` and independently reviewed deployments. The private Portal repository
+defers branch protection. It requires independent environment approval with self-review
+and administrator bypass disabled. Other repositories retain their own branch policies. Verify those settings and the
 dated authority for this shared host before any installation, connection or dispatch.
 P00-08 alone covers the offline tests.
 
@@ -49,6 +51,7 @@ Neither action changes the application pointers.
 
 - The listener accepts key-only connections. It forces a time-limited receiver without a terminal or forwarding. The local Unix account selects the only writable release area. The remote command can request a probe or a publication identified by a commit and archive SHA-256.
 - The receiver locks the target, checks the transfer digest, limits the raw tar to 16 MiB, validates allowed paths and types in a fresh directory and atomically replaces `ci/active`. The original release stays reachable through the operator's `baseline` link. The two most recent pointers and the three newest release directories are retained.
+- Each activation check has a 60-second wall-clock budget across restart, origin reads and HTTPS checks. Recovery restores the pointers before checking the prior release with a fresh 60-second budget. The SSH wrapper requests cancellation at 150 seconds. A deferred cancellation can finish later while recovery completes.
 - A failed server-side activation check restores both pointers. Portal compares all six files through loopback and skips identical releases without replacing the rollback target. UptimeFinch restarts its restricted unit and checks the synthetic marker, binding, banner, JSON revision, history, bulletin and denied staff access. Static releases check file permissions and nonempty content. All hosts must keep HTTPS authentication, no-store and noindex. GitHub separately verifies anonymous HTTPS. Only the operator workstation runs the authenticated external checks.
 - The only privileged command allowed to a publication account is the exact UptimeFinch preview unit restart for `test-uptimefinch`. Keep application and edge configuration, service definitions, secret files and all production pointers outside writable release directories. A workflow cannot request rollback through SSH.
 - After a canceled or ambiguous run check the release pointers and endpoints before a manual reversal. Compare the commit in the directory name with the run. Leave the outer `current` link in place.

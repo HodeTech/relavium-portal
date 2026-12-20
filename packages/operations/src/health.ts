@@ -6,12 +6,14 @@ type Probe = (signal: AbortSignal) => Promise<boolean>;
 export class Readiness {
   private checked: number | null = null;
   private busy = false;
+  private clockEpoch = 0;
   constructor(private readonly clock: () => number = () => performance.now()) {}
   private last = 0;
   private sample() {
     const now = readClock(this.clock);
     if (!Number.isFinite(now) || now < this.last) {
       this.checked = null;
+      this.clockEpoch++;
       this.last = 0;
       return Number.NaN;
     }
@@ -31,6 +33,7 @@ export class Readiness {
     if (this.busy) return false;
     const start = this.sample();
     if (!Number.isFinite(start)) return false;
+    const epoch = this.clockEpoch;
     this.busy = true;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -49,7 +52,10 @@ export class Readiness {
     try {
       const ok = await Promise.race([result, deadline]);
       const end = this.sample();
-      this.checked = ok === true && end >= start && end - start <= 250 ? start : null;
+      this.checked =
+        epoch === this.clockEpoch && ok === true && end >= start && end - start <= 250
+          ? start
+          : null;
       return this.ready();
     } finally {
       clearTimeout(timer);

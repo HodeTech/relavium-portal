@@ -192,6 +192,22 @@ async function exercise(page, name, revision) {
   await assert.rejects(confirmState(page, "tr", 7), assert.AssertionError);
 }
 
+async function checkAssets(page, document, loaded, manifest) {
+  assert.equal(document.headers()["content-security-policy"], policy);
+  assert.deepEqual(loaded, new Set(Object.keys(manifest.files)));
+  for (const { selector, attribute, suffix } of [
+    { selector: "script[type=module][src]", attribute: "src", suffix: ".js" },
+    { selector: "link[rel=stylesheet][href]", attribute: "href", suffix: ".css" },
+  ]) {
+    const asset = Object.keys(manifest.files).find((path) => path.endsWith(suffix));
+    assert.ok(asset);
+    assert.equal(await page.locator(selector).getAttribute(attribute), `/${asset}`);
+  }
+  assert.equal(await page.locator("script").count(), 1);
+  assert.equal(await page.locator("link").count(), 1);
+  assert.equal(await page.locator("script").textContent(), "");
+}
+
 await withChromium(async (browser) => {
   const apps = process.argv[2] === "preview" ? ["portal", "admin"] : ["portal", "admin", "prior"];
   for (const name of apps) {
@@ -251,19 +267,7 @@ await withChromium(async (browser) => {
     const document = await page.goto("https://sample.invalid");
     assert.equal(await page.evaluate(() => navigator.onLine), false);
     if (name !== "prior") {
-      assert.equal(document.headers()["content-security-policy"], policy);
-      assert.deepEqual(loaded, new Set(Object.keys(manifest.files)));
-      for (const [selector, attribute, suffix] of [
-        ["script[type=module][src]", "src", ".js"],
-        ["link[rel=stylesheet][href]", "href", ".css"],
-      ]) {
-        const asset = Object.keys(manifest.files).find((path) => path.endsWith(suffix));
-        assert.ok(asset);
-        assert.equal(await page.locator(selector).getAttribute(attribute), `/${asset}`);
-      }
-      assert.equal(await page.locator("script").count(), 1);
-      assert.equal(await page.locator("link").count(), 1);
-      assert.equal(await page.locator("script").textContent(), "");
+      await checkAssets(page, document, loaded, manifest);
     }
     await page.getByRole("heading", { level: 1 }).waitFor();
     if (name === "prior") {

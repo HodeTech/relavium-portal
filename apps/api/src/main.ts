@@ -21,6 +21,6 @@ export function projectAccount(snapshot: unknown, owner: string, clock: number) 
     clock < Date.parse(value.asOf) ||
     clock >= Date.parse(value.expires)
   )
-    throw Error("unavailable");
+    throw new Error("unavailable");
   return value;
 }

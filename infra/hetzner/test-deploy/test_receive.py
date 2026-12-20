@@ -7,6 +7,7 @@ import signal
 from pathlib import Path
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -80,12 +81,15 @@ class Receipt(unittest.TestCase):
         for extra in (("../other", b"x"), ("portal/config", b"x"), ("portal/assets/index-2.js", None),
                       ("portal/index.html", b"duplicate"), ("Caddyfile", b"not allowed")):
             with self.subTest(name=extra[0]), tempfile.TemporaryDirectory() as path:
+                data, dest = archive([*ui(), extra]), Path(path)
                 with self.assertRaises(ValueError):
-                    receive.unpack("portal", archive([*ui(), extra]), Path(path))
+                    receive.unpack("portal", data, dest)
+        store = archive([("fixture/store.sqlite", b"x")])
         with self.assertRaises(ValueError):
-            receive.unpack("uptimefinch", archive([("fixture/store.sqlite", b"x")]), self.root)
-        with self.assertRaises(ValueError):
-            receive.publish("portal", self.root, archive(ui()), "a" * 40, "0" * 64)
+            receive.unpack("uptimefinch", store, self.root)
+        data = archive(ui())
+        with self.assertRaisesRegex(ValueError, "Transport digest"):
+            receive.publish("portal", self.root, data, "a" * 40, "0" * 64)
 
     def test_operator_only_switch(self):
         self.assertIsNone(receive.COMMAND.fullmatch("rollback"))
@@ -97,15 +101,18 @@ class Receipt(unittest.TestCase):
         for portal, admin in (("Admin", "Portal"), ("Portal", "Portal"), ("Admin", "Admin")):
             files = [(p, data.replace(b"Portal", portal.encode()) if p.startswith("portal/")
                       else data.replace(b"Admin", admin.encode())) for p, data in ui()]
-            with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "Wrong preview origin"):
-                receive.unpack("portal", archive(files), Path(tmp))
+            with tempfile.TemporaryDirectory() as tmp:
+                data, dest = archive(files), Path(tmp)
+                with self.assertRaisesRegex(ValueError, "Wrong preview origin"):
+                    receive.unpack("portal", data, dest)
 
     def test_reader_needs_current_and_matching_snapshot(self):
         for files in (reader()[:4], reader()[:5], reader()[:5] + [(reader()[-1][0], b"{}")],
                       reader(2)[:4] + reader()[4:]):
             with tempfile.TemporaryDirectory() as tmp:
+                data, dest = archive(files), Path(tmp)
                 with self.assertRaises((ValueError, FileNotFoundError)):
-                    receive.unpack("uptimefinch", archive(files), Path(tmp))
+                    receive.unpack("uptimefinch", data, dest)
 
     @patch.object(receive, "verify_edge")
     @patch.object(receive, "get", side_effect=[
@@ -143,8 +150,9 @@ class Receipt(unittest.TestCase):
             response, response, response, response, response, Mock(status=404, read=Mock(return_value=b""))]
         response.status = 200
         data = archive(reader(2))
+        digest = hashlib.sha256(data).hexdigest()
         with self.assertRaisesRegex(ValueError, "Stale reader binding"):
-            receive.publish("uptimefinch", self.root, data, "b" * 40, hashlib.sha256(data).hexdigest())
+            receive.publish("uptimefinch", self.root, data, "b" * 40, digest)
         self.assertEqual(run.call_count, 2)
         self.assertEqual(os.readlink(self.ci / "active"), "../original")
         edge.assert_not_called()
@@ -362,6 +370,42 @@ class Receipt(unittest.TestCase):
         with patch.object(receive, "MAX", 7), self.assertRaisesRegex(ValueError, "Oversized"):
             receive.get(18788, "portal.localhost", "/")
         response.close.assert_called_once()
+
+    @patch.object(receive, "VERIFY_SECONDS", 0.05)
+    @patch.object(receive.http.client, "HTTPConnection")
+    @patch.object(receive, "verify_edge")
+    def test_slow_response_has_total_deadline_and_restores_both_links(self, edge, connect):
+        with patch.object(receive, "check"):
+            self.publish()
+        active = os.readlink(self.ci / "active")
+        old_handler = signal.getsignal(signal.SIGALRM)
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+
+        def trickle(_size):
+            for _ in range(100):
+                time.sleep(0.005)
+            return b"slow"
+
+        response.read.side_effect = trickle
+        probe = receive.check
+
+        def check_new(app, root, release):
+            if release.name == active:
+                self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+                return
+            probe(app, root, release)
+
+        with patch.object(receive, "check", side_effect=check_new) as checks:
+            with self.assertRaises(receive.VerificationTimeout):
+                self.publish(b"changed")
+        self.assertEqual(checks.call_count, 2)
+        self.assertEqual(edge.call_count, 1)
+        self.assertEqual(os.readlink(self.ci / "active"), active)
+        self.assertEqual(os.readlink(self.ci / "previous"), "../original")
+        response.close.assert_called_once()
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
+        self.assertEqual(signal.getsignal(signal.SIGALRM), old_handler)
 
     def test_empty_static_pair(self):
         for app in ("website", "catalog"):

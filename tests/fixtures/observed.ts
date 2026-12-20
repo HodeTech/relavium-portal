@@ -22,7 +22,6 @@ export function observed(
   });
   const ingress = gateway(rehearsal, admission);
   const account = api(rehearsal, accounts);
-  let next = monitor.nextBoundary();
   return {
     account,
     ingress,
@@ -32,13 +31,9 @@ export function observed(
         admission.refresh(async () => lab.available()),
         accounts.refresh(accountReady),
       ]);
-      if (readUtc(clock) >= next) {
-        const record = monitor.finish(gauges);
-        const after = readUtc(clock);
-        next = monitor.nextBoundary();
-        if (Number.isFinite(after)) next = Math.max(next, (Math.floor(after / 60000) + 1) * 60000);
-        return record;
-      }
+      // finish advances the worker's boundary using the post-enqueue clock.
+      // Never skip a still-open minute with a later, independent clock sample.
+      if (readUtc(clock) >= monitor.nextBoundary()) return monitor.finish(gauges);
     },
     tick: monitor.tick,
     resume: monitor.resume,

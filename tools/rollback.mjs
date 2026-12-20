@@ -134,7 +134,7 @@ let external = 0;
 try {
   globalThis.fetch = () => {
     external++;
-    throw Error("external route disabled");
+    throw new Error("external route disabled");
   };
   for (const factory of [api, gateway, worker]) {
     for (const key of [

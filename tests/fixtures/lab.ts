@@ -77,7 +77,7 @@ export function laboratory(
             }
             pending.delete(id);
             finish(result === "interrupt" ? "uncertain" : "ok");
-            if (result === "interrupt") controller.error(Error("unknown"));
+            if (result === "interrupt") controller.error(new Error("unknown"));
             else controller.close();
           },
           cancel() {
