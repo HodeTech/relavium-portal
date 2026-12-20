@@ -4,14 +4,30 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 // The reference reader runs from a disposable archive. Never execute a sibling working tree.
-const revision = "be95cb08c967341544a8e3da1af9e33ee8a4d17d";
+const revisions = [
+  "be95cb08c967341544a8e3da1af9e33ee8a4d17d",
+  "c3ab37ae7f5f42f952e26dffa3daff0edc310ced",
+];
 export function compare(work, env, checkout = "../StatusTide") {
+  for (const revision of revisions) {
+    const run = join(work, revision);
+    mkdirSync(run);
+    copyFileSync(join(work, "vectors.json"), join(run, "vectors.json"));
+    runReader(run, env, checkout, revision);
+  }
+}
+function runReader(work, env, checkout, revision) {
   const cwd = join(work, "consumer");
   mkdirSync(cwd);
   const options = {
     cwd,
     timeout: 60000,
-    env: { ...env, PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+    env: {
+      ...env,
+      GIT_ALLOW_PROTOCOL: "",
+      GIT_NO_LAZY_FETCH: "1",
+      PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    },
   };
   const archive = join(work, "reader.tar");
   execFileSync(

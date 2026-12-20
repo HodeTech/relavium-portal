@@ -59,6 +59,27 @@ try {
         state: expected === 202 ? "stored" : "duplicate",
       });
   }
+  async function readStates(lang) {
+    const response = await reader.request(
+      `http://relavium-review.localhost/v1/status?lang=${lang}`,
+    );
+    assert.equal(response.status, 200);
+    const page = await response.json();
+    validatePublicStatusV1(page);
+    assert.equal(response.headers.get("content-language"), lang);
+    assert.equal(page.lang, lang);
+    assert.equal(
+      page.components.find((c) => c.key === "family-a")?.label,
+      lang === "tr" ? "A Ailesi" : "Family A",
+    );
+    assert.doesNotMatch(
+      JSON.stringify(page),
+      /portal-review-export|family-[ab]-stream|review-map-(one|two)|counts|owner-a/,
+    );
+    const states = new Map(page.components.map((c) => [c.key, c.state]));
+    assert.deepEqual(page.notices, []);
+    return states;
+  }
   const chart = [];
   for (let tick = 0; tick <= 10; tick++) {
     const slot = start + tick * step;
@@ -91,29 +112,13 @@ try {
     if (runtime.evaluator.run(setup.scope.envId).finalized === 0) continue;
     runtime.projector.publish(setup.scope);
     for (const lang of ["en", "tr"]) {
-      const response = await reader.request(
-        `http://relavium-review.localhost/v1/status?lang=${lang}`,
-      );
-      assert.equal(response.status, 200);
-      const page = await response.json();
-      validatePublicStatusV1(page);
-      assert.equal(response.headers.get("content-language"), lang);
-      assert.equal(page.lang, lang);
-      assert.equal(
-        page.components.find((c) => c.key === "family-a")?.label,
-        lang === "tr" ? "A Ailesi" : "Family A",
-      );
-      assert.doesNotMatch(
-        JSON.stringify(page),
-        /portal-review-export|family-[ab]-stream|review-map-one|counts|owner-a/,
-      );
-      const states = new Map(page.components.map((c) => [c.key, c.state]));
+      const states = await readStates(lang);
       assert.equal(states.get("gateway"), "operational");
       if (tick <= 6) assert.equal(states.get("family-b"), "operational");
       assert.equal(states.get("billing"), "unknown");
       assert.equal(states.get("streaming"), "unknown");
       assert.equal(states.get("image-jobs"), "unknown");
-      assert.deepEqual(page.notices, []);
+
       if (lang === "en") chart.push(states.get("family-a"));
       else assert.equal(states.get("family-a"), chart.at(-1));
     }
@@ -129,8 +134,33 @@ try {
     "unknown",
     "unknown",
   ]);
+  const db = runtime.stores.environment(setup.scope.envId);
+  for (const index of [5, 6, 7, 8]) {
+    const detail = JSON.parse(
+      db.get(
+        "SELECT h.detail_json FROM minute_history h JOIN components c ON c.id=h.component_id WHERE c.key='family-a' AND h.slot=? AND h.edition='observed'",
+        [start + index * step],
+      ).detail_json,
+    );
+    if (index === 7) {
+      assert.equal(detail.traffic, undefined);
+      assert.equal(detail.sources?.length ?? 0, 0);
+      continue;
+    }
+    const { N, F, excluded, complete } = detail.traffic;
+    assert.equal(detail.sources.length, 1);
+    assert.deepEqual(
+      { N, F, excluded, complete },
+      index === 5
+        ? { N: 20, F: 1, excluded: 3, complete: true }
+        : { N: 0, F: 0, excluded: 0, complete: index === 6 },
+    );
+  }
   const cutover = start + 12 * step;
   withdrawRelaviumFamilyB(runtime.registry, runtime.intake, setup, cutover);
+  for (const lang of ["en", "tr"]) assert.ok((await readStates(lang)).has("family-b"));
+  now = cutover;
+  for (const lang of ["en", "tr"]) assert.ok(!(await readStates(lang)).has("family-b"));
   now = cutover + step;
   const after = {
     ...events[0],
@@ -140,7 +170,11 @@ try {
   };
   await submit(after, 422);
   await submit({ ...after, series: "family-b-stream" }, 403);
+  await submit({ ...after, map: "review-map-two" }, 202);
   await submit(events[1], 200);
+  runtime.evaluator.run(setup.scope.envId);
+  runtime.projector.publish(setup.scope);
+  for (const lang of ["en", "tr"]) assert.ok(!(await readStates(lang)).has("family-b"));
   // Characterize the draft difference. Late storage does not prove historical credit.
   now = start + 7 * step + 86400001;
   const fresh = await runtime.intake.token(setup.credentials.exporter);

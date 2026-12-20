@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 
+const policy = readFileSync("infra/hetzner/Caddyfile", "utf8").match(
+  /Content-Security-Policy "([^"]+)"/,
+)?.[1];
+assert.ok(policy?.includes("connect-src 'none'"));
 const browser = await chromium.launch({
   env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR },
 });
@@ -10,15 +14,25 @@ try {
   for (const name of apps) {
     const base = name === "prior" ? `${process.env.HOME}/current/` : `apps/${name}/dist/`;
     const manifest = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
-    const page = await browser.newPage({
+    const context = await browser.newContext({
+      offline: true,
       viewport: { width: 320, height: 640 },
       hasTouch: true,
       serviceWorkers: "block",
     });
+    const page = await context.newPage();
     const errors = [];
+    context.on("page", (popup) => {
+      errors.push("unexpected page");
+      void popup.close();
+    });
+    await context.routeWebSocket("**/*", (socket) => {
+      errors.push("unexpected socket");
+      return socket.close();
+    });
     const loaded = new Set();
     page.on("pageerror", () => errors.push("script"));
-    await page.route("**/*", (route) => {
+    await context.route("**/*", (route) => {
       const url = new URL(route.request().url());
       if (name === "prior" && url.href === "https://sample.invalid/snapshot")
         return route.fulfill({
@@ -31,9 +45,16 @@ try {
         return route.abort();
       }
       loaded.add(file);
-      return route.fulfill({ path: base + file });
+      return route.fulfill({
+        path: base + file,
+        ...(name !== "prior" && file === "index.html"
+          ? { headers: { "content-security-policy": policy } }
+          : {}),
+      });
     });
-    await page.goto("https://sample.invalid");
+    const document = await page.goto("https://sample.invalid");
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
+    if (name !== "prior") assert.equal(document.headers()["content-security-policy"], policy);
     if (name !== "prior") {
       assert.deepEqual([...loaded].sort(), Object.keys(manifest.files).sort());
       for (const [selector, attribute, suffix] of [
@@ -51,9 +72,30 @@ try {
         "absent,first,next,active,active,exhausted,uncertain,Unavailable",
       );
       assert.deepEqual(errors, []);
-      await page.close();
+      await context.close();
       continue;
     }
+    const origin = {
+      portal: {
+        en: ["Included usage", "Personal workspace"],
+        tr: ["Paket içi kullanım", "Kişisel alan"],
+      },
+      admin: {
+        en: ["Usage display review", "Staff preview"],
+        tr: ["Kullanım görünümü incelemesi", "Personel önizlemesi"],
+      },
+    }[name];
+    async function confirmOrigin(lang) {
+      const [heading, area] = origin[lang];
+      assert.equal(await page.locator("html").getAttribute("lang"), lang);
+      assert.equal(
+        await page.getByRole("heading", { level: 1 }).innerText(),
+        heading,
+        "Wrong rendered preview",
+      );
+      assert.ok((await page.locator("main .overline").innerText()).startsWith(`${area} · `));
+    }
+    await confirmOrigin("en");
     await page.keyboard.press("Tab");
     assert.equal(await page.locator(":focus").innerText(), "Türkçe");
     await page.keyboard.press("Enter");
@@ -67,6 +109,7 @@ try {
     await page.keyboard.press("e");
     assert.equal(await page.getByRole("combobox").inputValue(), "6");
     for (const lang of ["tr", "en"]) {
+      await confirmOrigin(lang);
       for (let index = 0; index < 8; index++) {
         await page.getByRole("combobox").selectOption({ index });
         const status = page.getByRole("status");
@@ -105,7 +148,7 @@ try {
       assert.notEqual(await page.locator("html").getAttribute("lang"), lang);
     }
     assert.deepEqual(errors, []);
-    await page.close();
+    await context.close();
   }
   console.log("Browser previews passed in EN and TR");
 } finally {

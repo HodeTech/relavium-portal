@@ -6,7 +6,7 @@ revision=e18cd3bce9b49dc265990871873f51ece4a564a5
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git --no-replace-objects -C "$client" archive "$revision" > "$work/source.tar"
+GIT_ALLOW_PROTOCOL= GIT_NO_LAZY_FETCH=1 git --no-replace-objects -C "$client" archive "$revision" > "$work/source.tar"
 tar -xf "$work/source.tar" -C "$work"
 mkdir "$work/home"
 cd "$work"
