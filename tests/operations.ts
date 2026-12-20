@@ -480,6 +480,13 @@ for (let i = 0; i < 2; i++) {
 }
 now += 60000;
 assert.equal((await brokenGauge.pulse(values))?.internal.gaugesAvailable, true);
+const monotonic = new Readiness(clock);
+assert.ok(await monotonic.refresh(async () => true));
+now += 14999;
+assert.ok(monotonic.ready());
+now -= 13999;
+assert.ok(!monotonic.ready());
+assert.ok(await monotonic.refresh(async () => true));
 const stable = new Readiness(clock);
 assert.ok(await stable.refresh(async () => true));
 now += 16000;
@@ -531,7 +538,18 @@ delayedAck.resolve({ id: observation.id, state: "stored" });
 await sending;
 assert.deepEqual(live.status(), { buffered: 60, lost: 1, quarantined: null });
 
-now = start;
+for (const prune of [false, true]) {
+  now = start + 120000;
+  const deferred = Promise.withResolvers<unknown>();
+  const late = new Exporter(clock, () => deferred.promise);
+  assert.ok(late.enqueue(observation));
+  await late.tick();
+  if (prune) now += 60000;
+  assert.ok(late.enqueue(zero));
+  deferred.resolve({ status: prune ? 413 : 409 });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(late.status(), { buffered: 1, lost: 1, quarantined: null });
+}
 for (const status of [403, 429]) {
   now = start + 120000;
   let sends = 0;
@@ -718,6 +736,14 @@ now += 60000;
 const recovered = unstableClock.finish(healthy);
 assert.equal(recovered.internal.capacityRefusalMs.n, 0);
 assert.equal(recovered.internal.complete, false);
+
+now = start;
+const rollover = worker(rehearsal).observations(() => now++, sink);
+now = start + 119999;
+assert.equal(rollover.finish(healthy).missed, 1);
+assert.equal(rollover.nextBoundary(), start + 180000);
+now = start + 180000;
+assert.equal(rollover.finish(healthy).missed, 0);
 
 now = start;
 const probe = Promise.withResolvers<boolean>();

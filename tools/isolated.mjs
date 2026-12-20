@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { restore, verifyRecoveryGuards } from "./restore.mjs";
 
 import { stopWriter } from "./writer.mjs";
@@ -14,7 +15,7 @@ const binary = new Map([
 ]).get(platform);
 if (!binary) throw new Error("Unsupported test host");
 const bun = resolve(`node_modules/@oven/bun-${binary}/bin/bun`);
-const work = mkdtempSync("/tmp/portal-");
+const work = mkdtempSync(join(tmpdir(), "portal-"));
 const env = {
   PORTAL_TEST: JSON.stringify({
     environment: "isolated",
@@ -149,7 +150,11 @@ try {
       process.execPath,
       [file, ...args],
       {
-        env: { ...env, PLAYWRIGHT_BROWSERS_PATH: browsers },
+        env: {
+          ...env,
+          PLAYWRIGHT_BROWSERS_PATH: browsers,
+          ...(process.env.PORTAL_BROWSER === "chrome" ? { PORTAL_BROWSER: "chrome" } : {}),
+        },
         stdio: "inherit",
       },
       30000,
@@ -169,7 +174,7 @@ try {
     const { compare } = await import("./status-baseline.mjs");
     const paths = process.argv.slice(process.argv[3] === "--" ? 4 : 3);
     assert.ok(paths.length <= 1, "Expected at most one reader path");
-    compare(work, env, paths[0]);
+    await compare(work, env, run, paths[0]);
   } else if (process.argv[2] === "test") {
     await execute("tests/contracts.ts");
     await execute("tests/ui.ts");

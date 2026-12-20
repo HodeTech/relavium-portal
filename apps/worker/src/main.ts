@@ -72,7 +72,7 @@ export function worker(input: unknown) {
         nextBoundary: () => current.start + 60000,
         finish(gauges: unknown) {
           const now = readUtc(clock);
-          const next = Math.floor(now / 60000) * 60000;
+          let next = Math.floor(now / 60000) * 60000;
           if (
             !Number.isSafeInteger(now) ||
             next <= current.start ||
@@ -80,10 +80,13 @@ export function worker(input: unknown) {
           )
             throw new Error("Minute unavailable");
           const { internal, observation } = current.close(now, gauges);
+          const queued = exporter.enqueue(observation);
+          const after = readUtc(clock);
+          if (Number.isSafeInteger(after)) next = Math.max(next, Math.floor(after / 60000) * 60000);
           const missed = (next - current.start) / 60000 - 1;
           current = advance(next);
           following = undefined;
-          return { internal, missed, queued: exporter.enqueue(observation) };
+          return { internal, missed, queued };
         },
         tick: () => exporter.tick(),
         resume: (reason: Parameters<Exporter["resume"]>[0]) => exporter.resume(reason),

@@ -20,6 +20,7 @@ export async function withChromium(check) {
   try {
     browser = await chromium.launch({
       chromiumSandbox: true,
+      ...(process.env.PORTAL_BROWSER === "chrome" ? { channel: "chrome" } : {}),
       env: { HOME: home, TMPDIR: home },
       handleSIGINT: false,
       handleSIGTERM: false,

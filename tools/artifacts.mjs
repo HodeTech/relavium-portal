@@ -28,7 +28,10 @@ export function inspect(base, expectedName) {
   );
   if (preview) previewFiles(entries, base, expectedName);
   else if (expectedName !== "prior") {
-    assert.deepEqual(entries.map((item) => item.name).sort(), ["artifact.json", "main.js"]);
+    assert.deepEqual(
+      new Set(entries.map((item) => item.name)),
+      new Set(["artifact.json", "main.js"]),
+    );
     const server = lstatSync(`${base}main.js`);
     assert.ok(server.isFile() && server.size > 0);
   }
@@ -39,12 +42,7 @@ export function inspect(base, expectedName) {
   const actual = entries
     .filter((x) => x.isFile() && x.name !== "artifact.json")
     .map((x) => `${x.parentPath.replace(/\/$/, "")}/${x.name}`);
-  assert.deepEqual(
-    actual.sort(),
-    Object.keys(release.files)
-      .map((x) => base + x)
-      .sort(),
-  );
+  assert.deepEqual(new Set(actual), new Set(Object.keys(release.files).map((x) => base + x)));
   for (const [file, digest] of Object.entries(release.files)) {
     assert.equal(
       createHash("sha256")

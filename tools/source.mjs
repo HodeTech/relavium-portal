@@ -42,9 +42,10 @@ export function sourceState(cwd = root) {
   // may change concurrently under Turbo, so only guard the compiling application root.
   const directories = new Set([resolve(cwd)]);
   for (const path of files) {
-    const parent = dirname(path);
-    if (!/^(apps\/[^/]+|tests\/prior)$/.test(parent) || resolve(cwd, parent) === process.cwd())
-      directories.add(resolve(cwd, parent));
+    for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) {
+      if (!/^(apps\/[^/]+|tests\/prior)$/.test(parent) || resolve(cwd, parent) === process.cwd())
+        directories.add(resolve(cwd, parent));
+    }
     const file = resolve(cwd, path);
     const before = stamp(file);
     const content = readFileSync(file);

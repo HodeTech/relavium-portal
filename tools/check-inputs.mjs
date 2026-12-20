@@ -95,11 +95,13 @@ try {
   writeFileSync(path, "transient");
   writeFileSync(path, "first");
   assert.throws(() => verifySource(before, fixture), /Build inputs changed/);
-  const transient = sourceState(fixture);
-  const added = join(fixture, "tsconfig.json");
-  writeFileSync(added, "{}");
-  unlinkSync(added);
-  assert.throws(() => verifySource(transient, fixture), /Build inputs changed/);
+  for (const name of ["tsconfig.json", "apps/tsconfig.json"]) {
+    const transient = sourceState(fixture);
+    const added = join(fixture, name);
+    writeFileSync(added, "{}");
+    unlinkSync(added);
+    assert.throws(() => verifySource(transient, fixture), /Build inputs changed/);
+  }
   const restored = sourceState(fixture);
   assert.equal(restored.metadata.inputs, before.metadata.inputs);
   commit();

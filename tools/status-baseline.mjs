@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -10,20 +9,19 @@ const revisions = [
   ["4140f82e7a92da835a053359750eda8b508b1cac", 202],
   ["9a32958cb1b280b9f017357f04ae3ba805757305", 422],
 ];
-export function compare(work, env, checkout = "../UptimeFinch") {
+export async function compare(work, env, execute, checkout = "../UptimeFinch") {
   for (const [revision, lateStatus] of revisions) {
     const run = join(work, revision);
     mkdirSync(run);
     copyFileSync(join(work, "vectors.json"), join(run, "vectors.json"));
-    runReader(run, env, checkout, revision, lateStatus);
+    await runReader(run, env, execute, checkout, revision, lateStatus);
   }
 }
-function runReader(work, env, checkout, revision, lateStatus) {
+async function runReader(work, env, execute, checkout, revision, lateStatus) {
   const cwd = join(work, "consumer");
   mkdirSync(cwd);
   const options = {
     cwd,
-    timeout: 60000,
     env: {
       ...env,
       GIT_ALLOW_PROTOCOL: "",
@@ -32,7 +30,7 @@ function runReader(work, env, checkout, revision, lateStatus) {
     },
   };
   const archive = join(work, "reader.tar");
-  execFileSync(
+  await execute(
     "/usr/bin/git",
     [
       "--no-replace-objects",
@@ -46,8 +44,8 @@ function runReader(work, env, checkout, revision, lateStatus) {
     ],
     options,
   );
-  execFileSync("/usr/bin/tar", ["-xf", archive], options);
-  execFileSync(
+  await execute("/usr/bin/tar", ["-xf", archive], options);
+  await execute(
     process.execPath,
     [
       join(dirname(process.execPath), "npm"),
@@ -60,10 +58,10 @@ function runReader(work, env, checkout, revision, lateStatus) {
       "--cache",
       join(homedir(), ".npm"),
     ],
-    { ...options, stdio: "inherit" },
+    options,
   );
   copyFileSync("tools/status-reader.mjs", join(cwd, "portal-review.mjs"));
-  execFileSync(
+  await execute(
     process.execPath,
     [
       "--disable-warning=ExperimentalWarning",
@@ -72,7 +70,7 @@ function runReader(work, env, checkout, revision, lateStatus) {
       "portal-review.mjs",
       String(lateStatus),
     ],
-    { ...options, stdio: "inherit" },
+    options,
   );
   console.log("Offline UptimeFinch consumer passed", revision);
 }

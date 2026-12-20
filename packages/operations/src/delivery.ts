@@ -119,6 +119,8 @@ export class Exporter {
         .catch(() => null)
         .then((result) => {
           outcome = this.responsePolicy(result, entry.tries, now, readUtc(this.clock));
+          if (controller.signal.aborted && outcome.permanent && this.queue[0] === entry)
+            this.drop();
           return result;
         })
         .finally(() => {

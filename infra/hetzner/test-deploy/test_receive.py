@@ -334,14 +334,10 @@ class Receipt(unittest.TestCase):
                 original(link, target)
                 if link.name == "previous" and target == active:
                     signal.raise_signal(sig)
-                if link.name == "previous":
+                if link.name == "previous" and target == previous:
                     restored.append(target)
-            handler = signal.signal(sig, receive.interrupt_once())
-            try:
-                with patch.object(receive, "point", interrupt), self.assertRaises(InterruptedError):
-                    self.publish(b"different")
-            finally:
-                signal.signal(sig, handler)
+            with patch.object(receive, "point", interrupt), self.assertRaises(InterruptedError):
+                self.publish(b"different")
             self.assertEqual(restored, [previous])
             self.assertEqual(os.readlink(self.ci / "active"), active)
             self.assertEqual(os.readlink(self.ci / "previous"), previous)
@@ -390,6 +386,7 @@ class Receipt(unittest.TestCase):
                 receive.main()
             entry.pw_name = "test-portal"
             receive.main()
+            _umask.assert_called_with(0o077)
             verify.assert_called_once_with("portal")
             with (self.ci / ".lock").open("a") as held:
                 receive.fcntl.flock(held, receive.fcntl.LOCK_EX)
@@ -409,23 +406,18 @@ class Receipt(unittest.TestCase):
 
     @patch.object(receive, "verify_edge")
     @patch.object(receive, "check")
-    def test_cross_signal_before_restore_mask(self, _check, _edge):
+    def test_first_signal_at_recovery_entry(self, _check, edge):
         self.publish()
         active = os.readlink(self.ci / "active")
-        original = receive.point
         restore = receive.restore_links
-        handler = receive.interrupt_once()
+        edge.side_effect = ValueError("edge verification failed")
 
-        def first(link, target):
-            original(link, target)
-            if link.name == "previous" and target == active:
-                handler(signal.SIGTERM, None)
-
-        def second(*args):
-            handler(signal.SIGHUP, None)
+        def interrupted_restore(*args):
+            signal.raise_signal(signal.SIGHUP)
             restore(*args)
+            signal.raise_signal(signal.SIGTERM)
 
-        with patch.object(receive, "point", first), patch.object(receive, "restore_links", second):
+        with patch.object(receive, "restore_links", interrupted_restore):
             with self.assertRaises(InterruptedError):
                 self.publish(b"different")
         self.assertEqual(os.readlink(self.ci / "previous"), "../original")

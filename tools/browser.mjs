@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
 import { withChromium } from "./chromium.mjs";
 
 function policyFrom(caddy) {
-  const headers = [...caddy.matchAll(/^\s*Content-Security-Policy "([^"]+)"\s*$/gm)];
+  const headers = [...caddy.matchAll(/^[ \t]*Content-Security-Policy "([^"]+)"\s*$/gm)];
   assert.equal(headers.length, 1, "Expected exactly one preview policy");
   const policy = headers[0][1];
   assert.deepEqual(
@@ -194,8 +195,11 @@ await withChromium(async (browser) => {
   const apps = process.argv[2] === "preview" ? ["portal", "admin"] : ["portal", "admin", "prior"];
   for (const name of apps) {
     if (name === "prior") {
-      assert.match(process.env.HOME ?? "", /^\/tmp\/portal-[a-zA-Z0-9]{6}$/);
-      assert.equal(process.env.HOME, process.env.TMPDIR);
+      const home = process.env.HOME;
+      assert.ok(home && home === process.env.TMPDIR && home === resolve(home));
+      assert.match(basename(home), /^portal-[a-zA-Z0-9]{6}$/);
+      const dir = lstatSync(home);
+      assert.ok(dir.isDirectory() && dir.uid === process.getuid() && (dir.mode & 0o7777) === 0o700);
     }
     const base = name === "prior" ? `${process.env.HOME}/current/` : `apps/${name}/dist/`;
     const manifest = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
@@ -247,7 +251,7 @@ await withChromium(async (browser) => {
     assert.equal(await page.evaluate(() => navigator.onLine), false);
     if (name !== "prior") {
       assert.equal(document.headers()["content-security-policy"], policy);
-      assert.deepEqual([...loaded].sort(), Object.keys(manifest.files).sort());
+      assert.deepEqual(loaded, new Set(Object.keys(manifest.files)));
       for (const [selector, attribute, suffix] of [
         ["script[type=module][src]", "src", ".js"],
         ["link[rel=stylesheet][href]", "href", ".css"],

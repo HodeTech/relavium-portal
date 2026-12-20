@@ -1,5 +1,5 @@
 """Helsinki test releases. The OS account fixes the destination and archive format."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import fcntl
 import hashlib
 import http.client
@@ -20,6 +20,8 @@ import time
 
 BASE = Path("/opt/relavium-previews")
 LIB = Path(__file__).resolve().parent
+ACTIVE = "ci/active"
+INDEX = "index.html"
 READER_PORT = 18792
 READER_HOST = "relavium-review.localhost"
 MAX = 16 * 1024 * 1024
@@ -47,8 +49,8 @@ def web_files(release):
         assets = root / "assets"
         require(root.is_dir() and assets.is_dir() and not root.is_symlink()
                 and not assets.is_symlink(), "Missing UI root")
-        require({p.name for p in root.iterdir()} == {"index.html", "assets"}, "Unexpected UI entry")
-        paths = [root / "index.html", *assets.iterdir()]
+        require({p.name for p in root.iterdir()} == {INDEX, "assets"}, "Unexpected UI entry")
+        paths = [root / INDEX, *assets.iterdir()]
         require(len(paths) == 3, "Incomplete UI")
         for file in paths:
             name = file.relative_to(release).as_posix()
@@ -154,7 +156,7 @@ def check(app, root, release):
             for name, content in files.items():
                 if name.startswith(ui + "/"):
                     name = name.removeprefix(ui + "/")
-                    path = "/" if name == "index.html" else "/" + name
+                    path = "/" if name == INDEX else "/" + name
                     require(get(port, host, path) == content, "Wrong web content")
             get(port, host, "/artifact.json", 404)
             get(port, host, "/Caddyfile", 404)
@@ -184,7 +186,7 @@ def check(app, root, release):
     else:
         # Original operator snapshots can be traversed only by the Caddy group.
         if release.parent == root / "ci":
-            entry = "index.html" if app == "website" else "catalog/index.html"
+            entry = INDEX if app == "website" else "catalog/index.html"
             require((release / entry).is_file(), "Missing static entry point")
             for file in release.rglob("*"):
                 if file.is_file():
@@ -242,31 +244,54 @@ def resolve_release(root, name):
     return path
 
 
-def restore_links(current, old, previous, prior):
-    # Leave cancellation enabled during activation. A second signal waits for both restores.
-    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP})
+def interrupted(*_):
+    raise InterruptedError("Upload interrupted")
+
+
+@contextmanager
+def activation_signals():
+    # Only raise at activation checkpoints. A first signal can also arrive after
+    # an unrelated failure, before either release pointer has been restored.
+    pending = False
+
+    def defer(*_):
+        nonlocal pending
+        pending = True
+
+    def checkpoint():
+        if pending:
+            interrupted()
+
+    handlers = {}
     try:
-        try:
-            point(current, old)
-        finally:
-            if prior is None:
-                previous.unlink(missing_ok=True)
-                sync_directory(previous.parent)
-            else:
-                point(previous, prior)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            handlers[sig] = signal.signal(sig, defer)
+        yield checkpoint
     finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+def restore_links(current, old, previous, prior):
+    try:
+        point(current, old)
+    finally:
+        if prior is None:
+            previous.unlink(missing_ok=True)
+            sync_directory(previous.parent)
+        else:
+            point(previous, prior)
 
 
 def activate(app, root, name, *, rollback=False):
-    current = root / "ci/active"
+    current = root / ACTIVE
     previous = root / "ci/previous"
     old = os.readlink(current)
     prior = os.readlink(previous) if previous.is_symlink() else None
     if rollback:
         require(name == prior and name != old, "No distinct rollback target")
         outer = root / "current"
-        require(outer.is_symlink() and os.readlink(outer) == "ci/active", "Unexpected operator override")
+        require(outer.is_symlink() and os.readlink(outer) == ACTIVE, "Unexpected operator override")
         require(old == "../" + os.readlink(root / "baseline") or RELEASE.fullmatch(old),
                 "Unknown active release")
         old_release = resolve_release(root, old) if current.exists() else None
@@ -285,22 +310,28 @@ def activate(app, root, name, *, rollback=False):
         reader_identity(new_release)
         if not rollback:
             reader_identity(old_release)
-    try:
-        point(current, name)
-        check(app, root, new_release)
-        verify_edge(app)
-        if old_release is None:
-            previous.unlink()
-            sync_directory(previous.parent)
-        else:
-            point(previous, old)
-    except BaseException:
+    with activation_signals() as checkpoint:
         try:
-            restore_links(current, old, previous, prior)
-        finally:
-            if old_release is not None:
-                check(app, root, old_release)
-        raise
+            point(current, name)
+            checkpoint()
+            check(app, root, new_release)
+            checkpoint()
+            verify_edge(app)
+            checkpoint()
+            if old_release is None:
+                previous.unlink()
+                sync_directory(previous.parent)
+            else:
+                point(previous, old)
+            checkpoint()
+        except BaseException:
+            try:
+                restore_links(current, old, previous, prior)
+            finally:
+                if old_release is not None:
+                    check(app, root, old_release)
+            checkpoint()
+            raise
     print(f"{app} active={name} previous={old if old_release else 'unavailable'}", flush=True)
     return True
 
@@ -339,24 +370,12 @@ def publish(app, root, data, commit, digest):
             shutil.rmtree(retired, ignore_errors=True)
 
 
-def interrupt_once():
-    # Share a single cancellation across TERM and HUP, including the gap before restore_links.
-    pending = {True: True}
-
-    def interrupted(*_):
-        if pending.pop(True, False):
-            raise InterruptedError("Upload interrupted")
-
-    return interrupted
-
-
 def main():
-    os.umask(0o022)
+    os.umask(0o077)
     user = pwd.getpwuid(os.getuid()).pw_name
     app = user.removeprefix("test-")
     require(user == "test-" + app and app in HOSTS, "Unknown receiver identity")
     root = BASE / app
-    interrupted = interrupt_once()
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupted)
     with (root / "ci/.lock").open("a") as lock:
@@ -368,7 +387,7 @@ def main():
             return
         command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
         if command == "probe":
-            active = os.readlink(root / "ci/active")
+            active = os.readlink(root / ACTIVE)
             require((root / "current").samefile(resolve_release(root, active)), "Unexpected layout")
             verify_edge(app)
             print(f"{app} ready {active}")

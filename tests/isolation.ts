@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdtempSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { environment, privateDirectory } from "./environment.ts";
 
@@ -36,14 +37,14 @@ function checkSocket(socket: string) {
     PORTAL_TEST: JSON.stringify({ ...config, socket }),
   });
 }
-const link = `/tmp/portal-${randomBytes(3).toString("hex")}`;
+const link = join(config.socket, `portal-${randomBytes(3).toString("hex")}`);
 symlinkSync(config.socket, link);
 try {
   assert.throws(() => checkSocket(link), /directory without links/);
 } finally {
   unlinkSync(link);
 }
-const loose = mkdtempSync("/tmp/portal-");
+const loose = mkdtempSync(join(config.socket, "portal-"));
 try {
   chmodSync(loose, 0o750);
   assert.throws(() => checkSocket(loose), /expected a private directory/);

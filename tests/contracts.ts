@@ -100,7 +100,7 @@ function checkRevisions() {
   assert.ok(admission?.body.kind === "admission");
   const policyRevision = admission.body.policyRevision;
   assert.deepEqual(read(admission, clock, owner, versions, policyRevision), admission.body);
-  for (const min of [policyRevision + 1, NaN, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+  for (const min of [policyRevision + 1, Number.NaN, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal(read(admission, clock, owner, versions, min), "stale");
   }
   for (const state of ["denied", "revoked"]) {

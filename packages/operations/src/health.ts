@@ -7,10 +7,21 @@ export class Readiness {
   private checked: number | null = null;
   private busy = false;
   constructor(private readonly clock: () => number = () => performance.now()) {}
-  ready() {
+  private last = 0;
+  private sample() {
     const now = readClock(this.clock);
+    if (!Number.isFinite(now) || now < this.last) {
+      this.checked = null;
+      this.last = 0;
+      return Number.NaN;
+    }
+    this.last = now;
+    return now;
+  }
+  ready() {
+    const now = this.sample();
     if (this.checked === null) return false;
-    if (!Number.isFinite(now) || now < this.checked || now - this.checked >= 15000) {
+    if (now - this.checked >= 15000) {
       this.checked = null;
       return false;
     }
@@ -18,11 +29,8 @@ export class Readiness {
   }
   async refresh(check: Probe) {
     if (this.busy) return false;
-    const start = readClock(this.clock);
-    if (!Number.isFinite(start)) {
-      this.checked = null;
-      return false;
-    }
+    const start = this.sample();
+    if (!Number.isFinite(start)) return false;
     this.busy = true;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -40,7 +48,7 @@ export class Readiness {
       });
     try {
       const ok = await Promise.race([result, deadline]);
-      const end = readClock(this.clock);
+      const end = this.sample();
       this.checked = ok === true && end >= start && end - start <= 250 ? start : null;
       return this.ready();
     } finally {

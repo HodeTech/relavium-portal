@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { lstatSync } from "node:fs";
+import { basename, resolve } from "node:path";
 import { z } from "zod";
 
 const isolated = z.strictObject({
   environment: z.literal("isolated"),
   transport: z.literal("memory"),
   hostname: z.literal("127.0.0.1"),
-  socket: z.string().regex(/^\/tmp\/portal-[A-Za-z0-9]{6}$/),
+  socket: z
+    .string()
+    .refine((path) => path === resolve(path) && /^portal-[A-Za-z0-9]{6}$/.test(basename(path))),
 });
 
 export function privateDirectory(path: string, uid: number | undefined) {

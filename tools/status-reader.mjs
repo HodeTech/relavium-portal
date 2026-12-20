@@ -64,7 +64,7 @@ try {
       const body = await response.text();
       assert.ok(Buffer.byteLength(body) <= 128);
       const failure = JSON.parse(body);
-      assert.deepEqual(Object.keys(failure).sort(), ["error", "reference"]);
+      assert.deepEqual(new Set(Object.keys(failure)), new Set(["error", "reference"]));
       assert.match(failure.error, /^(auth|scope|invalid|map|version|conflict|expired)$/);
       assert.match(failure.reference, /^ref-[a-f\d]{10}$/);
       assert.ok(
@@ -227,6 +227,7 @@ try {
   runtime.projector.publish(setup.scope);
   const before = await readStates("en");
   assert.equal(before.get("family-a"), "unknown");
+  assert.ok(!before.has("family-b"));
   const fresh = await runtime.intake.token(setup.credentials.exporter);
   const late = {
     ...events[0],
