@@ -6,7 +6,7 @@ Use the existing Helsinki machine for small, synthetic interactive previews. Kee
 
 ## What runs where
 
-The operator record describes four shared vCPUs, 8 GB RAM and 80 GB local disk. System Caddy handles HTTPS for live and test names. It serves the website and Catalog files directly and forwards platform requests to loopback services. This host shares its disk, public edge, network and failure domain with live traffic. It cannot demonstrate production capacity, isolated real integrations or independent outage reporting.
+The [console inspection](../roadmap/p01-evidence.md#helsinki-console-inspection) confirmed four vCPUs, 8 GB RAM and 80 GB local disk. System Caddy handles HTTPS for live and test names. It serves the website and Catalog files directly and forwards platform requests to loopback services. This host shares its disk, public edge, network and failure domain with live traffic. It cannot demonstrate production capacity, isolated real integrations or independent outage reporting.
 
 ```mermaid
 flowchart LR
@@ -14,12 +14,13 @@ flowchart LR
     edge --> auth["Test hosts · separate logins"]
     auth --> copies["Static website and Catalog copies"]
     auth --> held["API and gateway · 503"]
-    auth --> legacy["Earlier status preview · verify process"]
+    auth --> legacy
     auth --> portal
     auth --> reader
     auth --> management
     auth --> staff
-    subgraph budget["previews.slice · configured loopback services"]
+    subgraph budget["previews.slice · observed services"]
+        legacy["Earlier status preview"]
         portal["Portal and Admin · one Caddy"]
         reader["UptimeFinch reader"]
         management["UptimeFinch management"]
@@ -27,7 +28,7 @@ flowchart LR
     end
 ```
 
-The diagram shows the configured services. Check [the dated evidence](../roadmap/p01-evidence.md#shared-cx33-verification) for what was observed over HTTPS and what still requires host access.
+The diagram combines the intended routing with the observed service inventory. See [HTTPS checks](../roadmap/p01-evidence.md#shared-cx33-verification) and [host measurements](../roadmap/p01-evidence.md#helsinki-console-inspection). Verify the upstream bindings before changing any route.
 
 | Surface | Routing and ownership | Operating decision |
 | --- | --- | --- |
@@ -38,7 +39,7 @@ The diagram shows the configured services. Check [the dated evidence](../roadmap
 | API and gateway | `test-api.relavium.ai` and `test-gateway.relavium.ai` return an authenticated 503 at the edge. | Preserve these reservations. The current [API](../../apps/api/src/main.ts) and [gateway](../../apps/gateway/src/main.ts) export in-process handlers. Neither provides a deployable service listener. |
 | Worker and storage | The [worker](../../apps/worker/src/main.ts) consumes an injected receiver. [PostgreSQL](../decisions/0009-private-recovery.md) is disposable in the local lab. | Run with synthetic fixtures on the workstation or in private CI. No public worker endpoint, idle database, cache or production job consumer here. |
 | UptimeFinch | [Reader](../../../UptimeFinch/docs/runbooks/helsinki-preview.md) on `test-status.uptimefinch.com` at 18792. [Customer management and workforce](../../../UptimeFinch/docs/runbooks/helsinki-commercial.md) on `test-management.uptimefinch.com` at 18790 and `test-admin.uptimefinch.com` at 18791. | Keep the product's own three services. The reader publication account controls only the public synthetic bundle. Preserve the management and workforce SQLite stores during releases. Commercial state and enrollment stay separate from the reader. |
-| Earlier Relavium status preview | `test-status.relavium.ai` still responds with the previous reader marker. | Keep out of UptimeFinch release health checks. Confirm the running unit and consumers before any consolidation. Preserve `status.relavium.ai` for independent production status. |
+| Earlier Relavium status preview | `test-status.relavium.ai` still responds with the previous reader marker. | Keep out of UptimeFinch release health checks. Confirm the route and consumers before any consolidation. Preserve `status.relavium.ai` for independent production status. |
 
 ### Static previews
 
@@ -48,13 +49,13 @@ If either static origin is retired, have its repository owner suspend the manual
 
 ### Status duplication
 
-The two protected reader addresses returned identical synthetic status JSON in English and Turkish on 2026-12-20. Their HTML, history, bulletin and preview headers differed. Identical JSON does not prove shared processes or interchangeable presentation. Prefer the UptimeFinch reader for new checks.
+The two protected reader addresses returned identical synthetic status JSON in English and Turkish on 2026-12-20. Their HTML, history, bulletin and preview headers differed. The console showed two distinct reader services in the shared slice. The earlier service accounted for about 39 MiB at idle. The observation does not establish whether the audiences can share a presentation. Prefer the UptimeFinch reader for new checks.
 
 Before removing the earlier reader, verify its actual binding, outstanding clients and branding with both owners. If both audiences can share the new reader, retain separate authentication and a fixed upstream host. Rehearse a switch with preserved prior routing and compare both locales, history, bulletin, staff denial and live-site health. Restore the previous route on disagreement. Retire the former process only after proving it has no remaining consumers. No shutdown, route change or new public alias is authorized by this note.
 
 ## Shared resource budget
 
-These are source configurations, not measured consumption or guaranteed reservations. The [preview slice](../../infra/hetzner/previews.slice) limits the group to two CPUs and 3 GiB with a 2,500 MiB high watermark, zero swap and 192 tasks. System Caddy and its static requests are outside this limit. The parent limits apply across all members under [systemd resource control](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html).
+The table shows source limits for the four maintained units. The [fifth observed unit](../roadmap/p01-evidence.md#helsinki-console-inspection) is the earlier reader. Its individual limits still need verification. The [preview slice](../../infra/hetzner/previews.slice) limits the group to two CPUs and 3 GiB with a 2,500 MiB high watermark, zero swap and 192 tasks. System Caddy and its static requests are outside this limit. The parent limits apply across all members under [systemd resource control](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html).
 
 | Reviewed unit | CPU quota | Memory max | Task limit |
 | --- | ---: | ---: | ---: |
@@ -64,7 +65,7 @@ These are source configurations, not measured consumption or guaranteed reservat
 | [UptimeFinch workforce](../../../UptimeFinch/infra/hetzner/uptimefinch-test-workforce.service) | 50% | 384 MiB | 48 |
 | Four unit ceilings combined | 250% | 1,664 MiB | 192 |
 
-The four CPU ceilings already exceed the shared quota and the task ceilings equal the parent limit. Include any additional reader or helper on the host. Check child throttling counters even when the parent is below quota. Do not treat unused nominal memory as deployment capacity. Build off-host. Keep load tests, database restoration, mass imports and synthetic traffic sweeps away from this VM.
+The four CPU ceilings already exceed the shared quota and the task ceilings equal the parent limit. Include the earlier reader and any helper in the measured totals. Check child throttling counters even when the parent is below quota. Do not treat unused nominal memory as deployment capacity. Build off-host. Keep load tests, database restoration, mass imports and synthetic traffic sweeps away from this VM.
 
 Use the [read-only resource report](../../infra/hetzner/preview-usage.sh) through the approved operator session on the host. Compare snapshots at idle, during a representative UI review and after a release. Inspect available system memory, per-unit and group tasks, CPU throttling, memory pressure and OOM counters, disk space, retained copies and both UptimeFinch state directories. Check live-site latency separately. Cumulative counters require a before and after comparison. Stop expansion if host evidence is missing, resource limits are hit, live traffic regresses or disk cannot hold the incoming and rollback copies. Revert the latest affected preview before raising limits.
 

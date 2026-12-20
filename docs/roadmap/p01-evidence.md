@@ -238,10 +238,24 @@ Keep the explicit local rollback command and reject an inherited SSH command. Or
 | --- | --- | --- |
 | Clean Darwin arm64 checkout and [Ubuntu PR](https://github.com/HodeTech/relavium-portal/actions/runs/50645890036) | Frozen install, five builds, EN/TR browser checks, storage and cold recovery, preview validation and 32 operator and receiver tests passed. The tests include deadline expiry during a slow read, both pointers restored and the deployment policy with missing or bypassable approval. Local ShellCheck, actionlint and the four offline UptimeFinch comparisons passed. | PASS |
 | [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156276621560) | Gate passed with A for all three ratings. 10 maintenance suggestions remain. Explicit PostgreSQL role and purpose checks stay readable without dynamic SQL. The composite live region contains a heading, block text and meter. Replacing that container with an inline calculation result would change its content model. | PASS |
-| Existing Helsinki preview, authorized HTTPS | Both UI roots challenged anonymous requests and returned 200 after authentication. Both hid the manifest and Caddyfile. API and gateway returned 401 then 503. The two status origins returned matching component data in English and Turkish. Only the UptimeFinch origin reported the synthetic marker. This does not identify the number of running processes. | PASS |
+| Existing Helsinki preview, authorized HTTPS | Both UI roots challenged anonymous requests and returned 200 after authentication. Both hid the manifest and Caddyfile. API and gateway returned 401 then 503. The two status origins returned matching component data in English and Turkish. Only the UptimeFinch origin reported the synthetic marker. See the [separate console check](#helsinki-console-inspection) for the service inventory. | PASS |
 | Served byte parity with `e7f060f` | The comparison exited 1 at Portal HTML after intentional UI changes. Later paths were not compared. Repeat on the selected revision before any dispatch and require all six matches afterwards. | FAIL |
-| CX33 operation and test dispatch | No pinned operator profile was supplied to this session. Verify the installed units, receiver, resource counters, active and previous pointers and both reader audiences before consolidation or publication. The workflow was absent from the default branch. The test environment was limited to development but had no independent reviewer and allowed administrator bypass. | BLOCKED |
+| Test dispatch | The workflow was absent from the default branch. The test environment was limited to development but had no independent reviewer and allowed administrator bypass. | BLOCKED |
 | Actual deployment and paid resources | No merge, release switch, listener or repository settings change, new resource or connected service test. | NOT RUN |
+
+##### Helsinki console inspection
+
+**2026-12-20 · Codex · P01-05 · Read-only owner-authorized console and protected HTTPS.** The operator session in Hetzner Console supplied host evidence independently of SSH. The workstation checked the protected responses.
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| Idle CX33 sample, Helsinki, 16:04 UTC | 4 vCPUs, 8 GB RAM and 80 GB local disk. The OS reported 7,060 MiB available out of 7,746 MiB, no swap, 70 GiB free on the root filesystem and 3% used. All three load averages rounded to 0.00. | PASS |
+| Preview group | 43 tasks and about 243 MiB across Portal and Admin (10 MiB), the earlier reader (39 MiB), UptimeFinch reader (28 MiB), management (76 MiB) and workforce (90 MiB). System Caddy was separate. The group had a two-CPU quota, 2,500 MiB high watermark, 3 GiB hard limit and a 243.3 MiB recorded peak. Group counters showed no throttling, high or max events or OOM kills. | PASS |
+| Release identity | `current` pointed to `ci/active`. Both active and baseline selected `1143552`. No `ci/previous` existed. The six authenticated responses matched the [historical SHA-256 record](../../tests/fixtures/preview-1143552.json). Protected health checks passed. | PASS |
+| Served byte parity with `67518d2` | The comparison stopped at the expected Portal HTML difference. The new pair has not been published. | FAIL |
+| Installed receiver parity | The installed receiver SHA-256 began with `77defa09`. [The reviewed file](../../infra/hetzner/test-deploy/receive.py) at `67518d2` began with `8d7ebfce`. Do not infer which features are installed, replace the operator copy blindly or rely on the PR recovery behavior on this machine. | FAIL |
+| Deployment path | The test deployment service had a running task. The provider console showed no attached cloud firewall. Earlier host firewall output showed broad test deployment rules. This does not establish current reachability or an approved source restriction. The infrastructure owner must reconcile the installed receiver and verify listener policy, source restrictions and recovery under the [operator procedure](../../infra/hetzner/test-deploy/README.md) before publication. | BLOCKED |
+| Expansion and reader consolidation | A single idle observation cannot establish capacity. Repeat [per-service and storage measurements](../architecture/helsinki-test.md#shared-resource-budget) during an authorized review and after a release. Confirm routing and both audiences before retiring the earlier reader. | NOT RUN |
 
 ##### CLI baseline comparison
 
@@ -250,15 +264,26 @@ Run both [host comparisons](../runbooks/development-environment.md#reproduce-loc
 | Relavium source on Darwin arm64, Node 22.23.1 | Result | Verdict |
 | --- | --- | --- |
 | `e18cd3bce9b49dc265990871873f51ece4a564a5` · prior-hosts | 43 library, 11 provider, 175 CLI and 3 selected chat and workflow tests passed. | PASS |
-| `6697f305b25e1919f30a2c1959aed935dd80c136` · hosts | The same 232 selected checks passed, including account-free workflow completion in text and structured output, one-turn chat, Home, direct setup, signed catalog, resume and keychain adapter behavior. | PASS |
+| `6697f305b25e1919f30a2c1959aed935dd80c136` · hosts | The same 232 named cases passed with an added assertion for an unavailable Home snapshot. Coverage includes account-free workflow completion in text and structured output, one-turn chat, Home, direct setup, signed catalog, resume and keychain adapter behavior. | PASS |
 | Approved Managed client range and host rollout | Source comparisons filtered 45 provider and 313 command tests per revision. No installed distribution, real credential store, Windows or Linux CLI qualification, or approved Managed reader pairing is implied. Relavium must confirm the [contract split](handoffs.md#cli-contract-ownership) before full R5-01 acceptance. | NOT RUN |
+
+##### Isolated foundation acceptance
+
+**2026-12-20 · Codex · Portal `67518d2` · P00-08 only.** Three independent reviewers examined deployment policy, clock continuity and the CLI comparison at `a81ce30`. The follow-up added pending-probe and buffered-minute assertions and clarified the runbooks. Three fresh reviewers checked recovery, evidence and the acceptance criteria at `67518d2`. The second review clarified the additional Home assertion above.
+
+| Input | Reviewed evidence | Verdict |
+| --- | --- | --- |
+| P01-01 after P00-08 | [ADR-0008](../decisions/0008-isolated-toolchain.md) records the pinned selection, limits and fallbacks. A clean Darwin arm64 checkout with Node 22.23.1 and pnpm 10.34.10 passed frozen offline installation, type and input checks, PostgreSQL, stream backpressure, cancellation and drain. | PASS |
+| P01-02 after P01-01 | All five direct contract consumers built independently. The Portal rollback preserved the stream, Admin bytes and compatibility with seven projections. The prior reader refused five invalid cases. Isolated EN/TR browser checks and both static previews passed without production secrets. | PASS |
+| Regression suite | `pnpm run ci`, `pnpm run check:preview`, all four offline UptimeFinch comparisons, 32 operator and receiver tests, ShellCheck and actionlint passed. The clock tests include an outstanding probe across a clock reset and a buffered minute across a delayed finish. | PASS |
+
+The [register](tracking.md#p01) accepts P01-01 and then P01-02 for isolated use. These checks confer no integration, deployment or release authority. The [implementation workflow](../../.agents/skills/implement-task/SKILL.md) still applies. The updated [local runbook](../runbooks/development-environment.md#reproduce-locally) covers the native adapter and [publication guidance](../runbooks/helsinki-preview.md#publish-to-helsinki-test) keeps private branch policy separate from environment approval.
 
 ### Remaining P01 acceptance
 
-- **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
-- **P01-03** needs Relavium's complete R5-01 baseline, approved ownership and compatible host versions. Use the corrected UptimeFinch reader pin for the local late-event comparison. Require agreement on the actual selected version before real exchange.
+- **P01-03** needs Relavium's approval of the [R5-01 contract split and host range](#cli-baseline-comparison) and an offline demonstration of its reader consuming account and window examples. Use the corrected UptimeFinch reader pin for the local late-event comparison. Require agreement on the actual selected version before real exchange.
 - **P01-04** awaits review of scope isolation, recovery, audit and replay against accepted application and contract inputs.
-- **P01-05** remains in progress. Allocation remains deferred. Once the owner confirms production deployment readiness and approves the [separate qualification scope](../runbooks/production-readiness.md), reconcile the preview with the [operating boundaries](../runbooks/private-environments.md), confirm actual sizing, costs, operator access, private routes and backup destinations, then demonstrate staging isolation and reversal under the appropriate authority.
+- **P01-05** remains in progress. Keep [test publication on hold](../runbooks/helsinki-preview.md#publish-to-helsinki-test). Production allocation remains deferred. Once the owner confirms production deployment readiness and approves the [separate qualification scope](../runbooks/production-readiness.md), reconcile the preview with the [operating boundaries](../runbooks/private-environments.md), confirm actual sizing, costs, operator access, private routes and backup destinations, then demonstrate staging isolation and reversal under the appropriate authority.
 - **P01-06** awaits review of the local incident and delivery evidence and acceptance of P01-04 and P01-05. Keep independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#uptimefinch-acceptance).
 
 **Review prompt.** Review the changes since `e19d62c`. Check the actual workspace identity after a script swap and the source totals after repeated receipts. Confirm that stored history cannot reinstate a retired public family. Retain historical late-event results separately from the corrected reader.
