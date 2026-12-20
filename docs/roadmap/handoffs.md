@@ -6,6 +6,18 @@
 
 Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md) for host behavior, [Catalog](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md) for publication and the Portal phase plans for the services. This page identifies the evidence one owner needs from another. Keep payloads and wire formats in their designated reference documents.
 
+## CLI contract ownership
+
+Use the following split for isolated R5-01 and P01-03 comparisons. Relavium owns client behavior and approval of compatible hosts. Record each supported release and the negotiated revision before claiming Managed interoperability.
+
+| Surface | Producer and responsibility | Consumer check |
+| --- | --- | --- |
+| Home, chat, workflows, direct providers and local credentials | Relavium controls the CLI, device custody, offline resume and local budget decisions. | Keep an account-free direct run available. Portal receives no workflow history or local credentials. |
+| Account, limits, device approval, dispatch, usage and order status | Portal owns the [versioned contracts](../reference/service-contracts.md#isolated-pilot-1), service authority and durable outcomes. | Relavium must consume account and window examples offline, reject incompatible revisions and preserve an uncertain attempt for status lookup. |
+| Signed technical seed and publication | Catalog authors technical candidates. Relavium owns the official reader. Portal selects approved Managed offers. | Repeat the version and withdrawal checks when either reader or source changes. |
+
+Keep legacy login commands, domain references and disputed commercial ownership with [P00-05](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) and R5-00. Desktop and VS Code qualification follow their separate host tasks.
+
 ## Exchange and review
 
 1. Identify producer and consumer revisions, example set, supported versions and the last compatible release. Use the producing task as the handoff reference in the [register](tracking.md).
@@ -15,7 +27,7 @@ Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.m
 
 ## Direct dependencies across repositories
 
-For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#stack-and-client-input) and [unchanged P01-03 examples](../reference/pilot-1.json) and the [versioned supplement](../reference/pilot-2.json) under the [reader rules](../reference/service-contracts.md#isolated-pilot-1). The baseline is a tested client source subset. Relavium still owns real reader and host compatibility. No supported Managed client range is inferred.
+For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#stack-and-client-input) and [unchanged P01-03 examples](../reference/pilot-1.json) and the [versioned supplement](../reference/pilot-2.json) under the [reader rules](../reference/service-contracts.md#isolated-pilot-1). The [CLI baseline comparison](p01-evidence.md#cli-baseline-comparison) covers two pinned client source revisions. Relavium still owns real reader and host compatibility. No supported Managed client range is inferred.
 
 | Producer | Consumers | Evidence to exchange |
 | --- | --- | --- |

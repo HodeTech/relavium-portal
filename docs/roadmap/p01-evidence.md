@@ -221,7 +221,7 @@ Two rounds with independent reviewers examined `c538fa5` and `9f4a341`. The firs
 | Darwin, `pnpm run test:status` | All four pinned UptimeFinch archives matched their expected behaviors. At 24 hours a new event returned 202 and replay returned 200. At 24 hours plus 1 ms the first three readers accepted a new event and `9a32958` returned 422. Interrupting a separate comparison stopped the child and removed the private directory. | PASS |
 | [Ubuntu x64, PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/50635532351) | Chrome 158.0.8127.88, local CI, 30 receiver and operator tests and packaging of both UI roots passed. Upload and deployment were skipped. | PASS |
 | [SonarCloud, 83fdb76](https://github.com/HodeTech/relavium-portal/runs/156244041717) | Reliability, security and maintainability A. No outstanding bugs or vulnerabilities. Duplication 0.6%. All hotspots reviewed. 30 nonblocking maintenance findings remain, including repeated PostgreSQL role literals analyzed as PL/SQL and style and complexity suggestions. No exclusions, suppressions or gate changes. | PASS |
-| Test deployment controls | GitHub restricts the environment to `development` but lacks independent required reviewers and branch protection. [Keep manual publication on hold](../runbooks/helsinki-preview.md#publish-to-helsinki-test). Installed configuration and resource usage still require operator evidence. | BLOCKED |
+| Test deployment controls | At this revision the workflow required a protected branch and independent environment approval. The owner later deferred branch protection. The environment still lacks independent reviewers. [Keep manual publication on hold](../runbooks/helsinki-preview.md#publish-to-helsinki-test). Installed configuration and resource usage still require operator evidence. | BLOCKED |
 | Live deployment, connected staging, production provisioning | No host changes, real credentials, payments or service integrations exercised by these tests. | NOT RUN |
 
 **Review dispositions.** Retain the approved [Option B](../architecture/production.md) and its cost assumptions. The application roles share VMs with separate identities and resource limits. Simultaneous site losses outside the approved capacity envelope remain stop and recovery cases. Preserve the original [pilot-1 data](../reference/pilot-1.json). The [replay instructions and supplement](../reference/service-contracts.md#isolated-pilot-1) distinguish the pending reservation from the four revised contracts. `1168116` exists but predates the application examples. The older six-file baseline remains historical after deliberate UI changes.
@@ -229,6 +229,29 @@ Two rounds with independent reviewers examined `c538fa5` and `9f4a341`. The firs
 Keep the explicit local rollback command and reject an inherited SSH command. Ordinary publication still requires a healthy active pair. Only rollback may recover a missing active directory. The reported key comparison needs no change because the validated restricted-key line places key material in field three. Retain explicit SQL policies and the tested live region. The static analysis suggestions do not establish a behavior defect in those cases. Full F14/F17 concurrency, a deployed prior reader, connected failover and off-site recovery require their owning acceptance checks. Synthetic evidence cannot establish those outcomes.
 
 **Workflow review.** The [development runbook](../runbooks/development-environment.md#reproduce-locally) records the runner-specific browser selection and the [publication procedure](../runbooks/helsinki-preview.md#publish-to-helsinki-test) distinguishes a reviewed byte difference from a failed health check. The existing implementation workflow still applies. Local checks remain within P00-08. A real integration still requires P00-07.
+
+#### Private preview and CLI follow-up
+
+**2026-12-20 · Portal `a81ce30` · P00-08 and the existing private preview scope.** The owner deferred branch protection for this private repository. Keep independent deployment approval separate. No remote configuration was changed.
+
+| Environment | Observed result | Verdict |
+| --- | --- | --- |
+| Clean Darwin arm64 checkout and [Ubuntu PR](https://github.com/HodeTech/relavium-portal/actions/runs/50645890036) | Frozen install, five builds, EN/TR browser checks, storage and cold recovery, preview validation and 32 operator and receiver tests passed. The tests include deadline expiry during a slow read, both pointers restored and the deployment policy with missing or bypassable approval. Local ShellCheck, actionlint and the four offline UptimeFinch comparisons passed. | PASS |
+| [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156276621560) | Gate passed with A for all three ratings. 10 maintenance suggestions remain. Explicit PostgreSQL role and purpose checks stay readable without dynamic SQL. The composite live region contains a heading, block text and meter. Replacing that container with an inline calculation result would change its content model. | PASS |
+| Existing Helsinki preview, authorized HTTPS | Both UI roots challenged anonymous requests and returned 200 after authentication. Both hid the manifest and Caddyfile. API and gateway returned 401 then 503. The two status origins returned matching component data in English and Turkish. Only the UptimeFinch origin reported the synthetic marker. This does not identify the number of running processes. | PASS |
+| Served byte parity with `e7f060f` | The comparison exited 1 at Portal HTML after intentional UI changes. Later paths were not compared. Repeat on the selected revision before any dispatch and require all six matches afterwards. | FAIL |
+| CX33 operation and test dispatch | No pinned operator profile was supplied to this session. Verify the installed units, receiver, resource counters, active and previous pointers and both reader audiences before consolidation or publication. The workflow was absent from the default branch. The test environment was limited to development but had no independent reviewer and allowed administrator bypass. | BLOCKED |
+| Actual deployment and paid resources | No merge, release switch, listener or repository settings change, new resource or connected service test. | NOT RUN |
+
+##### CLI baseline comparison
+
+Run both [host comparisons](../runbooks/development-environment.md#reproduce-locally) on the committed archives. The initial extended run without the macOS filesystem adapter failed eight catalog installation cases. Changing only the temporary path did not resolve them. Building the pinned adapter offline restored all 35 catalog installation cases without changing the tests. Each run below used its own frozen graph, SQLite build, permission adapter, synthetic provider and mock keychain.
+
+| Relavium source on Darwin arm64, Node 22.23.1 | Result | Verdict |
+| --- | --- | --- |
+| `e18cd3bce9b49dc265990871873f51ece4a564a5` · prior-hosts | 43 library, 11 provider, 175 CLI and 3 selected chat and workflow tests passed. | PASS |
+| `6697f305b25e1919f30a2c1959aed935dd80c136` · hosts | The same 232 selected checks passed, including account-free workflow completion in text and structured output, one-turn chat, Home, direct setup, signed catalog, resume and keychain adapter behavior. | PASS |
+| Approved Managed client range and host rollout | Source comparisons filtered 45 provider and 313 command tests per revision. No installed distribution, real credential store, Windows or Linux CLI qualification, or approved Managed reader pairing is implied. Relavium must confirm the [contract split](handoffs.md#cli-contract-ownership) before full R5-01 acceptance. | NOT RUN |
 
 ### Remaining P01 acceptance
 

@@ -491,7 +491,12 @@ assert.ok(await monotonic.refresh(async () => true));
 for (const broken of [Number.NaN, now - 1]) {
   const delayedProbe = Promise.withResolvers<boolean>();
   const before = now;
-  const refresh = monotonic.refresh(() => delayedProbe.promise);
+  const started = Promise.withResolvers<void>();
+  const refresh = monotonic.refresh(() => {
+    started.resolve();
+    return delayedProbe.promise;
+  });
+  await started.promise;
   now = broken;
   assert.ok(!monotonic.ready());
   now = before;
@@ -753,6 +758,7 @@ assert.equal(recovered.internal.complete, false);
 now = start;
 // Move the minute boundary through every sample of a single pulse. A slot
 // already counted as missed cannot close twice, and an open slot must close.
+const seenMisses = new Set<number>();
 for (let crossing = 0; crossing < 16; crossing++) {
   let samples = 0;
   const ticking = observed(() => {
@@ -764,14 +770,17 @@ for (let crossing = 0; crossing < 16; crossing++) {
   assert.ok(first);
   now = start + 120000;
   const second = await ticking.pulse(healthy);
+  seenMisses.add(first.missed);
   if (first.missed === 0) assert.equal(second?.missed, 0);
   else {
     assert.equal(first.missed, 1);
     assert.equal(second, undefined);
   }
   assert.equal(await ticking.pulse(healthy), undefined);
+  assert.equal(ticking.status().buffered, 2 - first.missed);
   now = start;
 }
+assert.deepEqual(seenMisses, new Set([0, 1]));
 const rollover = worker(rehearsal).observations(() => now++, sink);
 now = start + 119999;
 assert.equal(rollover.finish(healthy).missed, 1);
