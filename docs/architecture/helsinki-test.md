@@ -8,6 +8,27 @@ Use the existing Helsinki machine for small, synthetic interactive previews. Kee
 
 The operator record describes four shared vCPUs, 8 GB RAM and 80 GB local disk. System Caddy handles HTTPS for live and test names. It serves the website and Catalog files directly and forwards platform requests to loopback services. This host shares its disk, public edge, network and failure domain with live traffic. It cannot demonstrate production capacity, isolated real integrations or independent outage reporting.
 
+```mermaid
+flowchart LR
+    edge["System Caddy · HTTPS"] ---> live["Live website and Catalog files"]
+    edge --> auth["Test hosts · separate logins"]
+    auth --> copies["Static website and Catalog copies"]
+    auth --> held["API and gateway · 503"]
+    auth --> legacy["Earlier status preview · verify process"]
+    auth --> portal
+    auth --> reader
+    auth --> management
+    auth --> staff
+    subgraph budget["previews.slice · configured loopback services"]
+        portal["Portal and Admin · one Caddy"]
+        reader["UptimeFinch reader"]
+        management["UptimeFinch management"]
+        staff["UptimeFinch workforce"]
+    end
+```
+
+The diagram shows the configured services. Check [the dated evidence](../roadmap/p01-evidence.md#shared-cx33-verification) for what was observed over HTTPS and what still requires host access.
+
 | Surface | Routing and ownership | Operating decision |
 | --- | --- | --- |
 | Live Relavium website and Catalog | System Caddy serves their independent production roots. The other repositories control publication. | Keep live roots, feed, release pointers and deployment accounts outside all test changes. |

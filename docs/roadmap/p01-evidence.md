@@ -183,6 +183,23 @@ Three independent reviewers examined `b67f9d3` for placement, infrastructure cos
 
 **Owner decision · 2026-12-20.** The product owner approved [Option B](../decisions/0010-pilot-production.md#decision) for the production pilot and acknowledged the [Europe-wide risk](../decisions/0010-pilot-production.md#europe-wide-outage-risk). Revisit DRC planning after the platform is operational. The design approval leaves [deployment readiness, cost approval and release](../runbooks/production-readiness.md#decisions-in-order) separate.
 
+### Shared CX33 verification
+
+**2026-12-20 · P01-05 · Codex · Portal `9fe5f98` · UptimeFinch `7ac9044`.** The [Helsinki test layout](../architecture/helsinki-test.md) covers the existing host. This review used isolated local builds and read-only HTTPS requests to the owner's test previews. Check the installed receiver separately before relying on changes in this repository.
+
+| Environment and check | Observed result | Verdict |
+| --- | --- | --- |
+| Clean local `development` build on Darwin arm64 | Frozen offline install, `pnpm run ci`, `pnpm run check:preview --baseline` and `pnpm run test:status` passed. Five builds, EN/TR Chromium and disposable PostgreSQL recovery passed. The three pinned reader comparisons reproduced the known late-event difference above. That agreement remains open. | PASS |
+| Receiver and operator scripts, offline | All 16 tests passed. Checked incomplete and switched roots, repeat uploads, failed reads, absent Basic challenges, missing counters, stale readers, interruption and rollback from damaged content. ShellCheck passed. Packed both rebuilt UI roots and verified the six files through the receiver. | PASS |
+| UptimeFinch synthetic reader on disposable loopback | Built the pinned ten-file export offline. Matched the binding and snapshot, synthetic header, Turkish banner, status, history, bulletin and denied staff route. The listener used an ephemeral loopback port. The service restart was mocked. | PASS |
+| Protected Portal and Admin HTTPS | [Workstation comparison](../../infra/hetzner/check-preview.sh) confirmed separate challenges, authenticated 200 responses, matching bytes for both HTML, JS and CSS sets, and 404 for each manifest. API and gateway returned 401 then the reserved 503 at both tested paths. No new UI upload was needed. | PASS |
+| Website and Catalog HTTPS | Both live entry points returned 200. Both private copies required authentication. The website, Catalog browser and its provider file loaded. The private Catalog copy returned 404 for `/v1/`. Keep the separate feed rehearsal. | PASS |
+| Status and commercial HTTPS | UptimeFinch reader returned the synthetic sample, EN/TR pages and status data. Staff, subscription and observation routes were unavailable there. Both commercial login screens loaded behind separate challenges. No application sign-in was attempted. The earlier Relavium status address returned the same EN/TR JSON but different presentation and headers. | PASS |
+| Installed configuration, capacity and duplicate processes | The pinned operator SSH session timed out before login. Infrastructure owner to verify installed receiver, active units, retained disk, [resource counters](../../infra/hetzner/preview-usage.sh) and earlier reader consumers before consolidation or expansion. HTTPS cannot establish these facts. | BLOCKED |
+| Host changes and connected staging | No release switch, service restart, host load test, DNS or firewall edit, paid allocation or connected integration. Production readiness and P00-07 remain separate. | NOT RUN |
+
+Two independent reviewers examined `cd6021c`. Their findings led to `4417156` covering rollback integrity, content equality, reader identity, state directories and per-service accounting. Two fresh reviewers examined that revision. The corrections in `9fe5f98` preserve cancellation and recovery from a damaged active release, distinguish Portal from Admin, check browser challenges and include memory pressure. The [development runbook](../runbooks/development-environment.md#preview-and-status-checks) now separates offline artifact checks from authorized HTTPS comparison. No permission or task dependency changed.
+
 ### Remaining P01 acceptance
 
 - **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
