@@ -29,7 +29,9 @@ def archive(files):
 
 def ui(script=b"fixture"):
     for name in ("portal", "admin"):
-        yield name + "/index.html", b'<script src="/assets/index-1.js"></script><link href="/assets/index-1.css">'
+        title = f"<title>Relavium · {name.title()}</title>"
+        yield name + "/index.html", (title + '<script src="/assets/index-1.js"></script>'
+                                     '<link href="/assets/index-1.css">').encode()
         yield name + "/assets/index-1.js", script
         yield name + "/assets/index-1.css", b"body{}"
 
@@ -90,6 +92,13 @@ class Receipt(unittest.TestCase):
         with self.assertRaises(ValueError):
             receive.resolve_release(self.root, "../../outside")
 
+    def test_wrong_ui_origin(self):
+        for portal, admin in (("Admin", "Portal"), ("Portal", "Portal"), ("Admin", "Admin")):
+            files = [(p, data.replace(b"Portal", portal.encode()) if p.startswith("portal/")
+                      else data.replace(b"Admin", admin.encode())) for p, data in ui()]
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "Wrong preview origin"):
+                receive.unpack("portal", archive(files), Path(tmp))
+
     def test_reader_needs_current_and_matching_snapshot(self):
         for files in (reader()[:4], reader()[:5], reader()[:5] + [(reader()[-1][0], b"{}")],
                       reader(2)[:4] + reader()[4:]):
@@ -139,6 +148,28 @@ class Receipt(unittest.TestCase):
         self.assertEqual(os.readlink(self.ci / "active"), "../original")
         edge.assert_not_called()
 
+    @patch.object(receive, "verify_edge")
+    @patch.object(receive, "get")
+    @patch.object(receive.subprocess, "run")
+    def test_reader_cancellation_and_recovery(self, run, get, edge):
+        receive.unpack("uptimefinch", archive(reader()), self.root / "original")
+        data = archive(reader(2))
+        digest = hashlib.sha256(data).hexdigest()
+        healthy = [b"TEST ", b'{"page":"example","revision":1,"components":[]}', b"", b"Bulletin", b""]
+        get.side_effect = [InterruptedError(), *healthy]
+        with self.assertRaises(InterruptedError):
+            receive.publish("uptimefinch", self.root, data, "b" * 40, digest)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(os.readlink(self.ci / "active"), "../original")
+        self.assertFalse((self.ci / "previous").is_symlink())
+        edge.assert_not_called()
+        get.side_effect = [*healthy, *healthy]
+        receive.publish("uptimefinch", self.root, data, "b" * 40, digest)
+        next((self.root / "current/fixture/snapshots").rglob("current.json")).unlink()
+        receive.activate("uptimefinch", self.root, "../original", rollback=True)
+        self.assertEqual(run.call_count, 4)
+        self.assertEqual(os.readlink(self.ci / "active"), "../original")
+
     @patch.object(receive.http.client, "HTTPSConnection")
     def test_edge_checks_only_the_publishing_product(self, connect):
         response = connect.return_value.getresponse.return_value
@@ -184,7 +215,8 @@ class Receipt(unittest.TestCase):
         self.publish()
         self.assertEqual((self.root / "current/Caddyfile").read_text(), "fixed")
         self.assertEqual(os.readlink(self.ci / "previous"), "../original")
-        receive.activate("portal", self.root, os.readlink(self.ci / "previous"))
+        (self.root / "current/admin/assets/index-1.js").unlink()
+        receive.activate("portal", self.root, os.readlink(self.ci / "previous"), rollback=True)
         self.assertTrue((self.root / "current").samefile(self.root / "original"))
         self.assertEqual(check.call_count, 2)
         self.assertEqual(edge.call_count, 2)
@@ -253,6 +285,6 @@ class Receipt(unittest.TestCase):
             else:
                 path.unlink()
             with self.assertRaises(ValueError):
-                receive.activate("portal", self.root, "../original")
+                receive.activate("portal", self.root, "../original", rollback=True)
             self.assertEqual(os.readlink(self.ci / "active"), active)
         self.assertEqual(get.call_count, 16)

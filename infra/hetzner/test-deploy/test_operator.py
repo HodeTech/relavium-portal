@@ -39,10 +39,17 @@ while [ "$#" -gt 0 ]; do
 done
 echo "X-Robots-Tag: noindex
 Cache-Control: no-store
+$CHALLENGE
 Content-Security-Policy: connect-src 'none'" >"$headers"
 echo '<title>Relavium · Portal</title>' >"$body"
 echo "$status"
 """)
+        for challenge in ("", 'WWW-Authenticate: Bearer realm="Test"'):
+            self.env["CHALLENGE"] = challenge
+            result = self.execute(HETZNER / "check-preview.sh", "--compare")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("missing Basic challenge", result.stderr)
+        self.env["CHALLENGE"] = 'WWW-Authenticate: Basic realm="Test"'
         for code, detail in [(1, "index differs"), (2, "comparison inconclusive")]:
             self.stub("cmp", f"exit {code}")
             result = self.execute(HETZNER / "check-preview.sh", "--compare")
@@ -67,7 +74,7 @@ echo "$status"
                     "uptimefinch-test-workforce", "older-reader")
         for directory in [group, *(group / f"{unit}.service" for unit in services)]:
             directory.mkdir(parents=True)
-            for metric in ("cpu.stat", "memory.events", "pids.current", "pids.events"):
+            for metric in ("cpu.stat", "memory.events", "memory.pressure", "pids.current", "pids.events"):
                 (directory / metric).write_text("0\n")
         for name in ("portal", "uptimefinch", "uptimefinch-commercial", "statustide"):
             (self.root / "opt/relavium-previews" / name).mkdir(parents=True)
@@ -76,6 +83,7 @@ echo "$status"
         result = self.execute(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("/cpu.stat"), 6)
+        self.assertEqual(result.stdout.count("/memory.pressure"), 6)
         self.assertIn("older-reader.service/memory.events", result.stdout)
         self.assertIn("uptimefinch-helsinki-workforce", result.stdout)
         (group / "uptimefinch-preview.service/cpu.stat").unlink()

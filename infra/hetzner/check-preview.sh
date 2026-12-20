@@ -28,6 +28,12 @@ check() {
   test "$result" = "$expected" || { echo "$app $path expected $expected, received $result" >&2; exit 2; }
   grep -iq '^x-robots-tag: .*noindex' "$tmp/headers" || exit 2
   grep -iq '^cache-control: .*no-store' "$tmp/headers" || exit 2
+  if test "$result" = 401; then
+    grep -Eiq '^www-authenticate:[[:blank:]]*basic[[:blank:]]+' "$tmp/headers" || {
+      echo "$app missing Basic challenge" >&2
+      exit 2
+    }
+  fi
   if grep -iq '^set-cookie:' "$tmp/headers"; then echo "Unexpected cookie on $app" >&2; exit 2; fi
   if test "$result" = 503; then grep -q 'Service not deployed yet' "$tmp/body" || exit 2; fi
   echo "$app $result $path"

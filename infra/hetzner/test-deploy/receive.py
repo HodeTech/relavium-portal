@@ -54,6 +54,7 @@ def web_files(release):
                     and 0 < file.stat().st_size <= MAX, "Invalid UI file")
             files[name] = file.read_bytes()
         html = files[f"{ui}/index.html"].decode()
+        require(f"<title>Relavium · {ui.title()}</title>" in html, "Wrong preview origin")
         for ext, attr in ((".js", "src"), (".css", "href")):
             names = [p.name for p in paths if p.suffix == ext]
             require(len(names) == 1 and f'{attr}="/assets/{names[0]}"' in html, "Incomplete UI")
@@ -62,6 +63,11 @@ def web_files(release):
 
 def reader_identity(release):
     fixture = release / "fixture"
+    for name in ("reader.mjs", "fixture/clock", "fixture/bulletins/relavium-bulletin.localhost.json"):
+        file = release / name
+        require(file.is_file() and not file.is_symlink() and file.stat().st_size, "Missing reader files")
+    clock = (fixture / "clock").read_text()
+    require(clock.isascii() and clock.isdigit() and 0 < int(clock) < 2**53, "Invalid example clock")
     binding = json.loads((fixture / "public-bindings" / f"{READER_HOST}.json").read_bytes())
     require(binding["hostname"] == READER_HOST and binding["envId"] == "relavium-review"
             and re.fullmatch(r"page-[0-9a-f-]{36}", binding["pageId"]), "Wrong reader binding")
@@ -114,9 +120,6 @@ def unpack(app, data, dest):
         # A deployment never supplies a Caddy configuration.
         shutil.copyfile(LIB / "Caddyfile", dest / "Caddyfile")
     else:
-        require({"reader.mjs", "fixture/clock", "fixture/public-bindings/relavium-review.localhost.json",
-                 "fixture/bulletins/relavium-bulletin.localhost.json"} <= seen, "Missing reader files")
-        require((dest / "fixture/clock").read_text().isdigit(), "Invalid example clock")
         for filename in seen:
             if filename.endswith(".json"):
                 json.loads((dest / filename).read_bytes())
@@ -161,6 +164,9 @@ def check(app, root, release):
             try:
                 require(b"TEST " in get(READER_PORT, host, "/?lang=tr", binding=binding), "Missing preview banner")
                 break
+            except InterruptedError:
+                # Cancellation from the receiver's signal handler must restore the old release.
+                raise
             except (OSError, http.client.HTTPException):
                 if attempt == 29:
                     raise
@@ -218,7 +224,7 @@ def resolve_release(root, name):
     return path
 
 
-def activate(app, root, name):
+def activate(app, root, name, *, rollback=False):
     current = root / "ci/active"
     previous = root / "ci/previous"
     old = os.readlink(current)
@@ -226,14 +232,20 @@ def activate(app, root, name):
     old_release = resolve_release(root, old)
     new_release = resolve_release(root, name)
     require((root / "current").samefile(old_release), "Unexpected operator override")
-    if app == "portal" and web_files(new_release) == web_files(old_release):
-        check(app, root, old_release)
-        verify_edge(app)
-        print(f"{app} unchanged active={old}", flush=True)
-        return False
+    if rollback:
+        # A damaged active payload is itself a reason to recover the previous one.
+        require(name == prior and name != old, "No distinct rollback target")
+    if app == "portal":
+        proposed = web_files(new_release)
+        if not rollback and proposed == web_files(old_release):
+            check(app, root, old_release)
+            verify_edge(app)
+            print(f"{app} unchanged active={old}", flush=True)
+            return False
     if app == "uptimefinch":
         reader_identity(new_release)
-        reader_identity(old_release)
+        if not rollback:
+            reader_identity(old_release)
     try:
         point(current, name)
         check(app, root, new_release)
@@ -293,7 +305,7 @@ def main():
     with (root / "ci/.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if sys.argv[1:] == ["rollback"] and "SSH_ORIGINAL_COMMAND" not in os.environ:
-            activate(app, root, os.readlink(root / "ci/previous"))
+            activate(app, root, os.readlink(root / "ci/previous"), rollback=True)
             return
         command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
         if command == "probe":

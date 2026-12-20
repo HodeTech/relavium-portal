@@ -11,7 +11,7 @@ systemctl show previews.slice -p ActiveState -p CPUQuotaPerSecUSec -p MemoryCurr
 
 missing=0
 counters() {
-  for metric in cpu.stat memory.events pids.current pids.events; do
+  for metric in cpu.stat memory.events memory.pressure pids.current pids.events; do
     report="$1/$metric"
     printf '%s\n' "$report"
     if [ -r "$report" ]; then
