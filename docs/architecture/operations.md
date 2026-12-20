@@ -4,12 +4,14 @@
 flowchart LR
     Customers --> AppLB["Application ingress"]
     Hosts --> StreamLB["Streaming ingress"]
-    AppLB --> API["Portal, staff and account services"]
+    AppLB --> API["Portal and public account API"]
+    Staff["Private staff access"] --> Internal["Private staff API"]
+    Internal --> DB
     StreamLB --> Gateways
     API --> DB["Single financial writer"]
     Gateways --> DB
     Gateways --> Fast["Transient coordination"]
-    DB --> Standby["Independent recovery location"]
+    DB --> Standby["Standbys in separate locations"]
     DB --> Archive["Encrypted off-site recovery"]
     Monitoring["UptimeFinch external probes"] --> AppLB
     Monitoring --> StreamLB
