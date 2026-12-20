@@ -97,6 +97,12 @@ try {
       assert.equal(response.status, 200);
       const page = await response.json();
       validatePublicStatusV1(page);
+      assert.equal(response.headers.get("content-language"), lang);
+      assert.equal(page.lang, lang);
+      assert.equal(
+        page.components.find((c) => c.key === "family-a")?.label,
+        lang === "tr" ? "A Ailesi" : "Family A",
+      );
       assert.doesNotMatch(
         JSON.stringify(page),
         /portal-review-export|family-[ab]-stream|review-map-one|counts|owner-a/,

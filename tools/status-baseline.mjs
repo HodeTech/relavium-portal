@@ -16,7 +16,16 @@ export function compare(work, env, checkout = "../StatusTide") {
   const archive = join(work, "reader.tar");
   execFileSync(
     "git",
-    ["-C", resolve(checkout), "archive", "--format=tar", "-o", archive, revision],
+    [
+      "--no-replace-objects",
+      "-C",
+      resolve(checkout),
+      "archive",
+      "--format=tar",
+      "-o",
+      archive,
+      revision,
+    ],
     options,
   );
   execFileSync("tar", ["-xf", archive], options);

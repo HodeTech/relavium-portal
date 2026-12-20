@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Traffic, traffic } from "../packages/contracts/src/index.ts";
+import { empty, type Traffic, traffic } from "../packages/contracts/src/index.ts";
 import { Exporter, Minute } from "../packages/operations/src/index.ts";
 import { environment } from "./environment.ts";
 
@@ -75,6 +75,20 @@ for (let i = 0; i <= 8; i++) {
 assert.ok(legacy);
 assert.equal(events.length, 16);
 assert.equal(new Set(events.map((e) => e.id)).size, 16);
+for (const family of series) {
+  const seriesEvents = events.filter((event) => event.series === family);
+  assert.deepEqual(
+    seriesEvents.map((event) => (Date.parse(event.start) - start) / step),
+    [0, 1, 2, 3, 4, 5, 6, 8],
+  );
+  for (const [index, event] of seriesEvents.entries()) {
+    const totals = empty();
+    if (index < 5) totals[family === "family-a-stream" && index < 2 ? "supplier" : "ok"] = 20;
+    if (index === 5) Object.assign(totals, { ok: 19, uncertain: 1, limit: 2, balance: 1 });
+    assert.equal(event.complete, index !== 7);
+    assert.deepEqual(event.counts, totals);
+  }
+}
 for (const event of events) {
   assert.ok(!traffic.safeParse(event).success);
   assert.ok(!/owner-a|call-|firstMs|queueMs|paymentLag|releaseDrift/.test(JSON.stringify(event)));

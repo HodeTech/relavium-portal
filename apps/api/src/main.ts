@@ -3,7 +3,7 @@ import { envelope, revision } from "@portal/contracts";
 import { Readiness } from "@portal/operations";
 import { Hono } from "hono";
 
-export function api(input: unknown, health = new Readiness()) {
+export function api(input: unknown, health: Pick<Readiness, "response"> = new Readiness()) {
   scope(input, "api");
   const app = new Hono();
   app.get("/health/ready", () => health.response());

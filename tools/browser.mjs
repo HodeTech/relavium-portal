@@ -6,7 +6,8 @@ const browser = await chromium.launch({
   env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR },
 });
 try {
-  for (const name of ["portal", "admin", "prior"]) {
+  const apps = process.argv[2] === "preview" ? ["portal", "admin"] : ["portal", "admin", "prior"];
+  for (const name of apps) {
     const base = name === "prior" ? `${process.env.HOME}/current/` : `apps/${name}/dist/`;
     const manifest = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
     const page = await browser.newPage({
@@ -15,6 +16,7 @@ try {
       serviceWorkers: "block",
     });
     const errors = [];
+    const loaded = new Set();
     page.on("pageerror", () => errors.push("script"));
     await page.route("**/*", (route) => {
       const url = new URL(route.request().url());
@@ -28,9 +30,20 @@ try {
         errors.push("unmapped");
         return route.abort();
       }
+      loaded.add(file);
       return route.fulfill({ path: base + file });
     });
     await page.goto("https://sample.invalid");
+    if (name !== "prior") {
+      assert.deepEqual([...loaded].sort(), Object.keys(manifest.files).sort());
+      for (const [selector, attribute, suffix] of [
+        ["script[type=module][src]", "src", ".js"],
+        ["link[rel=stylesheet][href]", "href", ".css"],
+      ]) {
+        const asset = Object.keys(manifest.files).find((path) => path.endsWith(suffix));
+        assert.equal(await page.locator(selector).getAttribute(attribute), `/${asset}`);
+      }
+    }
     await page.getByRole("heading", { level: 1 }).waitFor();
     if (name === "prior") {
       assert.equal(

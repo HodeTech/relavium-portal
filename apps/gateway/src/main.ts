@@ -4,7 +4,7 @@ import { Readiness } from "@portal/operations";
 import { Hono } from "hono";
 import { z } from "zod";
 
-export function gateway(input: unknown, health = new Readiness()) {
+export function gateway(input: unknown, health: Pick<Readiness, "response"> = new Readiness()) {
   scope(input, "gateway");
   const app = new Hono();
   app.get("/health/ready", () => health.response());

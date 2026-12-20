@@ -1,0 +1,12 @@
+{
+  "source": "1143552054da3b0e5b539e6826d892f816603524",
+  "contract": "pilot-1",
+  "files": {
+    "portal/index.html": "5585660892a4e1c93c3f73311fea53c403ce42afd6e7cd4021db21d5205a945b",
+    "portal/assets/index-CLfp8QNu.js": "5d5bfb394fa05ca351a9073a1db9b49f3b4135a5adec6d5b8e6860a822ae566e",
+    "portal/assets/index-CpRzehl-.css": "2aa0a62eedfd09337f6cd0a441cce188586218c9c2d39cbac1356522a49dcdcd",
+    "admin/index.html": "cfa91419a105a7a198bfa5976da4595c15685bc4e6dcb03fb54e3cd1b687851d",
+    "admin/assets/index-CFoHWWAw.js": "bb70c6342acb6bd3384c0e2032902e92c50be521106cc5c741f0dd21a8fb88b3",
+    "admin/assets/index-CpRzehl-.css": "2aa0a62eedfd09337f6cd0a441cce188586218c9c2d39cbac1356522a49dcdcd"
+  }
+}

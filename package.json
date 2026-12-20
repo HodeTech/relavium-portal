@@ -14,7 +14,7 @@
     "build": "node tools/releases.mjs",
     "test": "node tools/isolated.mjs test",
     "ci": "pnpm lint && pnpm typecheck && pnpm test:stack && pnpm build && pnpm test && pnpm test:storage",
-    "check:preview": "node tools/preview.mjs",
+    "check:preview": "node tools/isolated.mjs preview",
     "test:status": "node tools/isolated.mjs status",
     "test:storage": "node tools/isolated.mjs storage"
   },

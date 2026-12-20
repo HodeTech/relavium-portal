@@ -128,3 +128,11 @@ Use [the local procedures](../runbooks/development-environment.md#preview-and-st
 | P01-06 family timeline | 16 events across two families. Family A degraded, went down, then recovered after three clean minutes. Gateway and B stayed operational during that incident. The mixed bucket degraded A. Zero, silence and incomplete evidence gave unknown. EN/TR public projections agreed without exposing private series. | PASS |
 | Late-event agreement | One unseen event at minute start plus 24 hours and 1 ms received 202 in the reference reader where the draft requires 422. Portal refuses to enqueue past its ceiling. StatusTide owns reconciliation and a pinned retest. | FAIL |
 | Independent real operations | P00-07 and operating authority still required. The static UIs and frozen reader do not qualify the API, gateway, worker, persistence, live export, independent observations, access or recovery. | NOT RUN |
+
+First follow-up review on `3f745da` (offline_pair1 and preview1) reproduced a blank HTML page passing the file check. The revised check loads each actual entry in offline Chromium. It now compares the requested language, response header and Family A translation on the separate StatusTide read path. The Portal fixture checks exact counts and completeness independently of displayed state. Both offline source archives bypass local Git replacement objects.
+
+| Local follow-up · 2026-12-20 | Expected and observed | Verdict |
+| --- | --- | --- |
+| First historical build through the macOS temporary path alias | TypeScript resolved the private readiness class via two paths. The rerun used the physical path. The current factories depend only on the response method. | FAIL |
+| Clean `1143552` reproduction | Offline install and full CI passed. Retained six SHA-256 digests of UI files, excluding manifests. | PASS |
+| Operator draft in isolation | Copies of working files at SHA-256 prefixes `e0692f1448cc504d` (package), `a21e41bcddf6c203` (receiver) and `5d46c760ebf405b4` (tests) passed five local unit tests and a separate pack and unpack of the rebuilt six files. Receiver supplied the configuration. SSH and edge checks were simulated. Recheck on each operator revision. | PASS |

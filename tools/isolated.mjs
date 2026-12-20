@@ -104,7 +104,7 @@ async function withWriter(bin, dir, test, ...args) {
 try {
   assert.equal(process.versions.node, "22.23.1");
   execute("tests/isolation.ts");
-  function browser(file) {
+  function browser(file, ...args) {
     const browsers =
       process.env.PLAYWRIGHT_BROWSERS_PATH ||
       resolve(
@@ -116,7 +116,7 @@ try {
               "ms-playwright",
             ),
       );
-    execFileSync(process.execPath, [file], {
+    execFileSync(process.execPath, [file, ...args], {
       env: { ...env, PLAYWRIGHT_BROWSERS_PATH: browsers },
       stdio: "inherit",
       timeout: 30000,
@@ -128,6 +128,9 @@ try {
     browser("tools/web-probe.mjs");
   } else if (process.argv[2] === "storage") {
     await database("tests/storage.ts");
+  } else if (process.argv[2] === "preview") {
+    run(process.execPath, ["tools/preview.mjs", ...process.argv.slice(3)]);
+    browser("tools/browser.mjs", "preview");
   } else if (process.argv[2] === "status") {
     execute("tests/status-profile.ts");
     const { compare } = await import("./status-baseline.mjs");
