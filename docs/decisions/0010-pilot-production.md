@@ -41,3 +41,9 @@ The design adds three machines relative to the earlier study and requires exerci
 All three server locations are in Europe. A widespread regional disruption could make both service sites and the recovery site unavailable together. An independent backup alone cannot keep the service running. The owner acknowledged this residual risk when selecting B.
 
 **After the platform becomes operational**, revisit disaster recovery center (DRC) planning, including whether to maintain recovery capacity outside Europe. This is a follow-up note only. No additional site, funding or cross-region data transfer is approved. The existing [backup, restore and incident checks](../runbooks/production-readiness.md#incident-decisions) still apply.
+
+### Scope clarification
+
+**2026-12-20.** “Recovery site” in option B means reserve load balancers, a database copy, monitoring and archive storage in Nuremberg. There is no third service pool. Losing both service sites leaves the reserve without targets. Losing both German sites leaves Helsinki without public ingress. Losing Helsinki and Nuremberg leaves Falkenstein without a synchronous peer. Treat maintenance plus loss of the other site the same way. [Keep affected operations closed](../runbooks/production-readiness.md#incident-decisions) until the required resources and authority return. No emergency capacity or budget is included.
+
+The proposed two-hour exercise assumes an available, authorized recovery destination. A two-site, provider-wide or Europe-wide loss has no demonstrated recovery time under this placement. Platform and operations should present these scenarios and alternatives to the product owner at the first operational review after launch, or earlier if qualification fails. Record a dated DRC disposition and next review there. This clarification leaves the accepted topology and allocation restrictions unchanged.

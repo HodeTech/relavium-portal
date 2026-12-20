@@ -15,7 +15,7 @@ Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.m
 
 ## Direct dependencies across repositories
 
-For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#stack-and-client-input) and [P01-03 examples](../reference/pilot-1.json). The baseline is a tested client source subset. Relavium still owns real reader and host compatibility. No supported Managed client range is inferred.
+For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#stack-and-client-input) and [unchanged P01-03 examples](../reference/pilot-1.json) and the [versioned supplement](../reference/pilot-2.json) under the [reader rules](../reference/service-contracts.md#isolated-pilot-1). The baseline is a tested client source subset. Relavium still owns real reader and host compatibility. No supported Managed client range is inferred.
 
 | Producer | Consumers | Evidence to exchange |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#s
 
 If either side is late, exchange redacted fixtures and proceed on independent work. Mark a missing joint check **BLOCKED** at its due milestone. Escalate to both owners and hold the affected release until mandatory evidence is available. Portal controls its launch. Preserve the [release sequence](verification.md#uptimefinch-acceptance), including the separate live checkout decision.
 
-**Paired local check · 2026-12-20.** [Review evidence](p01-evidence.md#helsinki-and-uptimefinch-follow-up) covers the two-family v0.2 fixture. UptimeFinch owns the [late receipt difference](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader). Portal retains its existing ceiling. The shared Helsinki reader cannot establish independence during a host or DNS outage. Recheck separate hosting, outside observations, recovery access and the bulletin before public reliance.
+**Paired local check · 2026-12-20.** [Review evidence](p01-evidence.md#helsinki-and-uptimefinch-follow-up) covers the two-family v0.2 fixture. The [separate offline comparison](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader) confirmed the 24-hour cutoff with UptimeFinch `9a32958cb1b280b9f017357f04ae3ba805757305`. Three earlier revisions accepted a new late receipt. Keep Portal’s existing ceiling and recheck the selected pair before integration. The shared Helsinki reader cannot establish independence during a host or DNS outage. Recheck separate hosting, outside observations, recovery access and the bulletin before public reliance.
 
 **Isolated exchange · 2026-12-19.** [P01-06 results](p01-evidence.md#safeguards-and-local-receiver) identify the draft revision used with the local receiver. No live credentials, paired delivery, public readback or production compatibility was exercised.
 

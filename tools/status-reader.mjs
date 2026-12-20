@@ -13,8 +13,10 @@ import { createIngestApp } from "./src/web/ingest.ts";
 import { createPublicApp } from "./src/web/public.ts";
 
 globalThis.fetch = () => {
-  throw Error("External transport disabled");
+  throw new Error("External transport disabled");
 };
+const lateStatus = Number(process.argv[2]);
+assert.ok([202, 422].includes(lateStatus));
 const { events, legacy } = JSON.parse(readFileSync("../vectors.json", "utf8"));
 const start = Date.UTC(2026, 11, 1, 10);
 const step = 60000;
@@ -53,11 +55,23 @@ try {
       body: JSON.stringify(event),
     });
     assert.equal(response.status, expected);
-    if (expected < 300)
+    if (expected < 300) {
       assert.deepEqual(await response.json(), {
         id: event.id,
         state: expected === 202 ? "stored" : "duplicate",
       });
+    } else {
+      const body = await response.text();
+      assert.ok(Buffer.byteLength(body) <= 128);
+      const failure = JSON.parse(body);
+      assert.deepEqual(Object.keys(failure).sort(), ["error", "reference"]);
+      assert.match(failure.error, /^(auth|scope|invalid|map|version|conflict|expired)$/);
+      assert.match(failure.reference, /^ref-[a-f\d]{10}$/);
+      assert.ok(
+        !body.includes(identity) && !body.includes(event.id) && !body.includes("synthetic"),
+      );
+      return failure.error;
+    }
   }
   async function readStates(lang) {
     const response = await reader.request(
@@ -74,7 +88,7 @@ try {
     );
     assert.doesNotMatch(
       JSON.stringify(page),
-      /portal-review-export|family-[ab]-stream|review-map-(one|two)|counts|owner-a/,
+      /portal-review-export|family-[ab]-stream|review-map-(one|two)|review-portal-one|counts|owner-a/,
     );
     const states = new Map(page.components.map((c) => [c.key, c.state]));
     assert.deepEqual(page.notices, []);
@@ -122,6 +136,25 @@ try {
       if (lang === "en") chart.push(states.get("family-a"));
       else assert.equal(states.get("family-a"), chart.at(-1));
     }
+    if (tick === 6) {
+      const prior = events.find(
+        (event) =>
+          event.series === "family-a-stream" && Date.parse(event.start) === start + 3 * step,
+      );
+      assert.ok(prior);
+      const revision = {
+        ...prior,
+        id: "revised-slot-three",
+        revision: 2,
+        replaces: prior.id,
+        counts: events[0].counts,
+      };
+      await submit(revision, 202);
+      assert.equal(runtime.evaluator.run(setup.scope.envId).revised, 1);
+      runtime.projector.publish(setup.scope);
+      for (const lang of ["en", "tr"])
+        assert.equal((await readStates(lang)).get("family-a"), "operational");
+    }
   }
   assert.deepEqual(chart, [
     "degraded",
@@ -135,6 +168,16 @@ try {
     "unknown",
   ]);
   const db = runtime.stores.environment(setup.scope.envId);
+  for (const [edition, expected] of [
+    ["observed", "operational"],
+    ["revised", "down"],
+  ]) {
+    const row = db.get(
+      "SELECT h.state FROM minute_history h JOIN components c ON c.id=h.component_id WHERE c.key='family-a' AND h.slot=? AND h.edition=?",
+      [start + 3 * step, edition],
+    );
+    assert.equal(row.state, expected);
+  }
   for (const index of [5, 6, 7, 8]) {
     const detail = JSON.parse(
       db.get(
@@ -162,6 +205,7 @@ try {
   now = cutover;
   for (const lang of ["en", "tr"]) assert.ok(!(await readStates(lang)).has("family-b"));
   now = cutover + step;
+  assert.equal((await readStates("en")).get("gateway"), "unknown");
   const after = {
     ...events[0],
     id: "after-cutover",
@@ -175,8 +219,14 @@ try {
   runtime.evaluator.run(setup.scope.envId);
   runtime.projector.publish(setup.scope);
   for (const lang of ["en", "tr"]) assert.ok(!(await readStates(lang)).has("family-b"));
-  // Characterize the draft difference. Late storage does not prove historical credit.
-  now = start + 7 * step + 86400001;
+  now = start + 7 * step + 86400000;
+  // Bring the display to the current minute before testing late receipts.
+  while (runtime.evaluator.run(setup.scope.envId).finalized > 0) {
+    // Each evaluation processes a bounded batch.
+  }
+  runtime.projector.publish(setup.scope);
+  const before = await readStates("en");
+  assert.equal(before.get("family-a"), "unknown");
   const fresh = await runtime.intake.token(setup.credentials.exporter);
   const late = {
     ...events[0],
@@ -184,8 +234,37 @@ try {
     start: "2026-12-01T10:07:00Z",
     observed: "2026-12-01T10:08:00Z",
   };
-  await submit(late, 202, fresh);
-  console.log("Pinned reader stores an unseen slot after 24h. Portal withholds it.");
+  const exact = { ...late, id: "at-cutoff", series: "family-b-stream" };
+  await submit(exact, 202, fresh);
+  now++;
+  await submit(exact, 200, fresh);
+  const rejected = await submit(late, lateStatus, fresh);
+  if (lateStatus === 422) assert.equal(rejected, "expired");
+  runtime.evaluator.run(setup.scope.envId);
+  runtime.projector.publish(setup.scope);
+  for (const lang of ["en", "tr"]) assert.deepEqual(await readStates(lang), before);
+  const revised = db.get(
+    "SELECT h.detail_json FROM minute_history h JOIN components c ON c.id=h.component_id WHERE c.key='family-a' AND h.slot=? AND h.edition='revised'",
+    [start + 7 * step],
+  );
+  assert.equal(JSON.parse(revised.detail_json).traffic, undefined);
+  now = start + 7 * step + 8 * 86400000;
+  const retained = await runtime.intake.token(setup.credentials.exporter);
+  await submit(exact, 200, retained);
+  now++;
+  await submit(exact, 422, retained);
+  const recent = {
+    ...after,
+    map: "review-map-two",
+    id: "recent",
+    start: "2026-12-09T10:06:00Z",
+    observed: "2026-12-09T10:07:00Z",
+  };
+  await submit(recent, 202, retained);
+  runtime.intake.revoke(setup.credentials.exporter);
+  await submit(recent, 401, retained);
+  await submit({ ...recent, id: "revoked" }, 401, retained);
+  console.log("New receipt at 24h + 1ms returned", lateStatus);
   console.log(
     "Paired fixtures passed: scoped receipts, EN/TR impact and recovery, zero, gaps and withdrawal",
   );

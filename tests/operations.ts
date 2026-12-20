@@ -41,30 +41,61 @@ console.log("Private simulator passed admission, saturation, cancellation and in
 const start = Date.UTC(2026, 11, 19);
 let now = start;
 const clock = () => now;
+async function check(app: ReturnType<typeof api>, ready: boolean) {
+  const response = await app.request("/health/ready");
+  assert.equal(response.status, ready ? 200 : 503);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.ok(!response.headers.has("Set-Cookie"));
+  assert.equal(await response.text(), JSON.stringify({ ready }));
+}
 for (const service of [api, gateway]) {
   now = start;
-  const health = new Readiness(clock);
+  let failedClock = false;
+  const health = new Readiness(() => {
+    if (failedClock) throw new Error("synthetic");
+    return now;
+  });
   const app = service(rehearsal, health);
-  async function check(ready: boolean) {
-    const response = await app.request("/health/ready");
-    assert.equal(response.status, ready ? 200 : 503);
-    assert.equal(response.headers.get("Cache-Control"), "no-store");
-    assert.ok(!response.headers.has("Set-Cookie"));
-    assert.equal(await response.text(), JSON.stringify({ ready }));
-  }
-  await check(false);
+  await check(app, false);
   assert.ok(await health.refresh(async () => true));
-  now += 14999;
-  await check(true);
+  now--;
+  await check(app, false);
   now++;
-  await check(false);
+  await check(app, false);
+  assert.ok(await health.refresh(async () => true));
+  failedClock = true;
+  await check(app, false);
+  assert.equal(await health.refresh(async () => true), false);
+  failedClock = false;
   assert.equal(
     await health.refresh(async () => {
-      throw Error("synthetic");
+      failedClock = true;
+      return true;
     }),
     false,
   );
-  await check(false);
+  failedClock = false;
+  for (const duration of [-1, 251, 250]) {
+    assert.equal(
+      await health.refresh(async () => {
+        now += duration;
+        return true;
+      }),
+      duration === 250,
+    );
+  }
+  assert.ok(await health.refresh(async () => true));
+  now += 14999;
+  await check(app, true);
+  now++;
+  await check(app, false);
+  assert.equal(
+    await health.refresh(async () => {
+      throw new Error("synthetic");
+    }),
+    false,
+  );
+  await check(app, false);
   let cancelled = false;
   const stuck = health.refresh(
     (signal) =>
@@ -74,12 +105,13 @@ for (const service of [api, gateway]) {
         });
       }),
   );
-  await check(false);
+  await check(app, false);
   assert.ok(!cancelled);
+  assert.equal(await health.refresh(async () => true), false);
   assert.equal(await stuck, false);
   assert.ok(cancelled);
   assert.equal(await health.refresh(async () => true), false);
-  await check(false);
+  await check(app, false);
 }
 const values = { reservationAgeMs: 300000, paymentLagMs: 300001, releaseDrift: true };
 const minute = new Minute(start);
@@ -124,17 +156,60 @@ assert.deepEqual(
 );
 assert.ok(!minute.observe(terminal));
 assert.throws(() => minute.close(start + 60000, values));
-const down = new Minute(start);
-for (let i = 0; i < 20; i++)
-  down.observe({ ...terminal, attempt: `try-${i}`, result: i < 16 ? "interrupted" : "ok" });
-assert.equal(down.close(start + 60000, values).internal.health, "down");
+const healthy = { reservationAgeMs: 299999, paymentLagMs: 299999, releaseDrift: false };
+function collect(n: number, failures: number) {
+  const series = new Minute(start);
+  for (let i = 0; i < n; i++)
+    assert.ok(
+      series.observe({
+        ...terminal,
+        attempt: `try-${i}`,
+        result: i < failures ? "interrupted" : "ok",
+      }),
+    );
+  return series;
+}
+for (const [n, failed, expected] of [
+  [19, 0, "unknown"],
+  [20, 0, "operational"],
+  [20, 1, "degraded"],
+  [20, 15, "degraded"],
+  [20, 16, "down"],
+  [100, 1, "operational"],
+] as const) {
+  const report = collect(n, failed).close(start + 60000, healthy);
+  assert.equal(report.internal.health, expected);
+  assert.deepEqual(report.internal.alerts, expected === "operational" ? [] : ["gateway"]);
+}
+for (const key of ["reservationAgeMs", "paymentLagMs"]) {
+  const report = collect(20, 0).close(start + 60000, { ...healthy, [key]: 300000 });
+  assert.deepEqual(report.internal.alerts, ["reconciliation"]);
+}
+for (const overflow of [false, true]) {
+  const series = collect(10000, 0);
+  for (let i = 0; i < 10000; i++) assert.ok(series.capacityRefusal(9));
+  if (overflow) assert.ok(!series.capacityRefusal(10));
+  const report = series.close(start + 60000, healthy);
+  assert.equal(report.observation.complete, !overflow);
+  assert.equal(report.internal.complete, !overflow);
+  assert.equal(report.internal.refusalLoss, Number(overflow));
+  assert.deepEqual(report.internal.capacityRefusalMs, { n: 10000, p50: 9, p95: 9 });
+  assert.equal(series.collected, 0);
+  assert.ok(!series.capacityRefusal(1));
+}
+const overflow = collect(10000, 0);
+assert.ok(!overflow.observe(terminal));
+assert.equal(overflow.close(start + 60000, healthy).observation.complete, false);
 const gap = new Minute(start);
 gap.observe(terminal);
 assert.ok(!gap.observe({ ...terminal, result: "timeout" }));
 assert.ok(!gap.observe({ ...terminal, unsafe: "synthetic" }));
-const invalid = new Minute(start).close(start + 60000, { ...values, unsafe: "synthetic" }).internal;
+const invalid = collect(20, 0).close(start + 60000, { ...values, unsafe: "synthetic" }).internal;
 assert.equal(invalid.gaugesAvailable, false);
 assert.equal(invalid.releaseDrift, null);
+assert.equal(invalid.reservationAgeMs, null);
+assert.equal(invalid.paymentLagMs, null);
+assert.deepEqual(invalid.alerts, ["reconciliation", "publication"]);
 assert.ok(!("unsafe" in invalid));
 assert.deepEqual(gap.close(start + 60000, values).observation, bucket(start, empty(), false));
 assert.equal(new Minute(start).close(start + 60000, values).internal.health, "unknown");
@@ -167,7 +242,7 @@ const id = observation.id;
 let attempts = 0;
 const exporter = new Exporter(clock, async (event) => {
   const ack = receive(event);
-  if (++attempts === 1) throw Error("synthetic");
+  if (++attempts === 1) throw new Error("synthetic");
   assert.deepEqual(ack, { id, state: "duplicate" });
   return ack;
 });
@@ -179,7 +254,7 @@ assert.equal(attempts, 1);
 now += 2000;
 await exporter.tick();
 assert.equal(attempts, 2);
-assert.deepEqual(exporter.status(), { buffered: 0, lost: 0 });
+assert.deepEqual(exporter.status(), { buffered: 0, lost: 0, quarantined: null });
 for (const changed of [
   { active: false },
   { audience: "other" },
@@ -230,7 +305,9 @@ assert.deepEqual(new Receiver(clock).receive(authority, id, observation), { id, 
 now++;
 assert.deepEqual(new Receiver(clock).receive(authority, id, observation), { status: 422 });
 assert.deepEqual(receive(), { id, state: "duplicate" });
-now += 7 * 86400000;
+now = start + 60000 + 7 * 86400000;
+assert.deepEqual(receive(), { id, state: "duplicate" });
+now++;
 assert.deepEqual(receive(), { status: 422 });
 
 now = start + 60000;
@@ -255,14 +332,14 @@ await full.tick();
 assert.equal(sends, 1);
 now += 55000;
 await full.tick();
-assert.deepEqual(full.status(), { buffered: 0, lost: 61 });
+assert.deepEqual(full.status(), { buffered: 0, lost: 61, quarantined: null });
 const wrong = new Exporter(clock, async () => ({ id: "other", state: "stored" }));
 assert.ok(wrong.enqueue(observation));
 for (const elapsed of [0, 2000, 5000]) {
   now += elapsed;
   await wrong.tick();
 }
-assert.deepEqual(wrong.status(), { buffered: 0, lost: 1 });
+assert.deepEqual(wrong.status(), { buffered: 0, lost: 1, quarantined: null });
 const conflict = new Exporter(clock, async () => ({ status: 409 }));
 assert.ok(conflict.enqueue(observation));
 await conflict.tick();
@@ -293,8 +370,17 @@ const sink = {
   accept: async (value: typeof observation) => localReceiver.receive(authority, value.id, value),
 };
 assert.throws(() => worker({ ...rehearsal, environment: "ci" }).observations(clock, sink));
-const site = observed(clock, sink);
+now = start - 60000;
+let accountAvailable = false;
+const site = observed(clock, sink, async () => accountAvailable);
 await site.pulse(values);
+await check(site.account, false);
+await check(site.ingress, true);
+accountAvailable = true;
+now = start;
+assert.equal((await site.pulse(values))?.internal.complete, false);
+await site.tick();
+await check(site.account, true);
 assert.equal((await site.ingress.request("/health/ready")).status, 200);
 for (let i = 0; i < 19; i++) await site.lab.provider(choice).bytes();
 await assert.rejects(site.lab.provider({ ...choice, result: "interrupt" }).bytes(), /unknown/);
@@ -320,7 +406,7 @@ const expires = new Exporter(clock, async (event) => ({ id: event.id, state: "st
 for (let i = 1; i <= 60; i++) assert.ok(expires.enqueue(bucket(now - i * 60000, empty())));
 now += 60000;
 assert.ok(expires.enqueue(bucket(now - 60000, empty())));
-assert.deepEqual(expires.status(), { buffered: 1, lost: 60 });
+assert.deepEqual(expires.status(), { buffered: 1, lost: 60, quarantined: null });
 await expires.tick();
 assert.equal(expires.status().buffered, 0);
 let limited = 0;
@@ -361,8 +447,10 @@ const partial = worker(rehearsal).observations(clock, sink);
 now += 60000;
 assert.equal(partial.finish(values).internal.complete, false);
 
-now = start;
+now = start - 60000;
 const boundary = worker(rehearsal).observations(clock, sink);
+now = start;
+boundary.finish(values);
 now = start + 60001;
 const previous = { ...terminal, ended: start + 59999, result: "interrupted" };
 assert.ok(boundary.terminal(previous));
@@ -441,7 +529,7 @@ now++;
 assert.ok(live.enqueue(zero));
 delayedAck.resolve({ id: observation.id, state: "stored" });
 await sending;
-assert.deepEqual(live.status(), { buffered: 60, lost: 1 });
+assert.deepEqual(live.status(), { buffered: 60, lost: 1, quarantined: null });
 
 now = start;
 const conflicting = worker(rehearsal).observations(clock, sink);
@@ -451,3 +539,163 @@ assert.ok(!conflicting.terminal({ ...terminal, ended: now }));
 assert.ok(!conflicting.finish(values).internal.complete);
 now += 60000;
 assert.ok(!conflicting.finish(values).internal.complete);
+
+for (const [status, reason] of [
+  [401, "authentication"],
+  [403, "scope"],
+  [422, "incompatible"],
+  [413, null],
+  [409, null],
+] as const) {
+  now = start + 120000;
+  const delivered: string[] = [];
+  const paused = new Exporter(clock, async (event) => {
+    delivered.push(event.id);
+    if (delivered.length === 1) return { status, text: "synthetic" };
+    return { id: event.id, state: "stored" };
+  });
+  assert.ok(paused.enqueue(observation));
+  await paused.tick();
+  assert.deepEqual(paused.status(), {
+    buffered: reason ? 1 : 0,
+    lost: reason ? 0 : 1,
+    quarantined: reason,
+  });
+  assert.ok(paused.enqueue(zero));
+  now += 500;
+  await paused.tick();
+  if (reason) {
+    assert.deepEqual(delivered, [id]);
+    assert.ok(!paused.resume("retry-after"));
+    assert.ok(paused.resume(reason));
+    await paused.tick();
+    now += 500;
+    await paused.tick();
+    assert.deepEqual(delivered, [id, id, zero.id]);
+  } else assert.deepEqual(delivered, [id, zero.id]);
+  assert.equal(paused.status().buffered, 0);
+}
+for (const status of [429, 503]) {
+  for (const retryAfterSeconds of [86401, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1]) {
+    now = start + 60000;
+    let count = 0;
+    const excessive = new Exporter(clock, async (event) => {
+      if (++count === 1) return { status, retryAfterSeconds };
+      return { id: event.id, state: "stored" };
+    });
+    assert.ok(excessive.enqueue(observation));
+    await excessive.tick();
+    now += 60000;
+    assert.ok(excessive.enqueue(zero));
+    await excessive.tick();
+    assert.deepEqual(excessive.status(), { buffered: 1, lost: 1, quarantined: "retry-after" });
+    assert.equal(count, 1);
+    assert.ok(excessive.resume("retry-after"));
+    await excessive.tick();
+    assert.equal(count, 2);
+  }
+}
+for (const failure of ["scope", "incompatible"] as const) {
+  now = start;
+  const restored = new Receiver(clock);
+  let rollback = true;
+  let count = 0;
+  const monitor = worker(rehearsal).observations(clock, {
+    environment: rehearsal.environment,
+    accept: async (event) => {
+      count++;
+      const active = !rollback || failure !== "scope";
+      const input = rollback && failure === "incompatible" ? { ...event, map: "older" } : event;
+      return restored.receive({ ...authority, active }, event.id, input);
+    },
+  });
+  now += 60000;
+  monitor.finish(healthy);
+  await monitor.tick();
+  now += 60000;
+  monitor.finish(healthy);
+  await monitor.tick();
+  assert.equal(count, 1);
+  assert.equal(monitor.status().lost, 1);
+  assert.equal(monitor.status().quarantined, failure);
+  rollback = false;
+  assert.ok(monitor.resume(failure));
+  await monitor.tick();
+  assert.equal(count, 2);
+  now += 60000;
+  assert.deepEqual(restored.current(), empty());
+}
+
+now = start;
+const oldWorker = worker(rehearsal).observations(clock, sink);
+now += 60000;
+assert.ok(oldWorker.finish(healthy).queued);
+assert.equal(oldWorker.status().buffered, 1);
+const restart = worker(rehearsal).observations(clock, sink);
+now += 60000;
+assert.ok(!restart.finish(healthy).internal.complete);
+now += 60000;
+assert.ok(restart.finish(healthy).internal.complete);
+
+for (const replace of [false, true]) {
+  now = start;
+  const lagged = worker(rehearsal).observations(clock, sink);
+  now += 60000;
+  assert.ok(lagged.terminal({ ...terminal, ended: now }));
+  assert.ok(lagged.capacityRefusal(now, 10));
+  now += 60000;
+  if (replace) assert.ok(lagged.terminal({ ...terminal, ended: now }));
+  assert.equal(lagged.finish(healthy).missed, 1);
+  assert.equal(lagged.status().rejected, 2);
+  now += 60000;
+  const latest = lagged.finish(healthy);
+  assert.equal(latest.internal.complete, false);
+  assert.equal(latest.internal.eligible, Number(replace));
+}
+
+now = start;
+const rollbackClock = worker(rehearsal).observations(clock, sink);
+now += 120000;
+assert.ok(rollbackClock.terminal({ ...terminal, ended: now }));
+now -= 60000;
+assert.throws(() => rollbackClock.finish(healthy), /Minute unavailable/);
+assert.ok(!rollbackClock.capacityRefusal(now, 5));
+now += 60000;
+assert.equal(rollbackClock.finish(healthy).missed, 1);
+now += 60000;
+assert.equal(rollbackClock.finish(healthy).internal.eligible, 1);
+
+now = start;
+let broken = false;
+const unstableClock = worker(rehearsal).observations(() => {
+  if (broken) throw new Error("synthetic");
+  return now;
+}, sink);
+broken = true;
+assert.throws(() => unstableClock.finish(healthy), /Minute unavailable/);
+broken = false;
+for (now of [start + 60000.5, Number.NaN, Number.MAX_SAFE_INTEGER]) {
+  assert.throws(() => unstableClock.finish(healthy), /Minute unavailable/);
+}
+now = start + 60000;
+unstableClock.finish(healthy);
+now++;
+for (const invalidEnd of [now - 0.5, 0, -1, Number.NaN, Number.MAX_SAFE_INTEGER + 1])
+  assert.ok(!unstableClock.capacityRefusal(invalidEnd, 9));
+now += 60000;
+const recovered = unstableClock.finish(healthy);
+assert.equal(recovered.internal.capacityRefusalMs.n, 0);
+assert.equal(recovered.internal.complete, false);
+
+now = start;
+const probe = Promise.withResolvers<boolean>();
+const slow = observed(clock, sink, () => probe.promise);
+now += 60000;
+const pulsing = slow.pulse(healthy);
+now += 60000;
+probe.resolve(true);
+assert.equal((await pulsing)?.missed, 1);
+assert.equal(await slow.pulse(healthy), undefined);
+now += 60000;
+assert.equal((await slow.pulse(healthy))?.missed, 0);
+console.log("Quarantine, controlled resume, restart gaps, delayed close and clock recovery passed");

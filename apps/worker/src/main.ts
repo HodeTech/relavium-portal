@@ -1,6 +1,6 @@
 import { scope } from "@portal/config";
 import { notice, type Traffic } from "@portal/contracts";
-import { Exporter, Minute, terminalTime } from "@portal/operations";
+import { Exporter, Minute, readUtc, terminalTime } from "@portal/operations";
 
 // Supplied by the private harness. A serialized service setting cannot install a sink.
 type Receiver = {
@@ -14,16 +14,32 @@ export function worker(input: unknown) {
     config,
     decode: (value: unknown) => notice.parse(value),
     observations(clock: () => number, sink: Receiver) {
-      if (sink.environment !== config.environment) throw Error("Wrong observation audience");
+      if (sink.environment !== config.environment) throw new Error("Wrong observation audience");
       const exporter = new Exporter(clock, (value, signal) => sink.accept(value, signal));
-      const created = clock();
+      const created = readUtc(clock);
       let current = new Minute(Math.floor(created / 60000) * 60000);
-      if (created !== current.start) current.invalidate();
+      // A new process cannot prove uninterrupted coverage of volatile observations.
+      current.invalidate();
       let following: Minute | undefined;
       let rejected = 0;
+      function advance(slot: number) {
+        if (following?.start === slot) return following;
+        const next = new Minute(slot);
+        if (following) {
+          rejected += following.collected;
+          next.invalidate();
+        }
+        return next;
+      }
       function select(ended: number | undefined) {
-        const now = clock();
-        if (!Number.isSafeInteger(now) || ended === undefined || ended > now) {
+        const now = readUtc(clock);
+        if (
+          !Number.isSafeInteger(now) ||
+          ended === undefined ||
+          !Number.isSafeInteger(ended) ||
+          ended <= 0 ||
+          ended > now
+        ) {
           current.invalidate();
           rejected++;
           return undefined;
@@ -31,11 +47,14 @@ export function worker(input: unknown) {
         const slot = Math.floor(ended / 60000) * 60000;
         if (slot === current.start) return current;
         // Only an open minute may change. Never attribute a late callback to its arrival minute.
-        if (slot < current.start || slot !== Math.floor(now / 60000) * 60000) {
+        if (
+          slot < (following?.start ?? current.start) ||
+          slot !== Math.floor(now / 60000) * 60000
+        ) {
           rejected++;
           return undefined;
         }
-        if (!following || slot > following.start) following = new Minute(slot);
+        following = advance(slot);
         return following;
       }
       return {
@@ -46,16 +65,24 @@ export function worker(input: unknown) {
         capacityRefusal(ended: number, delay: number) {
           return select(ended)?.capacityRefusal(delay) ?? false;
         },
+        nextBoundary: () => current.start + 60000,
         finish(gauges: unknown) {
-          const now = clock();
-          const { internal, observation } = current.close(now, gauges);
+          const now = readUtc(clock);
           const next = Math.floor(now / 60000) * 60000;
+          if (
+            !Number.isSafeInteger(now) ||
+            next <= current.start ||
+            (following && next < following.start)
+          )
+            throw new Error("Minute unavailable");
+          const { internal, observation } = current.close(now, gauges);
           const missed = (next - current.start) / 60000 - 1;
-          current = following?.start === next ? following : new Minute(next);
+          current = advance(next);
           following = undefined;
           return { internal, missed, queued: exporter.enqueue(observation) };
         },
         tick: () => exporter.tick(),
+        resume: (reason: Parameters<Exporter["resume"]>[0]) => exporter.resume(reason),
         status: () => ({ ...exporter.status(), rejected }),
       };
     },

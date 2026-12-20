@@ -7,6 +7,7 @@ ExecStartPre=/usr/bin/install -d -o root -g root -m 0755 /run/sshd
 ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/test-deploy/sshd.conf
 ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/test-deploy/sshd.conf
 Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

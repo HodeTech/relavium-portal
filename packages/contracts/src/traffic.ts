@@ -40,7 +40,7 @@ export function stamp(ms: number) {
 export const traffic = z
   .strictObject({
     schema: z.literal("1.0"),
-    id: z.string().regex(/^evt-[0-9]{10,13}$/),
+    id: z.string().regex(/^evt-\d{10,13}$/),
     producer: z.literal("aggregate"),
     series: z.literal("route-a-stream"),
     map: z.literal("map-seven"),

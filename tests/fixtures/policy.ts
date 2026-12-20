@@ -1,6 +1,7 @@
 import {
   type Choices,
   capacity,
+  effectiveControls,
   mutation,
   notice,
 } from "../../packages/contracts/src/permissions.ts";
@@ -8,7 +9,7 @@ import {
 export const owner = "owner-a";
 export const now = "2026-12-19T14:00:00Z";
 export class Policy {
-  private choices: Choices = {
+  private readonly choices: Choices = {
     extra: false,
     fallback: false,
     monthly: null,
@@ -23,7 +24,7 @@ export class Policy {
   readonly daily = { committed: 7000000n, pending: 0n, reset: "2026-12-20T00:00:00Z" };
   readonly monthly = { committed: 2000000n, pending: 0n, reset: "2027-01-01T00:00:00Z" };
   readonly automatic = { committed: 0n, pending: 0n, reset: this.monthly.reset };
-  private readonly outcomes = new Map<string, "sent" | "blocked">();
+  private readonly outcomes = new Map<string, "sent" | "blocked" | "uncertain">();
   private hold: { operation: string; revision: number; amount: bigint } | undefined;
   reserveFallback(principal: string, operation: string, amount: bigint) {
     const current = this.read(principal);
@@ -43,35 +44,48 @@ export class Policy {
     this.hold = { operation, amount, revision: this.revision };
     return true;
   }
-  dispatch(principal: string, operation: string) {
+  private finish(operation: string, outcome: "sent" | "blocked") {
+    if (this.hold?.operation !== operation) return "denied";
+    // In this fixed-price example a confirmed send settles the full reservation.
+    for (const period of [this.daily, this.monthly]) {
+      period.pending -= this.hold.amount;
+      if (outcome === "sent") period.committed += this.hold.amount;
+    }
+    this.sequence++;
+    this.hold = undefined;
+    this.outcomes.set(operation, outcome);
+    return outcome;
+  }
+  lookup(principal: string, operation: string) {
+    if (principal !== owner) return "denied";
+    return this.outcomes.get(operation) ?? "denied";
+  }
+  reconcile(principal: string, operation: string, evidence: "settled" | "unused") {
+    const status = this.lookup(principal, operation);
+    if (status !== "uncertain") return status;
+    return this.finish(operation, evidence === "settled" ? "sent" : "blocked");
+  }
+  dispatch(principal: string, operation: string, result: "settled" | "uncertain" = "settled") {
     if (principal !== owner) return "denied";
     const recorded = this.outcomes.get(operation);
     if (recorded) return recorded;
-    if (!this.hold || this.hold.operation !== operation) return "denied";
+    if (this.hold?.operation !== operation) return "denied";
     const { revision } = this.hold;
     if (revision !== this.revision || !this.choices.extra || !this.choices.fallback) {
       // This simulator proves no send took place. Editing alone never releases a hold.
-      this.sequence++;
-      this.daily.pending -= this.hold.amount;
-      this.monthly.pending -= this.hold.amount;
-      this.hold = undefined;
-      this.outcomes.set(operation, "blocked");
-      return "blocked";
+      return this.finish(operation, "blocked");
     }
-    this.outcomes.set(operation, "sent");
-    this.hold = undefined;
-    return "sent";
+    if (result === "settled") return this.finish(operation, "sent");
+    this.outcomes.set(operation, "uncertain");
+    return "uncertain";
   }
   read(principal: string) {
-    if (principal !== owner) throw Error("denied");
+    if (principal !== owner) throw new Error("denied");
     const c = this.choices;
     const daily = capacity(c.daily, this.daily),
       monthly = capacity(c.monthly, this.monthly),
       automatic = capacity(c.recharge?.monthlyUSD ?? null, this.automatic);
-    const effective = (enabled: boolean, blocked = false) => ({
-      enabled: enabled && !blocked,
-      reason: !enabled ? "disabled" : blocked ? "blocked" : "allowed",
-    });
+    const limits = { daily, monthly, automatic };
     return {
       version: "pilot-1",
       owner,
@@ -79,18 +93,8 @@ export class Policy {
       sequence: this.sequence,
       effectiveAt: now,
       saved: structuredClone(c),
-      effective: {
-        extra: effective(c.extra, daily.remaining === "0"),
-        fallback: effective(
-          c.fallback,
-          !c.extra || monthly.remaining === "0" || daily.remaining === "0",
-        ),
-        monthly: effective(c.monthly !== null),
-        daily: effective(c.daily !== null),
-        recharge: effective(!!c.recharge, automatic.remaining === "0"),
-        backup: effective(!!c.backup),
-      },
-      limits: { daily, monthly, automatic },
+      effective: effectiveControls(c, limits),
+      limits,
     };
   }
   change(principal: string, input: unknown) {
@@ -100,17 +104,31 @@ export class Policy {
     const intent = JSON.stringify(m);
     if (old) return old.intent === intent ? old.revision : "conflict";
     if (m.expected !== this.revision) return "stale";
-    const c = m.change;
+    if (!this.apply(m.change)) return "denied";
+    this.sequence++;
+    this.revision++;
+    this.receipts.set(m.operation, { intent, revision: this.revision });
+    this.events.push(
+      notice.parse({
+        version: m.version,
+        owner,
+        revision: this.revision,
+        control: m.change.control,
+      }),
+    );
+    return this.revision;
+  }
+  private apply(c: ReturnType<typeof mutation.parse>["change"]) {
     switch (c.control) {
       case "extra":
         this.choices.extra = c.enabled;
         break;
       case "fallback":
-        if (c.enabled && !this.choices.monthly) return "denied";
+        if (c.enabled && !this.choices.monthly) return false;
         this.choices.fallback = c.enabled;
         break;
       case "monthly":
-        if (!c.capUSD && !c.stopFallback) return "denied";
+        if (!c.capUSD && !c.stopFallback) return false;
         if (c.stopFallback) this.choices.fallback = false;
         this.choices.monthly = c.capUSD;
         break;
@@ -118,20 +136,14 @@ export class Policy {
         this.choices.daily = c.capUSD;
         break;
       case "recharge":
-        if (c.settings && c.settings.method !== "default-a") return "denied";
+        if (c.settings && c.settings.method !== "default-a") return false;
         this.choices.recharge = c.settings;
         break;
       case "backup":
-        if (c.method && c.method !== "backup-a") return "denied";
+        if (c.method && c.method !== "backup-a") return false;
         this.choices.backup = c.method;
         break;
     }
-    this.sequence++;
-    this.revision++;
-    this.receipts.set(m.operation, { intent, revision: this.revision });
-    this.events.push(
-      notice.parse({ version: m.version, owner, revision: this.revision, control: c.control }),
-    );
-    return this.revision;
+    return true;
   }
 }

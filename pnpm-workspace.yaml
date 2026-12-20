@@ -3,5 +3,7 @@ packages:
   - packages/*
 onlyBuiltDependencies:
   - "@embedded-postgres/linux-x64"
+ignoredBuiltDependencies:
+  - "@embedded-postgres/darwin-arm64"
 saveExact: true
 strictPeerDependencies: true

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { decodeObject } from "./wire.ts";
 
 const obj = z.strictObject;
 export const ref = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -27,14 +28,19 @@ export const windowState = z
       Date.parse(w.reset) - Date.parse(w.start) === 18000000 + 1000 * (w.pausedSeconds ?? 0),
   );
 export type WindowState = z.infer<typeof windowState>;
+const paidPlan = z.enum(["one", "plus", "pro", "ultra", "max"]);
+const plan = paidPlan.or(z.literal("free"));
+function applicableWindow(value: { plan: z.infer<typeof plan>; short: WindowState }) {
+  return ["ultra", "max"].includes(value.plan) === (value.short.state === "absent");
+}
 export const account = obj({
   kind: z.literal("account"),
   owner: ref,
   term: ref,
   revision: seq,
-  plan: z.enum(["free", "one", "plus", "pro", "ultra", "max"]),
+  plan,
   short: windowState,
-}).refine((a) => ["ultra", "max"].includes(a.plan) === (a.short.state === "absent"));
+}).refine(applicableWindow);
 const offer = { offer: ref, release: ref };
 const basis = z.discriminatedUnion("kind", [
   obj({ kind: z.literal("ceiling"), currency: z.literal("USD"), maximum: positive }),
@@ -47,10 +53,33 @@ const refund = {
   term: ref,
   case: ref,
   payment: ref,
+  originalPlan: paidPlan,
   revision: seq,
   frozenUSD: positive,
 };
+const purchase = {
+  fromPlan: plan,
+  targetPlan: paidPlan,
+  cadence: z.enum(["monthly", "annual"]),
+  quote: ref,
+  amountUSD: positive,
+};
+const receipt = {
+  kind: z.literal("receipt"),
+  outcome: z.enum(["applied", "duplicate"]),
+  receipt: ref,
+};
 const frame = { ...dispatch, sequence: seq };
+const streamPhase = z.enum(["ack", "progress", "usage", "complete", "interrupted"]);
+type Phase = z.infer<typeof streamPhase>;
+const transitions: Record<Phase | "start", readonly Phase[]> = {
+  start: ["ack"],
+  ack: ["progress", "usage", "interrupted"],
+  progress: ["usage", "interrupted"],
+  usage: ["complete", "interrupted"],
+  complete: [],
+  interrupted: [],
+};
 export const message = z.union([
   account,
   obj({
@@ -72,6 +101,7 @@ export const message = z.union([
     owner: ref,
     device: ref,
     challenge: ref,
+    revision: seq,
     state: z.enum([
       "pending",
       "approved",
@@ -105,7 +135,7 @@ export const message = z.union([
   obj({
     kind: z.literal("frame"),
     ...frame,
-    phase: z.enum(["ack", "progress", "usage", "complete", "interrupted"]),
+    phase: streamPhase,
   }),
   obj({ kind: z.literal("lookup"), ...dispatch }),
   obj({
@@ -128,12 +158,8 @@ export const message = z.union([
     source: z.enum(["included", "purchased", "goodwill", "promotion"]),
     deductedUSD: usd,
   }).refine((x) => x.source !== "included" || x.deductedUSD === "0.000000"),
-  obj({
-    kind: z.literal("receipt"),
-    ...customer,
-    outcome: z.enum(["applied", "duplicate"]),
-    receipt: ref,
-  }),
+  obj({ ...receipt, ...customer, purpose: z.literal("device-consume") }),
+  obj({ ...receipt, ...dispatch, purpose: z.literal("usage"), posting: ref }),
   obj({
     kind: z.literal("refund"),
     ...refund,
@@ -146,17 +172,26 @@ export const message = z.union([
     kind: z.literal("refund"),
     ...refund,
     state: z.enum(["withdrawn", "denied"]),
+    decidedAt: instant,
+    plan: paidPlan,
     restoredTerm: ref,
     short: windowState,
     monthlyRemainingBps: percent,
     remainingDays: seq,
     originalDays: seq,
     payout: z.literal("none"),
-  }).refine((x) => x.restoredTerm === x.term && x.remainingDays <= x.originalDays),
+  }).refine(
+    (x) =>
+      x.restoredTerm === x.term &&
+      x.plan === x.originalPlan &&
+      applicableWindow(x) &&
+      x.remainingDays <= x.originalDays,
+  ),
   obj({
     kind: z.literal("refund"),
     ...refund,
     state: z.literal("approved"),
+    decidedAt: instant,
     plan: z.literal("free"),
     payout: obj({ id: ref, state: z.enum(["pending", "paid", "failed"]) }),
   }),
@@ -170,12 +205,11 @@ export const message = z.union([
   obj({
     kind: z.literal("order"),
     ...customer,
-    quote: ref,
+    ...purchase,
     afterCase: ref,
     caseRevision: seq,
     afterDecision: z.enum(["withdrawn", "denied", "approved"]),
     order: ref,
-    amountUSD: positive,
     consent: z.literal("pay-only"),
   }),
   obj({
@@ -203,13 +237,18 @@ export const message = z.union([
     ]),
   }),
 ]);
+export function serviceVersion(kind: string) {
+  return ["device", "receipt", "refund", "order"].includes(kind) ? "pilot-2" : "pilot-1";
+}
 export const envelope = obj({
-  version: z.literal("pilot-1"),
+  version: z.enum(["pilot-1", "pilot-2"]),
   asOf: instant,
   expires: instant,
   body: message,
 }).refine((x) => {
   const b = x.body;
+  if (x.version !== serviceVersion(b.kind) || ("decidedAt" in b && b.decidedAt > x.asOf))
+    return false;
   if (x.expires <= x.asOf || ("expires" in b && b.expires < x.expires)) return false;
   if (!("short" in b)) return true;
   const w = b.short;
@@ -223,32 +262,67 @@ export function read(
   versions: readonly string[],
   minimumRevision = 1,
 ) {
-  const parsed = envelope.safeParse(input);
+  const parsed = envelope.safeParse(input instanceof Uint8Array ? decodeObject(input) : input);
   if (!parsed.success || !versions.includes(parsed.data.version)) return "unsupported";
   const { body, expires, asOf } = parsed.data;
   if (!Number.isFinite(now) || now < Date.parse(asOf) || now >= Date.parse(expires)) return "stale";
   if ("owner" in body && (!owner || body.owner !== owner)) return "denied";
-  if (
-    "revision" in body &&
-    (!Number.isSafeInteger(minimumRevision) || body.revision < minimumRevision)
-  )
-    return "stale";
+  if ("revision" in body || "policyRevision" in body) {
+    const revision = "revision" in body ? body.revision : body.policyRevision;
+    if (!Number.isSafeInteger(minimumRevision) || revision < minimumRevision) return "stale";
+  }
   return body;
 }
 export function ordered(frames: unknown[]) {
   let previous = "";
-  let ended = false;
+  let phase: Phase | "start" = "start";
   for (const [i, value] of frames.entries()) {
     const parsed = message.safeParse(value);
-    if (!parsed.success || parsed.data.kind !== "frame" || ended) return false;
+    if (!parsed.success || parsed.data.kind !== "frame") return false;
     const f = parsed.data;
     const id = [f.owner, f.operation, f.attempt].join("/");
-    if (f.sequence !== i + 1 || (i === 0) !== (f.phase === "ack") || (previous && previous !== id))
-      return false;
+    if (f.sequence !== i + 1 || (previous && previous !== id)) return false;
+    if (!transitions[phase].includes(f.phase)) return false;
     previous = id;
-    ended = f.phase === "complete" || f.phase === "interrupted";
+    phase = f.phase;
   }
-  return ended;
+  return phase === "complete" || phase === "interrupted";
+}
+
+export const orderQuote = obj({
+  ...purchase,
+  owner: ref,
+  case: ref,
+  term: ref,
+  payment: ref,
+  originalPlan: paidPlan,
+  revision: seq,
+  decision: z.enum(["withdrawn", "approved", "denied"]),
+  notBefore: instant,
+  expires: instant,
+}).refine((q) => q.notBefore < q.expires);
+
+// Compare a proposed decision against the authoritative row at the point of
+// transition. Authorization and atomic serialization belong to the writer.
+export function followsPending(current: unknown, decision: unknown) {
+  const before = message.safeParse(current);
+  const after = message.safeParse(decision);
+  if (!before.success || !after.success) return false;
+  const p = before.data;
+  const d = after.data;
+  return (
+    p.kind === "refund" &&
+    p.state === "pending" &&
+    d.kind === "refund" &&
+    d.state !== "pending" &&
+    d.owner === p.owner &&
+    d.case === p.case &&
+    d.revision === p.revision + 1 &&
+    d.term === p.term &&
+    d.payment === p.payment &&
+    d.originalPlan === p.originalPlan &&
+    d.frozenUSD === p.frozenUSD
+  );
 }
 
 // Match a new payment command to trusted current evidence. This never executes the order.
@@ -261,15 +335,7 @@ export function matchesOrder(
 ) {
   const order = message.safeParse(input);
   const current = message.safeParse(currentCase);
-  const fresh = obj({
-    owner: ref,
-    case: ref,
-    revision: seq,
-    decision: z.enum(["withdrawn", "approved", "denied"]),
-    quote: ref,
-    amountUSD: positive,
-    expires: instant,
-  }).safeParse(quote);
+  const fresh = orderQuote.safeParse(quote);
   if (
     !order.success ||
     order.data.kind !== "order" ||
@@ -287,13 +353,23 @@ export function matchesOrder(
     principal === q.owner &&
     c.case === o.afterCase &&
     q.case === c.case &&
+    q.term === c.term &&
+    q.payment === c.payment &&
+    q.originalPlan === c.originalPlan &&
+    q.fromPlan === c.plan &&
+    o.fromPlan === q.fromPlan &&
+    o.targetPlan === q.targetPlan &&
+    o.cadence === q.cadence &&
     c.state === o.afterDecision &&
     q.decision === c.state &&
     c.revision === o.caseRevision &&
     c.revision === q.revision &&
     q.quote === o.quote &&
     q.amountUSD === o.amountUSD &&
-    Number.isFinite(clock) &&
+    Number.isSafeInteger(clock) &&
+    clock > 0 &&
+    c.decidedAt <= q.notBefore &&
+    Date.parse(q.notBefore) <= clock &&
     clock < Date.parse(q.expires)
   );
 }

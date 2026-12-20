@@ -1,9 +1,8 @@
-# Portal architecture proposals
+# Portal architecture
 
-**Product Phase 2 · Build Phase 5.** These proposals accompany the
-[product decisions](../analysis/private/product-decisions.md) and describe planned behavior.
+**Product Phase 2 · Build Phase 5 · 2026-12-20.** The [decision records](../decisions/README.md) distinguish approved boundaries from proposals. Option B approval covers production placement only.
 
-| Proposal | Scope |
+| Design | Scope |
 | --- | --- |
 | [The Relavium provider in Catalog](catalog-portal-sync.md) | Maintain the official provider, approve its models and publish one list for Catalog, the portal and the CLI. |
 | [Service topology](overview.md) | Service and failure boundaries. |

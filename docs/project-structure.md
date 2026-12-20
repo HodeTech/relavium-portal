@@ -20,6 +20,6 @@ Root guides serve contributors and agents. [Documents](README.md) hold design, c
 | [operations](../packages/operations) | Readiness snapshots, attempt metrics and bounded local export | No raw observations in public or status results |
 | [tests](../tests) and [tools](../tools) | Synthetic consumers, prior reader, builds, isolated execution and restoration | Disposable fixtures only |
 
-Use the [local runbook](runbooks/development-environment.md) to exercise the [P01 contract](reference/pilot-1.json) and test a portal-only reversal. Add identity, policy, billing and metering packages when their consumer, test and dependency boundary are understood. Keep service releases independent and shared contracts compatible. A gateway worker is never a Portal-hosted agent runner.
+Use the [local runbook](runbooks/development-environment.md) to exercise the [P01 contract](reference/pilot-1.json) and [versioned supplement](reference/pilot-2.json) and test a portal-only reversal. Add identity, policy, billing and metering packages when their consumer, test and dependency boundary are understood. Keep service releases independent and shared contracts compatible. A gateway worker is never a Portal-hosted agent runner.
 
 The [Relavium client](../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md) and [Catalog publisher](../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md) ship from separate repositories. Prefer reviewed versioned artifacts and examples over sibling source imports.

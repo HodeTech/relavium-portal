@@ -5,10 +5,10 @@ After=network.target
 [Service]
 Slice=previews.slice
 DynamicUser=yes
-WorkingDirectory=/opt/relavium-previews/portal/current
+WorkingDirectory=/etc/relavium-portal-preview
 Environment=HOME=/run/portal-preview
 RuntimeDirectory=portal-preview
-ExecStart=/usr/bin/caddy run --config Caddyfile --adapter caddyfile
+ExecStart=/usr/bin/caddy run --config /etc/relavium-portal-preview/Caddyfile --adapter caddyfile
 Restart=on-failure
 RestartSec=5
 MemoryMax=256M
@@ -30,7 +30,9 @@ SocketBindDeny=any
 SocketBindAllow=ipv4:tcp:18788
 SocketBindAllow=ipv4:tcp:18789
 InaccessiblePaths=-/srv -/etc/caddy -/etc/ssh -/var/lib/caddy
+InaccessiblePaths=-/opt/relavium-previews/website -/opt/relavium-previews/catalog -/usr/local/libexec/test-deploy
 InaccessiblePaths=-/opt/relavium-previews/uptimefinch -/opt/relavium-previews/uptimefinch-commercial
+InaccessiblePaths=-/var/lib/uptimefinch-helsinki -/var/lib/uptimefinch-helsinki-workforce
 # Keep the previous reader inaccessible until the operator retires the rollback directory.
 InaccessiblePaths=-/opt/relavium-previews/statustide
 CapabilityBoundingSet=

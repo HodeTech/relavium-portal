@@ -29,7 +29,7 @@ Round two on `44027e8` (stack2 and inputs2) verified the rebuilt source closure 
 
 ## Applications and offline examples
 
-P01-02 and P01-03 consume the reviewed isolated subset at `1168116`. Check with `pnpm run ci` on the matching lock. Initial run 15:31 UTC.
+The isolated stack input is `1168116`. The first P01-02 and P01-03 application and 48-example suite is `34d82de`. The 55-example recheck below uses `f53de87`. Check with `pnpm run ci` on the matching lock. Initial run 15:31 UTC.
 
 | Local check | Expected and observed | Verdict |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ P01-04 can consume the isolated identity, operation, amount and event shape. P01
 
 ## Storage and environments
 
-P01-04 and P01-05 consume `f53de87` after a clean `pnpm run ci`. [ADR-0009](../decisions/0009-private-recovery.md) and [private operating matrix](../runbooks/private-environments.md). Codex · 15:42 UTC.
+P01-04 and P01-05 use `f53de87` as their application input. Storage starts at `f416130`. Reproduce the corrected storage checks with `pnpm run ci` at `9ba6892`. [ADR-0009](../decisions/0009-private-recovery.md) and [private operating matrix](../runbooks/private-environments.md). Codex · 15:42 UTC.
 
 | Check | Expected and observed | Verdict |
 | --- | --- | --- |
@@ -178,7 +178,7 @@ Three independent reviewers examined `b67f9d3` for placement, infrastructure cos
 | Inventory and arithmetic | Recomputed six scenarios from counts and unit assumptions. Option B has 12 VMs, four LBs and two additional IPv4 addresses. Provider subtotal €124.33, modeled total €184.48. The Helsinki-only CPX substitution exceeds the €275 envelope. | PASS |
 | Paper loss cases | Subtracting any one site leaves at least one app, gateway, outbound proxy and LB pair, and two database hosts. Losing both German sites leaves no LB or synchronous peer. Counts establish neither reachability nor authority. | PASS |
 | Qualification arithmetic | 300 and 50 imply a cap of 40. A missing or failed required path holds launch. One two-mix sweep at the example duration schedules 60,000 synthetic starts. | PASS |
-| Documents and dependencies | Resolved 2,683 local Markdown references against the committed tree with sibling and private records available. Rendered four Mermaid diagrams and checked seven tables in the proposal, decision and runbook. The 116-task graph is acyclic. P01-05 still depends directly on P01-02. P10-04 retains P00-07 and P10-03. | PASS |
+| Documents and dependencies | The historical check used local sibling and private records. The three named documents contain two Mermaid diagrams. Use the repeatable check scope below for the current revision. The 116-task graph is acyclic. P01-05 still depends directly on P01-02. P10-04 retains P00-07 and P10-03. | PASS |
 | Deployment and performance | No provider account or stock check, reservation, installation, DNS or firewall change, load test, network drill, recovery timing or release occurred. A site-specific quote, approved access and deployed evidence remain outstanding. | NOT RUN |
 
 **Owner decision · 2026-12-20.** The product owner approved [Option B](../decisions/0010-pilot-production.md#decision) for the production pilot and acknowledged the [Europe-wide risk](../decisions/0010-pilot-production.md#europe-wide-outage-risk). Revisit DRC planning after the platform is operational. The design approval leaves [deployment readiness, cost approval and release](../runbooks/production-readiness.md#decisions-in-order) separate.
@@ -189,7 +189,7 @@ Three independent reviewers examined `b67f9d3` for placement, infrastructure cos
 
 | Environment and check | Observed result | Verdict |
 | --- | --- | --- |
-| Clean local `development` build on Darwin arm64 | Frozen offline install, `pnpm run ci`, `pnpm run check:preview --baseline` and `pnpm run test:status` passed. Five builds, EN/TR Chromium and disposable PostgreSQL recovery passed. The three pinned reader comparisons reproduced the known late-event difference above. That agreement remains open. | PASS |
+| Clean local `development` build on Darwin arm64 | Frozen offline install, `pnpm run ci`, `pnpm run check:preview --baseline` and `pnpm run test:status` passed. Five builds, EN/TR Chromium and disposable PostgreSQL recovery passed. The three pinned reader comparisons reproduced the known late-event difference above. That disagreement remained open at this revision. | PASS |
 | Receiver and operator scripts, offline | All 16 tests passed. Checked incomplete and switched roots, repeat uploads, failed reads, absent Basic challenges, missing counters, stale readers, interruption and rollback from damaged content. ShellCheck passed. Packed both rebuilt UI roots and verified the six files through the receiver. | PASS |
 | UptimeFinch synthetic reader on disposable loopback | Built the pinned ten-file export offline. Matched the binding and snapshot, synthetic header, Turkish banner, status, history, bulletin and denied staff route. The listener used an ephemeral loopback port. The service restart was mocked. | PASS |
 | Protected Portal and Admin HTTPS | [Workstation comparison](../../infra/hetzner/check-preview.sh) confirmed separate challenges, authenticated 200 responses, matching bytes for both HTML, JS and CSS sets, and 404 for each manifest. API and gateway returned 401 then the reserved 503 at both tested paths. No new UI upload was needed. | PASS |
@@ -200,12 +200,20 @@ Three independent reviewers examined `b67f9d3` for placement, infrastructure cos
 
 Two independent reviewers examined `cd6021c`. Their findings led to `4417156` covering rollback integrity, content equality, reader identity, state directories and per-service accounting. Two fresh reviewers examined that revision. The corrections in `9fe5f98` preserve cancellation and recovery from a damaged active release, distinguish Portal from Admin, check browser challenges and include memory pressure. The [development runbook](../runbooks/development-environment.md#preview-and-status-checks) now separates offline artifact checks from authorized HTTPS comparison. No permission or task dependency changed.
 
+### PR 1 review
+
+**2026-12-20 · Codex · [PR 1](https://github.com/HodeTech/relavium-portal/pull/1) input `e19d62c`.** A clean Darwin arm64 copy passed frozen offline installation, local CI, historical preview parity, three pinned reader comparisons, 16 receiver and operator tests, ShellCheck and actionlint. [Ubuntu x64 PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/50626388245) on this same input passed installation, five application builds, Chromium, PostgreSQL, receiver tests and preview packaging. Upload and publication were skipped. The independent [SonarCloud gate](https://github.com/HodeTech/relavium-portal/pull/1#issuecomment-7886872240) failed with D on reliability and security. These results apply to the input revision only.
+
+Clean offline reruns on 2026-12-20 passed the original CI scripts at `34d82de` (48 examples), `f53de87` (55 examples) and `9ba6892` (storage seed and restore). The first `1143552` run failed typecheck under the macOS temporary directory alias. Repeating with the physical directory passed CI and independently matched all six historical digests. Preserve this record when the UI changes.
+
+See [the preview authority and dispatch checks](../runbooks/helsinki-preview.md#scope-of-authority). The current operator session has no verified SSH result. A workflow run cannot demonstrate the installed listener, root ownership, firewall or recovery on the host.
+
 ### Remaining P01 acceptance
 
 - **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
-- **P01-03** needs Relavium's complete R5-01 baseline, approved ownership and compatible host versions. Review the paired examples with UptimeFinch and resolve the late-event discrepancy before real exchange.
+- **P01-03** needs Relavium's complete R5-01 baseline, approved ownership and compatible host versions. Use the corrected UptimeFinch reader pin for the local late-event comparison. Require agreement on the actual selected version before real exchange.
 - **P01-04** awaits review of scope isolation, recovery, audit and replay against accepted application and contract inputs.
 - **P01-05** remains in progress. Allocation remains deferred. Once the owner confirms production deployment readiness and approves the [separate qualification scope](../runbooks/production-readiness.md), reconcile the preview with the [operating boundaries](../runbooks/private-environments.md), confirm actual sizing, costs, operator access, private routes and backup destinations, then demonstrate staging isolation and reversal under the appropriate authority.
 - **P01-06** awaits review of the local incident and delivery evidence and acceptance of P01-04 and P01-05. Keep independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#uptimefinch-acceptance).
 
-**Review prompt.** Compare the follow-up from `8bdbaa3` through `dc70e55`. Check the actual workspace identity after a script swap and the source totals after repeated receipts. Confirm that stored history cannot reinstate a retired public family. Preserve the late-event finding until a pinned reader and its draft agree.
+**Review prompt.** Review the changes since `e19d62c`. Check the actual workspace identity after a script swap and the source totals after repeated receipts. Confirm that stored history cannot reinstate a retired public family. Retain historical late-event results separately from the corrected reader.

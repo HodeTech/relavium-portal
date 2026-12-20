@@ -3,8 +3,11 @@ import { cpSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "no
 import { api, projectAccount } from "../apps/api/dist/main.js";
 import { gateway, lookup } from "../apps/gateway/dist/main.js";
 import { worker } from "../apps/worker/dist/main.js";
+import { scope } from "../packages/config/src/index.ts";
+import { environment } from "../tests/environment.ts";
 import { inspect, provenance, validate } from "./artifacts.mjs";
 
+const work = environment().socket;
 const config = {
   environment: "local",
   mail: "memory",
@@ -13,11 +16,27 @@ const config = {
   identity: "memory",
   status: "memory",
 };
+assert.throws(() => scope(config, "other"), /Invalid option/);
 const admin = validate("admin");
 const current = validate("portal");
-const sample = `${process.env.HOME}/preview-files/`;
+const sample = `${work}/preview-files/`;
 cpSync("apps/portal/dist", sample, { recursive: true });
 assert.deepEqual(inspect(sample, "portal"), current);
+const index = readFileSync(sample + "index.html", "utf8");
+for (const markup of ["<script>alert(1)</script>", '<img src="https://other.invalid/">']) {
+  writeFileSync(sample + "index.html", index + markup);
+  assert.throws(() => inspect(sample, "portal"), /Unexpected preview document/);
+}
+writeFileSync(sample + "index.html", index);
+const linked = work + "/linked";
+symlinkSync(sample, linked);
+assert.throws(() => inspect(linked + "/", "portal"), /Invalid release root/);
+const empty = work + "/empty-server/";
+cpSync("apps/api/dist", empty, { recursive: true });
+unlinkSync(empty + "main.js");
+writeFileSync(empty + "artifact.json", JSON.stringify({ ...validate("api"), files: {} }));
+assert.throws(() => inspect(empty, "api"), assert.AssertionError);
+assert.throws(() => provenance({ ...admin, unexpected: true }, "admin"), assert.AssertionError);
 writeFileSync(`${sample}private.json`, "{}");
 assert.throws(() => inspect(sample, "portal"));
 unlinkSync(`${sample}private.json`);
@@ -62,7 +81,7 @@ async function send(value) {
   assert.equal(new TextDecoder().decode(frame.value), value);
 }
 await send("ack");
-const live = `${process.env.HOME}/current`;
+const live = `${work}/current`;
 symlinkSync(`${process.cwd()}/apps/portal/dist`, live);
 assert.deepEqual(validate("current", "portal"), current);
 symlinkSync(`${process.cwd()}/tests/prior/dist`, `${live}-prior`);
@@ -73,12 +92,16 @@ const input = fixtures.examples[1];
 const clock = Date.parse(input.asOf);
 assert.throws(() => projectAccount(input, "other", clock));
 writeFileSync(
-  `${process.env.HOME}/snapshot`,
+  `${work}/snapshot`,
   JSON.stringify([
     ...fixtures.examples
       .filter((x) => x.body.kind === "account")
       .map((x) => projectAccount(x, "owner-a", clock)),
     { ...input, version: "future" },
+    { ...input, body: { ...input.body, owner: "other" } },
+    { ...input, expires: "2026-12-19T14:00:00Z" },
+    { ...input, asOf: "2026-12-19T14:00:01Z" },
+    { ...input, extra: true },
   ]),
 );
 assert.equal(prior.name, "prior");

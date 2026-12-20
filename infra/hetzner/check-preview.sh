@@ -13,10 +13,12 @@ tmp=$(mktemp -d) || exit 2
 trap 'rm -f "$tmp/body" "$tmp/headers"; rmdir "$tmp"' EXIT
 
 compare_file() {
-  cmp -s "$tmp/body" "$1" && return 0
+  local_file=$1
+  label=$2
+  cmp -s "$tmp/body" "$local_file" && return 0
   case $? in
-    1) echo "$app $2 differs" >&2; exit 1 ;;
-    *) echo "$app $2 comparison inconclusive" >&2; exit 2 ;;
+    1) echo "$app $label differs" >&2; exit 1 ;;
+    *) echo "$app $label comparison inconclusive" >&2; exit 2 ;;
   esac
 }
 
@@ -51,11 +53,12 @@ for app in portal admin; do
     compare_file "$dist/index.html" index
     for asset in "$dist"/assets/*; do
       check 200 "/assets/${asset##*/}" --netrc-file "$login"
-      compare_file "$asset" asset
+      compare_file "$asset" "${asset##*/}"
     done
     echo "$app index, script and stylesheet match the local build"
   fi
   check 404 /artifact.json --netrc-file "$login"
+  check 404 /Caddyfile --netrc-file "$login"
 done
 
 for app in api gateway; do

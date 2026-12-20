@@ -34,7 +34,7 @@ export class Receiver {
     if (!parsed.success || key !== parsed.data.id) return { status: 422 };
     const value = parsed.data;
     const id = value.id;
-    for (const [k, v] of this.rows) if (now - v.received >= 7 * 86400000) this.rows.delete(k);
+    for (const [k, v] of this.rows) if (now - v.received > 7 * 86400000) this.rows.delete(k);
     const previous = this.rows.get(id);
     if (previous)
       return JSON.stringify(value) === JSON.stringify(previous.value)

@@ -1,4 +1,11 @@
-import { bucket, empty, envelope, mutation } from "../../packages/contracts/src/index.ts";
+import {
+  bucket,
+  empty,
+  envelope,
+  mutation,
+  orderQuote,
+  serviceVersion,
+} from "../../packages/contracts/src/index.ts";
 import { now, owner, Policy } from "./policy.ts";
 
 const expires = "2026-12-19T14:05:00Z";
@@ -31,16 +38,35 @@ const refund = {
   term: "term-a",
   case: "case-a",
   payment: "payment-a",
+  originalPlan: "plus",
   frozenUSD: "16.000000",
 };
-const receipt = { kind: "receipt", ...logical, receipt: "receipt-a" };
+const receipt = {
+  kind: "receipt",
+  ...attempt,
+  purpose: "usage",
+  posting: "post-a",
+  receipt: "receipt-a",
+};
+const purchase = {
+  kind: "order",
+  owner,
+  afterCase: "case-a",
+  caseRevision: 2,
+  targetPlan: "pro",
+  cadence: "monthly",
+  consent: "pay-only",
+};
 const frame = { kind: "frame", ...attempt };
 const stream = ["ack", "progress", "usage", "complete"].map((phase, i) => ({
   ...frame,
   sequence: i + 1,
   phase,
 }));
-const interrupted = [stream[0], { ...frame, sequence: 2, phase: "interrupted" }];
+const interrupted = [
+  { ...frame, sequence: 1, phase: "ack" },
+  { ...frame, sequence: 2, phase: "interrupted" },
+];
 const bodies = [
   ...windows.map((short) => ({
     kind: "account",
@@ -69,23 +95,25 @@ const bodies = [
     kind: "receipt",
     owner,
     operation: "device-consume",
+    purpose: "device-consume",
     receipt: "consume-a",
     outcome,
   })),
-  ...[
-    "pending",
-    "approved",
-    "consumed",
-    "denied",
-    "expired",
-    "revoked",
-    "cancelled",
-    "slowdown",
-  ].map((state) => ({
+  ...Object.entries({
+    pending: 1,
+    approved: 2,
+    consumed: 3,
+    denied: 3,
+    expired: 3,
+    revoked: 4,
+    cancelled: 3,
+    slowdown: 2,
+  }).map(([state, revision]) => ({
     kind: "device",
     owner,
     device: "device-a",
     challenge: "challenge-a",
+    revision,
     state,
   })),
   ...["available", "withdrawn"].map((state) => ({ kind: "public", ...offer, state })),
@@ -112,6 +140,7 @@ const bodies = [
   },
   { ...receipt, outcome: "applied" },
   { ...receipt, outcome: "duplicate" },
+  { ...receipt, attempt: "attempt-b", posting: "post-b", receipt: "receipt-b", outcome: "applied" },
   {
     kind: "refund",
     ...refund,
@@ -134,6 +163,8 @@ const bodies = [
     ...refund,
     revision: 2,
     state,
+    decidedAt: now,
+    plan: "plus",
     restoredTerm: "term-a",
     short: {
       ...interval,
@@ -152,32 +183,36 @@ const bodies = [
     ...refund,
     revision: 2,
     state: "approved",
+    decidedAt: now,
     plan: "free",
     payout: { id: "payout-a", state: "pending" },
   },
   {
-    kind: "order",
-    owner,
+    ...purchase,
+    fromPlan: "plus",
     operation: "buy-a",
     quote: "quote-a",
     afterDecision: "withdrawn",
-    afterCase: "case-a",
-    caseRevision: 2,
     order: "order-a",
     amountUSD: "34.000000",
-    consent: "pay-only",
   },
   {
-    kind: "order",
-    owner,
+    ...purchase,
+    fromPlan: "free",
     operation: "buy-b",
     quote: "quote-b",
     afterDecision: "approved",
-    afterCase: "case-a",
-    caseRevision: 2,
     order: "order-b",
     amountUSD: "50.000000",
-    consent: "pay-only",
+  },
+  {
+    ...purchase,
+    fromPlan: "plus",
+    operation: "buy-c",
+    quote: "quote-c",
+    afterDecision: "denied",
+    order: "order-c",
+    amountUSD: "34.000000",
   },
   {
     kind: "payment",
@@ -202,8 +237,32 @@ const bodies = [
   ].map((reason) => ({ kind: "error", reason, correlation: "ref-a" })),
 ];
 const examples = bodies.map((body) =>
-  envelope.parse({ version: "pilot-1", asOf: now, expires, body }),
+  envelope.parse({ version: serviceVersion(body.kind), asOf: now, expires, body }),
 );
+export const supplement = {
+  examples: examples.filter((x) => x.version === "pilot-2"),
+  quotes: examples
+    .map((x) => x.body)
+    .filter((b) => b.kind === "order")
+    .map((order) =>
+      orderQuote.parse({
+        owner,
+        case: refund.case,
+        term: refund.term,
+        payment: refund.payment,
+        originalPlan: refund.originalPlan,
+        revision: 2,
+        decision: order.afterDecision,
+        fromPlan: order.fromPlan,
+        targetPlan: order.targetPlan,
+        cadence: order.cadence,
+        quote: order.quote,
+        amountUSD: order.amountUSD,
+        notBefore: now,
+        expires,
+      }),
+    ),
+};
 const changes = [
   { control: "extra", enabled: true },
   { control: "monthly", capUSD: "10.000000", stopFallback: false },
@@ -235,7 +294,7 @@ const initial = policy.read(owner);
 for (const m of changes) {
   policy.change(owner, m);
   if (policy.revision === 7 && !policy.reserveFallback(owner, "op-held", 1000000n))
-    throw Error("reservation");
+    throw new Error("reservation");
 }
 const final = policy.read(owner);
 const start = Date.parse(now);
@@ -265,4 +324,4 @@ export const fixtures = {
   },
 };
 if (import.meta.main)
-  await Bun.write("docs/reference/pilot-1.json", `${JSON.stringify(fixtures, null, 2)}\n`);
+  await Bun.write("docs/reference/pilot-2.json", `${JSON.stringify(supplement, null, 2)}\n`);

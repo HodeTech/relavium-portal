@@ -34,6 +34,8 @@ Apply [decision 115 and the F14 amendment](../analysis/private/product-decisions
 
 Only one pending-to-final transition can win. Serialize withdrawal, approval and denial against the same case revision. Return the recorded outcome for an authorized repeat. Reject a stale or competing action, refresh both views and never repeat a financial effect. Track repeated withdrawal patterns for review. A customer cannot approve a payout, and a staff decision cannot stand in for customer withdrawal or payment consent.
 
+In the [private service examples](service-contracts.md#isolated-pilot-1), preserve the paid `originalPlan`, term, payment, owner, case and frozen amount through the decision. Report the current `plan` as Free while pending and after approval. On withdrawal or denial it must match the original paid plan. Only Ultra and Max may return an absent short window. The decision time bounds the earliest valid quote for a separately confirmed purchase.
+
 **Restoration.** Stop the paid service clock at confirmation. Restore exactly the unused service time, unstarted months and included counters. Shift paid deadlines by the pause. A [short window](money-and-entitlements.md#five-hour-boundary) with two hours left resumes with two hours left. An unstarted one waits for an included dispatch. Keep Free activity, purchased spending, grant expiries and spending limits on their own histories. Recompute reminders and schedules with current authority. Do not backfill missed collections. Exclude the pause from elapsed service and preserve the original service-month duration when repricing.
 
 ### F14 acceptance examples

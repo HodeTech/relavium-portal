@@ -34,14 +34,11 @@ for (let i = 0; i <= 8; i++) {
   for (const family of series) {
     const collector = new Minute(at);
     if (i === 8) collector.invalidate();
-    const count = i < 5 ? 20 : i === 5 ? 23 : 0;
+    let count = i < 5 ? 20 : 0;
+    if (i === 5) count = 23;
     for (let j = 0; j < count; j++) {
-      const outcome =
-        i === 5 && j >= 19
-          ? ["uncertain", "limit", "limit", "balance"][j - 19]
-          : family === "family-a-stream" && i < 2
-            ? "supplier"
-            : "ok";
+      let outcome = family === "family-a-stream" && i < 2 ? "supplier" : "ok";
+      if (i === 5 && j >= 19) outcome = ["uncertain", "limit", "limit", "balance"][j - 19] ?? "";
       const sample = {
         scope: "owner-a",
         operation: `call-${j}`,
@@ -69,7 +66,7 @@ for (let i = 0; i <= 8; i++) {
     );
     assert.ok(exporter.enqueue(observation));
     await exporter.tick();
-    assert.deepEqual(exporter.status(), { buffered: 0, lost: 0 });
+    assert.deepEqual(exporter.status(), { buffered: 0, lost: 0, quarantined: null });
   }
 }
 assert.ok(legacy);
@@ -105,8 +102,8 @@ console.log(
 const late = new Exporter(
   () => start + 86400001,
   async () => {
-    throw Error("unexpected delivery");
+    throw new Error("unexpected delivery");
   },
 );
 assert.equal(late.enqueue(legacy), false);
-assert.deepEqual(late.status(), { buffered: 0, lost: 1 });
+assert.deepEqual(late.status(), { buffered: 0, lost: 1, quarantined: null });

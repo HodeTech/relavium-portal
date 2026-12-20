@@ -1,31 +1,28 @@
-import assert from "node:assert/strict";
-import { isAbsolute, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+
+const require = createRequire(import.meta.url);
+const dom = require.resolve("react-dom/package.json");
+const dependencies = [
+  require.resolve("react/package.json"),
+  dom,
+  createRequire(dom).resolve("scheduler/package.json"),
+  require.resolve("zod/package.json"),
+].map((path) => dirname(realpathSync(path)));
 
 export function checkBrowser(id, root) {
   if (!isAbsolute(id)) return;
-  const path = id.split("?")[0];
+  const path = realpathSync(id.split("?")[0]);
   const allowed = [
     root,
     resolve(root, "../../packages/ui/src"),
     resolve(root, "../../packages/contracts/src"),
+    ...dependencies,
   ];
-  if (allowed.some((dir) => path.startsWith(`${dir}/`))) return;
-  const dependency = path.split("/node_modules/").at(-1);
-  if (path.includes("/node_modules/") && /^(react|react-dom|scheduler|zod)\//.test(dependency))
-    return;
-  throw Error("Module outside browser scope");
-}
-
-for (const app of ["portal", "admin"]) {
-  const root = resolve("/fixture/apps", app);
-  for (const path of [
-    "apps/api/src/main.ts",
-    "apps/gateway/src/main.ts",
-    "packages/config/src/index.ts",
-    "tools/test.js",
-    "node_modules/postgres/src/index.js",
-    app === "admin" ? "apps/portal/src/main.tsx" : "apps/admin/src/main.tsx",
-  ]) {
-    assert.throws(() => checkBrowser(`/fixture/${path}`, root));
+  for (const dir of allowed) {
+    const local = relative(dir, path);
+    if (!local.startsWith("..") && !local.split("/").includes("node_modules")) return;
   }
+  throw new Error("Module outside browser scope");
 }

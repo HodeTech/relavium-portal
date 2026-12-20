@@ -48,6 +48,19 @@ for root in /opt/relavium-previews/website /opt/relavium-previews/catalog \
   /var/lib/uptimefinch-helsinki /var/lib/uptimefinch-helsinki-workforce; do
   if [ -d "$root" ]; then
     du -skx "$root"
+    if [ -d "$root/ci" ]; then
+      for link in active previous; do
+        if [ -L "$root/ci/$link" ]; then
+          printf '%s ' "$link"
+          readlink "$root/ci/$link"
+        fi
+      done
+      count=0
+      for release in "$root"/ci/release-*; do
+        if [ -d "$release" ]; then count=$((count + 1)); fi
+      done
+      printf '%s retained releases\n' "$count"
+    fi
   else
     printf 'No directory at %s\n' "$root"
     case "$root" in

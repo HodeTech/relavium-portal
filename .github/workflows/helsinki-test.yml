@@ -12,6 +12,9 @@ jobs:
     name: Validate and package
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     outputs:
       name: ${{ steps.bundle.outputs.name }}
       digest: ${{ steps.bundle.outputs.digest }}
@@ -21,11 +24,26 @@ jobs:
           github.event_name == 'workflow_dispatch' &&
           (github.repository != 'HodeTech/relavium-portal' ||
            github.ref != 'refs/heads/development' ||
+           !github.ref_protected ||
            github.actor != 'cemililik' ||
            github.triggering_actor != 'cemililik')
         run: |
-          echo "::error::Run the test release as cemililik on development."
+          echo "::error::Dispatch from protected development as the approved maintainer."
           exit 1
+      - name: Confirm independent deployment approval is configured
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          env_path="repos/$GITHUB_REPOSITORY/environments/helsinki-test"
+          gh api "$env_path" | jq -e '
+            .deployment_branch_policy.custom_branch_policies == true and
+            any(.protection_rules[]; .type == "required_reviewers" and
+              .prevent_self_review == true and (.reviewers | length) > 0)' >/dev/null
+          gh api "$env_path/deployment-branch-policies" | jq -e '
+            .total_count == 1 and .branch_policies[0].name == "development" and
+            .branch_policies[0].type == "branch"' >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -44,7 +62,7 @@ jobs:
       - name: Package only the two verified web roots
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           pnpm run check:preview
           for app in portal admin; do
             mkdir -p "$RUNNER_TEMP/ui/$app/assets"
@@ -57,8 +75,8 @@ jobs:
         id: bundle
         run: |
           set -euo pipefail
-          test -s "$RUNNER_TEMP/test.tar"
-          test "$(stat -c %s "$RUNNER_TEMP/test.tar")" -le 16777216
+          [[ -s "$RUNNER_TEMP/test.tar" ]]
+          [[ "$(stat -c %s "$RUNNER_TEMP/test.tar")" -le 16777216 ]]
           echo "name=test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "digest=$(sha256sum "$RUNNER_TEMP/test.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -76,6 +94,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'HodeTech/relavium-portal' &&
       github.ref == 'refs/heads/development' &&
+      github.ref_protected &&
       github.actor == 'cemililik' &&
       github.triggering_actor == 'cemililik'
     runs-on: ubuntu-24.04
@@ -99,7 +118,7 @@ jobs:
         run: |
           set -euo pipefail
           head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/development" --jq .object.sha)
-          test "$GITHUB_SHA" = "$head_sha" || { echo "::error::Run again on the new development HEAD"; exit 1; }
+          [[ "$GITHUB_SHA" == "$head_sha" ]] || { echo "::error::Run again on the new development HEAD"; exit 1; }
           [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
           cd "$RUNNER_TEMP/release"
           printf '%s  test.tar\n' "$EXPECTED" | sha256sum --check -
@@ -115,6 +134,7 @@ jobs:
           umask 077
           dir=$(mktemp -d)
           trap 'rm -rf "$dir"' EXIT
+          trap 'exit 1' HUP INT TERM
           printf '%s\n' "$TEST_KEY" > "$dir/key"
           unset TEST_KEY
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
@@ -122,11 +142,21 @@ jobs:
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$dir/known_hosts" -o ConnectTimeout=15 \
             -- "test-portal@$DEPLOY_HOST" "publish $GITHUB_SHA $DIGEST" < "$RUNNER_TEMP/release/test.tar"
+      - name: Flag a concurrent update after publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/development" --jq .object.sha)
+          [[ "$GITHUB_SHA" == "$head_sha" ]] || {
+            echo "::error::Branch advanced during publication. Inspect active and previous releases before retrying."
+            exit 1
+          }
       - name: Check the public HTTPS challenges without credentials
         run: |
           set -euo pipefail
           for host in test-portal.relavium.ai test-admin.relavium.ai test-api.relavium.ai test-gateway.relavium.ai; do
             status=$(curl -q -sS --max-time 15 --retry 2 -o /dev/null -w '%{http_code}' "https://$host/")
-            test "$status" = 401 || { echo "::error::Unexpected $host HTTP $status"; exit 1; }
+            [[ "$status" == 401 ]] || { echo "::error::Unexpected $host HTTP $status"; exit 1; }
           done
           echo "Published $GITHUB_SHA to Helsinki test." >> "$GITHUB_STEP_SUMMARY"

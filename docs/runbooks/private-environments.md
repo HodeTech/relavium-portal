@@ -1,6 +1,6 @@
 # P01 operating rehearsal
 
-**2026-12-19 · Codex · Approved access matrix for isolated fixtures only.** [Authorization](../decisions/0007-isolated-development.md) and [storage decision](../decisions/0009-private-recovery.md). The deployable units are static assets or importable Bun modules. None opens an external listener. Production roles, hosts, spend and access grants remain unprovisioned.
+**2026-12-19 · Codex · Approved access matrix for isolated fixtures only.** [Authorization](../decisions/0007-isolated-development.md) and [storage decision](../decisions/0009-private-recovery.md). The deployable units are static assets or importable Bun modules. The local modules open no external listener. The separately authorized [test preview](helsinki-preview.md#scope-of-authority) uses loopback ports 18788 and 18789 behind the edge. A restricted SSH listener on 2224 requires a separate operator installation. Production roles, hosts, spend and access grants remain unprovisioned.
 
 The separately authorized [Helsinki preview](helsinki-preview.md) serves the two static builds on loopback behind password-protected HTTPS. SSH access remains available. The multi-site sizing below remains an exercise.
 
@@ -8,7 +8,7 @@ The separately authorized [Helsinki preview](helsinki-preview.md) serves the two
 
 | Principal | Authorized local scope | Target deployment boundary |
 | --- | --- | --- |
-| Portal and admin | Separate static roots and origins. No cookies, secrets or account sessions. | Separate portal and admin hosts, host-only sessions and scoped staff sign-in. No shared wildcard cookie or account authority from staff assignment. |
+| Portal and admin | Separate static roots and origins. No cookies, secrets or account sessions. | Separate portal and admin host names, origins, service identities, processes and resource limits on shared application machines, host-only sessions and scoped staff sign-in. No shared wildcard cookie or account authority from staff assignment. |
 | Account API | Account projection after trusted scope check. Database login p_account role reads one owner. | Private identity and billing networks. Limit browser origins and service roles. No provider credential. |
 | Receipt processor and worker | p_receipts records verified fixture intent. p_worker reads that scope's outbox and applies one matching grant. | Dedicated queue, worker identity and registration per environment. No arbitrary callbacks or customer workflows. |
 | Gateway | p_gateway posts synthetic measurements on the selected device. In-memory test traffic only. | Streaming host with separate ingress and drain. Gateway-only credentials, rotated with audited custody. Do not share payment keys. |

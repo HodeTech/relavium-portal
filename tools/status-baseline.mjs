@@ -5,19 +5,20 @@ import { dirname, join, resolve } from "node:path";
 
 // The reference reader runs from a disposable archive. Never execute a sibling working tree.
 const revisions = [
-  "be95cb08c967341544a8e3da1af9e33ee8a4d17d",
-  "c3ab37ae7f5f42f952e26dffa3daff0edc310ced",
-  "4140f82e7a92da835a053359750eda8b508b1cac",
+  ["be95cb08c967341544a8e3da1af9e33ee8a4d17d", 202],
+  ["c3ab37ae7f5f42f952e26dffa3daff0edc310ced", 202],
+  ["4140f82e7a92da835a053359750eda8b508b1cac", 202],
+  ["9a32958cb1b280b9f017357f04ae3ba805757305", 422],
 ];
 export function compare(work, env, checkout = "../UptimeFinch") {
-  for (const revision of revisions) {
+  for (const [revision, lateStatus] of revisions) {
     const run = join(work, revision);
     mkdirSync(run);
     copyFileSync(join(work, "vectors.json"), join(run, "vectors.json"));
-    runReader(run, env, checkout, revision);
+    runReader(run, env, checkout, revision, lateStatus);
   }
 }
-function runReader(work, env, checkout, revision) {
+function runReader(work, env, checkout, revision, lateStatus) {
   const cwd = join(work, "consumer");
   mkdirSync(cwd);
   const options = {
@@ -27,12 +28,12 @@ function runReader(work, env, checkout, revision) {
       ...env,
       GIT_ALLOW_PROTOCOL: "",
       GIT_NO_LAZY_FETCH: "1",
-      PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+      PATH: "/usr/bin:/bin",
     },
   };
   const archive = join(work, "reader.tar");
   execFileSync(
-    "git",
+    "/usr/bin/git",
     [
       "--no-replace-objects",
       "-C",
@@ -45,10 +46,11 @@ function runReader(work, env, checkout, revision) {
     ],
     options,
   );
-  execFileSync("tar", ["-xf", archive], options);
+  execFileSync("/usr/bin/tar", ["-xf", archive], options);
   execFileSync(
-    "npm",
+    process.execPath,
     [
+      join(dirname(process.execPath), "npm"),
       "ci",
       "--ignore-scripts",
       "--offline",
@@ -63,7 +65,13 @@ function runReader(work, env, checkout, revision) {
   copyFileSync("tools/status-reader.mjs", join(cwd, "portal-review.mjs"));
   execFileSync(
     process.execPath,
-    ["--disable-warning=ExperimentalWarning", "--import", "tsx", "portal-review.mjs"],
+    [
+      "--disable-warning=ExperimentalWarning",
+      "--import",
+      "tsx",
+      "portal-review.mjs",
+      String(lateStatus),
+    ],
     { ...options, stdio: "inherit" },
   );
   console.log("Offline UptimeFinch consumer passed", revision);

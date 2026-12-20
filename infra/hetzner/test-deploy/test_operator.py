@@ -92,3 +92,60 @@ echo "$status"
         self.assertIn("Counter unavailable", result.stderr)
         (group / "uptimefinch-preview.service").rename(group / "extra.service")
         self.assertIn("Missing preview accounting", self.execute(script).stderr)
+
+    def test_workstation_comparison_covers_both_roots_and_reservations(self):
+        script = HETZNER / "check-preview.sh"
+        self.stub("node", "exit 0")
+        self.stub("curl", """
+login=no
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -D) shift; headers=$1 ;;
+    -o) shift; body=$1 ;;
+    --netrc-file) shift; test -r "$1"; login=yes ;;
+    https://*) url=$1 ;;
+  esac
+  shift
+done
+echo 'Cache-Control: private, no-store
+X-Robots-Tag: noindex
+WWW-Authenticate: Basic realm="Test"' >"$headers"
+[ "$FAULT" = policy ] || echo "Content-Security-Policy: connect-src 'none'" >>"$headers"
+if [ "$FAULT" = cookie ]; then echo "Set-Cookie: example" >>"$headers"; fi
+if [ "$login" = no ]; then echo 401; exit 0; fi
+case "$url" in
+  *api.*|*gateway.*)
+    echo 'Service not deployed yet' >"$body"
+    if [ "$FAULT" = reserved ]; then echo 200; else echo 503; fi ;;
+  */artifact.json|*/Caddyfile)
+    if [ "$FAULT" = manifest ]; then echo 200; else echo 404; fi ;;
+  */assets/*) echo example >"$body"; echo 200 ;;
+  *) case "$url" in
+       *-admin.*) title=Admin ;;
+       *) title=Portal ;;
+     esac
+     if [ "$FAULT" = title ]; then title=Other; fi
+     echo "<title>Relavium · $title</title>" >"$body"; echo 200 ;;
+esac
+""")
+        for app in ("admin", "portal", "api", "gateway"):
+            (self.root / f"{app}.netrc").touch()
+        for app in ("admin", "portal"):
+            root = self.root / "apps" / app / "dist"
+            (root / "assets").mkdir(parents=True)
+            (root / "index.html").write_text(f"<title>Relavium · {app.title()}</title>\n")
+            for ext in ("css", "js"):
+                (root / f"assets/index-a.{ext}").write_text("example\n")
+        self.env["FAULT"] = ""
+        result = self.execute(script, "--compare")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for app in ("portal", "admin"):
+            self.assertIn(f"{app} 404 /Caddyfile", result.stdout)
+        self.assertIn("gateway 503 /v1/status", result.stdout)
+        for fault in ("cookie", "policy", "manifest", "title", "reserved"):
+            self.env["FAULT"] = fault
+            with self.subTest(fault=fault):
+                self.assertEqual(self.execute(script, "--compare").returncode, 2)
+        self.env["FAULT"] = ""
+        (self.root / "admin.netrc").unlink()
+        self.assertEqual(self.execute(script, "--compare").returncode, 2)

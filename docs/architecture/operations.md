@@ -13,15 +13,16 @@ flowchart LR
     Gateways --> Fast["Transient coordination"]
     DB --> Standby["Standbys in separate locations"]
     DB --> Archive["Encrypted off-site recovery"]
+    Standby -.->|Backfill| Archive
     Monitoring["UptimeFinch external probes"] --> AppLB
     Monitoring --> StreamLB
 ```
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-20 · Architecture only**
 
 The owner selected [Option B](../decisions/0010-pilot-production.md). Use the [production layout and cost model](production.md) and [incident decisions](../runbooks/production-readiness.md#incident-decisions) for future qualification.
 
-This is the [deployment proposal](../decisions/0005-release-isolation.md). Test the [Hetzner study](../pilot-launch-review.md#4-mimari-yayın-ve-işletme) against current capacity and contracts before provisioning. Separate customer, staff and inference entry points, service credentials and operating environments. Keep internal stores and secret access away from browsers.
+The [release isolation proposal](../decisions/0005-release-isolation.md) remains open. The earlier [nine-server study](../pilot-launch-review.md#4-mimari-yayın-ve-işletme) is historical. Option B has two service sites and a reserve for ingress and data. Losing both service sites leaves no running application or gateway. Separate customer, staff and inference entry points, service credentials and operating environments. Keep internal stores and secret access away from browsers.
 
 ## Independent public status
 

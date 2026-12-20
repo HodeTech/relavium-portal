@@ -1,10 +1,21 @@
 # Open and maintain the Helsinki test environment
 
-**2026-12-20 · P01-05 · Isolated UI previews.** The owner authorized two private static builds on the existing Helsinki CX33, `catalog-prod-01` (`2.29.222.99`). The website and Catalog remain live. Use only synthetic account states. There is no persistent account API, gateway, worker or PostgreSQL deployment. Use [local checks](development-environment.md) for these modules and disposable PostgreSQL. Real integration remains subject to [P00-07](../roadmap/tracking.md#p00).
+**2026-12-20 · P01-05 · Isolated UI previews.** The owner authorized two private static builds on the existing Helsinki CX33. The website and Catalog remain live. Use only synthetic account states. There is no persistent account API, gateway, worker or PostgreSQL deployment. Use [local checks](development-environment.md) for these modules and disposable PostgreSQL. Real integration remains subject to [P00-07](../roadmap/tracking.md#p00).
+
+## Scope of authority
+
+**2026-12-20 · Product owner · Existing Helsinki CX33.** The separate instruction to use the existing test machine for ready services covers the protected Portal and Admin synthetic UI pair. [ADR-0007](../decisions/0007-isolated-development.md) alone covers local development. This test scope does not authorize provisioning, opening an SSH listener, installing host configuration, publishing another product, live data, connected staging or production. Require the infrastructure owner to approve each host change, firewall boundary and rollback before installation. No new dispatch or installation took place in this review.
+
+| Actor | Permitted effect | Required separation |
+| --- | --- | --- |
+| Reviewer | Read the assigned synthetic site | Separate browser challenges, no application session or deployment rights |
+| PR runner | Build and validate | No publication secrets, server changes or remote integration |
+| Approved manual dispatch | Publish just the six files as one pair after the checks below | Dedicated environment and test identity, no service configuration |
+| Infrastructure operator | Inspect the host and reverse a release within the approved change | Independent identity and pinned host key. Preserve live website, Catalog and UptimeFinch |
 
 ## Open the previews
 
-Each test name follows `test-<service>.<domain>`. Hostinger has explicit A records pointing to `2.29.222.99` with a 300 second TTL. Use HTTPS in a browser. Enter `preview` and the password for that host. The file column points to the corresponding file under `~/.config/relavium-test/` on the operator workstation.
+Each test name follows `test-<service>.<domain>`. Use the operator inventory for the current address and DNS settings. Use HTTPS in a browser. Enter `preview` and the password for that host. The file column points to the corresponding file under `~/.config/relavium-test/` on the operator workstation.
 
 | Test address | File | After authentication |
 | --- | --- | --- |
@@ -28,23 +39,31 @@ Keep one unique password per host. The workstation directory is mode 0700 and th
 
 Before an edge change save the previous snippet outside the import directory. Validate the complete configuration with `caddy validate --config /etc/caddy/Caddyfile` and run `systemctl reload caddy`. Run [the HTTPS check](../../infra/hetzner/check-preview.sh) with `sh infra/hetzner/check-preview.sh` on the workstation. Set `RELAVIUM_PREVIEW_CREDENTIALS` to use a different protected directory. Check the live website and Catalog too. On failure restore the saved snippet or withdraw the affected test host, validate and reload. Leave unrelated hosts active.
 
-**SSH fallback.** Run [`sh infra/hetzner/portal.command`](../../infra/hetzner/portal.command) from this checkout with the pinned operator credentials. Keep the terminal open. Visit [Portal](http://portal.localhost:18788/) or [Admin](http://admin.localhost:18789/). These connections use SSH authorization and go directly to the private web server. Preserve the hostname and port. Press Control-C to disconnect.
+**SSH fallback.** Set `RELAVIUM_PREVIEW_OPERATOR` and the absolute paths `RELAVIUM_PREVIEW_IDENTITY` and `RELAVIUM_PREVIEW_KNOWN_HOSTS` from the protected operator inventory. Run [`sh infra/hetzner/portal.command`](../../infra/hetzner/portal.command) from this checkout with the pinned operator credentials. Keep the terminal open. Visit [Portal](http://portal.localhost:18788/) or [Admin](http://admin.localhost:18789/). These connections use SSH authorization and go directly to the private web server. Preserve the hostname and port. Press Control-C to disconnect.
 
 ## Service and replacement
 
 The [private Caddy configuration](../../infra/hetzner/Caddyfile) runs in [relavium-portal-preview.service](../../infra/hetzner/relavium-portal-preview.service) with its admin API disabled. It reads `/opt/relavium-previews/portal/current/{portal,admin}`. This Caddy process has a 256 MiB and half-CPU limit. The [shared slice](../../infra/hetzner/previews.slice) caps all its members together at two CPUs and 3 GiB, including UptimeFinch reader, management and workforce units. Production Caddy is outside the slice. The disk and host are shared. Keep builds off this VM.
 
-Keep the operator-managed [receiver](../../infra/hetzner/test-deploy/README.md) separate from these web builds. It checks the six files via the two loopback hosts during activation. The private service follows the shared pointer without restarting. For an infrastructure change, preserve the existing listener, validate its Caddyfile and check both tunnel URLs. CI never installs system units or edits the gateway configuration.
+Keep the operator-managed [receiver](../../infra/hetzner/test-deploy/README.md) separate from these web builds. It checks the six files via the two loopback hosts during activation. The private service follows the shared pointer without restarting. The unit loads `/etc/relavium-portal-preview/Caddyfile` under root ownership. For an authorized configuration change, preserve the previous file, validate and restart only the private preview service, then check both tunnel URLs. Revert the file and restart on failure. A UI rollback cannot revert this configuration. CI never installs system units or edits the gateway configuration.
 
 ## Publish to Helsinki test
 
-**Read before publishing.** Run `sh infra/hetzner/check-preview.sh --compare` after a clean full build and local preview verification. If the six served files match, leave the current release selected. Treat a failed check as an investigation, never permission to publish.
+**Before dispatch.** Require a clean full build, successful local preview verification and a successful `sh infra/hetzner/check-preview.sh` health check. Then run `sh infra/hetzner/check-preview.sh --compare`. A new UI build may intentionally differ from the served release. A comparison exit of 0 is not required to dispatch.
 
-**Manual only.** [Helsinki test · Portal and Admin](../../.github/workflows/helsinki-test.yml) deploys only a maintainer dispatch from the current `development` HEAD. Pull requests run validation and packaging without deployment credentials. A push never publishes a test release.
+| Comparison | Action |
+| --- | --- |
+| 0 · All six files match | Leave the current release selected. Skip dispatch. |
+| 1 · Different bytes | Confirm the change matches the reviewed revision. Only an expected difference can proceed to the independent dispatch checks. Investigate unexpected differences first. |
+| 2 or any other error · Inconclusive | Stop. Resolve the failed check and rerun both checks. |
 
-**First activation.** Publish the reviewed local `development` branch to this private repository when authorized. Include the preview verification tools and `infra/hetzner/test-deploy/` tests. [GitHub dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) also requires the workflow file on the default branch, `Master`. Land the workflow there through normal review. Keep the deployment selection on `development`. The GitHub environment and receiver were prepared on 2026-12-20. The initial setup made no push or remote workflow run.
+After publication the comparison **must** exit 0 against that same revision. Verify both live sites separately. If the branch moved during publication, inspect both pointers and the served content before any retry or reversal.
 
-1. Confirm the desired revision on GitHub. As `cemililik`, open [Actions](https://github.com/HodeTech/relavium-portal/actions/workflows/helsinki-test.yml), select **Helsinki test · Portal and Admin**, click **Run workflow**, choose **development** and confirm. The same identity is required for reruns.
+**Manual only.** The [workflow](../../.github/workflows/helsinki-test.yml) validates PRs without deployment credentials. A push never publishes a preview. [GitHub dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) requires the workflow on the default branch. The selected revision must be on protected `development`. Require the same authorized maintainer for initial dispatch and reruns.
+
+**Dispatch on hold · 2026-12-20.** The GitHub settings readback showed that `helsinki-test` restricts deployments to the `development` branch, with no required reviewers. Neither `Master` nor `development` was protected. The repository administrator must enforce independent review of workflow and receiver changes and configure [environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) with required reviewers and self-review disabled before dispatch. If unavailable on this plan, keep dispatch disabled and document a separately approved equivalent before changing this gate. Workflow checks cannot replace repository settings. Confirm the installed receiver and listener policy independently.
+
+1. Confirm the desired revision on GitHub. As the authorized maintainer, open [Actions](https://github.com/HodeTech/relavium-portal/actions/workflows/helsinki-test.yml), select **Helsinki test · Portal and Admin**, click **Run workflow**, choose **development** and confirm. The same identity is required for reruns.
 2. Follow validation, packaging and the `helsinki-test` deployment in that run. For the CLI equivalent, run the following once instead of using the button.
 
 ```sh
@@ -62,17 +81,17 @@ The deployment job downloads the checked archive, verifies SHA-256, rejects stal
 cd /opt/relavium-previews/portal
 readlink ci/active
 readlink ci/previous
-sudo -u test-portal /usr/bin/python3 -I /usr/local/libexec/test-deploy/receive.py rollback
+sudo -u test-portal env -i /usr/bin/python3 -I /usr/local/libexec/test-deploy/receive.py rollback
 ```
 
-Recheck the test URL and both live sites. Keep `current -> ci/active` and the root-owned `baseline` link intact. Before the first successful test publication, `ci/previous` is absent. Each rollback swaps the active and previous releases.
+Recheck the test URL and both live sites. Keep `current -> ci/active` and the root-owned `baseline` link intact. Before the first successful test publication, `ci/previous` is absent. A rollback requires an intact distinct previous target. If only the active directory disappeared, recovery still works and removes the dangling previous pointer. Otherwise it swaps the two releases. If neither is usable, stop dispatch and have the operator verify the root-owned baseline and the six UI files, restore that pair under the original link layout, recheck the private origins and HTTPS, then reconcile both pointers. Ordinary publication still requires an intact active pair.
 
 ## Initial evidence
 
-**PASS · private preview.** On 2026-12-20, the two web builds from clean source `1143552054da3b0e5b539e6826d892f816603524` and contract `pilot-1` matched the six installed files through SSH. Wrong-host reads and `/artifact.json` returned 404. Both ports were bound to 127.0.0.1. The [existing environment plan](private-environments.md) still governs future staging. **NOT RUN · real integration.** No provider, live identity, payment, external status integration, load or site-loss qualification was attempted.
+**Operator report · 2026-12-20 · Unverified in this session.** On 2026-12-20, the two web builds from clean source `1143552054da3b0e5b539e6826d892f816603524` and contract `pilot-1` matched the six installed files through SSH. Wrong-host reads and `/artifact.json` returned 404. Both ports were bound to 127.0.0.1. The [existing environment plan](private-environments.md) still governs future staging. **NOT RUN · real integration.** No provider, live identity, payment, external status integration, load or site-loss qualification was attempted.
 
 **Review focus.** Recheck the separate host and password for each origin, the fixed upstream Host headers and the absence of an API or gateway upstream. Reproduce the HTTPS results below and verify the SSH fallback independently.
 
 The private service configuration is recorded in `8bdbaa3`. The follow-up workstation run of `pnpm run ci` passed all five builds, offline EN/TR, simulator, rollback, disposable PostgreSQL and restore checks. Generated files from that documentation worktree were not used to replace the installed clean web artifacts.
 
-**PASS · HTTPS · 2026-12-20.** Both protected UIs returned 401 anonymously, 200 after sign-in and 404 for the private manifest. The six HTML, CSS and JavaScript hashes matched through HTTPS and SSH. The API and gateway returned 401 anonymously and 503 on both tested paths after sign-in. P01-05 remains in progress.
+**PASS · HTTPS · 2026-12-20.** Both protected UIs returned 401 anonymously, 200 after sign-in and 404 for the private manifest. The six HTML, CSS and JavaScript hashes matched through HTTPS. **BLOCKED · independent SSH check.** The later connection timed out before login. See [host evidence](../roadmap/p01-evidence.md#shared-cx33-verification). The API and gateway returned 401 anonymously and 503 on both tested paths after sign-in. P01-05 remains in progress.

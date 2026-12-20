@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
-Use the [joint release plan](../roadmap/p10-pilot-release.md). No infrastructure action is authorized by this checklist. Until applications exist, use it to identify required evidence.
+Use the [joint release plan](../roadmap/p10-pilot-release.md). No infrastructure action is authorized by this checklist. Until deployable production services exist, use it to identify required evidence.
 
 ## Establish the candidate
 

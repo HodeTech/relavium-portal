@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { instant, positive, ref, usd } from "./service.ts";
+import { decodeObject } from "./wire.ts";
 
 const obj = z.strictObject;
 const recharge = obj({ thresholdUSD: usd, amountUSD: positive, monthlyUSD: positive, method: ref });
@@ -29,18 +30,19 @@ export type Choices = {
 };
 export type Period = { committed: bigint; pending: bigint; reset: string };
 export function capacity(cap: string | null, period: Period) {
-  if (period.committed < 0n || period.pending < 0n) throw Error("Negative exposure");
+  if (period.committed < 0n || period.pending < 0n) throw new Error("Negative exposure");
   const available =
     cap === null
       ? null
       : BigInt(positive.parse(cap).replace(".", "")) - period.committed - period.pending;
+  const remaining = available !== null && available < 0n ? 0n : available;
   return {
     currency: "USD",
     unit: "microUSD",
     reset: instant.parse(period.reset),
     committed: String(period.committed),
     pending: String(period.pending),
-    remaining: available === null ? null : String(available > 0n ? available : 0n),
+    remaining: remaining?.toString() ?? null,
   };
 }
 export const notice = obj({
@@ -50,7 +52,7 @@ export const notice = obj({
   revision: z.int().positive(),
 });
 
-const units = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
+const units = z.string().regex(/^(0|[1-9]\d{0,17})$/);
 const totals = obj({
   currency: z.literal("USD"),
   unit: z.literal("microUSD"),
@@ -63,6 +65,26 @@ const effective = z.discriminatedUnion("enabled", [
   obj({ enabled: z.literal(true), reason: z.literal("allowed") }),
   obj({ enabled: z.literal(false), reason: z.enum(["disabled", "blocked"]) }),
 ]);
+function state(saved: boolean, blocked = false): z.infer<typeof effective> {
+  if (!saved) return { enabled: false, reason: "disabled" };
+  if (blocked) return { enabled: false, reason: "blocked" };
+  return { enabled: true, reason: "allowed" };
+}
+type Limits = Record<"daily" | "monthly" | "automatic", { remaining: string | null }>;
+export function effectiveControls(saved: Choices, limits: Limits) {
+  const dailyBlocked = limits.daily.remaining === "0";
+  return {
+    extra: state(saved.extra, dailyBlocked),
+    fallback: state(
+      saved.fallback,
+      !saved.extra || dailyBlocked || limits.monthly.remaining === "0",
+    ),
+    monthly: state(saved.monthly !== null),
+    daily: state(saved.daily !== null),
+    recharge: state(saved.recharge !== null, limits.automatic.remaining === "0"),
+    backup: state(saved.backup !== null),
+  };
+}
 const snapshot = obj({
   version: z.literal("pilot-1"),
   owner: ref,
@@ -105,14 +127,9 @@ export const permissions = snapshot.pipe(
         return false;
     }
     if (saved.fallback && !saved.monthly) return false;
-    if (e.extra.enabled && (!saved.extra || l.daily.remaining === "0")) return false;
-    if (e.fallback.enabled && (!saved.fallback || !e.extra.enabled || l.monthly.remaining === "0"))
-      return false;
-    return (
-      (!e.recharge.enabled || (!!saved.recharge && l.automatic.remaining !== "0")) &&
-      (!e.backup.enabled || !!saved.backup) &&
-      e.monthly.enabled === !!saved.monthly &&
-      e.daily.enabled === !!saved.daily
+    const expected = effectiveControls(saved, l);
+    return notice.shape.control.options.every(
+      (key) => e[key].enabled === expected[key].enabled && e[key].reason === expected[key].reason,
     );
   }),
 );
@@ -124,7 +141,7 @@ export function readPermissions(
   at: number,
   minimumSequence: number,
 ) {
-  const result = permissions.safeParse(input);
+  const result = permissions.safeParse(input instanceof Uint8Array ? decodeObject(input) : input);
   if (!result.success) return "unsupported";
   const s = result.data;
   if (s.owner !== owner) return "denied";

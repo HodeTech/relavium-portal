@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { existsSync } from "node:fs";
 import { build } from "vite";
+import { withChromium } from "./chromium.mjs";
 
 const [result] = await build({
   configFile: false,
@@ -9,16 +10,17 @@ const [result] = await build({
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: { write: false, lib: { entry: "tests/button.tsx", formats: ["iife"], name: "test" } },
 });
-const browser = await chromium.launch({
-  env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR },
-});
-try {
+let scratch;
+const probe = withChromium(async (browser, home) => {
   const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(3000);
   await page.addScriptTag({ content: result.output[0].code });
 
   await page.getByRole("button", { name: "Türkçe" }).waitFor({ timeout: 3000 });
   await page.keyboard.press("Tab");
   assert.equal(await page.locator(":focus").textContent({ timeout: 1000 }), "Türkçe");
-} finally {
-  await browser.close();
-}
+  scratch = home;
+  await page.getByText("missing control").waitFor({ timeout: 50 });
+});
+await assert.rejects(probe, { name: "TimeoutError" });
+assert.ok(scratch && !existsSync(scratch), "Browser scratch directory survived cleanup");

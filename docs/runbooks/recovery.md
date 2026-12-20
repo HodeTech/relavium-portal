@@ -1,8 +1,14 @@
 # Restore and failover rehearsal
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-20 · Design baseline**
 
 Perform rehearsals on isolated destinations with synthetic or explicitly authorized protected data. Disable live delivery and merchant effects. Production recovery requires a designated operator and incident authority.
+
+## Disposable storage check
+
+Run [`pnpm test:storage`](development-environment.md#reproduce-locally) in isolation. The [launcher](../../tools/isolated.mjs) requires a clean writer exit before [cold recovery](../../tools/restore.mjs). An existing writer marker, unexpected owner, loose directory permissions or existing output path stops recovery. Verify the private archive (0600), rejection of a wrong key, damaged or truncated bytes, and a new restore directory (0700) without writer state before restart. The key and archive are disposable. This local check provides no evidence of production fencing or off-site recovery.
+
+The [storage suite](../../tests/storage.ts) checks transactional rollback and lock timeout, authority revocation during writes, scoped audit access, pending delivery and the prior reader. After restart a third synthetic owner receives 100 micro-USD. For each of 100 single-unit debits the suite submits eight concurrent identical corrections. Require 100 distinct correction IDs, 100 micro-USD restored and 199 conflicting retries refused.
 
 ## Baseline
 

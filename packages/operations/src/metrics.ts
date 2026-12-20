@@ -29,6 +29,13 @@ function distribution(values: number[]) {
   };
 }
 
+function routeHealth(complete: boolean, n: number, failures: number) {
+  if (!complete || n < 20) return "unknown";
+  if (5 * failures >= 4 * n) return "down";
+  if (20 * failures >= n) return "degraded";
+  return "operational";
+}
+
 // One collector per registered series and UTC minute. Attempt keys never leave this object.
 export class Minute {
   private readonly samples = new Map<string, z.infer<typeof sample>>();
@@ -43,7 +50,10 @@ export class Minute {
       start > 9999999999999 ||
       start % 60000 !== 0
     )
-      throw Error("Expected UTC minute");
+      throw new Error("Expected UTC minute");
+  }
+  get collected() {
+    return this.samples.size + this.refused.length;
   }
   invalidate() {
     this.complete = false;
@@ -52,6 +62,7 @@ export class Minute {
     if (this.closed) return false;
     if (!ms.safeParse(delay).success || this.refused.length >= 10000) {
       this.refusalLoss++;
+      this.invalidate();
       return false;
     }
     this.refused.push(delay);
@@ -88,8 +99,8 @@ export class Minute {
     return true;
   }
   close(at: number, values: unknown) {
-    if (this.closed || !Number.isFinite(at) || at < this.start + 60000)
-      throw Error("Minute unavailable");
+    if (this.closed || !Number.isSafeInteger(at) || at < this.start + 60000)
+      throw new Error("Minute unavailable");
     const g = gauge.safeParse(values);
 
     this.closed = true;
@@ -104,22 +115,11 @@ export class Minute {
     this.samples.clear();
     const n = eligible(totals);
     const failures = n - totals.ok;
-    const health =
-      !this.complete || n < 20
-        ? "unknown"
-        : 5 * failures >= 4 * n
-          ? "down"
-          : 20 * failures >= n
-            ? "degraded"
-            : "operational";
+    const health = routeHealth(this.complete, n, failures);
+    const capacityRefusalMs = distribution(this.refused);
+    this.refused.length = 0;
     const alerts = [];
-    if (
-      this.refused.length > 0 ||
-      this.refusalLoss > 0 ||
-      !this.complete ||
-      (failures > 0 && health !== "operational")
-    )
-      alerts.push("gateway");
+    if (capacityRefusalMs.n > 0 || health !== "operational") alerts.push("gateway");
     if (!g.success || g.data.paymentLagMs >= 300000 || g.data.reservationAgeMs >= 300000)
       alerts.push("reconciliation");
     if (!g.success || g.data.releaseDrift) alerts.push("publication");
@@ -132,7 +132,7 @@ export class Minute {
         health,
         alerts,
         queueMs: distribution(queue),
-        capacityRefusalMs: distribution(this.refused),
+        capacityRefusalMs,
         refusalLoss: this.refusalLoss,
         firstMs: distribution(first),
         totals,
@@ -152,16 +152,16 @@ export function availability(
   gatewayMissing: ReadonlySet<number>,
   routeMissing: ReadonlySet<number>,
 ) {
-  if (!Number.isSafeInteger(minutes) || minutes < 1) throw Error("Invalid interval");
+  if (!Number.isSafeInteger(minutes) || minutes < 1) throw new Error("Invalid interval");
   const downtime = new Set([...gateway, ...route]);
   const gaps = new Set([...gatewayMissing, ...routeMissing]);
   for (const slot of [...downtime, ...gaps])
-    if (!Number.isInteger(slot) || slot < 0 || slot >= minutes) throw Error("Invalid slot");
+    if (!Number.isInteger(slot) || slot < 0 || slot >= minutes) throw new Error("Invalid slot");
   if (
     [...gatewayMissing].some((slot) => gateway.has(slot)) ||
     [...routeMissing].some((slot) => route.has(slot))
   )
-    throw Error("Ambiguous coverage");
+    throw new Error("Ambiguous coverage");
   const gatewayCovered = minutes - gatewayMissing.size;
   const routeCovered = minutes - [...gaps].filter((slot) => !downtime.has(slot)).length;
   return {

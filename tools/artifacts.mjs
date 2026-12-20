@@ -1,24 +1,25 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { fingerprint } from "./source.mjs";
-export const expected = {
-  dirty: Boolean(execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim()),
-  contract: "pilot-1",
-  inputs: fingerprint(),
-  source: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-  lock: createHash("sha256").update(readFileSync("pnpm-lock.yaml")).digest("hex"),
-};
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
+import { sourceState } from "./source.mjs";
+export const expected = sourceState().metadata;
 export function provenance(release, app) {
-  for (const [key, value] of Object.entries({ ...expected, name: app }))
-    assert.equal(release[key], value);
+  assert.deepEqual(release, { ...expected, name: app, files: release.files });
 }
 export function validate(app, expectedName = app) {
-  const base = app === "current" ? `${process.env.HOME}/current/` : `apps/${app}/dist/`;
-  return inspect(base, expectedName);
+  if (app === "current") {
+    const target = realpathSync(resolve(process.env.HOME, "current"));
+    assert.equal(
+      target,
+      realpathSync(expectedName === "prior" ? "tests/prior/dist" : "apps/portal/dist"),
+    );
+    return inspect(target + "/", expectedName);
+  }
+  return inspect(`apps/${app}/dist/`, expectedName);
 }
 export function inspect(base, expectedName) {
+  assert.ok(lstatSync(resolve(base)).isDirectory(), "Invalid release root");
   const preview = expectedName === "portal" || expectedName === "admin";
   const entries = readdirSync(base, { recursive: true, withFileTypes: true });
   assert.ok(
@@ -26,6 +27,11 @@ export function inspect(base, expectedName) {
     "Unexpected link or special file",
   );
   if (preview) previewFiles(entries, base, expectedName);
+  else if (expectedName !== "prior") {
+    assert.deepEqual(entries.map((item) => item.name).sort(), ["artifact.json", "main.js"]);
+    const server = lstatSync(`${base}main.js`);
+    assert.ok(server.isFile() && server.size > 0);
+  }
   assert.ok(lstatSync(`${base}artifact.json`).isFile());
 
   const release = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
@@ -60,16 +66,32 @@ function previewFiles(entries, base, name) {
   assert.ok(lstatSync(`${base}assets`).isDirectory());
   assert.ok(lstatSync(`${base}index.html`).isFile());
   const html = readFileSync(`${base}index.html`, "utf8");
-  assert.ok(
-    html.includes(`<title>Relavium · ${name === "portal" ? "Portal" : "Admin"}</title>`),
-    "Wrong preview origin",
-  );
+  const references = {};
   for (const ext of ["js", "css"]) {
     const asset = names.find(
       (path) => /^assets\/index-[a-zA-Z0-9_-]+\.(css|js)$/.test(path) && path.endsWith(`.${ext}`),
     );
-    assert.ok(asset && html.includes(`"/${asset}"`), "Missing referenced web asset");
+    assert.ok(asset, "Missing web asset");
     const stat = lstatSync(base + asset);
     assert.ok(stat.isFile() && stat.size > 0);
+    references[ext] = asset;
   }
+  // The private UI entry has a fixed shape. Reject extra markup and external references.
+  const title = name === "portal" ? "Portal" : "Admin";
+  const template = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Relavium · ${title}</title>
+    <script type="module" crossorigin src="/${references.js}"></script>
+    <link rel="stylesheet" crossorigin href="/${references.css}">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
+`;
+  assert.equal(html, template, "Unexpected preview document");
 }

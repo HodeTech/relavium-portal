@@ -8,6 +8,7 @@ export const local = z.strictObject({
   status: z.literal("memory"),
 });
 export function scope(input: unknown, service: "api" | "gateway" | "worker") {
+  z.enum(["api", "gateway", "worker"]).parse(service);
   const { environment } = local.parse(input);
   return Object.freeze({ environment, service, namespace: `${environment}/${service}` });
 }

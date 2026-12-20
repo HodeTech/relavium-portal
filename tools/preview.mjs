@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { expected, validate } from "./artifacts.mjs";
 
@@ -20,7 +21,13 @@ for (const name of ["portal", "admin"]) {
   for (const [path, digest] of Object.entries(record.files)) files[`${name}/${path}`] = digest;
 }
 if (options.length) {
-  const baseline = JSON.parse(readFileSync("tests/fixtures/preview-1143552.json", "utf8"));
+  const record = readFileSync("tests/fixtures/preview-1143552.json", "utf8");
+  assert.equal(
+    createHash("sha256").update(record).digest("hex"),
+    "6a331ea53495df3650958287247fc7ee370b45854b62b05effaddf1cac040681",
+    "Historical preview record changed",
+  );
+  const baseline = JSON.parse(record);
   assert.equal(baseline.source, "1143552054da3b0e5b539e6826d892f816603524");
   assert.equal(baseline.contract, expected.contract);
   assert.deepEqual(files, baseline.files);

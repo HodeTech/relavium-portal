@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { statSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { z } from "zod";
 
 const isolated = z.strictObject({
@@ -8,6 +8,14 @@ const isolated = z.strictObject({
   hostname: z.literal("127.0.0.1"),
   socket: z.string().regex(/^\/tmp\/portal-[A-Za-z0-9]{6}$/),
 });
+
+export function privateDirectory(path: string, uid: number | undefined) {
+  const dir = lstatSync(path);
+  assert.ok(dir.isDirectory(), "expected a directory without links");
+  assert.equal(dir.mode & 0o7777, 0o700, "expected a private directory");
+  assert.equal(dir.uid, uid, "unexpected directory owner");
+}
+
 export function environment(input = process.env) {
   for (const key of Object.keys(input)) {
     assert.ok(
@@ -24,8 +32,11 @@ export function environment(input = process.env) {
     );
   }
   const config = isolated.parse(JSON.parse(input.PORTAL_TEST ?? "null"));
-  assert.equal(config.socket, input.HOME);
-  const dir = statSync(config.socket);
-  assert.ok(dir.isDirectory() && (dir.mode & 0o077) === 0 && dir.uid === process.getuid?.());
+  assert.equal(config.socket, input.HOME, "unexpected HOME");
+  assert.equal(config.socket, input.TMPDIR, "unexpected TMPDIR");
+  assert.equal(input.TZ, "UTC", "unexpected timezone");
+  assert.equal(input.PATH, "/usr/bin:/bin", "unexpected search path");
+  assert.equal(input.DO_NOT_TRACK, "1", "telemetry must be disabled");
+  privateDirectory(config.socket, process.getuid?.());
   return config;
 }

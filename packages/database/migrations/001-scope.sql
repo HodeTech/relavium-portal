@@ -1,15 +1,25 @@
--- Run in an empty, disposable pilot database as the migration owner.
+-- Cluster roles belong to one disposable writer. Keep each file atomic even under autocommit.
+DO $migration$
+BEGIN
 SET LOCAL lock_timeout = '2s';
+IF EXISTS (SELECT FROM pg_roles WHERE rolname IN
+    ('p_account','p_receipts','p_worker','p_gateway','p_correct','p_effect','p_audit'))
+   OR EXISTS (SELECT FROM pg_database WHERE NOT datistemplate AND datname <> current_database())
+   OR current_database() <> 'postgres' OR current_user <> 'pilot'
+   OR EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname !~ '^pg_')
+   OR EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace)
+  THEN RAISE EXCEPTION 'fresh disposable cluster required' USING ERRCODE='55000'; END IF;
 CREATE ROLE p_account NOLOGIN;
 CREATE ROLE p_receipts NOLOGIN;
 CREATE ROLE p_worker NOLOGIN;
 CREATE ROLE p_gateway NOLOGIN;
 CREATE ROLE p_correct NOLOGIN;
 CREATE ROLE p_effect NOLOGIN;
+CREATE ROLE p_audit NOLOGIN;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA pilot;
 REVOKE ALL ON SCHEMA pilot FROM PUBLIC;
-GRANT USAGE ON SCHEMA pilot TO p_account,p_receipts,p_worker,p_gateway,p_correct,p_effect;
+GRANT USAGE ON SCHEMA pilot TO p_account,p_receipts,p_worker,p_gateway,p_correct,p_effect,p_audit;
 SET LOCAL search_path = pilot,pg_catalog,pg_temp;
 DO $$ BEGIN EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC',current_database()); END $$;
 
@@ -32,19 +42,30 @@ CREATE TABLE authority (
   grant_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   principal name UNIQUE NOT NULL,
   scope uuid NOT NULL REFERENCES owners,
-  purpose name NOT NULL,
+  purpose name NOT NULL CHECK (purpose IN ('p_account','p_receipts','p_worker','p_gateway','p_correct','p_audit')),
   active boolean NOT NULL DEFAULT true
 );
 -- The login binding is provisioned only by the fixture owner.
 REVOKE ALL ON authority FROM PUBLIC;
 GRANT SELECT ON authority TO p_effect;
 GRANT UPDATE(active) ON authority TO p_effect;
-CREATE FUNCTION authorized(target uuid) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
-  SELECT current_setting('transaction_isolation')='read committed'
-    AND EXISTS (SELECT 1 FROM pilot.authority a
-    WHERE principal=session_user AND active AND scope=target
-      AND pg_has_role(session_user,a.purpose,'member'))
+ALTER TABLE authority ENABLE ROW LEVEL SECURITY;
+ALTER TABLE authority FORCE ROW LEVEL SECURITY;
+-- A definer can lock its caller's binding but cannot change it. Never grant p_effect to logins.
+CREATE POLICY binding ON authority TO p_effect USING
+  (principal=session_user AND NOT pg_has_role(session_user,'p_effect','member')) WITH CHECK (false);
+
+CREATE FUNCTION authorized(target uuid, expected name) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN RAISE insufficient_privilege; END IF;
+  RETURN EXISTS (SELECT FROM pilot.authority a
+    WHERE principal=session_user AND active AND scope=target AND a.purpose=expected
+      AND pg_has_role(session_user,expected,'usage')
+      AND NOT EXISTS (
+        SELECT FROM unnest(ARRAY['p_account','p_receipts','p_worker','p_gateway','p_correct','p_audit','p_effect']::name[]) AS role_name
+        WHERE role_name<>expected AND pg_has_role(session_user,role_name,'member')));
+END
 $$;
 CREATE FUNCTION require_scope(service name) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
@@ -53,7 +74,7 @@ BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN RAISE insufficient_privilege; END IF;
   SELECT scope INTO target FROM pilot.authority a
     WHERE principal=session_user AND active AND a.purpose=service
-      AND pg_has_role(session_user,service,'member') FOR SHARE;
+      AND pilot.authorized(a.scope,service) FOR SHARE;
   IF target IS NULL THEN RAISE insufficient_privilege; END IF;
   RETURN target;
 END
@@ -103,7 +124,7 @@ CREATE TABLE postings (
   scope uuid NOT NULL,
   posting uuid DEFAULT gen_random_uuid(),
   purchase uuid NOT NULL,
-  purpose text NOT NULL CHECK(purpose IN ('fund','usage','correction')),
+  purpose text NOT NULL,
   operation opaque NOT NULL,
   device uuid,
   attempt opaque,
@@ -119,10 +140,11 @@ CREATE TABLE postings (
   UNIQUE NULLS NOT DISTINCT(scope,purpose,operation,attempt),
   UNIQUE(scope,original),
   FOREIGN KEY(scope,device) REFERENCES devices,
-  CHECK ((purpose='usage')=(device IS NOT NULL)),
-  CHECK ((purpose='fund' AND micro_usd>0 AND attempt IS NULL AND original IS NULL AND rate IS NULL)
-      OR (purpose='usage' AND micro_usd<0 AND attempt IS NOT NULL AND original IS NULL AND rate IS NOT NULL)
-      OR (purpose='correction' AND micro_usd>0 AND attempt IS NULL AND original IS NOT NULL AND rate IS NULL))
+  CHECK (CASE purpose
+    WHEN 'fund' THEN micro_usd>0 AND device IS NULL AND attempt IS NULL AND original IS NULL AND rate IS NULL
+    WHEN 'usage' THEN micro_usd<0 AND device IS NOT NULL AND attempt IS NOT NULL AND original IS NULL AND rate IS NOT NULL
+    WHEN 'correction' THEN micro_usd>0 AND device IS NULL AND attempt IS NULL AND original IS NOT NULL AND rate IS NULL
+    ELSE false END)
 );
 CREATE UNIQUE INDEX single_funding ON postings(scope,purchase) WHERE purpose='fund';
 CREATE INDEX by_purchase ON postings(scope,purchase);
@@ -132,7 +154,46 @@ BEGIN
   FOREACH t IN ARRAY ARRAY['owners','devices','purchases','receipts','invoices','outbox','delivered','postings'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',t);
-    EXECUTE format('CREATE POLICY owned ON %I USING (authorized(scope)) WITH CHECK (authorized(scope))',t);
+  END LOOP;
+END
+$$;
+-- Direct readers and effect functions have separate policies. Check the login's
+-- purpose even inside a definer. Grant writing only to the effects that need it.
+CREATE POLICY account ON owners FOR SELECT TO p_account USING (authorized(scope,'p_account'));
+CREATE POLICY account ON devices FOR SELECT TO p_account USING (authorized(scope,'p_account'));
+CREATE POLICY account ON purchases FOR SELECT TO p_account USING (authorized(scope,'p_account'));
+CREATE POLICY account ON invoices FOR SELECT TO p_account USING (authorized(scope,'p_account'));
+CREATE POLICY account ON postings FOR SELECT TO p_account USING (authorized(scope,'p_account'));
+CREATE POLICY worker ON outbox FOR SELECT TO p_worker USING (authorized(scope,'p_worker'));
+CREATE POLICY worker ON delivered FOR SELECT TO p_worker USING (authorized(scope,'p_worker'));
+
+CREATE POLICY receipt ON owners FOR SELECT TO p_effect USING (authorized(scope,'p_receipts'));
+CREATE POLICY receipt ON purchases TO p_effect USING (authorized(scope,'p_receipts'));
+CREATE POLICY receipt ON receipts TO p_effect USING (authorized(scope,'p_receipts'));
+CREATE POLICY receipt ON invoices TO p_effect USING (authorized(scope,'p_receipts'));
+CREATE POLICY receipt ON outbox TO p_effect USING (authorized(scope,'p_receipts'));
+CREATE POLICY worker_effect ON purchases FOR SELECT TO p_effect USING (authorized(scope,'p_worker'));
+CREATE POLICY worker_effect ON outbox FOR SELECT TO p_effect USING (authorized(scope,'p_worker'));
+CREATE POLICY worker_effect ON delivered TO p_effect USING (authorized(scope,'p_worker'));
+CREATE POLICY device_lock ON devices TO p_effect USING (authorized(scope,'p_gateway')) WITH CHECK (false);
+CREATE POLICY usage ON postings TO p_effect USING (authorized(scope,'p_gateway'))
+  WITH CHECK (purpose='usage' AND authorized(scope,'p_gateway'));
+CREATE POLICY correction ON postings TO p_effect USING (authorized(scope,'p_correct'))
+  WITH CHECK (purpose='correction' AND authorized(scope,'p_correct'));
+CREATE POLICY funding ON postings FOR INSERT TO p_effect
+  WITH CHECK (purpose='fund' AND authorized(scope,'p_worker'));
+
+CREATE FUNCTION protect_history() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog,pilot,pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'append-only history' USING ERRCODE='55000';
+END
+$$;
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['purchases','receipts','invoices','outbox','delivered','postings'] LOOP
+    EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON %I
+                    FOR EACH STATEMENT EXECUTE FUNCTION protect_history()',t);
   END LOOP;
 END
 $$;
@@ -235,3 +296,5 @@ GRANT EXECUTE ON FUNCTION receive TO p_receipts;
 GRANT EXECUTE ON FUNCTION deliver TO p_worker;
 GRANT EXECUTE ON FUNCTION consume TO p_gateway;
 GRANT EXECUTE ON FUNCTION correct TO p_correct;
+END
+$migration$;

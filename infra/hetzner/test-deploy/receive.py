@@ -1,4 +1,5 @@
 """Helsinki test releases. The OS account fixes the destination and archive format."""
+from contextlib import closing
 import fcntl
 import hashlib
 import http.client
@@ -117,8 +118,6 @@ def unpack(app, data, dest):
             path.write_bytes(content)
     if app == "portal":
         web_files(dest)
-        # A deployment never supplies a Caddy configuration.
-        shutil.copyfile(LIB / "Caddyfile", dest / "Caddyfile")
     else:
         for filename in seen:
             if filename.endswith(".json"):
@@ -130,14 +129,16 @@ def get(port, host, path, status=200, *, reader=False, binding=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
         conn.request("GET", path, headers={"Host": host, "Accept-Encoding": "identity"})
-        response = conn.getresponse()
-        require(response.status == status, "Unexpected origin response")
-        if reader or binding:
-            require(response.getheader("X-UptimeFinch-Preview") == "synthetic",
-                    "Unexpected preview reader")
-        if binding:
-            require(response.getheader("X-UptimeFinch-Binding") == binding, "Stale reader binding")
-        return response.read(MAX + 1)
+        with closing(conn.getresponse()) as response:
+            require(response.status == status, "Unexpected origin response")
+            if reader or binding:
+                require(response.getheader("X-UptimeFinch-Preview") == "synthetic",
+                        "Unexpected preview reader")
+            if binding:
+                require(response.getheader("X-UptimeFinch-Binding") == binding, "Stale reader binding")
+            body = response.read(MAX + 1)
+            require(len(body) <= MAX, "Oversized origin response")
+            return body
     finally:
         conn.close()
 
@@ -155,6 +156,8 @@ def check(app, root, release):
                     path = "/" if name == "index.html" else "/" + name
                     require(get(port, host, path) == content, "Wrong web content")
             get(port, host, "/artifact.json", 404)
+            get(port, host, "/Caddyfile", 404)
+            get(port, "wrong.localhost", "/", 404)
     elif app == "uptimefinch":
         binding, page, revision = reader_identity(release)
         subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart",
@@ -174,12 +177,14 @@ def check(app, root, release):
         status = json.loads(get(READER_PORT, host, "/v1/status", binding=binding))
         require(status.get("page") == page and status.get("revision") == revision
                 and isinstance(status.get("components"), list), "Invalid reader")
-        get(READER_PORT, host, "/history", binding=binding)
-        get(READER_PORT, host, "/bulletin", reader=True)
+        require(get(READER_PORT, host, "/history", binding=binding).strip(), "Empty history")
+        require(get(READER_PORT, host, "/bulletin", reader=True).strip(), "Empty bulletin")
         get(READER_PORT, host, "/staff/login", 404)
     else:
         # Original operator snapshots can be traversed only by the Caddy group.
         if release.parent == root / "ci":
+            entry = "index.html" if app == "website" else "catalog/index.html"
+            require((release / entry).is_file(), "Missing static entry point")
             for file in release.rglob("*"):
                 if file.is_file():
                     require(file.stat().st_mode & 0o004 and file.stat().st_size, "Unreadable asset")
@@ -200,12 +205,23 @@ def verify_edge(app):
         conn = http.client.HTTPSConnection(hostname, timeout=4)
         try:
             conn.request("GET", "/")
-            result = conn.getresponse()
-            require(result.status == 401 and result.getheader("WWW-Authenticate", "").startswith("Basic ")
-                    and "no-store" in result.getheader("Cache-Control", "")
-                    and "noindex" in result.getheader("X-Robots-Tag", ""), "Test login unavailable")
+            with closing(conn.getresponse()) as result:
+                require(result.status == 401 and result.getheader("WWW-Authenticate", "").startswith("Basic ")
+                        and "no-store" in result.getheader("Cache-Control", "")
+                        and "noindex" in result.getheader("X-Robots-Tag", "")
+                        and result.getheader("Set-Cookie") is None, "Test login unavailable")
+                if hostname == "test-status.uptimefinch.com":
+                    require(result.getheader("X-UptimeFinch-Proxy") == "loopback-v1", "Wrong reader proxy")
         finally:
             conn.close()
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def point(link, target):
@@ -213,6 +229,7 @@ def point(link, target):
         pointer = Path(temp) / "pointer"
         pointer.symlink_to(target)
         pointer.replace(link)
+        sync_directory(link.parent)
 
 
 def resolve_release(root, name):
@@ -224,17 +241,38 @@ def resolve_release(root, name):
     return path
 
 
+def restore_links(current, old, previous, prior):
+    # Leave cancellation enabled during activation. A second signal waits for both restores.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP})
+    try:
+        try:
+            point(current, old)
+        finally:
+            if prior is None:
+                previous.unlink(missing_ok=True)
+                sync_directory(previous.parent)
+            else:
+                point(previous, prior)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
 def activate(app, root, name, *, rollback=False):
     current = root / "ci/active"
     previous = root / "ci/previous"
     old = os.readlink(current)
     prior = os.readlink(previous) if previous.is_symlink() else None
-    old_release = resolve_release(root, old)
-    new_release = resolve_release(root, name)
-    require((root / "current").samefile(old_release), "Unexpected operator override")
     if rollback:
-        # A damaged active payload is itself a reason to recover the previous one.
         require(name == prior and name != old, "No distinct rollback target")
+        outer = root / "current"
+        require(outer.is_symlink() and os.readlink(outer) == "ci/active", "Unexpected operator override")
+        require(old == "../" + os.readlink(root / "baseline") or RELEASE.fullmatch(old),
+                "Unknown active release")
+        old_release = resolve_release(root, old) if current.exists() else None
+    else:
+        old_release = resolve_release(root, old)
+        require((root / "current").samefile(old_release), "Unexpected operator override")
+    new_release = resolve_release(root, name)
     if app == "portal":
         proposed = web_files(new_release)
         if not rollback and proposed == web_files(old_release):
@@ -250,16 +288,19 @@ def activate(app, root, name, *, rollback=False):
         point(current, name)
         check(app, root, new_release)
         verify_edge(app)
-        point(previous, old)
-    except BaseException:
-        point(current, old)
-        if prior is None:
-            previous.unlink(missing_ok=True)
+        if old_release is None:
+            previous.unlink()
+            sync_directory(previous.parent)
         else:
-            point(previous, prior)
-        check(app, root, old_release)
+            point(previous, old)
+    except BaseException:
+        try:
+            restore_links(current, old, previous, prior)
+        finally:
+            if old_release is not None:
+                check(app, root, old_release)
         raise
-    print(f"{app} active={name} previous={old}", flush=True)
+    print(f"{app} active={name} previous={old if old_release else 'unavailable'}", flush=True)
     return True
 
 
@@ -269,10 +310,17 @@ def publish(app, root, data, commit, digest):
     stage = Path(tempfile.mkdtemp(prefix=f"release-{commit}-", dir=ci))
     try:
         unpack(app, data, stage)
-        for entry in stage.rglob("*"):
+        for entry in reversed(list(stage.rglob("*"))):
             require(not entry.is_symlink(), "Invalid link")
             entry.chmod(0o755 if entry.is_dir() else 0o644)
+            if entry.is_dir():
+                sync_directory(entry)
+            else:
+                with entry.open("rb") as asset:
+                    os.fsync(asset.fileno())
         stage.chmod(0o755)
+        sync_directory(stage)
+        sync_directory(ci)
         changed = activate(app, root, stage.name)
     except BaseException:
         if os.readlink(ci / "active") != stage.name:
@@ -304,7 +352,9 @@ def main():
         signal.signal(sig, interrupted)
     with (root / "ci/.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if sys.argv[1:] == ["rollback"] and "SSH_ORIGINAL_COMMAND" not in os.environ:
+        if sys.argv[1:]:
+            require(sys.argv[1:] == ["rollback"] and "SSH_ORIGINAL_COMMAND" not in os.environ,
+                    "Expected local rollback")
             activate(app, root, os.readlink(root / "ci/previous"), rollback=True)
             return
         command = os.environ.get("SSH_ORIGINAL_COMMAND", "")

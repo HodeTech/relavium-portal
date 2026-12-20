@@ -9,7 +9,7 @@
   "scripts": {
     "format": "biome format --write .",
     "lint": "biome check .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json && node tools/check-inputs.mjs",
     "test:stack": "node tools/isolated.mjs stack",
     "build": "node tools/releases.mjs",
     "test": "node tools/isolated.mjs test",

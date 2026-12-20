@@ -1,11 +1,14 @@
 import { type Traffic, traffic } from "@portal/contracts";
 import { z } from "zod";
+import { readUtc } from "./clock.ts";
 
 const receipt = z.strictObject({ id: z.string(), state: z.enum(["stored", "duplicate"]) });
-const rejection = z.strictObject({
+const rejection = z.object({
   status: z.int().min(400).max(599),
-  retryAfterSeconds: z.int().min(0).optional(),
+  retryAfterSeconds: z.unknown().optional(),
 });
+const retryDelay = z.int().min(0).max(86400).optional();
+type Quarantine = "authentication" | "scope" | "incompatible" | "retry-after";
 type Sink = (event: Traffic, signal: AbortSignal) => Promise<unknown>;
 type Entry = { event: Traffic; tries: number; queued: number; next: number };
 
@@ -16,15 +19,22 @@ export class Exporter {
   private sending = false;
   private loss = 0;
   private allowed = 0;
+  private quarantined: Quarantine | null = null;
   constructor(
     private readonly clock: () => number,
     private readonly send: Sink,
   ) {}
   status() {
-    return { buffered: this.queue.length, lost: this.loss };
+    return { buffered: this.queue.length, lost: this.loss, quarantined: this.quarantined };
+  }
+  // The worker owner must restore the compatible pair and reconcile the reported reason.
+  resume(reason: Quarantine) {
+    if (!this.quarantined || this.quarantined !== reason || this.busy || this.sending) return false;
+    this.quarantined = null;
+    return true;
   }
   enqueue(value: unknown) {
-    const now = this.clock();
+    const now = readUtc(this.clock);
     this.prune(now);
     const item = traffic.safeParse(value);
     if (
@@ -53,6 +63,7 @@ export class Exporter {
     this.loss++;
   }
   private prune(now: number) {
+    if (!Number.isSafeInteger(now)) return;
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const entry = this.queue[i];
       if (entry && this.expired(entry, now)) {
@@ -63,10 +74,12 @@ export class Exporter {
   }
   async tick() {
     if (this.busy) return;
-    const now = this.clock();
+    const now = readUtc(this.clock);
+    if (!Number.isSafeInteger(now)) return;
     this.prune(now);
     const entry = this.queue[0];
-    if (!entry || this.sending || now < this.allowed || now < entry.next) return;
+    if (!entry || this.quarantined || this.sending || now < this.allowed || now < entry.next)
+      return;
     this.busy = true;
     this.sending = true;
     entry.tries++;
@@ -87,7 +100,7 @@ export class Exporter {
           this.sending = false;
         });
       const result = await Promise.race([sent, deadline]);
-      const end = this.clock();
+      const end = readUtc(this.clock);
       const ack = receipt.safeParse(result);
       if (
         this.queue[0] === entry &&
@@ -100,23 +113,26 @@ export class Exporter {
         this.queue.shift();
         return;
       }
-      const error = rejection.safeParse(result);
-      const permanent = error.success && error.data.status < 500 && error.data.status !== 429;
-      const wait = Math.max(
-        entry.tries === 1 ? 2000 : 5000,
-        error.success ? (error.data.retryAfterSeconds ?? 0) * 1000 : 0,
-      );
-      if (
-        error.success &&
-        (error.data.status === 429 || (error.data.retryAfterSeconds !== undefined && !permanent))
-      )
-        this.allowed = Math.max(
-          this.allowed,
-          (Number.isSafeInteger(end) ? Math.max(end, now) : now) + wait,
-        );
+      const error = rejection.safeParse(result).data;
+      const status = error?.status;
+      const delay = retryDelay.safeParse(error?.retryAfterSeconds);
+      const transient = status === 429 || (status !== undefined && status >= 500);
+      // The single registered series is validated before send. A bare 422 may mean
+      // the reader rolled back to an unsupported map or schema.
+      if (status === 401) this.quarantined = "authentication";
+      else if (status === 403) this.quarantined = "scope";
+      else if (status === 422) this.quarantined = "incompatible";
+      else if (transient && !delay.success) this.quarantined = "retry-after";
+
+      const wait = Math.max(entry.tries === 1 ? 2000 : 5000, (delay.data ?? 0) * 1000);
+      const next = (Number.isSafeInteger(end) ? Math.max(end, now) : now) + wait;
+      if (!Number.isSafeInteger(next)) this.quarantined = "retry-after";
+      if (!this.quarantined && (status === 429 || (transient && delay.data !== undefined)))
+        this.allowed = Math.max(this.allowed, next);
       if (this.queue[0] !== entry) return;
+      const permanent = status !== undefined && !transient && !this.quarantined;
       if (permanent || entry.tries >= 3 || end < now || this.expired(entry, end)) this.drop();
-      else entry.next = end + wait;
+      else if (!this.quarantined) entry.next = next;
     } finally {
       clearTimeout(timer);
       this.busy = false;

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["react", "react-dom"],
+    "skipLibCheck": false
+  },
+  "include": ["apps/admin/src", "apps/portal/src", "packages/ui/src", "tests/prior"]
+}

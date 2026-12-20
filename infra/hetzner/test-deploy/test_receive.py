@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import signal
 from pathlib import Path
 import tarfile
 import tempfile
@@ -108,7 +109,7 @@ class Receipt(unittest.TestCase):
 
     @patch.object(receive, "verify_edge")
     @patch.object(receive, "get", side_effect=[
-        b"TEST ", b'{"page":"example","revision":1,"components":[]}', b"", b"Bulletin", b""])
+        b"TEST ", b'{"page":"example","revision":1,"components":[]}', b"History", b"Bulletin", b""])
     @patch.object(receive.subprocess, "run")
     def test_uptimefinch_reader(self, run, get, edge):
         receive.unpack("uptimefinch", archive(reader()), self.root / "original")
@@ -139,7 +140,7 @@ class Receipt(unittest.TestCase):
                                      b"History", b"Bulletin", b""]
         # First response is the old binding. Only the restored release may serve it.
         connection.return_value.getresponse.side_effect = [
-            response, response, response, response, response, Mock(status=404)]
+            response, response, response, response, response, Mock(status=404, read=Mock(return_value=b""))]
         response.status = 200
         data = archive(reader(2))
         with self.assertRaisesRegex(ValueError, "Stale reader binding"):
@@ -155,7 +156,7 @@ class Receipt(unittest.TestCase):
         receive.unpack("uptimefinch", archive(reader()), self.root / "original")
         data = archive(reader(2))
         digest = hashlib.sha256(data).hexdigest()
-        healthy = [b"TEST ", b'{"page":"example","revision":1,"components":[]}', b"", b"Bulletin", b""]
+        healthy = [b"TEST ", b'{"page":"example","revision":1,"components":[]}', b"History", b"Bulletin", b""]
         get.side_effect = [InterruptedError(), *healthy]
         with self.assertRaises(InterruptedError):
             receive.publish("uptimefinch", self.root, data, "b" * 40, digest)
@@ -178,6 +179,7 @@ class Receipt(unittest.TestCase):
             "WWW-Authenticate": 'Basic realm="Test"',
             "Cache-Control": "private, no-store",
             "X-Robots-Tag": "noindex, nofollow",
+            "X-UptimeFinch-Proxy": "loopback-v1",
         }.get
         expected = {
             "website": ["test-www.relavium.ai"],
@@ -213,7 +215,7 @@ class Receipt(unittest.TestCase):
     @patch.object(receive, "check")
     def test_publish_then_reverse(self, check, edge):
         self.publish()
-        self.assertEqual((self.root / "current/Caddyfile").read_text(), "fixed")
+        self.assertFalse((self.root / "current/Caddyfile").exists())
         self.assertEqual(os.readlink(self.ci / "previous"), "../original")
         (self.root / "current/admin/assets/index-1.js").unlink()
         receive.activate("portal", self.root, os.readlink(self.ci / "previous"), rollback=True)
@@ -263,8 +265,11 @@ class Receipt(unittest.TestCase):
     def test_retry_checks_both_origins_without_replacing_rollback(self, get, edge):
         def served(port, host, path, status=200):
             app = {18788: "portal", 18789: "admin"}[port]
+            if host == "wrong.localhost":
+                self.assertEqual((path, status), ("/", 404))
+                return b""
             self.assertEqual(host, f"{app}.localhost:{port}")
-            if path == "/artifact.json":
+            if path in ("/artifact.json", "/Caddyfile"):
                 self.assertEqual(status, 404)
                 return b""
             return (self.root / "current" / app / (path[1:] or "index.html")).read_bytes()
@@ -273,7 +278,7 @@ class Receipt(unittest.TestCase):
         self.publish()
         active = os.readlink(self.ci / "active")
         self.publish()
-        self.assertEqual(get.call_count, 16)
+        self.assertEqual(get.call_count, 24)
         self.assertEqual(edge.call_count, 2)
         self.assertEqual(os.readlink(self.ci / "active"), active)
         self.assertEqual(os.readlink(self.ci / "previous"), "../original")
@@ -287,4 +292,112 @@ class Receipt(unittest.TestCase):
             with self.assertRaises(ValueError):
                 receive.activate("portal", self.root, "../original", rollback=True)
             self.assertEqual(os.readlink(self.ci / "active"), active)
-        self.assertEqual(get.call_count, 16)
+        self.assertEqual(get.call_count, 24)
+
+    @patch.object(receive, "verify_edge")
+    @patch.object(receive, "check")
+    def test_missing_active_allows_only_a_distinct_local_rollback(self, check, _edge):
+        self.publish()
+        old = os.readlink(self.ci / "active")
+        (self.ci / old).rename(self.root / "unavailable")
+        with self.assertRaisesRegex(ValueError, "Release missing"):
+            self.publish(b"changed")
+        outer = self.root / "current"
+        receive.point(outer, "ci/" + old)
+        with self.assertRaisesRegex(ValueError, "operator override"):
+            receive.activate("portal", self.root, "../original", rollback=True)
+        receive.point(outer, "ci/active")
+        with self.assertRaisesRegex(ValueError, "distinct rollback"):
+            receive.activate("portal", self.root, old, rollback=True)
+        receive.activate("portal", self.root, "../original", rollback=True)
+        self.assertTrue(outer.samefile(self.root / "original"))
+        self.assertFalse((self.ci / "previous").is_symlink())
+        self.assertEqual(check.call_count, 2)
+
+    @patch.object(receive, "verify_edge")
+    @patch.object(receive, "check")
+    def test_second_signal_waits_for_both_pointers(self, _check, _edge):
+        self.publish()
+        original = receive.point
+        active = os.readlink(self.ci / "active")
+        previous = os.readlink(self.ci / "previous")
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            restored = []
+            def interrupt(link, target):
+                if link.name == "active" and target == active:
+                    signal.raise_signal(sig)
+                original(link, target)
+                if link.name == "previous" and target == active:
+                    signal.raise_signal(sig)
+                if link.name == "previous":
+                    restored.append(target)
+            handler = signal.signal(sig, receive.interrupted)
+            try:
+                with patch.object(receive, "point", interrupt), self.assertRaises(InterruptedError):
+                    self.publish(b"different")
+            finally:
+                signal.signal(sig, handler)
+            self.assertEqual(restored, [previous])
+            self.assertEqual(os.readlink(self.ci / "active"), active)
+            self.assertEqual(os.readlink(self.ci / "previous"), previous)
+
+    @patch.object(receive.http.client, "HTTPSConnection")
+    def test_edge_requires_all_headers_and_no_cookies(self, connect):
+        result = connect.return_value.getresponse.return_value
+        result.status = 401
+        headers = {"WWW-Authenticate": "Basic realm=Test", "Cache-Control": "no-store",
+                   "X-Robots-Tag": "noindex", "X-UptimeFinch-Proxy": "loopback-v1"}
+        for field in [*headers, "Set-Cookie"]:
+            result.getheader.side_effect = {**headers, field: "unexpected"}.get
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Test login|reader proxy"):
+                receive.verify_edge("uptimefinch")
+        self.assertEqual(result.close.call_count, 5)
+
+    @patch.object(receive.http.client, "HTTPConnection")
+    def test_oversized_response_is_closed(self, connect):
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b"too long"
+        with patch.object(receive, "MAX", 7), self.assertRaisesRegex(ValueError, "Oversized"):
+            receive.get(18788, "portal.localhost", "/")
+        response.close.assert_called_once()
+
+    def test_empty_static_pair(self):
+        for app in ("website", "catalog"):
+            with tempfile.TemporaryDirectory(dir=self.ci) as stage:
+                release = Path(stage)
+                receive.point(self.ci / "active", release.name)
+                (release / "assets").mkdir()
+                with self.assertRaisesRegex(ValueError, "Missing static entry"):
+                    receive.check(app, self.root, release)
+
+    @patch.object(receive, "verify_edge")
+    @patch.object(receive, "BASE")
+    @patch.object(receive.pwd, "getpwuid")
+    @patch.object(receive.signal, "signal")
+    @patch.object(receive.os, "umask")
+    def test_command_gates(self, _umask, _signal, lookup, base, verify):
+        base.__truediv__.return_value = self.root
+        entry = lookup.return_value
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "probe"}), patch.object(receive.sys, "argv", ["receive"]):
+            entry.pw_name = "other"
+            with self.assertRaisesRegex(ValueError, "Unknown receiver"):
+                receive.main()
+            entry.pw_name = "test-portal"
+            receive.main()
+            verify.assert_called_once_with("portal")
+            with (self.ci / ".lock").open("a") as held:
+                receive.fcntl.flock(held, receive.fcntl.LOCK_EX)
+                with self.assertRaises(BlockingIOError):
+                    receive.main()
+            os.environ["SSH_ORIGINAL_COMMAND"] = "rollback"
+            with self.assertRaisesRegex(ValueError, "Expected publish"):
+                receive.main()
+            receive.sys.argv.append("rollback")
+            with self.assertRaisesRegex(ValueError, "Expected local rollback"):
+                receive.main()
+            receive.sys.argv.pop()
+            os.environ["SSH_ORIGINAL_COMMAND"] = "publish " + "a" * 40 + " " + "0" * 64
+            with patch.object(receive.sys, "stdin", Mock(buffer=io.BytesIO(b"fixture"))):
+                with self.assertRaisesRegex(ValueError, "Transport digest"):
+                    receive.main()

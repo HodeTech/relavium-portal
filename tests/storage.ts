@@ -12,11 +12,11 @@ import { legacy } from "./fixtures/outbox-v1.ts";
 
 const config = environment();
 const connections: postgres.Sql[] = [];
-function connect(username: string, max = 1) {
+function connect(username: string, max = 1, database = "postgres") {
   const db = postgres({
     host: config.socket,
     username,
-    database: "postgres",
+    database,
     max,
     onnotice: () => {},
   });
@@ -26,31 +26,42 @@ function connect(username: string, max = 1) {
 const root = connect("pilot");
 const account = connect("account_a"),
   other = connect("account_b"),
-  staff = connect("correct_a");
+  staff = connect("correct_a"),
+  reviewer = connect("audit_a"),
+  input = connect("receipts_a", 2);
 const worker = connect("worker_a", 2),
   gateway = connect("gateway_a", 2);
 const event = fixtures.examples.find((x) => x.body.kind === "payment")?.body;
 if (event?.kind !== "payment") assert.fail();
 const payment = { ...event, state: "confirmed", amountUSD: "1.000000" };
 const uuid = z.uuid();
+const denied = { code: "42501" };
+const missing = { code: "P0002" };
+const unavailable = { code: "P0001", message: "unavailable" };
+const conflict = { code: "P0001", message: "conflict" };
+function migration(name: string) {
+  return readFileSync(`packages/database/migrations/${name}.sql`, "utf8");
+}
 async function migrate(name: string, abort = false) {
-  const file = readFileSync(`packages/database/migrations/${name}.sql`, "utf8");
+  const file = migration(name);
   await root.begin(async (tx) => {
     await tx.unsafe(file).simple();
-    if (abort) throw Error("simulated interruption");
+    if (abort) throw new Error("simulated interruption");
   });
 }
 async function seed(key: string) {
+  const owner = `owner-${key}`;
   const scope = uuid.parse(
     (
-      await root`insert into pilot.owners(owner_ref,tenant,account,billing_owner) values(${`owner-${key}`},gen_random_uuid(),gen_random_uuid(),gen_random_uuid()) returning scope`
+      await root`insert into pilot.owners(owner_ref,tenant,account,billing_owner) values(${owner},gen_random_uuid(),gen_random_uuid(),gen_random_uuid()) returning scope`
     )[0]?.scope,
   );
   await root`insert into pilot.devices(scope) values(${scope})`;
-  for (const service of ["account", "receipts", "worker", "gateway", "correct"]) {
+  for (const service of ["account", "receipts", "worker", "gateway", "correct", "audit"]) {
     const name = `${service}_${key}`;
-    await root`create role ${root(name)} login in role ${root(`p_${service}`)}`;
-    await root`insert into pilot.authority(scope,principal,purpose) values(${scope},${name},${`p_${service}`})`;
+    const purpose = `p_${service}`;
+    await root`create role ${root(name)} login in role ${root(purpose)}`;
+    await root`insert into pilot.authority(scope,principal,purpose) values(${scope},${name},${purpose})`;
   }
 }
 async function count(db: postgres.Sql, table: string) {
@@ -59,16 +70,192 @@ async function count(db: postgres.Sql, table: string) {
 async function balance(db: postgres.Sql) {
   return String((await db`select sum(micro_usd) as total from pilot.postings`)[0]?.total);
 }
-async function setup() {
+async function bootstrap() {
+  const file = migration("001-scope");
+  const interrupted = file.replace(
+    "CREATE TABLE authority",
+    "RAISE EXCEPTION 'interrupted bootstrap'; CREATE TABLE authority",
+  );
+  await assert.rejects(root.unsafe(interrupted).simple(), {
+    code: "P0001",
+    message: "interrupted bootstrap",
+  });
+  assert.equal(
+    (
+      await root`select to_regnamespace('pilot') is null and to_regrole('p_effect') is null as clean`
+    )[0]?.clean,
+    true,
+  );
   await assert.rejects(migrate("001-scope", true), /simulated interruption/);
   await migrate("001-scope");
+  const fresh = { code: "55000", message: "fresh disposable cluster required" };
+  await assert.rejects(migrate("001-scope"), fresh);
+  await root`create database second`;
+  const second = connect("pilot", 1, "second");
+  await assert.rejects(second.unsafe(file).simple(), fresh);
+  assert.equal((await second`select to_regnamespace('pilot') is null as clean`)[0]?.clean, true);
+}
+
+async function verifyDefiners(db: postgres.Sql | postgres.TransactionSql) {
+  const functions = await db`select proname, pg_get_userbyid(proowner) as owner,
+    proconfig @> array['search_path=pg_catalog, pilot, pg_temp'] as pinned
+    from pg_proc where pronamespace='pilot'::regnamespace and prosecdef order by proname`;
+  assert.deepEqual(
+    functions.map((f) => f.proname),
+    ["authorized", "consume", "correct", "deliver", "receive", "require_scope"],
+  );
+  for (const fn of functions) {
+    assert.equal(fn.owner, "p_effect");
+    assert.equal(fn.pinned, true, "untrusted search path");
+  }
+}
+
+async function verifyBinding(purchase: string) {
+  const scope = uuid.parse((await account`select scope from pilot.owners`)[0]?.scope);
+  // Extra memberships must fail closed, including a mistaken effect-role grant.
+  await root`grant p_account to worker_a`;
+  assert.equal(await count(worker, "invoices"), 0);
+  await root`revoke p_account from worker_a`;
+  await root`grant p_effect to worker_a,receipts_a`;
+  await assert.rejects(
+    worker`insert into pilot.postings(scope,purchase,purpose,operation,micro_usd,reason)
+      values(${scope},${purchase},'fund','direct',1,'confirmed')`,
+    denied,
+  );
+  await assert.rejects(
+    input`insert into pilot.purchases(scope,external_id,order_id,operation,micro_usd)
+      values(${scope},'direct','direct','direct',1)`,
+    denied,
+  );
+  await root`revoke p_effect from worker_a,receipts_a`;
+}
+
+async function verifyPrivileges() {
+  assert.equal(
+    (
+      await root`select not rolcanlogin and not rolsuper and not rolbypassrls
+      and not exists (select from pg_auth_members where roleid=pg_roles.oid) as isolated
+      from pg_roles where rolname='p_effect'`
+    )[0]?.isolated,
+    true,
+  );
+  const roles = [
+    [account, ["authorized"]],
+    [reviewer, ["authorized"]],
+    [input, ["receive"]],
+    [worker, ["authorized", "deliver"]],
+    [gateway, ["consume"]],
+    [staff, ["correct"]],
+  ] as const;
+  for (const [db, expected] of roles) {
+    const allowed = await db`select proname from pg_proc where pronamespace='pilot'::regnamespace
+      and has_function_privilege(oid, 'EXECUTE') order by proname`;
+    assert.deepEqual(
+      allowed.map((f) => f.proname),
+      expected,
+    );
+    await assert.rejects(db`select pilot.require_scope('p_account')`, denied);
+    await assert.rejects(db`select * from pilot.authority`, denied);
+    await assert.rejects(db`truncate pilot.postings`, denied);
+  }
+  for (const db of [worker, input, gateway, staff]) {
+    await assert.rejects(db`select * from pilot.purchases`, denied);
+    await assert.rejects(db`select posting from pilot.postings`, denied);
+    await assert.rejects(db`insert into pilot.postings default values`, denied);
+  }
+  for (const column of ["actor", "device", "reason", "rate"]) {
+    await assert.rejects(account`select ${account(column)} from pilot.postings`, denied);
+  }
+  const view =
+    await root`select pg_get_userbyid(relowner) as owner, reloptions @> array['security_invoker=true'] as invoker
+    from pg_class where oid='pilot.correction_audit'::regclass`;
+  assert.equal(view[0]?.owner, "pilot");
+  assert.equal(view[0]?.invoker, true);
+  assert.equal(
+    (await reviewer`select rolsuper from pg_roles where rolname=current_user`)[0]?.rolsuper,
+    false,
+  );
+  assert.equal((await reviewer`select actor from pilot.correction_audit`)[0]?.actor, "correct_a");
+  assert.equal(await count(reviewer, "postings"), 1);
+  assert.equal(await count(connect("audit_b"), "correction_audit"), 0);
+  await assert.rejects(reviewer`select micro_usd from pilot.postings`, denied);
+  await assert.rejects(reviewer`delete from pilot.correction_audit`, denied);
+}
+
+// Hold the revocation uncommitted until PostgreSQL confirms that the competing
+// effect is waiting on our transaction. Then require a fresh authority check.
+async function revokeDuring(principal: string, action: () => Promise<unknown>) {
+  let result: Promise<PromiseSettledResult<unknown>[]> | undefined;
+  await root.begin(async (tx) => {
+    await tx`update pilot.authority set active=false where principal=${principal}`;
+    result = Promise.allSettled([action()]);
+    const limit = AbortSignal.timeout(5000);
+    while (!limit.aborted) {
+      const rows =
+        await tx`select from pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid))`;
+      if (rows.length) return;
+      await Bun.sleep(5);
+    }
+    assert.fail("effect did not wait for authority");
+  });
+  assert.ok(result);
+  const [effect] = await result;
+  assert.equal(effect?.status, "rejected");
+  assert.equal(effect.reason.code, denied.code);
+  await root`update pilot.authority set active=true where principal=${principal}`;
+}
+
+async function stressCorrections() {
+  await seed("stress");
+  const reader = connect("account_stress");
+  const lot = await receiveConfirmed(connect("receipts_stress"), "owner-stress", {
+    ...payment,
+    owner: "owner-stress",
+    amountUSD: "0.000100",
+  });
+  const delivery = connect("worker_stress");
+  assert.ok(await deliver(delivery, (await legacy(delivery)).event));
+  const device = uuid.parse((await reader`select device from pilot.devices`)[0]?.device);
+  const spend = connect("gateway_stress");
+  const writers = connect("correct_stress", 8);
+  const ids = new Set<string>();
+  let refused = 0;
+  for (let i = 0; i < 100; i++) {
+    const op = `use-${i}`;
+    const usage =
+      await spend`select pilot.consume(${device},${lot},${op},'attempt','rate',1) as id`;
+    const target = uuid.parse(usage[0]?.id);
+    const fix = (key: string) =>
+      writers`select pilot.correct(${target},${key},1,'wrong-rate') as id`;
+    const replies = await Promise.all(Array.from({ length: 8 }, () => fix(`fix-${i}`)));
+    const id = uuid.parse(replies[0]?.[0]?.id);
+    assert.ok(replies.every((rows) => rows[0]?.id === id));
+    ids.add(id);
+    const conflicts = [assert.rejects(fix(`other-${i}`), missing)];
+    if (i > 0) conflicts.push(assert.rejects(fix(`fix-${i - 1}`), missing));
+    await Promise.all(conflicts);
+    refused += conflicts.length;
+  }
+  assert.equal(ids.size, 100);
+  assert.equal(refused, 199);
+  assert.equal(await count(connect("audit_stress"), "correction_audit"), 100);
+  assert.equal(await balance(reader), "100");
+  assert.equal(await balance(account), "125000");
+  console.log("800 correction calls, 100 results, 199 conflicts refused");
+}
+
+async function setup() {
+  await bootstrap();
   await seed("a");
   await seed("b");
-  const input = connect("receipts_a", 2);
+
   const receive = (payload: unknown) => receiveConfirmed(input, "owner-a", payload);
-  await assert.rejects(receive(event));
-  await assert.rejects(receive({ ...payment, owner: "owner-b" }));
-  await assert.rejects(receiveConfirmed(input, "owner-b", { ...payment, owner: "owner-b" }));
+  await assert.rejects(receive(event), /Unconfirmed payment/);
+  await assert.rejects(receive({ ...payment, owner: "owner-b" }), /Unconfirmed payment/);
+  await assert.rejects(
+    receiveConfirmed(input, "owner-b", { ...payment, owner: "owner-b" }),
+    denied,
+  );
   const [a, replay, b] = await Promise.all([
     receive(payment),
     receive({ ...payment, event: "event-b" }),
@@ -77,15 +264,12 @@ async function setup() {
   assert.equal(a, replay);
   assert.notEqual(a, b);
   assert.equal(await receive(payment), a);
-  await assert.rejects(receive({ ...payment, occurred: "2026-12-19T14:02:00Z" }), {
-    code: "P0001",
-  });
-  await assert.rejects(receive({ ...payment, event: "event-c", order: "order-other" }), {
-    code: "P0002",
-  });
-  await assert.rejects(receive({ ...payment, amountUSD: "2.000000" }));
+  await assert.rejects(receive({ ...payment, occurred: "2026-12-19T14:02:00Z" }), conflict);
+  await assert.rejects(receive({ ...payment, event: "event-c", order: "order-other" }), missing);
+  await assert.rejects(receive({ ...payment, amountUSD: "2.000000" }), missing);
   await assert.rejects(
     receive({ ...payment, payment: "payment-c", order: "order-c", operation: "buy-c" }),
+    conflict,
   );
   assert.equal(await count(root, "receipts"), 3);
   assert.equal(await count(account, "invoices"), 1);
@@ -93,7 +277,15 @@ async function setup() {
   assert.equal(await count(worker, "outbox"), 1);
   const before = await legacy(worker);
   await assert.rejects(migrate("002-expand", true), /simulated interruption/);
-  await assert.rejects(root`select contract from pilot.outbox`);
+  await assert.rejects(root`select contract from pilot.outbox`, { code: "42703" });
+  await worker.begin(async (tx) => {
+    await tx`select event from pilot.outbox`;
+    await assert.rejects(migrate("002-expand"), {
+      code: "55P03",
+      message: "canceling statement due to lock timeout",
+    });
+  });
+  assert.deepEqual(await legacy(worker), before);
   await migrate("002-expand");
   assert.deepEqual(await legacy(worker), before);
   assert.equal((await worker`select contract from pilot.outbox`)[0]?.contract, "pilot-1");
@@ -107,22 +299,23 @@ async function setup() {
     (await account`select has_database_privilege(current_database(),'TEMP') as temp`)[0]?.temp,
     false,
   );
-  assert.equal(
-    (
-      await root`select count(*) as n from pg_proc where pronamespace='pilot'::regnamespace and prosecdef and not (proconfig @> array['search_path=pg_catalog, pilot, pg_temp'])`
-    )[0]?.n,
-    "0",
+  await verifyDefiners(root);
+  await assert.rejects(
+    root.begin(async (tx) => {
+      await tx`alter function pilot.authorized reset all`;
+      await verifyDefiners(tx);
+    }),
+    /untrusted search path/,
   );
+  await verifyBinding(a);
   const job = (await legacy(worker)).event;
-  await assert.rejects(deliver(account, job));
-  await assert.rejects(deliver(connect("worker_b"), job));
-  await root`update pilot.authority set active=false where principal='worker_a'`;
-  await assert.rejects(deliver(worker, job));
-  await root`update pilot.authority set active=true where principal='worker_a'`;
+  await assert.rejects(deliver(account, job), denied);
+  await assert.rejects(deliver(connect("worker_b"), job), missing);
+  await revokeDuring("worker_a", () => deliver(worker, job));
   await assert.rejects(
     worker.begin(async (tx) => {
       await tx`select pilot.deliver(${job})`;
-      throw Error("interrupted delivery");
+      throw new Error("interrupted delivery");
     }),
     /interrupted delivery/,
   );
@@ -130,15 +323,13 @@ async function setup() {
   assert.equal(await count(account, "postings"), 0);
   const minute = Date.UTC(2026, 11, 19);
   const blocked = Promise.withResolvers<never>();
-  let waiting = false;
+  const started = Promise.withResolvers<void>();
   let now = minute;
   const exporter = observed(() => now, {
     environment: rehearsal.environment,
-    accept: (_, signal) => {
-      waiting = true;
-      signal.addEventListener("abort", () => {
-        waiting = false;
-      });
+    accept: () => {
+      started.resolve();
+      // This receiver never acknowledges, even if the worker times out.
       return blocked.promise;
     },
   });
@@ -147,11 +338,8 @@ async function setup() {
   await exporter.lab.provider({ parts: 1, result: "complete" }).bytes();
   now += 60000;
   assert.ok((await exporter.pulse(gauges))?.queued);
-  const pending = exporter.tick().finally(() => {
-    waiting = false;
-  });
-  await Promise.resolve();
-  assert.ok(waiting);
+  const pending = exporter.tick();
+  await Promise.race([started.promise, pending.then(() => assert.fail("receiver did not start"))]);
   assert.equal(await count(account, "invoices"), 1);
   assert.equal((await exporter.account.request("/health/ready")).status, 200);
   assert.equal((await exporter.ingress.request("/health/ready")).status, 200);
@@ -162,44 +350,50 @@ async function setup() {
   assert.deepEqual(results.sort(), [false, true]);
   assert.equal(await balance(account), "1000000");
   assert.equal(exporter.status().buffered, 1);
-  assert.ok(waiting, "funding must finish while send is outstanding");
-  blocked.reject(Error("synthetic"));
+  blocked.reject(new Error("synthetic"));
   await pending;
   const use = (id: string, lot: string, op: string, amount: number) =>
     gateway`select pilot.consume(${id},${lot},${op},'attempt-a','price-a',${amount}) as id`;
-  await assert.rejects(use(foreign, a, "other", 1));
-  await assert.rejects(use(device, b, "other", 1));
+  await assert.rejects(use(foreign, a, "other", 1), denied);
+  await assert.rejects(use(device, b, "other", 1), unavailable);
+  await revokeDuring("gateway_a", () => use(device, a, "revoked", 1));
   await assert.rejects(
     gateway.begin(
       "isolation level repeatable read",
       (tx) => tx`select pilot.consume(${device},${a},'other','attempt-a','price-a',1)`,
     ),
+    denied,
   );
   const race = await Promise.allSettled(["op-a", "op-b"].map((op) => use(device, a, op, 1000000)));
   assert.equal(race.filter((x) => x.status === "fulfilled").length, 1);
+  const failures = race.filter((x) => x.status === "rejected");
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]?.reason.code, unavailable.code);
+  assert.equal(failures[0]?.reason.message, unavailable.message);
   const usage = (
     await account`select posting,operation from pilot.postings where purpose='usage'`
   )[0];
   const op = z.string().parse(usage?.operation);
   const posting = uuid.parse(usage?.posting);
   assert.equal((await use(device, a, op, 1000000))[0]?.id, posting);
-  await assert.rejects(use(device, a, op, 1), { code: "P0001" });
+  await assert.rejects(use(device, a, op, 1), conflict);
   const second = uuid.parse(
     (
       await root`insert into pilot.devices(scope) select scope from pilot.devices where device=${device} returning device`
     )[0]?.device,
   );
-  await assert.rejects(use(second, a, op, 1000000), { code: "P0001" });
+  await assert.rejects(use(second, a, op, 1000000), conflict);
   assert.equal(await balance(account), "0");
   const correct = (db: postgres.Sql, n: number) =>
     db`select pilot.correct(${posting},'fix-a',${n},'wrong-rate') as id`;
-  await assert.rejects(correct(account, 1));
-  await assert.rejects(correct(connect("correct_b"), 1));
-  await assert.rejects(correct(staff, 1000001));
+  await assert.rejects(correct(account, 1), denied);
+  await assert.rejects(correct(connect("correct_b"), 1), missing);
+  await assert.rejects(correct(staff, 1000001), missing);
+  await revokeDuring("correct_a", () => correct(staff, 1));
   await assert.rejects(
     staff.begin(async (tx) => {
       await tx`select pilot.correct(${posting},'rolled-back',1,'wrong-rate')`;
-      throw Error("rolled back");
+      throw new Error("rolled back");
     }),
     /rolled back/,
   );
@@ -217,24 +411,39 @@ async function setup() {
   assert.equal(corrections[1][0]?.id, correction);
   assert.ok(correction);
   assert.equal((await correct(staff, 125000))[0]?.id, correction);
-  await assert.rejects(correct(staff, 1));
+  await assert.rejects(correct(staff, 1), missing);
+  await verifyPrivileges();
   for (const db of [staff, account, other, worker, gateway, input]) {
     await assert.rejects(db`select * from pilot.correction_audit`, { code: "42501" });
     await assert.rejects(db`delete from pilot.correction_audit`, { code: "42501" });
   }
-  await assert.rejects(staff`delete from pilot.postings`);
-  await assert.rejects(account`update pilot.postings set micro_usd=0`);
+  await assert.rejects(staff`delete from pilot.postings`, denied);
+  await assert.rejects(account`update pilot.postings set micro_usd=0`, denied);
+  const protectedHistory = { code: "55000", message: "append-only history" };
+  await assert.rejects(root`update pilot.postings set micro_usd=2`, protectedHistory);
+  await assert.rejects(root`delete from pilot.postings`, protectedHistory);
+  await assert.rejects(root`truncate pilot.postings`, protectedHistory);
   await root`update pilot.devices set active=false where scope=(select scope from pilot.devices where device=${device})`;
-  await assert.rejects(use(device, a, "op-c", 1));
-  await account.begin("isolation level repeatable read", async (tx) => {
-    assert.equal((await tx`select count(*) as n from pilot.invoices`)[0]?.n, "0");
+  await assert.rejects(use(device, a, "op-c", 1), denied);
+  await assert.rejects(
+    account.begin(
+      "isolation level repeatable read",
+      (tx) => tx`select count(*) from pilot.invoices`,
+    ),
+    denied,
+  );
+  await account.begin("isolation level read committed", async (tx) => {
+    const visible = async () => (await tx`select count(*) as n from pilot.invoices`)[0]?.n;
+    assert.equal(await visible(), "1");
     await root`update pilot.authority set active=false where principal='account_a'`;
-    assert.equal((await tx`select count(*) as n from pilot.invoices`)[0]?.n, "0");
+    assert.equal(await visible(), "0");
+    await root`update pilot.authority set active=true where principal='account_a'`;
+    assert.equal(await visible(), "1");
   });
-  assert.equal(await count(account, "invoices"), 0);
-  await root`update pilot.authority set active=true where principal='account_a'`;
 }
 async function check() {
+  await verifyDefiners(root);
+  await verifyPrivileges();
   assert.equal(await count(root, "correction_audit"), 1);
   const trail =
     await root`select a.* from pilot.correction_audit a join pilot.postings p on a.scope=p.scope and a.target=p.posting join pilot.postings c on a.scope=c.scope and a.result=c.posting where p.purpose='usage' and c.original=p.posting and a.actor='correct_a' and a.operation='fix-a' and a.action='correction' and a.outcome='posted' and a.reason='wrong-rate' and a.posted_at=c.posted_at`;
@@ -262,8 +471,10 @@ async function check() {
 }
 try {
   if (process.argv[2] === "seed") await setup();
-  else if (process.argv[2] === "restore") await check();
-  else assert.fail();
+  else if (process.argv[2] === "restore") {
+    await check();
+    await stressCorrections();
+  } else assert.fail();
   console.log("Storage rehearsal passed", process.argv[2]);
 } finally {
   await Promise.all(connections.map((c) => c.end()));
