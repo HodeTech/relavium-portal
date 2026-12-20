@@ -167,6 +167,22 @@ Second rename review of `150ca1f` confirmed the new reader marker and rollback b
 | Clean development copy | Frozen offline install, `pnpm run ci`, `pnpm run check:preview --baseline` and all three reader comparisons passed. A missing local checkout stopped the comparison. | PASS |
 | Configuration consistency | The four reader and management hosts agree across the draft receiver, UptimeFinch workflow and Caddy configuration. The receiver account and permitted restart target match the renamed unit. | PASS |
 
+### Production design review
+
+**2026-12-20 · P01-05 · Codex · Portal `6ca56b7` through `eb5204a` · Documentation only.** [ADR-0010](../decisions/0010-pilot-production.md) is pending owner review. The owner requested design now and allocation only once the application is ready for production deployment. This includes temporary staging. The proposal leaves the [existing rehearsal](../runbooks/private-environments.md#sizing-and-reversal) intact.
+
+Three independent reviewers examined `b67f9d3` for placement, infrastructure costs and financial recovery. The revision at `427e25e` uses the weakest surviving path, separates backend certificate failure from ingress failure and requires evidence of remote commit coverage. Two new reviewers examined the revision. The resulting plan covers unconfirmed permissions, stale senders without a writer change, cache recovery during settlement, synthetic load limits and the separate owner decision before any allocation.
+
+| Check on `eb5204a` | Expected and observed | Verdict |
+| --- | --- | --- |
+| Inventory and arithmetic | Recomputed six scenarios from counts and unit assumptions. Option B has 12 VMs, four LBs and two additional IPv4 addresses. Provider subtotal €124.33, modeled total €184.48. The Helsinki-only CPX substitution exceeds the €275 envelope. | PASS |
+| Paper loss cases | Subtracting any one site leaves at least one app, gateway, outbound proxy and LB pair, and two database hosts. Losing both German sites leaves no LB or synchronous peer. Counts establish neither reachability nor authority. | PASS |
+| Qualification arithmetic | 300 and 50 imply a cap of 40. A missing or failed required path holds launch. One two-mix sweep at the example duration schedules 60,000 synthetic starts. | PASS |
+| Documents and dependencies | Resolved 2,683 local Markdown references against the committed tree with sibling and private records available. Rendered four Mermaid diagrams and checked seven tables in the proposal, decision and runbook. The 116-task graph is acyclic. P01-05 still depends directly on P01-02. P10-04 retains P00-07 and P10-03. | PASS |
+| Deployment and performance | No provider account or stock check, reservation, installation, DNS or firewall change, load test, network drill, recovery timing or release occurred. A site-specific quote, approved access and deployed evidence remain outstanding. | NOT RUN |
+
+**Owner review.** Compare [A, B and C](../decisions/0010-pilot-production.md#alternatives), the [price assumptions](../architecture/production.md#monthly-model) and [stop conditions](../runbooks/production-readiness.md#incident-decisions). Record the chosen topology or requested changes. Keep deployment readiness, exact spending authority and release approval separate.
+
 ### Remaining P01 acceptance
 
 - **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
