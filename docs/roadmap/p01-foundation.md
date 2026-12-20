@@ -52,7 +52,7 @@ Give accounts, billing owners, devices, grants, purchases, invoices, usage and c
 
 **Depends on** [P01-02](p01-foundation.md#p01-02-separate-application-releases).
 
-Use [Option B approved in ADR-0010](../decisions/0010-pilot-production.md) as the [production architecture](../architecture/production.md). Defer paid allocation and installation until the application is ready and the owner approves an exact quote and scope. Use the [readiness and incident plan](../runbooks/production-readiness.md) for certificates, private routes, access controls, secret custody, backup destinations and independent UptimeFinch coverage. Separate portal, admin, API and streaming gateway hosts. Prepare synthetic test traffic and a provider simulator.
+Keep the [existing Helsinki test host](../architecture/helsinki-test.md) separate from production and connected staging. Use [Option B approved in ADR-0010](../decisions/0010-pilot-production.md) as the [production architecture](../architecture/production.md). Defer paid allocation and installation until the application is ready and the owner approves an exact quote and scope. Use the [readiness and incident plan](../runbooks/production-readiness.md) for certificates, private routes, access controls, secret custody, backup destinations and independent UptimeFinch coverage. Separate portal, admin, API and streaming gateway hosts. Prepare synthetic test traffic and a provider simulator.
 
 **Acceptance.** Record the chosen sizes and quoted costs, approved access matrix, deployment order and reversal procedure. A staging environment cannot contact live checkout or spend production model funds.
 
