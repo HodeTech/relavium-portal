@@ -72,6 +72,25 @@ export class Exporter {
       }
     }
   }
+  private responsePolicy(result: unknown, tries: number, now: number, end: number) {
+    const error = rejection.safeParse(result).data;
+    const status = error?.status;
+    const delay = retryDelay.safeParse(error?.retryAfterSeconds);
+    const transient = status === 429 || (status !== undefined && status >= 500);
+    // The single registered series is validated before send. A bare 422 may mean
+    // the reader rolled back to an unsupported map or schema.
+    if (status === 401) this.quarantined = "authentication";
+    else if (status === 403) this.quarantined = "scope";
+    else if (status === 422) this.quarantined = "incompatible";
+    else if (transient && !delay.success) this.quarantined = "retry-after";
+
+    const wait = Math.max(tries === 1 ? 2000 : 5000, (delay.data ?? 0) * 1000);
+    const next = (Number.isSafeInteger(end) ? Math.max(end, now) : now) + wait;
+    if (!Number.isSafeInteger(next)) this.quarantined = "retry-after";
+    if (!this.quarantined && (status === 429 || (transient && delay.data !== undefined)))
+      this.allowed = Math.max(this.allowed, next);
+    return { permanent: status !== undefined && !transient && !this.quarantined, next };
+  }
   async tick() {
     if (this.busy) return;
     const now = readUtc(this.clock);
@@ -93,9 +112,15 @@ export class Exporter {
       }, 200);
     });
     try {
+      // A late reply can still pause the entire series, but cannot settle an expired send.
+      let outcome = { permanent: false, next: now };
       const sent = Promise.resolve()
         .then(() => this.send(structuredClone(entry.event), controller.signal))
         .catch(() => null)
+        .then((result) => {
+          outcome = this.responsePolicy(result, entry.tries, now, readUtc(this.clock));
+          return result;
+        })
         .finally(() => {
           this.sending = false;
         });
@@ -113,24 +138,10 @@ export class Exporter {
         this.queue.shift();
         return;
       }
-      const error = rejection.safeParse(result).data;
-      const status = error?.status;
-      const delay = retryDelay.safeParse(error?.retryAfterSeconds);
-      const transient = status === 429 || (status !== undefined && status >= 500);
-      // The single registered series is validated before send. A bare 422 may mean
-      // the reader rolled back to an unsupported map or schema.
-      if (status === 401) this.quarantined = "authentication";
-      else if (status === 403) this.quarantined = "scope";
-      else if (status === 422) this.quarantined = "incompatible";
-      else if (transient && !delay.success) this.quarantined = "retry-after";
-
-      const wait = Math.max(entry.tries === 1 ? 2000 : 5000, (delay.data ?? 0) * 1000);
-      const next = (Number.isSafeInteger(end) ? Math.max(end, now) : now) + wait;
-      if (!Number.isSafeInteger(next)) this.quarantined = "retry-after";
-      if (!this.quarantined && (status === 429 || (transient && delay.data !== undefined)))
-        this.allowed = Math.max(this.allowed, next);
+      if (controller.signal.aborted && this.sending)
+        outcome = this.responsePolicy(null, entry.tries, now, end);
       if (this.queue[0] !== entry) return;
-      const permanent = status !== undefined && !transient && !this.quarantined;
+      const { permanent, next } = outcome;
       if (permanent || entry.tries >= 3 || end < now || this.expired(entry, end)) this.drop();
       else if (!this.quarantined) entry.next = next;
     } finally {

@@ -41,6 +41,10 @@ export function worker(input: unknown) {
           ended > now
         ) {
           current.invalidate();
+          const slot = Math.floor(now / 60000) * 60000;
+          if (slot > current.start && (!following || slot > following.start))
+            following = advance(slot);
+          following?.invalidate();
           rejected++;
           return undefined;
         }

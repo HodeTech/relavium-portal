@@ -532,6 +532,38 @@ await sending;
 assert.deepEqual(live.status(), { buffered: 60, lost: 1, quarantined: null });
 
 now = start;
+for (const status of [403, 429]) {
+  now = start + 120000;
+  let sends = 0;
+  const deferred = Promise.withResolvers<unknown>();
+  const late = new Exporter(clock, () => {
+    sends++;
+    return deferred.promise;
+  });
+  assert.ok(late.enqueue(observation));
+  await late.tick();
+  now += 3000;
+  deferred.resolve({ status, retryAfterSeconds: 10 });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await late.tick();
+  assert.equal(sends, 1);
+  assert.equal(late.status().quarantined, status === 403 ? "scope" : null);
+  if (status === 403) assert.ok(late.resume("scope"));
+  else now += 10000;
+  await late.tick();
+  assert.equal(sends, 2);
+}
+for (const initial of [true, false]) {
+  now = start;
+  const spanning = worker(rehearsal).observations(clock, sink);
+  now += 60001;
+  if (initial) assert.ok(spanning.capacityRefusal(now, 5));
+  assert.ok(!spanning.capacityRefusal(now - 0.5, 5));
+  spanning.finish(healthy);
+  now += 60000;
+  assert.equal(spanning.finish(healthy).internal.complete, false);
+}
+now = start;
 const conflicting = worker(rehearsal).observations(clock, sink);
 assert.ok(conflicting.terminal({ ...terminal, ended: now }));
 now += 60000;

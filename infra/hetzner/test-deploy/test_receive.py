@@ -283,6 +283,11 @@ class Receipt(unittest.TestCase):
         self.assertEqual(os.readlink(self.ci / "active"), active)
         self.assertEqual(os.readlink(self.ci / "previous"), "../original")
         self.assertEqual(list(self.ci.glob("release-*")), [self.ci / active])
+        extra = self.root / "original/admin/extra.txt"
+        extra.write_text("synthetic")
+        with self.assertRaisesRegex(ValueError, "Unexpected UI entry"):
+            receive.activate("portal", self.root, "../original", rollback=True)
+        extra.unlink()
         for file in ("assets/index-1.js", "index.html", "assets/index-1.css", "assets", ""):
             path = self.root / "original/admin" / file
             if path.is_dir():
@@ -331,7 +336,7 @@ class Receipt(unittest.TestCase):
                     signal.raise_signal(sig)
                 if link.name == "previous":
                     restored.append(target)
-            handler = signal.signal(sig, receive.interrupted)
+            handler = signal.signal(sig, receive.interrupt_once())
             try:
                 with patch.object(receive, "point", interrupt), self.assertRaises(InterruptedError):
                     self.publish(b"different")
@@ -401,3 +406,27 @@ class Receipt(unittest.TestCase):
             with patch.object(receive.sys, "stdin", Mock(buffer=io.BytesIO(b"fixture"))):
                 with self.assertRaisesRegex(ValueError, "Transport digest"):
                     receive.main()
+
+    @patch.object(receive, "verify_edge")
+    @patch.object(receive, "check")
+    def test_cross_signal_before_restore_mask(self, _check, _edge):
+        self.publish()
+        active = os.readlink(self.ci / "active")
+        original = receive.point
+        restore = receive.restore_links
+        handler = receive.interrupt_once()
+
+        def first(link, target):
+            original(link, target)
+            if link.name == "previous" and target == active:
+                handler(signal.SIGTERM, None)
+
+        def second(*args):
+            handler(signal.SIGHUP, None)
+            restore(*args)
+
+        with patch.object(receive, "point", first), patch.object(receive, "restore_links", second):
+            with self.assertRaises(InterruptedError):
+                self.publish(b"different")
+        self.assertEqual(os.readlink(self.ci / "previous"), "../original")
+        self.assertEqual(os.readlink(self.ci / "active"), active)

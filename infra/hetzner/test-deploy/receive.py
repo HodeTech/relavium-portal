@@ -47,6 +47,7 @@ def web_files(release):
         assets = root / "assets"
         require(root.is_dir() and assets.is_dir() and not root.is_symlink()
                 and not assets.is_symlink(), "Missing UI root")
+        require({p.name for p in root.iterdir()} == {"index.html", "assets"}, "Unexpected UI entry")
         paths = [root / "index.html", *assets.iterdir()]
         require(len(paths) == 3, "Incomplete UI")
         for file in paths:
@@ -338,8 +339,15 @@ def publish(app, root, data, commit, digest):
             shutil.rmtree(retired, ignore_errors=True)
 
 
-def interrupted(*_):
-    raise InterruptedError("Upload interrupted")
+def interrupt_once():
+    # Share a single cancellation across TERM and HUP, including the gap before restore_links.
+    pending = {True: True}
+
+    def interrupted(*_):
+        if pending.pop(True, False):
+            raise InterruptedError("Upload interrupted")
+
+    return interrupted
 
 
 def main():
@@ -348,6 +356,7 @@ def main():
     app = user.removeprefix("test-")
     require(user == "test-" + app and app in HOSTS, "Unknown receiver identity")
     root = BASE / app
+    interrupted = interrupt_once()
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupted)
     with (root / "ci/.lock").open("a") as lock:

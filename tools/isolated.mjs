@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { restore, verifyRecoveryGuards } from "./restore.mjs";
 
+import { stopWriter } from "./writer.mjs";
+
 const platform = `${process.platform}-${process.arch}`;
 const binary = new Map([
   ["darwin-arm64", "darwin-aarch64"],
@@ -101,7 +103,7 @@ async function withWriter(bin, dir, test, ...args) {
     env: { ...env, LC_ALL: "C" },
     stdio: ["ignore", "ignore", "pipe"],
   });
-  safeToRemove = false;
+  safeToRemove = !writer.pid;
   const exit = once(writer, "exit");
   const ready = Promise.withResolvers();
   let line = "";
@@ -124,16 +126,8 @@ async function withWriter(bin, dir, test, ...args) {
     await execute(test, ...args);
   } finally {
     clearTimeout(timeout);
-    writer.kill("SIGINT");
-    const stop = setTimeout(() => writer.kill("SIGQUIT"), 10000);
-    try {
-      const [code] = await exit;
-      safeToRemove = true;
-
-      assert.equal(code, 0, "Unclean database stop");
-    } finally {
-      clearTimeout(stop);
-    }
+    await stopWriter(writer, exit);
+    safeToRemove = true;
   }
 }
 try {
@@ -191,4 +185,5 @@ try {
   } else throw new Error("Unknown isolated check");
 } finally {
   if (safeToRemove) rmSync(work, { recursive: true, force: true });
+  else console.error("Retained isolated database for operator review", work);
 }

@@ -14,9 +14,9 @@ if (!["prior", "admin", "portal", "worker", "api", "gateway"].includes(name))
 assert.equal(process.versions.node, runtime.node);
 if (name !== "prior") pnpm(process.env.npm_execpath);
 const web = ["portal", "admin", "prior"].includes(name);
-const snapshot = sourceState();
 const stage = mkdtempSync(resolve(".portal-build-"));
 try {
+  const snapshot = sourceState();
   if (web) {
     process.env.VITE_PRIVATE_CANARY = "PRIVATE_CANARY";
     await build({

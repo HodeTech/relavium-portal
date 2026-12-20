@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { root, runtime } from "./runtime.mjs";
 
 const digest = (data) => createHash("sha256").update(data).digest("hex");
@@ -38,7 +38,13 @@ export function sourceState(cwd = root) {
     .sort();
   const hash = createHash("sha256");
   const changes = createHash("sha256");
+  // An added then removed input also changes its parent. Sibling output directories
+  // may change concurrently under Turbo, so only guard the compiling application root.
+  const directories = new Set([resolve(cwd)]);
   for (const path of files) {
+    const parent = dirname(path);
+    if (!/^(apps\/[^/]+|tests\/prior)$/.test(parent) || resolve(cwd, parent) === process.cwd())
+      directories.add(resolve(cwd, parent));
     const file = resolve(cwd, path);
     const before = stamp(file);
     const content = readFileSync(file);
@@ -46,6 +52,13 @@ export function sourceState(cwd = root) {
     hash.update(path).update("\0").update(createHash("sha256").update(content).digest());
     changes.update(before).update("\0");
   }
+  for (const dir of directories) {
+    const info = lstatSync(dir, { bigint: true });
+    changes.update([dir, info.ino, info.ctimeNs].join(":")).update("\0");
+  }
+  const log = resolve(cwd, git(cwd, "rev-parse", "--git-path", "logs/HEAD").trim());
+  const history = lstatSync(log, { bigint: true, throwIfNoEntry: false });
+  if (history) changes.update(history.ctimeNs.toString());
   const metadata = {
     dirty: Boolean(git(cwd, "status", "--porcelain").trim()),
     contract: "pilot-1",

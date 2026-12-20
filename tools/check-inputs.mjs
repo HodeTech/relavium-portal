@@ -16,6 +16,7 @@ import { parseSync } from "vite";
 import { checkBrowser } from "./boundaries.mjs";
 import { platformTools, pnpm } from "./runtime.mjs";
 import { sourceState, verifySource } from "./source.mjs";
+import { stopWriter } from "./writer.mjs";
 
 function imports(base, path, source, dependencies) {
   const { module, errors } = parseSync(path, source);
@@ -94,6 +95,11 @@ try {
   writeFileSync(path, "transient");
   writeFileSync(path, "first");
   assert.throws(() => verifySource(before, fixture), /Build inputs changed/);
+  const transient = sourceState(fixture);
+  const added = join(fixture, "tsconfig.json");
+  writeFileSync(added, "{}");
+  unlinkSync(added);
+  assert.throws(() => verifySource(transient, fixture), /Build inputs changed/);
   const restored = sourceState(fixture);
   assert.equal(restored.metadata.inputs, before.metadata.inputs);
   commit();
@@ -113,3 +119,15 @@ try {
   rmSync(fixture, { recursive: true, force: true });
 }
 console.log("Workspace dependencies, input changes, deletions and browser scope verified");
+
+const signals = [];
+const writer = {
+  pid: 1,
+  kill: (signal) => signals.push(signal),
+  stderr: { destroy() {} },
+  unref() {},
+};
+await stopWriter({ pid: undefined }, Promise.resolve());
+await assert.rejects(stopWriter(writer, Promise.resolve([1])), /Unclean database stop/);
+await assert.rejects(stopWriter(writer, new Promise(() => {}), 10), /Writer exit uncertain/);
+assert.deepEqual(signals, ["SIGINT", "SIGINT", "SIGQUIT", "SIGKILL"]);
