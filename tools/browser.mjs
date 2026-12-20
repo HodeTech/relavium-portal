@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { lstatSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, resolve } from "node:path";
 import { withChromium } from "./chromium.mjs";
 
@@ -196,7 +197,7 @@ await withChromium(async (browser) => {
   for (const name of apps) {
     if (name === "prior") {
       const home = process.env.HOME;
-      assert.ok(home && home === process.env.TMPDIR && home === resolve(home));
+      assert.ok(home && home === tmpdir() && home === resolve(home));
       assert.match(basename(home), /^portal-[a-zA-Z0-9]{6}$/);
       const dir = lstatSync(home);
       assert.ok(dir.isDirectory() && dir.uid === process.getuid() && (dir.mode & 0o7777) === 0o700);

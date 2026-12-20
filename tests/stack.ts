@@ -58,10 +58,16 @@ try {
   const controller = new AbortController();
   const response = await fetch(server.url, { signal: controller.signal, redirect: "error" });
   assert.equal((await response.body?.getReader().read())?.done, false);
-  await Bun.sleep(250);
-  const before = pulls;
-  await Bun.sleep(150);
-  assert.ok(pulls - before < 10, "stream did not slow down");
+  // Socket buffers differ by host. Require two consecutive slow intervals while
+  // the reader is paused, within ten samples and 32 MiB of produced data.
+  let slow = 0;
+  for (let sample = 0; sample < 10 && slow < 2; sample++) {
+    const before = pulls;
+    await Bun.sleep(150);
+    assert.ok(pulls <= 512, "stream exceeded the buffer budget");
+    slow = pulls - before < 10 ? slow + 1 : 0;
+  }
+  assert.equal(slow, 2, "stream did not slow down");
   assert.equal(
     await (
       await fetch(new URL("/ok", server.url), {
