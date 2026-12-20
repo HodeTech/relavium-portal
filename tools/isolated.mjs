@@ -128,9 +128,14 @@ try {
     browser("tools/web-probe.mjs");
   } else if (process.argv[2] === "storage") {
     await database("tests/storage.ts");
+  } else if (process.argv[2] === "status") {
+    execute("tests/status-profile.ts");
+    const { compare } = await import("./status-baseline.mjs");
+    compare(work, env, process.argv[3]);
   } else if (process.argv[2] === "test") {
     execute("tests/contracts.ts");
     execute("tests/operations.ts");
+    execute("tests/status-profile.ts");
     execFileSync(process.execPath, [resolve("tools/build.mjs")], {
       cwd: "tests/prior",
       env,

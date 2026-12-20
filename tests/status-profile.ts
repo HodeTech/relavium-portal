@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type Traffic, traffic } from "../packages/contracts/src/index.ts";
+import { Exporter, Minute } from "../packages/operations/src/index.ts";
+import { environment } from "./environment.ts";
+
+const { socket } = environment();
+const start = Date.UTC(2026, 11, 1, 10);
+const step = 60000;
+const series = ["family-a-stream", "family-b-stream"] as const;
+
+// An explicit second fixture namespace. Never replace the pilot-1 writer or install a transport.
+function review(value: Traffic, family: (typeof series)[number]) {
+  const sample = traffic.parse(value);
+  return {
+    ...sample,
+    id: `review-${family}-${Date.parse(sample.start)}`,
+    producer: "portal-review-export",
+    series: family,
+    map: "review-map-one",
+    release: "review-portal-one",
+  };
+}
+
+let now = start;
+const events: ReturnType<typeof review>[] = [];
+let legacy: Traffic | undefined;
+for (let i = 0; i <= 8; i++) {
+  // No collection at minute seven. Silence must not be filled with empty counters.
+  if (i === 7) continue;
+  const at = start + step * i;
+  now = at + step;
+  for (const family of series) {
+    const collector = new Minute(at);
+    if (i === 8) collector.invalidate();
+    const count = i < 5 ? 20 : i === 5 ? 23 : 0;
+    for (let j = 0; j < count; j++) {
+      const outcome =
+        i === 5 && j >= 19
+          ? ["uncertain", "limit", "limit", "balance"][j - 19]
+          : family === "family-a-stream" && i < 2
+            ? "supplier"
+            : "ok";
+      const sample = {
+        scope: "owner-a",
+        operation: `call-${j}`,
+        attempt: "first",
+        result: outcome,
+        ended: at + 1200,
+        queueMs: 13,
+        ...(j < 20 ? { firstMs: 700 } : {}),
+      };
+      assert.ok(collector.observe(sample));
+      assert.ok(!collector.observe(sample));
+    }
+    const { observation } = collector.close(now, {
+      reservationAgeMs: 0,
+      paymentLagMs: 0,
+      releaseDrift: false,
+    });
+    const exporter = new Exporter(
+      () => now,
+      async (event) => {
+        legacy ??= event;
+        events.push(review(event, family));
+        return { id: event.id, state: "stored" };
+      },
+    );
+    assert.ok(exporter.enqueue(observation));
+    await exporter.tick();
+    assert.deepEqual(exporter.status(), { buffered: 0, lost: 0 });
+  }
+}
+assert.ok(legacy);
+assert.equal(events.length, 16);
+assert.equal(new Set(events.map((e) => e.id)).size, 16);
+for (const event of events) {
+  assert.ok(!traffic.safeParse(event).success);
+  assert.ok(!/owner-a|call-|firstMs|queueMs|paymentLag|releaseDrift/.test(JSON.stringify(event)));
+}
+writeFileSync(join(socket, "vectors.json"), JSON.stringify({ legacy, events }), {
+  flag: "wx",
+  mode: 0o600,
+});
+console.log(
+  "Portal review profile passed: two distinct families, 16 closed buckets, gap and replay",
+);
+
+// Portal will never offer a 24-hour-old slot after the admission window.
+const late = new Exporter(
+  () => start + 86400001,
+  async () => {
+    throw Error("unexpected delivery");
+  },
+);
+assert.equal(late.enqueue(legacy), false);
+assert.deepEqual(late.status(), { buffered: 0, lost: 1 });

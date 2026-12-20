@@ -1,0 +1,154 @@
+// Executed only inside the pinned disposable StatusTide archive. No network listener.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createConfig } from "./src/config.ts";
+import { validateObservationV1, validatePublicStatusV1 } from "./src/domain/contracts.ts";
+import { syntheticRelavium, withdrawRelaviumFamilyB } from "./src/integrations/relavium.ts";
+import { randomToken } from "./src/lib/crypto.ts";
+import { createRuntime } from "./src/runtime.ts";
+import { PublishedBindings } from "./src/services/bindings.ts";
+import { LocalRunner } from "./src/services/local-runner.ts";
+import { createIngestApp } from "./src/web/ingest.ts";
+import { createPublicApp } from "./src/web/public.ts";
+
+globalThis.fetch = () => {
+  throw Error("External transport disabled");
+};
+const { events, legacy } = JSON.parse(readFileSync("../vectors.json", "utf8"));
+const start = Date.UTC(2026, 11, 1, 10);
+const step = 60000;
+let now = start - step;
+const config = createConfig({
+  dataDir: resolve("../data"),
+  clock: () => now,
+  secret: randomToken(),
+});
+const runtime = createRuntime(config);
+try {
+  const setup = syntheticRelavium(runtime.registry, runtime.intake, start);
+  assert.equal(setup.scope.envId, "relavium-review");
+  const ingest = createIngestApp(config, runtime.intake);
+  const reader = createPublicApp(
+    config,
+    new PublishedBindings(config.publicBindingsDir, config.clock),
+  );
+  const grant = await runtime.intake.token(setup.credentials.exporter);
+  const probes = [];
+  for (const item of setup.registrations.filter((row) => row.series === "gateway-readiness")) {
+    probes.push({
+      runner: new LocalRunner(item),
+      grant: await runtime.intake.token(setup.credentials[item.region]),
+    });
+  }
+  assert.equal(probes.length, 2);
+  async function submit(event, expected, identity = grant) {
+    const response = await ingest.request(`http://${config.serviceHost}/v1/observations`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${identity}`,
+        "content-type": "application/json",
+        "idempotency-key": event.id,
+      },
+      body: JSON.stringify(event),
+    });
+    assert.equal(response.status, expected);
+    if (expected < 300)
+      assert.deepEqual(await response.json(), {
+        id: event.id,
+        state: expected === 202 ? "stored" : "duplicate",
+      });
+  }
+  const chart = [];
+  for (let tick = 0; tick <= 10; tick++) {
+    const slot = start + tick * step;
+    now = slot + 6000;
+    for (const { runner, grant } of probes) {
+      const event = runner.sample(slot, {
+        result: "pass",
+        observedAt: slot + 4000,
+        durationMs: 200,
+        selfTest: true,
+        clockOffsetMs: 0,
+      });
+      await submit(event, 202, grant);
+    }
+    if (tick === 1) {
+      validateObservationV1(legacy, { nowMs: now });
+      await submit(legacy, 403);
+      const first = events[0];
+      await submit({ ...first, schema: "2.0" }, 422);
+      await submit({ ...first, map: "other" }, 422);
+      await submit({ ...first, private: "synthetic" }, 422);
+      await submit(first, 403, probes[0].grant);
+    }
+    for (const event of events.filter((event) => Date.parse(event.observed) === slot)) {
+      await submit(event, 202);
+      await submit(event, 200);
+      await submit({ ...event, id: `${event.id}-other` }, 409);
+      if (event === events[0]) await submit({ ...event, counts: { ...event.counts, ok: 1 } }, 409);
+    }
+    if (runtime.evaluator.run(setup.scope.envId).finalized === 0) continue;
+    runtime.projector.publish(setup.scope);
+    for (const lang of ["en", "tr"]) {
+      const response = await reader.request(
+        `http://relavium-review.localhost/v1/status?lang=${lang}`,
+      );
+      assert.equal(response.status, 200);
+      const page = await response.json();
+      validatePublicStatusV1(page);
+      assert.doesNotMatch(
+        JSON.stringify(page),
+        /portal-review-export|family-[ab]-stream|review-map-one|counts|owner-a/,
+      );
+      const states = new Map(page.components.map((c) => [c.key, c.state]));
+      assert.equal(states.get("gateway"), "operational");
+      if (tick <= 6) assert.equal(states.get("family-b"), "operational");
+      assert.equal(states.get("billing"), "unknown");
+      assert.equal(states.get("streaming"), "unknown");
+      assert.equal(states.get("image-jobs"), "unknown");
+      assert.deepEqual(page.notices, []);
+      if (lang === "en") chart.push(states.get("family-a"));
+      else assert.equal(states.get("family-a"), chart.at(-1));
+    }
+  }
+  assert.deepEqual(chart, [
+    "degraded",
+    "down",
+    "degraded",
+    "degraded",
+    "operational",
+    "degraded",
+    "unknown",
+    "unknown",
+    "unknown",
+  ]);
+  const cutover = start + 12 * step;
+  withdrawRelaviumFamilyB(runtime.registry, runtime.intake, setup, cutover);
+  now = cutover + step;
+  const after = {
+    ...events[0],
+    id: "after-cutover",
+    start: "2026-12-01T10:12:00Z",
+    observed: "2026-12-01T10:13:00Z",
+  };
+  await submit(after, 422);
+  await submit({ ...after, series: "family-b-stream" }, 403);
+  await submit(events[1], 200);
+  // Characterize the draft difference. Late storage does not prove historical credit.
+  now = start + 7 * step + 86400001;
+  const fresh = await runtime.intake.token(setup.credentials.exporter);
+  const late = {
+    ...events[0],
+    id: "historical",
+    start: "2026-12-01T10:07:00Z",
+    observed: "2026-12-01T10:08:00Z",
+  };
+  await submit(late, 202, fresh);
+  console.log("Pinned reader stores an unseen slot after 24h. Portal withholds it.");
+  console.log(
+    "Paired fixtures passed: scoped receipts, EN/TR impact and recovery, zero, gaps and withdrawal",
+  );
+} finally {
+  runtime.stores.close();
+}

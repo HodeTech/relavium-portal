@@ -63,6 +63,8 @@ For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#s
 
 If either side is late, exchange redacted fixtures and proceed on independent work. Mark a missing joint check **BLOCKED** at its due milestone. Escalate to both owners and hold the affected release until mandatory evidence is available. Portal controls its launch. Preserve the [release sequence](verification.md#statustide-acceptance), including the separate live checkout decision.
 
+**Paired local check · 2026-12-20.** [Review evidence](p01-evidence.md#helsinki-and-statustide-follow-up) covers the two-family v0.2 fixture. StatusTide owns the [late receipt difference](../reference/statustide.md#isolated-comparison-with-the-relavium-reader). Portal retains its existing ceiling. The shared Helsinki reader cannot establish independence during a host or DNS outage. Recheck separate hosting, outside observations, recovery access and the bulletin before public reliance.
+
 **Isolated exchange · 2026-12-19.** [P01-06 results](p01-evidence.md#safeguards-and-local-receiver) identify the draft revision used with the local receiver. No live credentials, paired delivery, public readback or production compatibility was exercised.
 
 **Planning snapshot · 2026-12-19.** The initial StatusTide brief cited the earlier Portal planning tree. Review both updated copies together before accepting any version. At review time the separate checkout was uncommitted. SHA-256 prefixes for the files read were `8b59b88baefe` (brief), `80512dec5298` (interfaces), `ca3be5bdc53c` (measurement) and `c52194e3163b` (examples). These identify planning inputs only. Use immutable candidate references for actual verification.

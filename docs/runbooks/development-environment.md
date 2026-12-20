@@ -35,6 +35,12 @@ Inspect effective configuration without printing secrets. Use only a private wri
 
 The launcher stops the writer and cleans up its scratch directory on normal completion. If shutdown cannot be confirmed, identify the exact isolated process and directory and verify exit before removing that directory. Retain redacted failure evidence. Build output stays in the ignored application directories. No persistent migration or recovery command targets an existing database.
 
+## Preview and status checks
+
+Run `pnpm run check:preview` after a full build from a clean reviewed checkout. It checks the two [Helsinki static roots](../../infra/hetzner/Caddyfile) against Git, input fingerprints, lockfile and manifest digests. Each root has one index, one script and one stylesheet. Compare the six listed paths and hashes to the intended release. Keep manifests, credentials, server configuration and services outside those roots. This command neither packages nor uploads files. The local suite also rehearses rejection of extra files, altered bytes and links. Keep the prior revision for rollback.
+
+For status changes run `pnpm run test:status` separately with the StatusTide checkout at `../StatusTide`, or supply its local path as the final argument. This optional comparison needs npm and a populated npm cache for the [pinned archive](../../tools/status-baseline.mjs). The launcher builds private synthetic vectors, extracts only committed reader source, installs from the lock offline with scripts disabled, then runs the [in-process comparison](../../tools/status-reader.mjs) against a disposable database. It opens no listener. A missing revision or cache leaves paired verification pending. Portal CI exercises its producer without requiring a sibling. Check the [known protocol difference](../reference/statustide.md#isolated-comparison-with-the-relavium-reader) even if the characterization passes.
+
 ## Further checks
 
 Use the [evidence record](../roadmap/p01-evidence.md) for tested boundaries. Account linking, real host recovery, deployed routes, remote delivery, real spending and full site recovery require the applicable task and [integration prerequisites](../roadmap/entry-review.md#real-integration). Preserve separate simulated, staged and live verdicts.

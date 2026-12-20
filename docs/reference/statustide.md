@@ -1,12 +1,12 @@
 # Relavium service health in StatusTide
 
-**For Portal, Gateway and StatusTide engineers and incident responders · 2026-12-19**
+**For Portal, Gateway and StatusTide engineers and incident responders · 2026-12-20**
 
 A visitor should be able to tell whether Relavium is reachable, which Managed capabilities are affected and when to expect another update, even during a Portal outage. [ADR-0006](../decisions/0006-statustide.md) settles the product choice. The following **proposed pilot profile** translates the supplied status study into Relavium requirements for joint validation.
 
 ## Ownership and versions
 
-The [StatusTide handoff](../../../StatusTide/docs/integrations/relavium.md) was reviewed as a **v0.1 proposal** on 2026-12-19. StatusTide owns the [v1.0 interface draft](../../../StatusTide/docs/reference/contracts.md) and evaluation rules. This page owns the Portal interpretation of the signals. Reconcile the latest draft, payload examples, measurement parameters and map revision before integration. Pin both revisions in the release record. Use [StatusTide's M1 measurement draft](../../../StatusTide/docs/reference/measurement.md) as the starting point for shared fixtures. A draft or local simulator result cannot establish service readiness.
+The [StatusTide handoff](../../../StatusTide/docs/integrations/relavium.md) was reviewed again as a **v0.2 proposal** on 2026-12-20. StatusTide owns the [v1.0 interface draft](../../../StatusTide/docs/reference/contracts.md) and evaluation rules. This page owns the Portal interpretation of the signals. Reconcile the latest draft, payload examples, measurement parameters and map revision before integration. Pin both revisions in the release record. Use [StatusTide's M1 measurement draft](../../../StatusTide/docs/reference/measurement.md) as the starting point for shared fixtures. A draft or local simulator result cannot establish service readiness.
 
 | Responsibility | Source of truth | Consumer and limits |
 | --- | --- | --- |
@@ -57,6 +57,19 @@ Target a branded, accessible EN/TR page, status history for up to 90 days as obs
 3. Compare the proposed reader and the last compatible reader using the same examples. Install reader support before enabling a new writer. An unsupported version, wrong environment, revoked key, unknown mapping or conflicting duplicate must leave the last valid observation intact. Quarantine the reason privately. Do not silently reinterpret the event. During a first integration use the local receiver as a test double and record the absence of a prior production version.
 4. A repeated identical delivery counts once. A storage acknowledgement does not prove display or notification. Accept delayed data only within the agreed correction policy, preserving the original interval. Out-of-order data must not replace a newer current state. A gap reduces coverage. Mark an expired series unknown even when its last sample was healthy. Retain independent probe results.
 5. Bound buffering and retry time. On saturation or expiry, record loss locally and preserve Portal's own evidence. Disable export or restore the last compatible producer and reader pair during rollback. Reconcile permitted intervals before resuming. Retire old readers after the replay and rollback windows close. Never replay customer work to fill a telemetry gap.
+
+### Isolated comparison with the Relavium reader
+
+Use [the local comparison](../runbooks/development-environment.md#preview-and-status-checks) to exchange JSON with the [Relavium onboarding fixture](../../../StatusTide/fixtures/onboarding/relavium.json). Preserve the original [pilot-1 examples](pilot-1.json). Both profiles use traffic schema 1.0. The map, producer, release and series also have to match.
+
+| Scope | Producer and revision | Series and interpretation |
+| --- | --- | --- |
+| Generic Portal example | `aggregate`, `map-seven`, `build-nine` | `route-a-stream`. Valid draft syntax, outside the Relavium fixture grant. |
+| Relavium local review | `portal-review-export`, `review-map-one`, `review-portal-one` | `family-a-stream` and `family-b-stream`. Distinct event IDs per series and minute. Synthetic gateway observations use two local runners. Leave the independent streaming journey and image job series unknown. |
+
+Only the [fixture generator](../../tests/status-profile.ts) applies the second set of labels, with no private timing samples. The worker still accepts just the generic profile. Never relabel queued traffic, translate unknown input or submit to a preview host. Roll back by dropping the review fixture and returning to the generic local receiver. A real writer requires a separately approved map, per-environment identity and reader-first rollout.
+
+**Unresolved admission difference.** The [draft](../../../StatusTide/docs/reference/contracts.md#private-observation-submission) expects 422 for a new event older than 24 hours from minute start. The pinned [consumer](../../../StatusTide/src/services/intake.ts) stores it beyond that limit and limits revised evaluation separately. Keep the Portal 24-hour ceiling and short retry window. Have StatusTide reconcile storage and evaluation semantics, then repeat the boundary and replay checks before pairing candidates. A receipt never implies display.
 
 ### Example for joint review
 

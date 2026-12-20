@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { api, projectAccount } from "../apps/api/dist/main.js";
 import { gateway, lookup } from "../apps/gateway/dist/main.js";
 import { worker } from "../apps/worker/dist/main.js";
-import { fingerprint } from "./source.mjs";
+import { inspect, provenance, validate } from "./artifacts.mjs";
 
 const config = {
   environment: "local",
@@ -15,42 +13,21 @@ const config = {
   identity: "memory",
   status: "memory",
 };
-const expected = {
-  dirty: Boolean(execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim()),
-  contract: "pilot-1",
-  inputs: fingerprint(),
-  source: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-  lock: createHash("sha256").update(readFileSync("pnpm-lock.yaml")).digest("hex"),
-};
-function provenance(release, app) {
-  for (const [key, value] of Object.entries({ ...expected, name: app }))
-    assert.equal(release[key], value);
-}
-function validate(app, expectedName = app) {
-  const base = app === "current" ? `${process.env.HOME}/current/` : `apps/${app}/dist/`;
-  const release = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
-  provenance(release, expectedName);
-  const actual = readdirSync(base, { recursive: true, withFileTypes: true })
-    .filter((x) => x.isFile() && x.name !== "artifact.json")
-    .map((x) => `${x.parentPath.replace(/\/$/, "")}/${x.name}`);
-  assert.deepEqual(
-    actual.sort(),
-    Object.keys(release.files)
-      .map((x) => base + x)
-      .sort(),
-  );
-  for (const [file, digest] of Object.entries(release.files)) {
-    assert.equal(
-      createHash("sha256")
-        .update(readFileSync(base + file))
-        .digest("hex"),
-      digest,
-    );
-  }
-  return release;
-}
 const admin = validate("admin");
 const current = validate("portal");
+const sample = `${process.env.HOME}/preview-files/`;
+cpSync("apps/portal/dist", sample, { recursive: true });
+assert.deepEqual(inspect(sample, "portal"), current);
+writeFileSync(`${sample}private.json`, "{}");
+assert.throws(() => inspect(sample, "portal"));
+unlinkSync(`${sample}private.json`);
+const asset = Object.keys(current.files).find((name) => name.endsWith(".js"));
+writeFileSync(sample + asset, "changed");
+assert.throws(() => inspect(sample, "portal"));
+unlinkSync(sample + asset);
+symlinkSync(`${process.cwd()}/apps/portal/dist/${asset}`, sample + asset);
+assert.throws(() => inspect(sample, "portal"));
+console.log("Static preview roots rejected extra files, changed bytes and symbolic links");
 for (const field of ["source", "inputs", "contract", "lock", "name", "dirty"])
   assert.throws(() => provenance({ ...admin, [field]: "mixed" }, "admin"));
 
