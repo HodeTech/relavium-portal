@@ -17,6 +17,8 @@ flowchart LR
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
+Review the [production layout and costs](production.md) with [ADR-0010](../decisions/0010-pilot-production.md) and the [incident decisions](../runbooks/production-readiness.md#incident-decisions) before selecting a topology.
+
 This is the [deployment proposal](../decisions/0005-release-isolation.md). Test the [Hetzner study](../pilot-launch-review.md#4-mimari-yayın-ve-işletme) against current capacity and contracts before provisioning. Separate customer, staff and inference entry points, service credentials and operating environments. Keep internal stores and secret access away from browsers.
 
 ## Independent public status

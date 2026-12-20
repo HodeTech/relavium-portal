@@ -26,7 +26,7 @@ Run the proposed bilingual evaluation on permitted deployments. Compare first-to
 
 **Depends on** [P05-07](p05-inference-gateway.md#p05-07-prove-the-first-managed-run), [P08-03](p08-operations.md#p08-03-build-operational-views).
 
-Test concurrent streams at 50, 150 and 300 and repeat with one gateway unavailable. Compare provider token and request quotas, queues, latency, saturation, cost drift and failover. Reprice the nine-machine Hetzner proposal, both load balancers, backups and external services against current stock.
+Test concurrent streams at 50, 150 and 300 and repeat with one gateway unavailable. Compare provider token and request quotas, queues, latency, saturation, cost drift and failover. Reprice the approved topology against current stock, including every load balancer, backup and external service. Compare [ADR-0010 options](../architecture/production.md#monthly-model) with the original nine-machine estimate and repeat [reduced-capacity tests](../runbooks/production-readiness.md#qualification-thresholds).
 
 **Acceptance.** Record sustainable capacity and tested stop conditions. Compare both normal and peak plan mixes. Distinguish the €275 planning envelope from the $500 Free alert and from paid usage. A monthly 99.9% gateway objective remains internal. Record the approved measurement method and separate provider outages. Verify decision 74 with 10 gateway minutes, 40 provider minutes and a five-minute overlap. Count 10 against the gateway and 45 against that route.
 

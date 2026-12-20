@@ -19,6 +19,10 @@ These are review cases for [Option A](../decisions/0007-isolated-development.md)
 | All three owner deliveries arrive but Product Phase 1, data controls, a shared decision, financial evidence or authority is missing. | Hold P00-07. An expired agreement or changed route also requires reassessment. |
 | P00-07 passes and a local CLI demonstration succeeds. | Repeat with the approved integration. Hold P10-04 on missing integrated results. Keep purchase and public opening subject to P10-05 and P10-06 respectively. |
 
+## Production design review
+
+For [P01-05](p01-foundation.md#p01-05-prepare-operating-environments) trace every resource in [the proposed layout](../architecture/production.md) to a cost line. Remove each location in turn, including DNS, outgoing access and monitoring. Verify the path to a single writer and state exactly when spending stops. [Documented scenarios](../runbooks/production-readiness.md) can support design approval. Actual environment evidence and [P10](p10-pilot-release.md) qualification remain separate.
+
 ## Recording a candidate
 
 For [P10-04](p10-pilot-release.md#p10-04-verify-the-full-candidate), attach a dated results record to the [release tasks](tracking.md#p10). Record the three Managed repository revisions, the UptimeFinch candidate and signal contract revisions, deployed service versions, supported clients, public and account release identifiers, rate revision, locale, test clock, environment and reviewer. Use isolated test accounts and controlled events. Preserve the sequence where later scenarios depend on earlier payments or calls.

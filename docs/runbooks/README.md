@@ -7,6 +7,7 @@ These procedures define rehearsals and future operator responsibilities. Live pr
 | Trigger | Procedure |
 | --- | --- |
 | First authorized workspace | [Establish a development environment](development-environment.md) |
+| Production design review or fault rehearsal | [Deployment gates and incident decisions](production-readiness.md) |
 | Private rollout or simulation | [Access, sizing and environment reversal](private-environments.md) |
 | Suspected customer or service impact | [Contain and report an incident](incident-response.md) |
 | Technical update, approval, withdrawal or drift | [Publish or withdraw an offer](model-publication.md) |
