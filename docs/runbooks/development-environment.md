@@ -15,7 +15,7 @@ pnpm install --offline --frozen-lockfile
 pnpm run ci
 ```
 
-This local CI entry point runs the checks below in order. The lock and application manifests govern the graph. No remote runner or deployment job is enabled.
+This local CI entry point runs the checks below in order. The lock and application manifests govern the graph. The [Helsinki workflow](helsinki-preview.md#publish-to-helsinki-test) uses this same local suite on a GitHub-hosted Linux runner. Only a maintainer dispatch can publish the two isolated UI builds.
 
 | Command | Check |
 | --- | --- |

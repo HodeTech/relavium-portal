@@ -1,0 +1,1 @@
+test-uptimefinch ALL=(root) NOPASSWD: /usr/bin/systemctl restart uptimefinch-preview.service

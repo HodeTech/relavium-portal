@@ -12,6 +12,10 @@ Relavium Portal will manage customer accounts, subscriptions and metered model c
 | Plan an integration | [Roadmap](docs/roadmap/README.md) and [handoffs](docs/roadmap/handoffs.md) |
 | Contribute or review | [Contributing](CONTRIBUTING.md), [agent guide](AGENTS.md), [Claude entry](CLAUDE.md) and [security reporting](SECURITY.md) |
 
+## Private test environment
+
+Open [test Portal](https://test-portal.relavium.ai/) or [test Admin](https://test-admin.relavium.ai/) with separate preview passwords. Both use synthetic data. See the [Helsinki test addresses and SSH fallback](docs/runbooks/helsinki-preview.md) for access, checks and service readiness. The API and gateway addresses return 503 after authentication until those services are deployed.
+
 ## Working locally
 
 The documentation is readable directly as Markdown. For cross-repository links place `Relavium`, `relavium-catalog`, `relavium-portal` and the private `UptimeFinch` checkout side by side. The [roadmap](docs/roadmap/README.md#repository-boundaries) identifies the upstream repositories. Use revision-specific evidence when accepting work.

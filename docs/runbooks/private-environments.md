@@ -2,6 +2,8 @@
 
 **2026-12-19 · Codex · Approved access matrix for isolated fixtures only.** [Authorization](../decisions/0007-isolated-development.md) and [storage decision](../decisions/0009-private-recovery.md). The deployable units are static assets or importable Bun modules. None opens an external listener. Production roles, hosts, spend and access grants remain unprovisioned.
 
+The separately authorized [Helsinki preview](helsinki-preview.md) serves the two static builds on loopback behind password-protected HTTPS. SSH access remains available. The multi-site sizing below remains an exercise.
+
 ## Access and custody
 
 | Principal | Authorized local scope | Target deployment boundary |
