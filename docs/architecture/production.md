@@ -30,13 +30,27 @@ flowchart TB
     Archive --> Outside["Independent provider and account"]
 ```
 
-Dotted arrows show DNS changes under operator control. Each of the four load balancers has two preconfigured **private IPv4** targets in its own service pool, one per service site. No load balancer forwards to another. Prefer equal distribution initially. Measure long-lived stream imbalance and test least connections before changing policy.
+Dotted arrows show DNS changes under operator control. Each of the four load balancers has two preconfigured **private IPv4** targets in its own service pool, one per service site. No load balancer forwards to another. Start with round robin. Measure long-lived stream imbalance and test least connections before changing policy.
 
-- Publish `portal.relavium.ai` and `api.relavium.ai` on application ingress. Isolate the signed merchant callback path. Keep `gateway.relavium.ai` on stream ingress. Publish only tested address families. Admin uses private DNS and a separate authenticated staff origin at `admin.relavium.ai`. Bind the staff UI and its API routes only to Operations. Enforce capability, tenant, current assignment and audit on either replica. Public listeners reject staff hosts, staff-only API paths and unknown names.
-- The [LB11 catalog](https://www.hetzner.com/cloud/load-balancer/) lists FSN1 and NBG1. This design needs no Helsinki LB. [Cross-location targets](https://docs.hetzner.com/networking/load-balancers/faq/) are possible in the same network zone and private Network. Hardware failover of one LB cannot recover a lost location. Treat the published 10,000 connections as a product limit. Measure application capacity separately.
-- Pass TCP 443 through to the target reverse proxy. Terminate TLS separately for each environment and service. A managed HTTPS listener would forward HTTP to targets. Use scoped DNS challenges for renewal, overlap certificates, test both ingress pairs with the original host name and alert at 30, 14 and 7 days to expiry. If client IPs are required, enable PROXY protocol on both LB pairs and compatible dedicated target listeners. Trust only the connecting LB addresses, discard untrusted forwarded headers and test health probes independently.
-- Distinguish private target checks on HTTPS 8443 from the public [admission check](../reference/uptimefinch.md) on the actual gateway 443 listener. The first tests safe routing and drain state. The second must fail if fresh authority to admit work expires. Keep a non-sensitive status response reachable during an admission stop. Deny private lookups without current authorization. A proposed interval of 10 seconds, timeout of 3 seconds and three failures must be tested. Do not depend on public status, mail or a particular model for general readiness. Enforce write authority, capacity and route permission again on every admission. Remove draining targets from new traffic and finish existing streams within the reviewed deadline. Never retry a dispatched stream at the proxy.
-- Use independently controlled authoritative DNS. Start with a proposed 60-second TTL. Keep reserve addresses out of normal answers and probe them directly with correct TLS names. Both public pairs start closed to customer requests at the target proxy. Identify the ingress by its actual private LB peer, before processing forwarded client metadata. Permit only scoped rehearsal checks until release. Keep the reserve pair probe-only until an authorized switch. Enforce a common admission stop and limits on every pair, including requests on existing connections. Measure actual resolver convergence and long-lived connections. Changing an address cannot move a running stream.
+### Host names and listeners
+
+Publish `portal.relavium.ai` and `api.relavium.ai` on application ingress. Isolate the signed merchant callback path. Keep `gateway.relavium.ai` on stream ingress. Publish only tested address families.
+
+Admin uses private DNS and a separate authenticated staff origin at `admin.relavium.ai`. Bind the staff UI and its API routes only to Operations. Enforce capability, tenant, current assignment and audit on either replica. Public listeners reject staff hosts, staff-only API paths and unknown names.
+
+The [LB11 catalog](https://www.hetzner.com/cloud/load-balancer/) lists FSN1 and NBG1. This design needs no Helsinki LB. [Cross-location targets](https://docs.hetzner.com/networking/load-balancers/faq/) are possible in the same network zone and private Network. Hardware failover of one LB cannot recover a lost location. Treat the published 10,000 connections as a product limit. Measure application capacity separately.
+
+Pass TCP 443 through to the target reverse proxy. Terminate TLS separately for each environment and service. A managed HTTPS listener would forward HTTP to targets. Use scoped DNS challenges for renewal, overlap certificates, test both ingress pairs with the original host name and alert at 30, 14 and 7 days to expiry. If client IPs are required, enable PROXY protocol on both LB pairs and compatible dedicated target listeners. Trust only the connecting LB addresses, discard untrusted forwarded headers and test health probes independently.
+
+### Routing and admission
+
+Distinguish private target checks on HTTPS 8443 from the public [admission check](../reference/uptimefinch.md) on the actual gateway 443 listener. The first tests safe routing and drain state. The second must fail if fresh authority to admit work expires. Keep a non-sensitive status response reachable during an admission stop. Deny private lookups without current authorization.
+
+A proposed private check interval of 10 seconds, timeout of 3 seconds and three failures must be tested. Do not depend on public status, mail or a particular model for general readiness. Enforce write authority, capacity and route permission again on every admission. Remove draining targets from new traffic and finish existing streams within the reviewed deadline. Never retry a dispatched stream at the proxy.
+
+Use independently controlled authoritative DNS. Start with a proposed 60-second TTL. Keep reserve addresses out of normal answers and probe them directly with correct TLS names.
+
+Both public pairs start closed to customer requests at the target proxy. Identify the ingress by its actual private LB peer, before processing forwarded client metadata. Permit only scoped rehearsal checks until release. Keep the reserve pair probe-only until an authorized switch. Enforce a common admission stop and limits on every pair, including requests on existing connections. Measure actual resolver convergence and long-lived connections. Changing an address cannot move a running stream.
 
 ## Placement and cost inputs
 
@@ -55,7 +69,26 @@ Each count denotes a separate VM or managed resource. Mirror compatible releases
 
 ## Network and access policy
 
-Keep production in its own project. Use distinct private Networks for ingress, data and operations. Attach each VM only where needed. Ingress includes the four LBs and their matching targets. Data includes app, gateway, coordination and database hosts. Operations reaches the outbound proxies, private management listeners and monitoring. Use stable private addresses, authenticated services and default-deny host rules on every interface. Disable transit between these networks. App and gateway hosts use all three [available Network attachments](https://docs.hetzner.com/networking/networks/faq/). Verify MTU, reboot persistence and isolation. Terminate tunnels at separate authenticated access proxies on Operations. Use named application-level outbound proxies and private service discovery for the writer. Avoid competing default routes and a floating private IP. Retrying through a second proxy requires proof that the first did not dispatch.
+```mermaid
+flowchart TB
+    Users["Customers"] -->|TCP 443| Front["Application and stream LBs"]
+    Front -->|Private targets| Ingress["Host firewall · ingress listeners"]
+    Ingress --> Services["Authorized app and gateway roles"]
+    Staff["Approved staff"] -->|Restricted tunnel| Filter["Cloud Firewall · access hosts"]
+    Filter --> Access["Private staff access proxy"]
+    Access -->|HTTPS| Admin["Private staff API"]
+    Admin --> Data["Host firewall · private data listeners"]
+    Services --> Data
+    Services -->|Mutual TLS| Proxy["Outbound proxy · per-role allowlist"]
+    Proxy --> Out["Cloud Firewall · outbound rules"]
+    Out --> Partners["Approved destinations only"]
+```
+
+The access and outbound proxies run as separate services on each of two hosts. A compromised host can affect both functions. Keep staff authentication and provider key custody outside those hosts. If the boundary fails review, separate the roles onto different machines and reprice before deployment.
+
+Keep production in its own project. Use distinct private Networks for ingress, data and operations. Attach each VM only where needed. Ingress includes the four LBs and their matching targets. Data includes app, gateway, coordination and database hosts. Operations reaches the outbound proxies, private management listeners and monitoring. Use stable private addresses, authenticated services and default-deny host rules on every interface. Disable transit between these networks.
+
+App and gateway hosts use all three [available Network attachments](https://docs.hetzner.com/networking/networks/faq/). Verify MTU, reboot persistence and isolation. Terminate tunnels at separate authenticated access proxies on Operations. Use named application-level outbound proxies and private service discovery for the writer. Avoid competing default routes and a floating private IP. Retrying through a second proxy requires proof that the first did not dispatch.
 
 [Cloud Firewalls](https://docs.hetzner.com/cloud/firewalls/faq/) filter server public traffic. They do not protect private Network traffic. With no outbound rules, new outbound connections are allowed. [Private transport](https://docs.hetzner.com/networking/networks/faq/) has no automatic encryption. Use explicit outbound allow rules plus host filtering and mutual TLS or an authenticated tunnel. Apply Cloud Firewalls to the two public access hosts. [Private-only servers](https://docs.hetzner.com/cloud/servers/faq/) lack this service and Rescue. Require first-boot host isolation and a tested independent console or signed-image rebuild path. Treat LB listeners as a separate policy surface. Apply request size limits, timeouts and abuse controls at the edge proxy and service.
 
@@ -72,11 +105,19 @@ Tie permission to service and tenant at the application boundary. Network member
 
 ## State and recovery
 
+### Durable admission
+
 Use one private writer endpoint. App and gateway check durable authority for identity, revocations, holds and grants. Configure [synchronous replication](https://www.postgresql.org/docs/16/runtime-config-replication.html) with `ANY 1` of two individually authenticated, named standbys and [synchronous commit](https://www.postgresql.org/docs/16/runtime-config-wal.html) set to `on`. Require durable remote flush before acknowledging critical changes or dispatching any funded operation. Do not use standby reads for admission. If no peer can confirm, stop new mutations and reconcile any uncertain commit by its existing operation ID.
 
 A [cancelled replication wait](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/replication/syncrep.c) can leave a locally visible transaction without remote confirmation. Bound client waiting independently of the commit. A local row, a timeout or a bare driver result is insufficient. Before acknowledging a critical mutation or releasing an outbox effect, require evidence that a named peer on the current timeline has flushed through the commit or a later verified WAL position. Include the durable claim on the exact operation and attempt. Invalidate the proof on writer change. This applies to Free calls, paid dispatch, merchant effects and grants. Keep ambiguous outcomes pending and query their original identity.
 
+[Recheck at dispatch](../reference/service-contracts.md) for every queued effect, including Free and reused connections. Serialize with policy changes. Verify the current generation, claim, permissions, route, protected hold, capacity and spending limits, coordination state, synchronous peer and external archive coverage. Honor stops even if admission previously passed. If the attempt may already have left, keep the hold and look up the outcome.
+
+Use the same durability boundary for permissions. A grant can authorize a private read, export or staff action only after its version is durably confirmed and current. Apply restrictive changes immediately. Deny access while revocation history or grant coverage is uncertain, including after a promotion.
+
 One standby may be behind. Never infer election or freshness from the replication setting. Use the [fencing and comparison procedure](../runbooks/production-readiness.md#writer-recovery) before promotion. Coordination is disposable. Losing a verified counter or hold pauses new spending until rebuilt. Keep the [financial invariants](../decisions/0004-durable-usage.md) during restore.
+
+### Archive continuity
 
 Stream WAL continuously to two independent destinations, with a proposed 60-second archive switch interval. Use separate delivery queues with bounded local space, gap detection and alarms on retained WAL. Keep a replay source for the lagging destination. Never report a missing segment as archived. If queues or disk approach exhaustion, close writes before the database runs out of space.
 
@@ -107,6 +148,7 @@ Use the [study's $30 monthly allowance](../pilot-launch-review.md#hetzner-maliye
 | B · proposed | As listed | €124.33 | €184.48 |
 | More stream memory | Both gateways to CX43 at €15.99 each | €139.33 | €201.73 |
 | C · dedicated database CPU | Three CCX13 at €42.99 twice in Germany and €36.49 in Finland | €221.33 | €296.03 |
+| No CX in HEL1 | Replace only the three Finnish CX33 with CPX32 and two CX23 with CPX22 at the rates below | €210.83 | €283.95 |
 | No CX stock | CPX32 at €35.49 × 4 and €29.99 × 3, CPX22 at €19.49 × 3 and €16.49 × 2 | €360.83 | €456.45 |
 
 Assume reproducible server images and native database recovery. Optional [VM backups](https://docs.hetzner.com/cloud/billing/faq/) on all B instances would add about €17.38 before contingency. [Attached volumes are excluded](https://docs.hetzner.com/cloud/servers/backups-snapshots/faq/) from those images. Obtain separate prices for staging, recovery overlap, retention beyond quotas, network overage, additional volumes, licenses and any missing external services. Exclude tax, labor, payment fees and model spend. A stopped VM [still incurs charges](https://docs.hetzner.com/cloud/general/locations/). Order only after approval and delete temporary resources after evidence and retention checks.

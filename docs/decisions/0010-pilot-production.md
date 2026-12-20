@@ -6,7 +6,7 @@
 
 ## Decision requested
 
-Approve or revise **B** as the architecture to qualify when the application is ready. The owner's current direction is to design now and defer all paid allocation and installation. This record authorizes no reservation, purchase, connection, data transfer or traffic change. Existing Helsinki previews stay separate.
+Approve or revise **B** as the architecture to qualify when the application is ready. Defer every new allocation and installation, including short-lived staging, until the owner confirms production deployment readiness and separately authorizes the exact cost and scope. This record authorizes no reservation, purchase, connection, data transfer or traffic change. Existing Helsinki previews stay separate.
 
 ## Context
 
@@ -28,12 +28,12 @@ A single site with backups fails the requested geographic separation. A dedicate
 
 ## Proposed decision
 
-Use [B and its boundaries](../architecture/production.md). Keep one writer, two named physical standbys and synchronous confirmation from at least one of them. Keep both service tiers warm in Germany and Finland. Use a separate German ingress pair for each traffic class across the two German locations. Move DNS under incident authority. Never let a routing decision promote a database or replay a model request.
+Use [B and its boundaries](../architecture/production.md). Keep one writer, two named physical standbys and synchronous confirmation from at least one of them. Keep both service tiers warm in Germany and Finland. Use two app LBs and two streaming LBs, one of each in Falkenstein and Nuremberg. Move DNS under incident authority. Never let a routing decision promote a database or replay a model request.
 
 The protected financial path takes priority over uptime. With uncertain authority, no durable peer or incomplete reconciliation, pause new paid work. The provider-wide failure case still requires independent recovery and communication.
 
 ## Consequences and reversal
 
-The design adds three machines relative to the earlier study and requires exercising both Germany–Finland paths. The model depends on limited shared-instance supply. Reopen this decision if Finland cannot process the approved data, a site or size is unavailable, the cost envelope is exceeded, or [capacity and recovery gates](../runbooks/production-readiness.md) fail. A smaller pilot limit is preferable to unverified failover. Returning to A needs explicit risk acceptance. No automatic downgrade is allowed.
+The design adds three machines relative to the earlier study and requires exercising both Germany–Finland paths. The model depends on limited shared-instance supply. Even replacing just the Finnish CX hosts with CPX would put this model over the €275 planning envelope. Reopen this decision if Finland cannot process the approved data, a site or size is unavailable, the cost envelope is exceeded, or [capacity and recovery gates](../runbooks/production-readiness.md) fail. A smaller pilot limit is preferable to unverified failover. Returning to A needs explicit risk acceptance. No automatic downgrade is allowed.
 
 **Approval record.** Pending owner review of topology, financial stop conditions and budget assumptions. Record the disposition, date and any conditions here. Use separate decisions for an actual quote, access, allocation and release.
