@@ -155,7 +155,10 @@ Second follow-up review on `d0d5ffa` (status_check2 and preview_check2) covered 
 | --- | --- | --- |
 | Local reader compatibility | `pnpm run test:status` found `../UptimeFinch` and verified replay, withdrawal, source totals and EN/TR state with the preceding two revisions and `4140f82e7a92da835a053359750eda8b508b1cac`. | PASS |
 | Late-event agreement after rename | The renamed reader still stored a previously unseen event 1 ms beyond the 24-hour window. The [contract difference](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader) remains open. | FAIL |
+| Local rehearsal with the operator’s draft receiver | Seven tests passed. Both synthetic packages displayed the banner on isolated loopback ports. The receiver declined the pre-rename reader `522a8e4` and accepted `4140f82` with `X-UptimeFinch-Preview: synthetic`. Service restart was mocked. The draft is separate from the committed Portal source. | PASS |
 | Helsinki cutover | Earlier preview results do not verify the new hostnames, receiver account or service unit. Check those during the [authorized cutover](../../../UptimeFinch/docs/runbooks/helsinki-preview.md#prepare-the-brand-cutover). | NOT RUN |
+
+First rename review of `c7243d6` identified an omitted restriction on the [previous reader directory](../runbooks/private-environments.md#uptimefinch-preview-transition) and a banner shared by both readers. The previous path stays denied through rollback retention. Compare public names and scope with [ADR-0006](../decisions/0006-uptimefinch.md). The implementation skill now routes work to the renamed owner. Local synthetic comparisons remain permitted under P00-08. The rename does not grant P00-07 or authorize a remote switch.
 
 ### Remaining P01 acceptance
 

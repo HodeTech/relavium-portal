@@ -31,6 +31,8 @@ SocketBindAllow=ipv4:tcp:18788
 SocketBindAllow=ipv4:tcp:18789
 InaccessiblePaths=-/srv -/etc/caddy -/etc/ssh -/var/lib/caddy
 InaccessiblePaths=-/opt/relavium-previews/uptimefinch -/opt/relavium-previews/uptimefinch-commercial
+# Keep the previous reader inaccessible until the operator retires the rollback directory.
+InaccessiblePaths=-/opt/relavium-previews/statustide
 CapabilityBoundingSet=
 UMask=0077
 

@@ -16,6 +16,10 @@
 
 `local`, `ci` and `staging-rehearsal` accept memory substitutes only. Each test process receives a fresh private directory. The [lab](../../tests/fixtures/lab.ts) separates receipt sets and namespaces, caps pending streams at 64 and rejects arbitrary destinations. No represented environment includes live checkout or model funds. Real staging needs independently reviewed egress denial, databases, queues, backups, registrations, domains, managed secrets, rotation and telemetry audiences under P00-07.
 
+## UptimeFinch preview transition
+
+The [Portal preview unit](../../infra/hetzner/relavium-portal-preview.service) denies access to the UptimeFinch reader, commercial preview and previous reader directory. The former path remains only as a deny rule during rollback retention. At an authorized [cutover](../../../UptimeFinch/docs/runbooks/helsinki-preview.md#prepare-the-brand-cutover), stage the directories first. Reload the unit definitions and restart the Portal preview before exposing content. Confirm the directories are inaccessible from its mount namespace and recheck both web roots. Repeat when adding a directory that was absent at startup. Remove the previous restriction only after retiring the old directory and rollback target.
+
 ## Sizing and reversal
 
 For the FSN1/NBG1 exercise use one CX33 application host, one CX43 stream host, one dedicated CCX13 PostgreSQL node and one CX23 coordination host at each site. Add one CX33 monitoring host in FSN1. Choose separate LB11 ingress for app and stream traffic. TCP passthrough to independently renewed host TLS, private authenticated backend links, no public data or administration ports. Verify certificate chain, host matching, expiry, renewal failure and rollback from each site before enabling ingress. Keep staff behind a separate access policy.
