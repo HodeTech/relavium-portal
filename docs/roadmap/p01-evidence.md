@@ -169,7 +169,7 @@ Second rename review of `150ca1f` confirmed the new reader marker and rollback b
 
 ### Production design review
 
-**2026-12-20 · P01-05 · Codex · Portal `6ca56b7` through `eb5204a` · Documentation only.** [ADR-0010](../decisions/0010-pilot-production.md) is pending owner review. The owner requested design now and allocation only once the application is ready for production deployment. This includes temporary staging. The proposal leaves the [existing rehearsal](../runbooks/private-environments.md#sizing-and-reversal) intact.
+**2026-12-20 · P01-05 · Codex · Portal `6ca56b7` through `eb5204a` · Documentation only.** [ADR-0010](../decisions/0010-pilot-production.md) was proposed for owner review at this revision. The owner requested design now and allocation only once the application is ready for production deployment. This includes temporary staging. The proposal leaves the [existing rehearsal](../runbooks/private-environments.md#sizing-and-reversal) intact.
 
 Three independent reviewers examined `b67f9d3` for placement, infrastructure costs and financial recovery. The revision at `427e25e` uses the weakest surviving path, separates backend certificate failure from ingress failure and requires evidence of remote commit coverage. Two new reviewers examined the revision. The resulting plan covers unconfirmed permissions, stale senders without a writer change, cache recovery during settlement, synthetic load limits and the separate owner decision before any allocation.
 
@@ -181,14 +181,14 @@ Three independent reviewers examined `b67f9d3` for placement, infrastructure cos
 | Documents and dependencies | Resolved 2,683 local Markdown references against the committed tree with sibling and private records available. Rendered four Mermaid diagrams and checked seven tables in the proposal, decision and runbook. The 116-task graph is acyclic. P01-05 still depends directly on P01-02. P10-04 retains P00-07 and P10-03. | PASS |
 | Deployment and performance | No provider account or stock check, reservation, installation, DNS or firewall change, load test, network drill, recovery timing or release occurred. A site-specific quote, approved access and deployed evidence remain outstanding. | NOT RUN |
 
-**Owner review.** Compare [A, B and C](../decisions/0010-pilot-production.md#alternatives), the [price assumptions](../architecture/production.md#monthly-model) and [stop conditions](../runbooks/production-readiness.md#incident-decisions). Record the chosen topology or requested changes. Keep deployment readiness, exact spending authority and release approval separate.
+**Owner decision · 2026-12-20.** The product owner approved [Option B](../decisions/0010-pilot-production.md#decision) for the production pilot and acknowledged the [Europe-wide risk](../decisions/0010-pilot-production.md#europe-wide-outage-risk). Revisit DRC planning after the platform is operational. The design approval leaves [deployment readiness, cost approval and release](../runbooks/production-readiness.md#decisions-in-order) separate.
 
 ### Remaining P01 acceptance
 
 - **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
 - **P01-03** needs Relavium's complete R5-01 baseline, approved ownership and compatible host versions. Review the paired examples with UptimeFinch and resolve the late-event discrepancy before real exchange.
 - **P01-04** awaits review of scope isolation, recovery, audit and replay against accepted application and contract inputs.
-- **P01-05** remains in progress. Review the [production design](../decisions/0010-pilot-production.md) without allocation. Once the application is deployable and the owner approves the [separate qualification scope](../runbooks/production-readiness.md), reconcile the preview with the [operating boundaries](../runbooks/private-environments.md), confirm actual sizing, costs, operator access, private routes and backup destinations, then demonstrate staging isolation and reversal under the appropriate authority.
+- **P01-05** remains in progress. Allocation remains deferred. Once the owner confirms production deployment readiness and approves the [separate qualification scope](../runbooks/production-readiness.md), reconcile the preview with the [operating boundaries](../runbooks/private-environments.md), confirm actual sizing, costs, operator access, private routes and backup destinations, then demonstrate staging isolation and reversal under the appropriate authority.
 - **P01-06** awaits review of the local incident and delivery evidence and acceptance of P01-04 and P01-05. Keep independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#uptimefinch-acceptance).
 
 **Review prompt.** Compare the follow-up from `8bdbaa3` through `dc70e55`. Check the actual workspace identity after a script swap and the source totals after repeated receipts. Confirm that stored history cannot reinstate a retired public family. Preserve the late-event finding until a pinned reader and its draft agree.

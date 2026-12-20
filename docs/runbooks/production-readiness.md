@@ -1,6 +1,6 @@
 # Production readiness and incident decisions
 
-**Proposed · 2026-12-20 · [P01-05](../roadmap/p01-foundation.md#p01-05-prepare-operating-environments) · [Topology B](../architecture/production.md)**
+**Architecture approved · Rehearsal pending · 2026-12-20 · [P01-05](../roadmap/p01-foundation.md#p01-05-prepare-operating-environments) · [Topology B](../architecture/production.md)**
 
 This is a review and rehearsal plan. No service is deployed by this procedure. Record actual names, access approvals, cost limits and emergency contacts outside the repository. Preserve independent operator access and a second reviewer for writer promotion.
 
@@ -8,7 +8,7 @@ This is a review and rehearsal plan. No service is deployed by this procedure. R
 
 | When | Owner and evidence | Stop or proceed |
 | --- | --- | --- |
-| Now | Product owner reviews [ADR-0010](../decisions/0010-pilot-production.md), country scope, option B, spending stops and [cost sensitivities](../architecture/production.md#monthly-model). | Keep new spend at zero. Approval selects a design to qualify. No reserved IPs, DNS changes, servers, storage, paid staging or account changes. |
+| Now | Product owner approved [Option B](../decisions/0010-pilot-production.md) on 2026-12-20 and noted the [regional risk and future DRC review](../decisions/0010-pilot-production.md#europe-wide-outage-risk). [Cost estimates](../architecture/production.md#monthly-model) remain provisional. | Keep new spend at zero. No reserved IPs, DNS changes, servers, storage, paid staging or account changes. |
 | Application ready for production deployment | The owner confirms software readiness for production deployment before any new infrastructure allocation, including temporary staging. Engineering supplies immutable, independently reversible artifacts, production listeners and health checks, compatible migrations, client and contract versions, synthetic provider and payment tests and a rollback manifest. Security confirms data classification, allowed countries and named roles. | A static preview or importable local module alone is insufficient. Prepare an unpriced resource diff offline. Resolve [real integration prerequisites](../roadmap/entry-review.md#real-integration) before connected work. |
 | Before any billable action | Platform obtains a fresh site-by-site quote, quota and stock check. Include hourly caps, IPs, LB, egress, keys, external copies, services, taxes, staging overlap, test duration and deletion owner. Product owner approves exact scope, ceiling, expiry and teardown. | If stock differs, a country is refused, a limit is missing or cost exceeds authority, stop and reprice. No automatic substitutions. The first billable effect is creating even one resource. |
 | Approved infrastructure rehearsal | Platform and security verify [P00-07 and scope](../roadmap/tracking.md#p00), access matrix, private routes, secret custody, egress denial, isolated deployment and reversal. | Start with short-lived isolated staging and synthetic traffic. Review P01-05 on its own evidence. Allocate production resources only under a separate production decision when deployment-ready. |

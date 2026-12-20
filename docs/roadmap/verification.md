@@ -21,7 +21,7 @@ These are review cases for [Option A](../decisions/0007-isolated-development.md)
 
 ## Production design review
 
-For [P01-05](p01-foundation.md#p01-05-prepare-operating-environments) trace every resource in [the proposed layout](../architecture/production.md) to a cost line. Remove each location in turn, including DNS, outgoing access and monitoring. Verify the path to a single writer and state exactly when spending stops. [Documented scenarios](../runbooks/production-readiness.md) can support design approval. Actual environment evidence and [P10](p10-pilot-release.md) qualification remain separate.
+For [P01-05](p01-foundation.md#p01-05-prepare-operating-environments) trace every resource in [the approved Option B layout](../architecture/production.md) to a cost line. Remove each location in turn, including DNS, outgoing access and monitoring. Verify the path to a single writer and state exactly when spending stops. Use the [documented scenarios](../runbooks/production-readiness.md) to qualify the design. Environment evidence and [P10](p10-pilot-release.md) qualification remain outstanding.
 
 ## Recording a candidate
 

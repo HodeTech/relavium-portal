@@ -1,12 +1,12 @@
 # Production pilot on Hetzner
 
-**Proposed · 2026-12-20 · [ADR-0010](../decisions/0010-pilot-production.md) · [P01-05](../roadmap/p01-foundation.md#p01-05-prepare-operating-environments)**
+**Option B architecture approved · 2026-12-20 · [ADR-0010](../decisions/0010-pilot-production.md) · [P01-05](../roadmap/p01-foundation.md#p01-05-prepare-operating-environments)**
 
-**No allocation now.** This is a bill of materials and a traffic plan for review. The separate [qualification and response plan](../runbooks/production-readiness.md) specifies when to order, what to prove and how to reverse a change. Do not reuse a preview machine, account, database, audience or deployment key.
+**No allocation now.** The owner approved the topology. Sizing, prices and operating targets still require verification. The separate [qualification and response plan](../runbooks/production-readiness.md) specifies when to order, what to prove and how to reverse a change. Do not reuse a preview machine, account, database, audience or deployment key.
 
 ## Request paths
 
-Falkenstein (FSN1) and Helsinki (HEL1) run application and streaming replicas. Nuremberg (NBG1) supplies reserve ingress, the third PostgreSQL node and internal monitoring. All three are in [eu-central](https://docs.hetzner.com/cloud/general/locations/). They share provider and network risks. Confirm eligibility for both countries for each data class, backup, workload identity and contracted model route before admitting real data.
+Falkenstein (FSN1) and Helsinki (HEL1) run application and streaming replicas. Nuremberg (NBG1) supplies reserve ingress, the third PostgreSQL node and internal monitoring. All three are in [eu-central](https://docs.hetzner.com/cloud/general/locations/). They share provider, network and [Europe-wide outage risks](../decisions/0010-pilot-production.md#europe-wide-outage-risk). Confirm eligibility for both countries for each data class, backup, workload identity and contracted model route before admitting real data.
 
 ```mermaid
 flowchart TB
@@ -60,7 +60,7 @@ Each count denotes a separate VM or managed resource. Mirror compatible releases
 | --- | ---: | ---: | ---: | --- |
 | Application, static origins and worker | 1 | 1 | 0 | CX33 · 4 shared vCPU, 8 GB RAM, 80 GB disk. Bound background work to protect sign-in and status. |
 | Streaming gateway | 1 | 1 | 0 | CX33 · same size. Isolate long connections, memory and provider credentials. |
-| PostgreSQL | 1 | 1 | 1 | CX33 · one per site. Same promotion capacity. Qualify disk latency, WAL retention and rebuild space before approval. |
+| PostgreSQL | 1 | 1 | 1 | CX33 · one per site. Same promotion capacity. Qualify disk latency, WAL retention and rebuild space before deployment. |
 | Transient coordination | 1 | 1 | 0 | CX23 · 2 shared vCPU, 4 GB RAM, 40 GB disk. Bound memory and rebuild from durable state. |
 | Controlled outbound access and operator tunnel | 1 | 1 | 0 | CX23 · separate interfaces, processes and policies. No application credentials. Test each alone. |
 | Internal metrics and alerts | 0 | 0 | 1 | CX23 · bounded retention, no payloads. Independent alert path required when this site fails. |
@@ -145,7 +145,7 @@ Use the [study's $30 monthly allowance](../pilot-launch-review.md#hetzner-maliye
 | Scenario against B | Change to provider subtotal | Provider per month | Including allowances and contingency |
 | --- | --- | ---: | ---: |
 | A · FSN1 and HEL1 alone | Move monitoring to FSN1 and the bucket to HEL1. Remove the NBG1 standby and two LBs. Rehearse loss of the Finnish bucket with the external copy. | €100.86 | €157.49 |
-| B · proposed | As listed | €124.33 | €184.48 |
+| B · approved topology | As listed | €124.33 | €184.48 |
 | More stream memory | Both gateways to CX43 at €15.99 each | €139.33 | €201.73 |
 | C · dedicated database CPU | Three CCX13 at €42.99 twice in Germany and €36.49 in Finland | €221.33 | €296.03 |
 | No CX in HEL1 | Replace only the three Finnish CX33 with CPX32 and two CX23 with CPX22 at the rates below | €210.83 | €283.95 |

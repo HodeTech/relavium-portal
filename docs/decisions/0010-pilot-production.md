@@ -1,18 +1,18 @@
 # Portal ADR-0010 — Place the production pilot on Hetzner
 
-**Proposed · 2026-12-20 · P01-05**
+**Accepted · Option B · Architecture only · 2026-12-20 · P01-05**
 
 **Author** Codex · **Decision owner** Relavium product owner · **Technical reviewers** Platform, data, security and operations
 
-## Decision requested
+## Approval scope
 
-Approve or revise **B** as the architecture to qualify when the application is ready. Defer every new allocation and installation, including short-lived staging, until the owner confirms production deployment readiness and separately authorizes the exact cost and scope. This record authorizes no reservation, purchase, connection, data transfer or traffic change. Existing Helsinki previews stay separate.
+On 2026-12-20 the Relavium product owner explicitly approved **Option B** as the production pilot architecture. Defer every new allocation and installation, including short-lived staging, until the owner confirms production deployment readiness and separately authorizes the exact cost and scope. This record authorizes no reservation, purchase, connection, data transfer or traffic change. Existing Helsinki previews stay separate.
 
 ## Context
 
 The [earlier study](../pilot-launch-review.md#hetzner-maliyeti-ve-yerleşim) proposed nine servers across two German locations. The current request adds Helsinki and prioritizes CX23 and CX33. We need a recoverable spending ledger, independent stream admission and useful service during maintenance. Choose based on failure behavior as well as price.
 
-This proposal elaborates [ADR-0005](0005-release-isolation.md) and [ADR-0004](0004-durable-usage.md). Both remain proposed. [ADR-0009](0009-private-recovery.md) covers a stopped local database only. [UptimeFinch](0006-uptimefinch.md) retains its own release and failure boundary.
+This placement decision draws on [ADR-0005](0005-release-isolation.md) and [ADR-0004](0004-durable-usage.md). Both remain proposed. [ADR-0009](0009-private-recovery.md) covers a stopped local database only. [UptimeFinch](0006-uptimefinch.md) retains its own release and failure boundary.
 
 ## Alternatives
 
@@ -26,7 +26,7 @@ The [same estimate](../architecture/production.md#monthly-model) includes extern
 
 A single site with backups fails the requested geographic separation. A dedicated CPU is justified only if measured contention prevents safe admission. Under B the extra €23.47 of provider cost over A buys an alternate endpoint for each traffic class and one more durable copy. We pay for these at launch even when the reserve endpoints carry no customers.
 
-## Proposed decision
+## Decision
 
 Use [B and its boundaries](../architecture/production.md). Keep one writer, two named physical standbys and synchronous confirmation from at least one of them. Keep both service tiers warm in Germany and Finland. Use two app LBs and two streaming LBs, one of each in Falkenstein and Nuremberg. Move DNS under incident authority. Never let a routing decision promote a database or replay a model request.
 
@@ -36,4 +36,8 @@ The protected financial path takes priority over uptime. With uncertain authorit
 
 The design adds three machines relative to the earlier study and requires exercising both Germany–Finland paths. The model depends on limited shared-instance supply. Even replacing just the Finnish CX hosts with CPX would put this model over the €275 planning envelope. Reopen this decision if Finland cannot process the approved data, a site or size is unavailable, the cost envelope is exceeded, or [capacity and recovery gates](../runbooks/production-readiness.md) fail. A smaller pilot limit is preferable to unverified failover. Returning to A needs explicit risk acceptance. No automatic downgrade is allowed.
 
-**Approval record.** Pending owner review of topology, financial stop conditions and budget assumptions. Record the disposition, date and any conditions here. Use separate decisions for an actual quote, access, allocation and release.
+### Europe-wide outage risk
+
+All three server locations are in Europe. A widespread regional disruption could make both service sites and the recovery site unavailable together. An independent backup alone cannot keep the service running. The owner acknowledged this residual risk when selecting B.
+
+**After the platform becomes operational**, revisit disaster recovery center (DRC) planning, including whether to maintain recovery capacity outside Europe. This is a follow-up note only. No additional site, funding or cross-region data transfer is approved. The existing [backup, restore and incident checks](../runbooks/production-readiness.md#incident-decisions) still apply.

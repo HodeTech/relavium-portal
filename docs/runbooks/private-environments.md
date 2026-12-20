@@ -24,7 +24,7 @@ Both reader units use loopback port 18787. Record the active and boot-enabled st
 
 ## Sizing and reversal
 
-**Historical rehearsal only.** Keep the following FSN1/NBG1 figures for reproducing the earlier simulation. For the pending production choice use [ADR-0010](../decisions/0010-pilot-production.md), the [new monthly model](../architecture/production.md#monthly-model) and the [approval sequence](production-readiness.md#decisions-in-order). No paid capacity is requested.
+**Historical rehearsal only.** Keep the following FSN1/NBG1 figures for reproducing the earlier simulation. For the approved Option B architecture use [ADR-0010](../decisions/0010-pilot-production.md), the [new monthly model](../architecture/production.md#monthly-model) and the [approval sequence](production-readiness.md#decisions-in-order). No paid capacity is requested.
 
 For the FSN1/NBG1 exercise use one CX33 application host, one CX43 stream host, one dedicated CCX13 PostgreSQL node and one CX23 coordination host at each site. Add one CX33 monitoring host in FSN1. Choose separate LB11 ingress for app and stream traffic. TCP passthrough to independently renewed host TLS, private authenticated backend links, no public data or administration ports. Verify certificate chain, host matching, expiry, renewal failure and rollback from each site before enabling ingress. Keep staff behind a separate access policy.
 
