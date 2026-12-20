@@ -6,7 +6,7 @@
 
 This is the coordination point for Managed inference. The first public milestone is an individual connecting the CLI to `portal.relavium.ai`, choosing a model, running locally and seeing the same usage and purchase rights on every device. Local BYOK works without a Relavium account. The first commercial release adds Team and Enterprise.
 
-**Current boundary.** [Option A](../decisions/0007-isolated-development.md) authorizes isolated development of the individual pilot. Resume from [current work](current.md) and the [P01 evidence](p01-evidence.md). The project owner handles [company formation, merchant agreement and provider permissions](entry-review.md#owner-checkpoints) in parallel. [StatusTide](handoffs.md#statustide-in-parallel) follows its own HodeTech roadmap. No actual integration, purchase, deployment or launch follows from this authorization.
+**Current boundary.** [Option A](../decisions/0007-isolated-development.md) authorizes isolated development of the individual pilot. Resume from [current work](current.md) and the [P01 evidence](p01-evidence.md). The project owner handles [company formation, merchant agreement and provider permissions](entry-review.md#owner-checkpoints) in parallel. [UptimeFinch](handoffs.md#uptimefinch-in-parallel) follows its own HodeTech roadmap. No actual integration, purchase, deployment or launch follows from this authorization.
 
 [Current work](current.md) · [Review actions](review-actions.md) · [Technical references](../reference/README.md) · [Development standards](../standards/README.md)
 
@@ -23,20 +23,20 @@ This is the coordination point for Managed inference. The first public milestone
 | Isolated development · [P00-08](p00-entry-conditions.md#p00-08-authorize-isolated-development) | Dated [scope decision](../decisions/0007-isolated-development.md), technical inputs and [isolation checks](entry-review.md#isolated-development). Use private examples and local service substitutes only. |
 | Real integration · [P00-07](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) | Product Phase 1 shipped and field-tested, R1 satisfied, unresolved contract conflicts addressed and explicit authority for the intended real integration. Applies before the first real binding, including external sandboxes. |
 | First integrated run · [P05-07](p05-inference-gateway.md#p05-07-prove-the-first-managed-run) | Rehearse locally with a fake route. For full acceptance after P00-07 a real client can select a permitted Free model, finish or interrupt a request, reconcile usage and continue locally. This is an internal demonstration. |
-| Candidate review · [P10-04](p10-pilot-release.md#p10-04-verify-the-full-candidate) | Match the client, Catalog, gateway, account, payments, published terms and [StatusTide evidence](verification.md#statustide-acceptance). Require all 48 walkthrough results, failure tests, recovery evidence and review sign-offs. |
+| Candidate review · [P10-04](p10-pilot-release.md#p10-04-verify-the-full-candidate) | Match the client, Catalog, gateway, account, payments, published terms and [UptimeFinch evidence](verification.md#uptimefinch-acceptance). Require all 48 walkthrough results, failure tests, recovery evidence and review sign-offs. |
 | Live verification · [P10-05](p10-pilot-release.md#p10-05-authorize-and-verify-live-checkout) | Obtain separate authority and reconcile a controlled purchase before opening sales. |
 | M6 · [P10-06](p10-pilot-release.md#p10-06-open-the-public-pilot) | Public, immediate registration with Free, One, Plus, Pro, Ultra and Max. Include real subscriptions, prepaid usage, customer and admin tools, promotions, support and EN/TR. The $500 monthly Free target triggers review while access stays open. |
 | Operating review · [P10-07](p10-pilot-release.md#p10-07-review-the-first-operating-period) | Compare actual provider, settlement, campaign, support and incident records before starting organization work. |
 | First commercial release · [P12-07](p12-enterprise.md#p12-07-accept-the-first-commercial-release) | Accept individual, mixed-seat Team and Enterprise workflows, including separate billing owners and the 200–300 member exercise. |
 
-The register contains **116 tasks** across the three Managed repositories. StatusTide product work stays in its own project. Its integration is covered by the existing Portal tasks. M6 depends on **96** including the release decision itself. The first commercial release adds 15 including the operating review and organization support in Relavium. Desktop and VS Code qualification have their own release decisions. The remaining three tasks are deferred reviews. These counts describe scope, not effort.
+The register contains **116 tasks** across the three Managed repositories. UptimeFinch product work stays in its own project. Its integration is covered by the existing Portal tasks. M6 depends on **96** including the release decision itself. The first commercial release adds 15 including the operating review and organization support in Relavium. Desktop and VS Code qualification have their own release decisions. The remaining three tasks are deferred reviews. These counts describe scope, not effort.
 
 ## Phase map
 
 | Scope | Owning plan | Outcome | Tasks |
 | --- | --- | --- | ---: |
 | P00 | [Scope and entry conditions](p00-entry-conditions.md) | Open isolated development and collect separate evidence for real integration. | [8](tracking.md#p00) |
-| P01 | [Portal foundation and shared contracts](p01-foundation.md) | Test the stack, version contracts, prepare StatusTide fixtures and separate releases. | [6](tracking.md#p01) |
+| P01 | [Portal foundation and shared contracts](p01-foundation.md) | Test the stack, version contracts, prepare UptimeFinch fixtures and separate releases. | [6](tracking.md#p01) |
 | P02 | [Accounts, devices and staff access](p02-accounts.md) | Connect an account, authorize a device and separate staff privileges. | [5](tracking.md#p02) |
 | P03 | [Managed model publication](p03-model-publication.md) | Review only Relavium candidates and publish one approved inventory. | [6](tracking.md#p03) |
 | P04 | [Money, usage and entitlements](p04-usage-ledger.md) | Reserve usage once, settle actual cost and explain every balance change. | [8](tracking.md#p04) |
@@ -45,7 +45,7 @@ The register contains **116 tasks** across the three Managed repositories. Statu
 | P07 | [Plan changes, renewals and refunds](p07-subscription-lifecycle.md) | Transfer value safely and reconcile retries, refunds and corrections. | [7](tracking.md#p07) |
 | P08 | [Customer experience, operations and support](p08-operations.md) | Deliver reporting, staff tools, support and accessible EN/TR status links. | [6](tracking.md#p08) |
 | P09 | [Promotions and contribution reporting](p09-campaigns.md) | Apply campaign limits and report contribution after attributable costs. | [5](tracking.md#p09) |
-| P10 | [Public individual pilot and M6](p10-pilot-release.md) | Verify three Managed releases and the independent StatusTide integration, open the paid pilot and review operation. | [7](tracking.md#p10) |
+| P10 | [Public individual pilot and M6](p10-pilot-release.md) | Verify three Managed releases and the independent UptimeFinch integration, open the paid pilot and review operation. | [7](tracking.md#p10) |
 | P11 | [Organizations and Team Managed](p11-teams.md) | Assign mixed seats and enforce organization spending authority. | [5](tracking.md#p11) |
 | P12 | [Enterprise and first commercial release](p12-enterprise.md) | Prove licensing, prepaid funding, credit, support and the full commercial experience. | [8](tracking.md#p12) |
 | P13 | [Deferred decisions and future boundaries](p13-deferred.md) | Keep unresolved guarantees, integrations and future execution separate. | [3](tracking.md#p13) |
@@ -94,7 +94,7 @@ flowchart TD
     Foundations --> Signals["Portal status fixtures and signals"]
     Gateway --> Signals
     Signals --> Joint["P10-02/03 · Measurement and outage drills"]
-    External["StatusTide · Parallel product"] -.->|Candidate evidence| Joint
+    External["UptimeFinch · Parallel product"] -.->|Candidate evidence| Joint
     Joint --> Review
     Review --> Live["P10-05 · Authorized live check"]
     Live --> Pilot["P10-06 · Public pilot"]
@@ -106,11 +106,11 @@ flowchart TD
 - **Under P00-08**, Portal can qualify its stack, Relavium can document the client boundary and Catalog can freeze compatibility examples in parallel. Agree on the reader and service examples before relying on a live service.
 - **Build one complete path first.** Start accounts, price rules and candidate review as soon as their inputs exist. [P04-01](p04-usage-ledger.md#p04-01-version-the-price-basis) supplies prices to [P03-03](p03-model-publication.md#p03-03-qualify-deployments-across-families). Publish eligible offers at [P03-05](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations) to unblock the CLI and gateway. Only then compare all readers and admission at [P03-06](p03-model-publication.md#p03-06-compare-public-and-account-results).
 - **In parallel**, checkout can begin from account and ledger primitives. Simulate the event history first. Repeat against approved integrations after P00-07. Support, reporting and promotions converge at the full candidate review.
-- **After operating review**, organization contexts unblock separate Team and Enterprise work. Evaluate [later StatusTide options](../reference/statustide.md#pilot-experience) with the organization owners, including public charts and scoped notifications. Do not make unresolved gateway service credits, advertising imports or cloud execution prerequisites for the individual pilot.
+- **After operating review**, organization contexts unblock separate Team and Enterprise work. Evaluate [later UptimeFinch options](../reference/uptimefinch.md#pilot-experience) with the organization owners, including public charts and scoped notifications. Do not make unresolved gateway service credits, advertising imports or cloud execution prerequisites for the individual pilot.
 
 ## Repository boundaries
 
-[HodeTech/StatusTide](https://github.com/HodeTech/StatusTide) owns the independent public page, checks and notification infrastructure. For the [integration brief](../../../StatusTide/docs/integrations/relavium.md), use a sibling checkout named `StatusTide`. Test both sides independently through P08. P10 brings the evidence together. A failed public status check requires a release decision and has no runtime authority over Portal.
+[HodeTech/UptimeFinch](https://github.com/HodeTech/UptimeFinch) owns the independent public page, checks and notification infrastructure. For the [integration brief](../../../UptimeFinch/docs/integrations/relavium.md), use a sibling checkout named `UptimeFinch`. Test both sides independently through P08. P10 brings the evidence together. A failed public status check requires a release decision and has no runtime authority over Portal.
 
 Portal owns the customer application, admin, API, gateway, workers and commercial records under the [domain and deployment plan](../analysis/private/product-decisions.md#deployment-and-architecture-context). Validate technology candidates and the proposed Hetzner layout through P01 and P10. Model family breadth is agreed under [question 88](../analysis/private/product-decisions.md#88-pilot-managed-model-catalog). Each version and route still needs permission, a known price and qualification.
 

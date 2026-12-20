@@ -11,7 +11,7 @@ flowchart LR
     Gateways --> Fast["Transient coordination"]
     DB --> Standby["Independent recovery location"]
     DB --> Archive["Encrypted off-site recovery"]
-    Monitoring["StatusTide external probes"] --> AppLB
+    Monitoring["UptimeFinch external probes"] --> AppLB
     Monitoring --> StreamLB
 ```
 
@@ -21,7 +21,7 @@ This is the [deployment proposal](../decisions/0005-release-isolation.md). Test 
 
 ## Independent public status
 
-[StatusTide](../decisions/0006-statustide.md) serves `status.relavium.ai` separately from the Portal workspace. These proposed connections operate outside the synchronous customer request path.
+[UptimeFinch](../decisions/0006-uptimefinch.md) serves `status.relavium.ai` separately from the Portal workspace. These proposed connections operate outside the synchronous customer request path.
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ flowchart LR
         App["Portal API and gateway"] --> Local["Private metrics"]
         Local --> Export["Bounded aggregate export"]
     end
-    subgraph StatusTide
+    subgraph UptimeFinch
         Checks["Independent checks"] --> Eval["Evaluate component health"]
         Eval --> Page["Public page and read API"]
         Publish["Approved updates"] --> Page
@@ -41,10 +41,10 @@ flowchart LR
     Observer["Independent observer"] --> Page
 ```
 
-Review shared DNS, hosting, identity, notification and network dependencies. A second Hetzner location cannot demonstrate independence from a provider-wide failure. Validate the page, detection, publishing, delivery and alternate bulletin separately using the [integration profile](../reference/statustide.md).
+Review shared DNS, hosting, identity, notification and network dependencies. A second Hetzner location cannot demonstrate independence from a provider-wide failure. Validate the page, detection, publishing, delivery and alternate bulletin separately using the [integration profile](../reference/uptimefinch.md).
 
 ## During failure
 
 Remove unhealthy targets from admission. Drain streams where possible. A failed writer requires isolation before promotion of a replacement. A second site alone cannot prove single-writer authority. If disputed, hold financial mutations and compare processor and provider records with open reservations before resumption.
 
-Collect content-free signals for service readiness and customer impact. Separate gateway availability from route outcomes. Use [StatusTide and the independent fallback](../runbooks/incident-response.md#public-status-during-an-incident) under the incident owner's authority. [Operational measures](../reference/operations.md), [restore rehearsal](../runbooks/recovery.md) and [release procedure](../runbooks/release.md) define the evidence.
+Collect content-free signals for service readiness and customer impact. Separate gateway availability from route outcomes. Use [UptimeFinch and the independent fallback](../runbooks/incident-response.md#public-status-during-an-incident) under the incident owner's authority. [Operational measures](../reference/operations.md), [restore rehearsal](../runbooks/recovery.md) and [release procedure](../runbooks/release.md) define the evidence.

@@ -38,7 +38,7 @@ Support the RFC 8628 browser and second-device flow. Display the requesting devi
 
 **Acceptance.** A terminal can wait without a browser. Pending, denied, expired, replayed and wrong-account approvals yield no usable credential. Approval alone has no usage or billing effect.
 
-**StatusTide check.** Use fixtures to distinguish a reachable login page from failed device approval. Keep codes, identities and device proofs out of [service health](../reference/statustide.md).
+**UptimeFinch check.** Use fixtures to distinguish a reachable login page from failed device approval. Keep codes, identities and device proofs out of [service health](../reference/uptimefinch.md).
 
 ### P02-04 Manage sessions and sharing signals
 

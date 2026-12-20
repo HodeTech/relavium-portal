@@ -15,7 +15,7 @@ The contracts describe required behavior. The isolated [pilot-1 examples](pilot-
 | [Data ownership](data-ownership.md) | Writers, scope, evidence, visibility and recovery |
 | [Events and errors](events-and-errors.md) | Repeatability and caller recovery actions |
 | [Operations](operations.md) | Monitoring, availability, capacity and recovery measurements |
-| [StatusTide](statustide.md) | Public impact, independent checks, proposed asynchronous delivery and compatibility |
+| [UptimeFinch](uptimefinch.md) | Public impact, independent checks, proposed asynchronous delivery and compatibility |
 | [Integration evidence](integration-evidence.md) | Per-route and per-vendor permission and compatibility checks |
 
 Business amounts and the approved formula live in [product decisions](../analysis/private/product-decisions.md). The [architecture index](../architecture/README.md) explains how these contracts fit together. Every future machine-readable contract should have one named owner, version, compatibility fixtures and a link here.

@@ -21,9 +21,9 @@ Use fixed UTC observation intervals and record probe origin, sample coverage and
 
 ## External health and operating cost
 
-Use the [StatusTide profile](statustide.md) for signal ownership, export boundaries and the difference between public impact and internal instrumentation. Compare the same UTC intervals, release and route map. Report sample coverage beside availability. Missing samples must not inflate success. See the [test vectors](../roadmap/verification.md#statustide-acceptance).
+Use the [UptimeFinch profile](uptimefinch.md) for signal ownership, export boundaries and the difference between public impact and internal instrumentation. Compare the same UTC intervals, release and route map. Report sample coverage beside availability. Missing samples must not inflate success. See the [test vectors](../roadmap/verification.md#uptimefinch-acceptance).
 
-Routine probes must avoid real inference, payments and customer data. Prefer independent readiness checks and aggregated production outcomes. Any low-traffic model test requires separate authorization, a dedicated synthetic identity, cost cap, rate limit and stop condition. Keep test results identifiable and separate from user traffic, customer allowances and the Free alert. Stop synthetic calls when cost or permission is uncertain. See the [cost examples](../pilot-launch-review.md#statustide).
+Routine probes must avoid real inference, payments and customer data. Prefer independent readiness checks and aggregated production outcomes. Any low-traffic model test requires separate authorization, a dedicated synthetic identity, cost cap, rate limit and stop condition. Keep test results identifiable and separate from user traffic, customer allowances and the Free alert. Stop synthetic calls when cost or permission is uncertain. See the [cost examples](../pilot-launch-review.md#uptimefinch).
 
 ## Capacity and recovery
 
@@ -45,7 +45,7 @@ Record finalized physical attempts once under the internal scope, operation and 
 | Release comparison differs | Publication owner verifies current approval, map and deployed revision. Withhold uncertain access. | Fresh agreement and reauthorization |
 | First new lost export or unready ingress | Operations investigates coverage, restarts a stuck worker or rolls back. Use [incident response](../runbooks/incident-response.md). | Fresh independent checks and observed delivery |
 
-These are provisional local routing rules. No paging or public evaluation is enabled. Preserve separate gateway and route downtime and unknown coverage. A confirmed outage overrides missing evidence on the other required input for its route. Retain the direct gap counts. Treat the [StatusTide draft](statustide.md) as a separate consumer. Never infer customer spend from a signal.
+These are provisional local routing rules. No paging or public evaluation is enabled. Preserve separate gateway and route downtime and unknown coverage. A confirmed outage overrides missing evidence on the other required input for its route. Retain the direct gap counts. Treat the [UptimeFinch draft](uptimefinch.md) as a separate consumer. Never infer customer spend from a signal.
 
 Only the fixed counter projection crosses the in-memory worker boundary. Reject unknown keys. Never forward input bodies, private references, exception text, raw labels, individual timings or account data. Keep local loss counters. The worker admits 60 entries for at most 60 seconds each, sends at most twice per second, waits up to 200 ms, and makes at most three attempts with delays of two and five seconds. Honor longer retry instructions across the queue even if the refused event expires. Drop permanent refusals. A blocked sink occupies at most one send. Stop on saturation for the new observation. Restart with an explicit coverage gap after volatile loss. Use the [local receiver](../../tests/fixtures/receiver.ts) for object-level replay, grant, mapping and receipt-time checks. No HTTP parser, credential, real storage or reader exists in this fixture. Deactivate export on incompatibility, revert the writer first and preserve existing observations.
 

@@ -1,4 +1,4 @@
-// Executed only inside the pinned disposable StatusTide archive. No network listener.
+// Executed only inside the pinned disposable UptimeFinch archive. No network listener.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

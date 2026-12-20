@@ -12,7 +12,7 @@ Start with one portal workspace. Maintain separate deployable applications and a
 
 ## Work and acceptance
 
-Start P01-01 under [isolated development](entry-review.md#isolated-development). Exercise the workspace, CI, private builds, disposable storage, configuration checks and a local StatusTide receiver without deploying. For P01-05 and P01-06 rehearse environment separation and recovery locally. Leave actual infrastructure, remote delivery and external probes pending their own approvals.
+Start P01-01 under [isolated development](entry-review.md#isolated-development). Exercise the workspace, CI, private builds, disposable storage, configuration checks and a local UptimeFinch receiver without deploying. For P01-05 and P01-06 rehearse environment separation and recovery locally. Leave actual infrastructure, remote delivery and external probes pending their own approvals.
 
 ### P01-01 Test the stack and record the choices
 
@@ -38,7 +38,7 @@ Own the service contracts for accounts, device approval, offer views, admission,
 
 **Acceptance.** Issue versioned examples for successful, stale, unauthenticated, denied, interrupted and duplicate requests. Include the [spending permissions](../reference/service-contracts.md#spending-permissions) read and independent mutations, conflicting edits and revocation between reservation and dispatch. Include F14 pending and terminal case revisions with separate consent and F17 absent, unopened, active, exhausted and uncertain windows. Relavium can consume the account and window examples offline. Keep concrete formats in the designated reference home.
 
-**StatusTide check.** Prepare [delivery examples](../reference/statustide.md#asynchronous-delivery-proposal) for independent testing. Separate public health from authenticated request status. Include missing intervals, an unsupported revision and a withdrawn mapping.
+**UptimeFinch check.** Prepare [delivery examples](../reference/uptimefinch.md#asynchronous-delivery-proposal) for independent testing. Separate public health from authenticated request status. Include missing intervals, an unsupported revision and a withdrawn mapping.
 
 ### P01-04 Establish tenant and financial boundaries
 
@@ -52,21 +52,21 @@ Give accounts, billing owners, devices, grants, purchases, invoices, usage and c
 
 **Depends on** [P01-02](p01-foundation.md#p01-02-separate-application-releases).
 
-Review the two-site Hetzner layout, certificates, private routes, access controls, secret custody, backup destinations and the independent StatusTide page. Separate portal, admin, API and streaming gateway hosts. Prepare synthetic test traffic and a provider simulator.
+Review the two-site Hetzner layout, certificates, private routes, access controls, secret custody, backup destinations and the independent UptimeFinch page. Separate portal, admin, API and streaming gateway hosts. Prepare synthetic test traffic and a provider simulator.
 
 **Acceptance.** Record the chosen sizes and quoted costs, approved access matrix, deployment order and reversal procedure. A staging environment cannot contact live checkout or spend production model funds.
 
-**StatusTide check.** Document ownership and reversal for `status.relavium.ai`, independent DNS and TLS checks, a separate test audience and fallback discovery. Map shared hosting, authentication and delivery risks without waiting for a live StatusTide deployment.
+**UptimeFinch check.** Document ownership and reversal for `status.relavium.ai`, independent DNS and TLS checks, a separate test audience and fallback discovery. Map shared hosting, authentication and delivery risks without waiting for a live UptimeFinch deployment.
 
 ### P01-06 Establish observability and safeguards
 
 **Depends on** [P01-04](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries), [P01-05](p01-foundation.md#p01-05-prepare-operating-environments).
 
-Instrument availability, queue delay, first-token latency, reservation age, release drift and payment lag. Define redaction, health categories, bounded probes, alert routing, StatusTide export boundaries and an audit trail for privileged operations.
+Instrument availability, queue delay, first-token latency, reservation age, release drift and payment lag. Define redaction, health categories, bounded probes, alert routing, UptimeFinch export boundaries and an audit trail for privileged operations.
 
 **Acceptance.** A synthetic incident is visible without prompts, completions, media bytes, credentials, personal payment data or raw upstream exceptions. One hung probe cannot block the health response.
 
-**StatusTide check.** With a local receiver, test minimal bounded readiness, asynchronous aggregate delivery, a full buffer and a missing acknowledgement. Account operations, gateway admission and settlement never wait for StatusTide. Use the [export limits](../reference/statustide.md#asynchronous-delivery-proposal).
+**UptimeFinch check.** With a local receiver, test minimal bounded readiness, asynchronous aggregate delivery, a full buffer and a missing acknowledgement. Account operations, gateway admission and settlement never wait for UptimeFinch. Use the [export limits](../reference/uptimefinch.md#asynchronous-delivery-proposal).
 
 ## Phase exit
 

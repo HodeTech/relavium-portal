@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
-Use the [original proposal](analysis/private/product-decisions.md#deployment-and-architecture-context) for background. The table covers the original candidates and broader qualification work. The [selection record](#selection-record) identifies the narrower set in use. The StatusTide product decision is recorded separately. This evaluation authorizes no software dependency, service purchase or deployment.
+Use the [original proposal](analysis/private/product-decisions.md#deployment-and-architecture-context) for background. The table covers the original candidates and broader qualification work. The [selection record](#selection-record) identifies the narrower set in use. The UptimeFinch product decision is recorded separately. This evaluation authorizes no software dependency, service purchase or deployment.
 
 | Area | Candidate and reason to test | Required evidence before selection |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ Use the [original proposal](analysis/private/product-decisions.md#deployment-and
 | Identity | Better Auth, device approval and later SAML or OIDC | Account linking, revocation, staff separation and organization lifecycle |
 | Operations | Docker Compose, Caddy, GitHub Actions, OpenTelemetry, Prometheus and Grafana | Separate release and rollback paths, redaction, isolated credentials, usable alerts |
 | Hosting | [Two-site Hetzner proposal](pilot-launch-review.md#4-mimari-yayın-ve-işletme), off-site encrypted copies and managed secret custody | Current quotes, permitted locations, real capacity and recovery measurements. Separate infrastructure from provider spending. |
-| Public service status | [StatusTide is selected](decisions/0006-statustide.md). Its stack and host are evaluated in the separate HodeTech project. | [Joint evidence](roadmap/verification.md#statustide-acceptance) for independence, scope, privacy, coverage, delivery and cost. |
+| Public service status | [UptimeFinch is selected](decisions/0006-uptimefinch.md). Its stack and host are evaluated in the separate HodeTech project. | [Joint evidence](roadmap/verification.md#uptimefinch-acceptance) for independence, scope, privacy, coverage, delivery and cost. |
 | External contracts | A single approved MoR, authorized models, mail and exchange rate sources | Dated capability records for each integration and a safe result on dependency failure |
 
 ## Selection record

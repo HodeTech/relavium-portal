@@ -27,7 +27,7 @@ At [P12-07](../roadmap/p12-enterprise.md#p12-07-accept-the-first-commercial-rele
 | Merchant | Are recurring USD charges, prepaid and non-expiring balances, automatic top-ups, grants, partial refunds, disputes and merchant responsibilities all covered? Which party retries? Is Link available for the approved combination? |
 | Identity and mail | What authenticates the intended recipient? How are revoked identities, bounce state and separate promotional consent handled? |
 | FX source | What is the quote timestamp and direction? When unavailable or stale, keep the authoritative USD price visible. |
-| [StatusTide](statustide.md) | Can independent observers and publishers operate through a simultaneous hosting and Portal identity failure? Check DNS, consent, outside delivery, tenant boundaries, fallback access and revision evidence. |
+| [UptimeFinch](uptimefinch.md) | Can independent observers and publishers operate through a simultaneous hosting and Portal identity failure? Check DNS, consent, outside delivery, tenant boundaries, fallback access and revision evidence. |
 | Hosting and backups | Can custody, recovery location, administration and alert delivery be verified during loss of the main site? |
 
 A model listing, SDK feature, vendor marketing page or country list cannot establish contractual approval. Recheck before rollout and on terms, routing, rate or evidence changes. Suspend affected paths on withdrawal while keeping unrelated paths available.

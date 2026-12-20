@@ -46,11 +46,11 @@ For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#s
 | [P11-01](p11-teams.md#p11-01-separate-workspaces-and-billing-owners) | [R5-17](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-17-support-organization-contexts) | Individual, Team and Enterprise examples with explicit billing ownership, context switches and removal of access. |
 | [R5-17](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-17-support-organization-contexts) | [P11-05](p11-teams.md#p11-05-accept-the-team-workflow), [P12-07](p12-enterprise.md#p12-07-accept-the-first-commercial-release) | Separate host results for organization switching and refusal to spend personal funds on behalf of a workspace. |
 
-## StatusTide in parallel
+## UptimeFinch in parallel
 
-**Independent project.** [HodeTech/StatusTide](https://github.com/HodeTech/StatusTide) plans its own work. Its [Relavium brief](../../../StatusTide/docs/integrations/relavium.md) and the [Portal profile](../reference/statustide.md) define the two sides under review. Use the latest compatible revisions. The table maps evidence to existing tasks. It adds no dependency on a live status system for development and no StatusTide task IDs to the Managed register.
+**Independent project.** [HodeTech/UptimeFinch](https://github.com/HodeTech/UptimeFinch) plans its own work. Its [Relavium brief](../../../UptimeFinch/docs/integrations/relavium.md) and the [Portal profile](../reference/uptimefinch.md) define the two sides under review. Use the latest compatible revisions. The table maps evidence to existing tasks. It adds no dependency on a live status system for development and no UptimeFinch task IDs to the Managed register.
 
-| When | Portal owner delivers | StatusTide supplies or verifies |
+| When | Portal owner delivers | UptimeFinch supplies or verifies |
 | --- | --- | --- |
 | Planning and [P00](tracking.md#p00) | Product and privacy owners define public scope, prohibited fields and separate notice authority. | Identify the independent publication path, audience and data responsibilities. Exchange proposals without a deployment. |
 | [P01-03/05/06](tracking.md#p01) | Platform team supplies readiness criteria, sample aggregates, private test audience, host ownership and rollback plan. Use an offline receiver. | Review version, interval, mapping, freshness and error fixtures. Plan external observations, custom domain, independent access and fallback. |
@@ -61,13 +61,13 @@ For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#s
 | [P10-02/03](tracking.md#p10) | Compare source counts under load and rehearse combined site and identity loss. | Return candidate evaluation, cost attribution, outside reads, fallback and subscriber delivery evidence. |
 | [P10-04/06/07](tracking.md#p10) | Release owner verifies matched revisions before approval, rechecks production separately and reviews actual operation. | Supply release reference, active map, publication and delivery results, incident history and observed costs. |
 
-If either side is late, exchange redacted fixtures and proceed on independent work. Mark a missing joint check **BLOCKED** at its due milestone. Escalate to both owners and hold the affected release until mandatory evidence is available. Portal controls its launch. Preserve the [release sequence](verification.md#statustide-acceptance), including the separate live checkout decision.
+If either side is late, exchange redacted fixtures and proceed on independent work. Mark a missing joint check **BLOCKED** at its due milestone. Escalate to both owners and hold the affected release until mandatory evidence is available. Portal controls its launch. Preserve the [release sequence](verification.md#uptimefinch-acceptance), including the separate live checkout decision.
 
-**Paired local check · 2026-12-20.** [Review evidence](p01-evidence.md#helsinki-and-statustide-follow-up) covers the two-family v0.2 fixture. StatusTide owns the [late receipt difference](../reference/statustide.md#isolated-comparison-with-the-relavium-reader). Portal retains its existing ceiling. The shared Helsinki reader cannot establish independence during a host or DNS outage. Recheck separate hosting, outside observations, recovery access and the bulletin before public reliance.
+**Paired local check · 2026-12-20.** [Review evidence](p01-evidence.md#helsinki-and-uptimefinch-follow-up) covers the two-family v0.2 fixture. UptimeFinch owns the [late receipt difference](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader). Portal retains its existing ceiling. The shared Helsinki reader cannot establish independence during a host or DNS outage. Recheck separate hosting, outside observations, recovery access and the bulletin before public reliance.
 
 **Isolated exchange · 2026-12-19.** [P01-06 results](p01-evidence.md#safeguards-and-local-receiver) identify the draft revision used with the local receiver. No live credentials, paired delivery, public readback or production compatibility was exercised.
 
-**Planning snapshot · 2026-12-19.** The initial StatusTide brief cited the earlier Portal planning tree. Review both updated copies together before accepting any version. At review time the separate checkout was uncommitted. SHA-256 prefixes for the files read were `8b59b88baefe` (brief), `80512dec5298` (interfaces), `ca3be5bdc53c` (measurement) and `c52194e3163b` (examples). These identify planning inputs only. Use immutable candidate references for actual verification.
+**Planning snapshot · 2026-12-19.** The initial UptimeFinch brief cited the earlier Portal planning tree. Review both updated copies together before accepting any version. At review time the separate checkout was uncommitted. SHA-256 prefixes for the files read were `8b59b88baefe` (brief), `80512dec5298` (interfaces), `ca3be5bdc53c` (measurement) and `c52194e3163b` (examples). These identify planning inputs only. Use immutable candidate references for actual verification.
 
 ## Why the publication order matters
 

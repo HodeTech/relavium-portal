@@ -11,9 +11,9 @@
 3. Continue P00-05 and [R5-00](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) in parallel. Resolve conflicts before implementing disputed defaults. Verify [F14 and F17](verification.md#approved-product-amendments) and resolve remaining financial cases at P00-06. Leave [open decisions](../decisions/README.md) open until reviewed.
 4. Use the [real integration checklist](entry-review.md#real-integration) before building a real binding. [P00-07](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) still requires all its own evidence and a separate decision. Follow P10-04, P10-05 and P10-06 for candidate review, controlled purchase and public release.
 
-## Parallel StatusTide work
+## Parallel UptimeFinch work
 
-The owner selected [StatusTide](../decisions/0006-statustide.md) for `status.relavium.ai`. Compare the [handoff](handoffs.md#statustide-in-parallel) and use a local receiver during isolated development. No StatusTide release is required for P00-07 or P05-07. Collect paired evidence in P10 before relying on the public status path.
+The owner selected [UptimeFinch](../decisions/0006-uptimefinch.md) for `status.relavium.ai`. Compare the [handoff](handoffs.md#uptimefinch-in-parallel) and use a local receiver during isolated development. No UptimeFinch release is required for P00-07 or P05-07. Collect paired evidence in P10 before relying on the public status path.
 
 ## Handoff after a session
 

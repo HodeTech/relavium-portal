@@ -21,7 +21,7 @@ inference with local execution.
 | [Review actions](roadmap/review-actions.md) | Follow the 23 review findings through verification. |
 | [Managed inference roadmap](roadmap/README.md) | Start here for release boundaries, sequencing and the Portal, Relavium and Catalog plans. |
 | [Task register](roadmap/tracking.md) | Follow dependencies, progress, blockers and evidence for the three Managed repositories. |
-| [StatusTide profile](reference/statustide.md) | Check public status ownership, data boundaries and the separate [parallel handoff](roadmap/handoffs.md#statustide-in-parallel). |
+| [UptimeFinch profile](reference/uptimefinch.md) | Check public status ownership, data boundaries and the separate [parallel handoff](roadmap/handoffs.md#uptimefinch-in-parallel). |
 | [Decision coverage](roadmap/decisions.md) | Trace product questions 1–136 to delivery tasks and outstanding decisions. |
 | [Cross-repository handoffs](roadmap/handoffs.md) | Check producer and consumer responsibilities and find the previous Phase 5 tasks. |
 | [Pilot verification](roadmap/verification.md) | Match the 48 pilot scenarios and additional failure checks to a release candidate. |

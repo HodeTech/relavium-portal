@@ -6,7 +6,7 @@
 
 Use this file for progress across the three Managed repositories. Follow a task link for its work and acceptance criteria. P rows belong to Portal, R5 to Relavium and C5 to Catalog. Direct dependencies refer to those same rows. Read the [release boundaries](README.md#release-boundaries) before scheduling work.
 
-Track the [parallel StatusTide integration](handoffs.md#statustide-in-parallel) through the existing P rows. Keep its product backlog in StatusTide. Local checks can use a simulator. Record joint measurement, continuity, candidate and public readback evidence on P10-02, P10-03, P10-04 and P10-06 respectively. A missing external result belongs on its consuming row.
+Track the [parallel UptimeFinch integration](handoffs.md#uptimefinch-in-parallel) through the existing P rows. Keep its product backlog in UptimeFinch. Local checks can use a simulator. Record joint measurement, continuity, candidate and public readback evidence on P10-02, P10-03, P10-04 and P10-06 respectively. A missing external result belongs on its consuming row.
 
 ## Maintaining the register
 
@@ -46,7 +46,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P01
 
-**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Helsinki and StatusTide follow-up](p01-evidence.md#helsinki-and-statustide-follow-up)
+**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Helsinki and UptimeFinch follow-up](p01-evidence.md#helsinki-and-uptimefinch-follow-up)
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |

@@ -14,7 +14,7 @@ Record containment, remaining exposure, interrupted operations, previous and res
 
 ## Customer communication
 
-For StatusTide record the affected public components, mapping revision, authority, approved languages, observation gaps and UTC times for detection, publication, external read, delivery and resolution. Record fallback use and failed deliveries without subscriber identifiers. Keep rehearsal evidence distinct from real notices.
+For UptimeFinch record the affected public components, mapping revision, authority, approved languages, observation gaps and UTC times for detection, publication, external read, delivery and resolution. Record fallback use and failed deliveries without subscriber identifiers. Keep rehearsal evidence distinct from real notices.
 
 ## Follow-up
 

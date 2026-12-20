@@ -7,8 +7,9 @@ import { dirname, join, resolve } from "node:path";
 const revisions = [
   "be95cb08c967341544a8e3da1af9e33ee8a4d17d",
   "c3ab37ae7f5f42f952e26dffa3daff0edc310ced",
+  "4140f82e7a92da835a053359750eda8b508b1cac",
 ];
-export function compare(work, env, checkout = "../StatusTide") {
+export function compare(work, env, checkout = "../UptimeFinch") {
   for (const revision of revisions) {
     const run = join(work, revision);
     mkdirSync(run);
@@ -65,5 +66,5 @@ function runReader(work, env, checkout, revision) {
     ["--disable-warning=ExperimentalWarning", "--import", "tsx", "portal-review.mjs"],
     { ...options, stdio: "inherit" },
   );
-  console.log("Offline StatusTide consumer passed", revision);
+  console.log("Offline UptimeFinch consumer passed", revision);
 }

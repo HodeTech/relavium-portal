@@ -14,7 +14,7 @@ Record the latest verified backup, log coverage, key custodian, last committed f
 2. Simulate writer or site loss. Isolate the previous writer. Until single-writer authority is established, pause financial changes. Restore the approved baseline and replay logs to a recorded point in isolation.
 3. Rebuild short-lived counters from authoritative postings, live windows, unexpired grants, pending orders, revocations and open reservations. Never assume missing cache entries mean unlimited capacity.
 4. Compare [financial evidence](reconciliation.md) with external outcomes after the restore point. Replay authorized pending effects without duplicate charging, notifications or grant issuance. Reapply current suspensions and withdrawals before new dispatch.
-5. Verify account and tenant isolation, historical entitlements, stale clients, device revocation, [StatusTide continuity](incident-response.md#public-status-during-an-incident), monitoring and last compatible application versions. Reopen incrementally under recorded authority.
+5. Verify account and tenant isolation, historical entitlements, stale clients, device revocation, [UptimeFinch continuity](incident-response.md#public-status-during-an-incident), monitoring and last compatible application versions. Reopen incrementally under recorded authority.
 
 ## Evidence and refusal
 

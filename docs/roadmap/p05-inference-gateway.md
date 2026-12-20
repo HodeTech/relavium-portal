@@ -38,7 +38,7 @@ Authenticate the device and billing owner. Revalidate the offer revision and spe
 
 **Acceptance.** Exercise [F17](../reference/money-and-entitlements.md#five-hour-boundary) with 15 concurrent Pro requests at available peak capacity, a paid first call, an included retry after proven non-execution and an interrupted stream. Disconnect before response, during output and after settlement. Preserve the first included send instant and attribute late usage to its original interval. Record one result or a bounded provisional estimate. Reconnection cannot silently resubmit. Verify no request or completion bodies enter persistent jobs, logs or traces.
 
-**StatusTide check.** Supply [StatusTide fixtures](../reference/statustide.md#observation-and-disclosure) for queue delay, first useful output, generation rate, upstream throttling, timeout and interruption. One interrupted physical attempt followed by a status lookup yields one failed stream and no second dispatch.
+**UptimeFinch check.** Supply [UptimeFinch fixtures](../reference/uptimefinch.md#observation-and-disclosure) for queue delay, first useful output, generation rate, upstream throttling, timeout and interruption. One interrupted physical attempt followed by a status lookup yields one failed stream and no second dispatch.
 
 ### P05-04 Handle media and long-running jobs
 
@@ -48,7 +48,7 @@ Admit only verified input and output combinations. Reserve by the correct per-mo
 
 **Acceptance.** Exercise supported media, early rejection, restart and a billed cancelled job. Preserve the original request and separate actual provider cost from any customer remedy. No server media archive is created.
 
-**StatusTide check.** Use separate aggregate classes for accepted and completed media jobs. A pending job cannot count as a completed result.
+**UptimeFinch check.** Use separate aggregate classes for accepted and completed media jobs. A pending job cannot count as a completed result.
 
 ### P05-05 Constrain fallback and abuse response
 
@@ -74,7 +74,7 @@ Run the installed CLI with a clean Free account against the joint staging releas
 
 **Acceptance.** Demonstrate one local agent and workflow, one accounted call per dispatch, a safe refusal, an interrupted stream and a voluntary BYOK switch. The activity is an internal milestone only.
 
-**StatusTide check.** Compare private attempt counts with the simulated StatusTide export, then disable the receiver and verify unchanged request, usage and BYOK behavior. Reserve integrated evidence for P10.
+**UptimeFinch check.** Compare private attempt counts with the simulated UptimeFinch export, then disable the receiver and verify unchanged request, usage and BYOK behavior. Reserve integrated evidence for P10.
 
 ## Phase exit
 

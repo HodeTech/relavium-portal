@@ -10,7 +10,7 @@ Connect the data already produced by the services to the two web applications. R
 
 **For this phase** [Staff authority](../reference/access-control.md) · [UI and localization](../standards/frontend-and-localization.md) · [Audit and privacy](../standards/security-and-privacy.md)
 
-**[Isolated development](entry-review.md#isolated-development).** Build the customer and staff interfaces from synthetic histories and local signals. Capture messages locally. Keep real customer records, production controls and external StatusTide delivery inaccessible.
+**[Isolated development](entry-review.md#isolated-development).** Build the customer and staff interfaces from synthetic histories and local signals. Capture messages locally. Keep real customer records, production controls and external UptimeFinch delivery inaccessible.
 
 ## Work and acceptance
 
@@ -22,7 +22,7 @@ Make the first-success transition durable. Show current plan and dates, applicab
 
 **Acceptance.** Sign in from another device after a successful call and compare percentages, warnings and reset times with CLI. Compare [each permission and cap](../reference/service-contracts.md#spending-permissions) with server readback. Check a concurrent revocation, changed backup and stale browser response. A failed first call leaves the setup guide in place, even after an included dispatch starts the clock. Using the account fixtures, verify that a successful off-list call funded from a purchased balance opens the dashboard without starting the [F17 window](verification.md#f17-included-dispatch).
 
-**StatusTide check.** Provide a direct `status.relavium.ai` link from sign-in and the dashboard. Exercise an unreachable status destination without blocking onboarding or loading personal data into the link.
+**UptimeFinch check.** Provide a direct `status.relavium.ai` link from sign-in and the dashboard. Exercise an unreachable status destination without blocking onboarding or loading personal data into the link.
 
 ### P08-02 Explain historical usage
 
@@ -40,7 +40,7 @@ Connect account search, customer history, plan and payment status, model review,
 
 **Acceptance.** An authorized reviewer traces one account from a Free call through a paid upgrade and refund. A read-only operator cannot publish, issue funds or change subscriptions. Historical amounts retain their original plan.
 
-**StatusTide check.** Compare the [public projection](../reference/statustide.md#ownership-and-versions) with private diagnostics. Demonstrate separate authority to investigate and to publish with a simulated incident. No staff role grants implicit publishing rights.
+**UptimeFinch check.** Compare the [public projection](../reference/uptimefinch.md#ownership-and-versions) with private diagnostics. Demonstrate separate authority to investigate and to publish with a simulated incident. No staff role grants implicit publishing rights.
 
 ### P08-04 Unify customer support
 
@@ -50,7 +50,7 @@ Receive portal forms and email into one inbox. Verify customer ownership of link
 
 **Acceptance.** Free and paid users can start, follow and reply from either channel. Internal notes never appear in outgoing replies or customer views. Assigning a ticket grants no refund permission. Open the real support link and payment history for the same subscription. Verify one P07-04 preview and case across both paths. Test the customer's keep and withdraw choices and stale status refresh in both languages. Use staff decision fixtures here and verify the live interaction between test accounts at P10-04. Support cannot withdraw or authorize a purchase for the customer.
 
-**StatusTide check.** Link to service health separately from the customer's private case. A public update cannot resolve a payment or request on their behalf.
+**UptimeFinch check.** Link to service health separately from the customer's private case. A public update cannot resolve a payment or request on their behalf.
 
 ### P08-05 Validate language, accessibility and privacy
 
@@ -60,7 +60,7 @@ Walk the portal and automated customer emails in English and Turkish including d
 
 **Acceptance.** Review each journey in both languages with real layout lengths and redacted fixtures. A sign-out or account switch clears private cached views. Track third-party checkout localization limitations separately.
 
-**StatusTide check.** Exercise the [public status journey](../reference/statustide.md#pilot-experience) with bilingual fixtures, including unknown data, scheduled maintenance and scoped opt-out. Verify accessibility and absent account identifiers. Compare with the integrated page at P10-04.
+**UptimeFinch check.** Exercise the [public status journey](../reference/uptimefinch.md#pilot-experience) with bilingual fixtures, including unknown data, scheduled maintenance and scoped opt-out. Verify accessibility and absent account identifiers. Compare with the integrated page at P10-04.
 
 ### P08-06 Manage plans and customer changes
 

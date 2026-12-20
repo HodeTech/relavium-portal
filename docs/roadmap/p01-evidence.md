@@ -36,7 +36,7 @@ P01-02 and P01-03 consume the reviewed isolated subset at `1168116`. Check with 
 | Shared graph and rollback | Five builds from the contract filter. Gateway test stream continued across an atomic switch to a synthetic prior portal. Admin bytes unchanged and prior reader rendered a current account example. Missing or mixed substitutes rejected. | PASS |
 | Portal and staff Chromium preview | At 320 CSS pixels six EN/TR examples fit. Checked keyboard focus, touch language switch and status display. No account cache or real grant. | PASS |
 | Offline examples | 48 service envelopes round-tripped, strict version, expiry and owner refusal, separate controls and interruption cases. [Examples](../reference/pilot-1.json) also cover status bucket, missing slot and mapping refusal. | PASS |
-| Joint readers, screen reader hardware and integrated delivery | No existing deployed client pair. Repeat with Relavium, Catalog, accessibility reviewers and StatusTide at consuming milestones. | NOT RUN |
+| Joint readers, screen reader hardware and integrated delivery | No existing deployed client pair. Repeat with Relavium, Catalog, accessibility reviewers and UptimeFinch at consuming milestones. | NOT RUN |
 
 Round one (release1, contracts1, browser1) on `34d82de` found weak reader isolation, mixed manifests, ambiguous lookup, simulated rather than exercised revocation and missing window cases. `3302d7b` separated the reader, bound lookup to attempts and added synthetic reservations, restoration and localized states. Round two (applications2 and agreements2) found stale capacity, held exposure after proven refusal, partial prior-reader coverage and insufficient order and provenance checks. The second correction was checked against both reviews by Codex at 15:37 UTC.
 
@@ -70,7 +70,7 @@ P01-06 may consume local storage and simulator results only. The operator retain
 
 ## Safeguards and local receiver
 
-Local P01-06 consumes the storage and rehearsal behavior through `bb47ddd`. Compare [operating rules](../reference/operations.md#isolated-observation-profile) and [draft handoff](../reference/statustide.md) with StatusTide `74494f9488fc51dfacd4eab52d43421a1e0fc52b`, v1.0 and M1. One synthetic route, map-seven and build-nine. There is no preceding deployed reader.
+Local P01-06 consumes the storage and rehearsal behavior through `bb47ddd`. Compare [operating rules](../reference/operations.md#isolated-observation-profile) and [draft handoff](../reference/uptimefinch.md) with UptimeFinch `74494f9488fc51dfacd4eab52d43421a1e0fc52b`, v1.0 and M1. One synthetic route, map-seven and build-nine. There is no preceding deployed reader.
 
 | Local check · 2026-12-19 | Expected and observed | Verdict |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ Local P01-06 consumes the storage and rehearsal behavior through `bb47ddd`. Comp
 | H3 subset | Replay after missing acknowledgement counted once. Conflict, withdrawn mapping, revoked grant, unsupported input, explicit zero, late receipt and silence distinguished. | PASS |
 | H4 subset | 60 buffered, one overflow, one stalled send, 61 losses after expiry including overflow. Both handlers returned a bounded response during a hung refresh. | PASS |
 | H6 subset | Account read, simulator admission and concurrent PostgreSQL funding succeeded with absent acknowledgement. One correction record survived restore, restricted from all application roles. | PASS |
-| Joint P10 H1–H7, deployment and external checks | Portal, Relavium, StatusTide and infrastructure owners must qualify paired systems at authorized milestones. | NOT RUN |
+| Joint P10 H1–H7, deployment and external checks | Portal, Relavium, UptimeFinch and infrastructure owners must qualify paired systems at authorized milestones. | NOT RUN |
 
 Round one on `d873982` (observations1, health1) showed that the services and metrics were tested separately. Two owners could collide, a healthy gateway could lose coverage when only a route was silent, a withdrawn map could return, and backoff could be lost on expiry.
 
@@ -115,21 +115,21 @@ The setup guidance predated runnable artifacts. The [implementation workflow](..
 
 **Reviewer prompt.** Review the P01 change from `0346274` on development, starting with [service examples](../reference/pilot-1.json), [role and posting migrations](../../packages/database/migrations), [portal reversal](../../tools/rollback.mjs) and [private incident composition](../../tests/fixtures/observed.ts). Reproduce a stale permission, a duplicate delivery, a correction retry and lost acknowledgement. Check that a second owner cannot observe the first owner's data, that interrupted work stays uncertain and that one effect survives recovery. Confirm the isolated scope of [ADR-0008](../decisions/0008-isolated-toolchain.md) and [ADR-0009](../decisions/0009-private-recovery.md) before using their evidence in a subsequent task.
 
-## Helsinki and StatusTide follow-up
+## Helsinki and UptimeFinch follow-up
 
-**2026-12-20 · Codex · P01-02/03/05/06 · Portal base `8bdbaa3`.** The Helsinki operator record reports protected Portal and Admin previews from `1143552` and reserved API and gateway hosts returning 503 after authentication. The StatusTide operator record describes two names for one frozen sample. They share the Helsinki origin with other workloads. These are reported preview results. No external read, deployment or configuration change was performed by this review.
+**2026-12-20 · Codex · P01-02/03/05/06 · Portal base `8bdbaa3`.** The Helsinki operator record reports protected Portal and Admin previews from `1143552` and reserved API and gateway hosts returning 503 after authentication. The UptimeFinch operator record describes two names for one frozen sample. They share the Helsinki origin with other workloads. These are reported preview results. No external read, deployment or configuration change was performed by this review.
 
-Use [the local procedures](../runbooks/development-environment.md#preview-and-status-checks) and [fixture mapping](../reference/statustide.md#isolated-comparison-with-the-relavium-reader). The consumer is StatusTide `be95cb08c967341544a8e3da1af9e33ee8a4d17d`, with its own lock and disposable local data. Pending sibling edits are excluded from execution. Only synthetic counters cross the file boundary.
+Use [the local procedures](../runbooks/development-environment.md#preview-and-status-checks) and [fixture mapping](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader). The consumer is UptimeFinch `be95cb08c967341544a8e3da1af9e33ee8a4d17d`, with its own lock and disposable local data. Pending sibling edits are excluded from execution. Only synthetic counters cross the file boundary.
 
 | Scope | Expected and observed | Verdict |
 | --- | --- | --- |
 | Local preview inputs | Two isolated static builds. The rollback suite refused a third-party file, altered script and linked asset. The separate preview check refused a dirty source tree. | PASS |
 | P01-03 profile and H3 subset | Generic schema passed syntax validation but the Relavium grant refused it. Review events survived exact replay. The reader refused wrong scope, extra fields, an unsupported schema, changed duplicates, outdated map and retired series. | PASS |
 | P01-06 family timeline | 16 events across two families. Family A degraded, went down, then recovered after three clean minutes. Gateway and B stayed operational during that incident. The mixed bucket degraded A. Zero, silence and incomplete evidence gave unknown. EN/TR public projections agreed without exposing private series. | PASS |
-| Late-event agreement | One unseen event at minute start plus 24 hours and 1 ms received 202 in the reference reader where the draft requires 422. Portal refuses to enqueue past its ceiling. StatusTide owns reconciliation and a pinned retest. | FAIL |
+| Late-event agreement | One unseen event at minute start plus 24 hours and 1 ms received 202 in the reference reader where the draft requires 422. Portal refuses to enqueue past its ceiling. UptimeFinch owns reconciliation and a pinned retest. | FAIL |
 | Independent real operations | P00-07 and operating authority still required. The static UIs and frozen reader do not qualify the API, gateway, worker, persistence, live export, independent observations, access or recovery. | NOT RUN |
 
-First follow-up review on `3f745da` (offline_pair1 and preview1) reproduced a blank HTML page passing the file check. The revised check loads each actual entry in offline Chromium. It now compares the requested language, response header and Family A translation on the separate StatusTide read path. The Portal fixture checks exact counts and completeness independently of displayed state. Both offline source archives bypass local Git replacement objects.
+First follow-up review on `3f745da` (offline_pair1 and preview1) reproduced a blank HTML page passing the file check. The revised check loads each actual entry in offline Chromium. It now compares the requested language, response header and Family A translation on the separate UptimeFinch read path. The Portal fixture checks exact counts and completeness independently of displayed state. Both offline source archives bypass local Git replacement objects.
 
 | Local follow-up · 2026-12-20 | Expected and observed | Verdict |
 | --- | --- | --- |
@@ -147,12 +147,22 @@ Second follow-up review on `d0d5ffa` (status_check2 and preview_check2) covered 
 | Missing reader objects and independent client subset | A disposable partial clone failed locally with lazy fetching disabled. `sh tools/client-baseline.sh` passed 43 and 11 source tests with 45 filtered. | PASS |
 | P01-05 deployment evidence | The actual two-site environment, host access and cost approval, deployed outbound restrictions and recovery still require the infrastructure owner. No remote runner, SSH, protected HTTPS or operational release was exercised in this follow-up. | NOT RUN |
 
+### UptimeFinch rename
+
+**2026-12-20 · P01-03/05/06 · Codex · Darwin arm64.** The [naming amendment](../decisions/0006-uptimefinch.md) applies throughout this record. Earlier results retain their original revisions. The [comparison](../../tools/status-baseline.mjs) uses the renamed sibling checkout and keeps the two earlier readers for compatibility. The public name `status.relavium.ai` and the Relavium test alias are unchanged.
+
+| Check | Expected and observed | Verdict |
+| --- | --- | --- |
+| Local reader compatibility | `pnpm run test:status` found `../UptimeFinch` and verified replay, withdrawal, source totals and EN/TR state with the preceding two revisions and `4140f82e7a92da835a053359750eda8b508b1cac`. | PASS |
+| Late-event agreement after rename | The renamed reader still stored a previously unseen event 1 ms beyond the 24-hour window. The [contract difference](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader) remains open. | FAIL |
+| Helsinki cutover | Earlier preview results do not verify the new hostnames, receiver account or service unit. Check those during the [authorized cutover](../../../UptimeFinch/docs/runbooks/helsinki-preview.md#prepare-the-brand-cutover). | NOT RUN |
+
 ### Remaining P01 acceptance
 
 - **P01-01 and P01-02** await technical review of the pinned isolated selection, independent builds, compatibility and reversal. The private rehearsal cannot authorize production adoption.
-- **P01-03** needs Relavium's complete R5-01 baseline, approved ownership and compatible host versions. Review the paired examples with StatusTide and resolve the late-event discrepancy before real exchange.
+- **P01-03** needs Relavium's complete R5-01 baseline, approved ownership and compatible host versions. Review the paired examples with UptimeFinch and resolve the late-event discrepancy before real exchange.
 - **P01-04** awaits review of scope isolation, recovery, audit and replay against accepted application and contract inputs.
 - **P01-05** remains in progress. Reconcile the preview with the [intended deployment](../runbooks/private-environments.md), confirm actual sizing, costs, operator access, private routes and backup destinations, then demonstrate staging isolation and reversal under the appropriate authority.
-- **P01-06** awaits review of the local incident and delivery evidence and acceptance of P01-04 and P01-05. Keep independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#statustide-acceptance).
+- **P01-06** awaits review of the local incident and delivery evidence and acceptance of P01-04 and P01-05. Keep independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#uptimefinch-acceptance).
 
 **Review prompt.** Compare the follow-up from `8bdbaa3` through `dc70e55`. Check the actual workspace identity after a script swap and the source totals after repeated receipts. Confirm that stored history cannot reinstate a retired public family. Preserve the late-event finding until a pinned reader and its draft agree.

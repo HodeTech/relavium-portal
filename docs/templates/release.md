@@ -10,7 +10,7 @@ Identify the milestone, release owner, approving authority, UTC window, exact pr
 
 ## Decision evidence
 
-Use the [evidence verdicts](evidence.md#verdicts) for each required check. Identify missing results as incomplete and hold until all mandatory checks pass. Link the [P00-07 verdict](../roadmap/entry-review.md#real-integration), compatibility results, applicable scenario and review checks, risk review, restore rehearsal, [StatusTide results](../roadmap/verification.md#statustide-acceptance) and restricted commercial evidence. Include both teams' revisions, route map and observation policy, fallback and independent read evidence. Distinguish candidate approval, authorized live verification and public release.
+Use the [evidence verdicts](evidence.md#verdicts) for each required check. Identify missing results as incomplete and hold until all mandatory checks pass. Link the [P00-07 verdict](../roadmap/entry-review.md#real-integration), compatibility results, applicable scenario and review checks, risk review, restore rehearsal, [UptimeFinch results](../roadmap/verification.md#uptimefinch-acceptance) and restricted commercial evidence. Include both teams' revisions, route map and observation policy, fallback and independent read evidence. Distinguish candidate approval, authorized live verification and public release.
 
 ## Verdict and follow-up
 

@@ -62,7 +62,7 @@ Compare release IDs, offer IDs, capabilities, limits, card count, detail, search
 
 **Acceptance.** Verify propagation of the approved display correction and enforcement of a tighter limit while another review is pending. Withdraw an offer mid-stream. New calls fail immediately while the admitted call settles under its recorded revision. No older cached client can restore it. Publish a corrected revision and compare the four views again.
 
-**StatusTide check.** For [public health](../reference/statustide.md), distinguish a reachable catalog from a stale release. Test an obsolete family mapping after withdrawal without revealing the private deployment.
+**UptimeFinch check.** For [public health](../reference/uptimefinch.md), distinguish a reachable catalog from a stale release. Test an obsolete family mapping after withdrawal without revealing the private deployment.
 
 ## Phase exit
 
