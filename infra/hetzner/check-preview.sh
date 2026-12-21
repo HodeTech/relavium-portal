@@ -14,6 +14,7 @@ python3 -I -B - "$creds" <<'PY' || exit 2
 import netrc
 import os
 from pathlib import Path
+import shlex
 import stat
 import sys
 
@@ -30,6 +31,8 @@ for path in [root, *(root / f"{app}.netrc" for app in ("portal", "admin", "api",
         continue
     host = f"test-{path.stem}.relavium.ai"
     try:
+        # netrc collapses duplicate machines and fields into one mapping.
+        fields = shlex.split(path.read_text(), comments=True)
         credentials = netrc.netrc(str(path))
     except (netrc.NetrcParseError, OSError, ValueError):
         # Parser exceptions can include private file contents.
@@ -37,6 +40,8 @@ for path in [root, *(root / f"{app}.netrc" for app in ("portal", "admin", "api",
     if set(credentials.hosts) != {host} or credentials.macros:
         sys.exit("Expected credentials for one matching test host")
     login, _, password = credentials.hosts[host]
+    if fields != ["machine", host, "login", login, "password", password]:
+        sys.exit("Require one machine, login and password in that order")
     if not login or not password:
         sys.exit("Incomplete preview credentials")
 PY

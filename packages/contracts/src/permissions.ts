@@ -134,12 +134,25 @@ export const permissions = snapshot.pipe(
   }),
 );
 
+type Snapshot = z.infer<typeof permissions>;
+
+function advances(previous: Snapshot, next: Snapshot) {
+  if (next.revision < previous.revision || next.sequence < previous.sequence) return false;
+  // Both inputs have passed the same strict schema, including nested key ordering.
+  if (next.sequence === previous.sequence) return JSON.stringify(next) === JSON.stringify(previous);
+  return (
+    next.revision > previous.revision ||
+    JSON.stringify(next.saved) === JSON.stringify(previous.saved)
+  );
+}
+
 export function readPermissions(
   input: unknown,
   owner: string,
   minimumRevision: number,
   at: number,
   minimumSequence: number,
+  previous: unknown,
 ) {
   const result = permissions.safeParse(input instanceof Uint8Array ? decodeObject(input) : input);
   if (!result.success) return "unsupported";
@@ -155,5 +168,10 @@ export function readPermissions(
     Object.values(s.limits).some((l) => Date.parse(l.reset) <= at)
   )
     return "stale";
+  if (previous === null) return s;
+  const prior = permissions.safeParse(previous);
+  if (!prior.success) return "stale";
+  if (prior.data.owner !== owner) return "denied";
+  if (!advances(prior.data, s)) return "stale";
   return s;
 }

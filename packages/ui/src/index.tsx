@@ -172,6 +172,9 @@ function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: stri
             </select>
           </label>
           <div role="status" aria-atomic="true">
+            <div className="selection" aria-hidden="true">
+              {t.choice[index]}
+            </div>
             <div className="row">
               {sample.state !== "absent" && <h2>{t.heading}</h2>}
               <span>

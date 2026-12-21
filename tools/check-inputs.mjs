@@ -237,7 +237,7 @@ await assert.rejects(
 assert.deepEqual(remaining, [0, "SIGKILL"]);
 await scratch("portal-archive-", async (cwd) => {
   const unpack = () =>
-    execFileSync("python3", [join(process.cwd(), "tools/unpack-source.py")], {
+    execFileSync("/usr/bin/python3", [join(process.cwd(), "tools/unpack-source.py")], {
       cwd,
       stdio: "pipe",
     });

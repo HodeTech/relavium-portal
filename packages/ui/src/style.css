@@ -71,7 +71,19 @@ body:has(> .usage-preview) {
   line-height: 1.12;
   margin: 10px 0 32px;
 }
+.usage-preview .selection {
+  display: none;
+}
+/* A native select cannot wrap when the text alone is enlarged. */
+@container (width < 14rem) {
+  .usage-preview .selection {
+    display: block;
+    margin-bottom: 0.75rem;
+    font-weight: 600;
+  }
+}
 .usage-preview section {
+  container-type: inline-size;
   padding: clamp(18px, 5vw, 38px);
   background: white;
   border: 1px solid #d0dbd8;
@@ -131,8 +143,12 @@ body:has(> .usage-preview) {
   padding-inline-start: 12px;
   font-weight: 600;
 }
+#loading span {
+  display: block;
+}
 #loading,
 noscript p {
+  display: block;
   max-width: 42rem;
   margin: 10vh auto;
   padding: 1rem;

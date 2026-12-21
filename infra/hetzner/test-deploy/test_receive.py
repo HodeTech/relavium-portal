@@ -175,12 +175,13 @@ class Receipt(unittest.TestCase):
         external = self.root / "outside"
         external.write_bytes(b"synthetic")
         external.chmod(0o600)
+        digest = hashlib.sha256(b"static").hexdigest()
         for make in (lambda path: os.link(external, path), os.mkfifo, lambda path: path.symlink_to(external)):
             def unsafe(data, dest):
                 make(dest / "index.html")
             with patch.object(receive.runpy, "run_path", return_value={"inspect_archive": unsafe}), \
                     patch.object(receive.os, "fchmod") as chmod, self.assertRaisesRegex(ValueError, "Invalid staged"):
-                receive.publish("website", self.root, b"static", "b" * 40, hashlib.sha256(b"static").hexdigest())
+                receive.publish("website", self.root, b"static", "b" * 40, digest)
             chmod.assert_not_called()
             self.assertEqual(external.stat().st_mode & 0o777, 0o600)
             self.assertEqual(os.readlink(self.ci / "active"), "../original")

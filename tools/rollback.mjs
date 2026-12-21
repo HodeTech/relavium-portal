@@ -157,11 +157,13 @@ for (const previous of [{ ...input.body, revision: 2 }, fixtures.examples[0].bod
   assert.throws(() => projectAccount(wire(input), "owner-a", clock, previous));
 }
 assert.throws(() => projectAccount(input, "owner-a", clock, null));
-writeFileSync(
-  `${work}/snapshot`,
-  JSON.stringify(projectAccount(wire(input), "owner-a", clock, null)),
-);
 const supplement = JSON.parse(readFileSync("docs/reference/pilot-2.json", "utf8"));
+const compatible = supplement.examples.find(
+  (x) => x.body.kind === "account" && x.body.short.state === "unopened" && x.body.plan === "plus",
+);
+const projected = projectAccount(wire(compatible), "owner-a", clock, null);
+assert.deepEqual(projected, input);
+writeFileSync(`${work}/snapshot`, JSON.stringify(projected));
 const modern = supplement.examples.find(
   (x) => x.body.kind === "account" && x.body.short.state === "uncertain",
 );

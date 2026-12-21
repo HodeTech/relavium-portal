@@ -1041,6 +1041,28 @@ const recovered = unstableClock.finish(healthy);
 assert.equal(recovered.internal.capacityRefusalMs.n, 0);
 assert.equal(recovered.internal.complete, false);
 
+// The terminal slot may have rolled over before a failed clock read. Coverage
+// must remain incomplete even when the next minute has no collector yet.
+for (const buffered of [false, true]) {
+  now = start;
+  const lost = worker(rehearsal).observations(clock, sink);
+  now = Number.NaN;
+  assert.ok(!lost.terminal({ ...terminal, ended: start + 60001, result: "uncertain" }));
+  now = start + 61000;
+  if (buffered) assert.ok(lost.capacityRefusal(now, 5));
+  lost.finish(healthy);
+  for (let i = 0; i < 20; i++)
+    assert.ok(lost.terminal({ ...terminal, attempt: `ok-${i}`, ended: now }));
+  now = start + 120000;
+  const report = lost.finish(healthy).internal;
+  assert.equal(lost.status().rejected, 1);
+  assert.equal(report.eligible, 20);
+  assert.equal(report.complete, false);
+  assert.equal(report.health, "unknown");
+  now += 60000;
+  assert.ok(lost.finish(healthy).internal.complete);
+}
+
 now = start;
 // Losing the clock during enqueue or immediately afterwards taints the new
 // minute even if it ultimately receives enough successful attempts.

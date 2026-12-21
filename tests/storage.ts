@@ -172,6 +172,39 @@ async function verifyBinding(purchase: string) {
 }
 
 async function verifyPrivileges() {
+  const tables = await root`select relname,relrowsecurity,relforcerowsecurity from pg_class
+    where relnamespace='pilot'::regnamespace and relkind='r' order by relname`;
+  assert.deepEqual(
+    tables.map((t) => t.relname),
+    [
+      "access_history",
+      "authority",
+      "delivered",
+      "devices",
+      "invoices",
+      "outbox",
+      "owners",
+      "postings",
+      "purchases",
+      "receipts",
+    ],
+  );
+  assert.ok(tables.every((t) => t.relrowsecurity && t.relforcerowsecurity));
+  const policies = await root`select policyname,with_check from pg_policies
+    where schemaname='pilot' and tablename='postings' and roles='{p_effect}' order by policyname`;
+  assert.deepEqual(
+    policies.map((p) => p.policyname),
+    ["correction", "funding", "usage"],
+  );
+  for (const [i, purpose, role] of [
+    [0, "correction", "p_correct"],
+    [1, "fund", "p_worker"],
+    [2, "usage", "p_gateway"],
+  ] as const) {
+    const check = z.string().parse(policies[i]?.with_check);
+    assert.ok(check.includes(`purpose = '${purpose}'`));
+    assert.ok(check.includes(`authorized(scope, '${role}'`));
+  }
   assert.equal(
     (
       await root`select not rolcanlogin and not rolsuper and not rolbypassrls
@@ -308,8 +341,9 @@ async function stressCorrections() {
   let refused = 0;
   for (let i = 0; i < 100; i++) {
     const op = `use-${i}`;
+    const attempt = `attempt-${i}`;
     const usage =
-      await spend`select pilot.consume(${device},${lot},${op},${`attempt-${i}`},'rate',1) as id`;
+      await spend`select pilot.consume(${device},${lot},${op},${attempt},'rate',1) as id`;
     const target = uuid.parse(usage[0]?.id);
     const fix = (key: string) =>
       writers`select pilot.correct(${target},${key},1,'wrong-rate') as id`;

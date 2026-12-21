@@ -53,7 +53,9 @@ class Operator(unittest.TestCase):
         login.unlink()
         self.assertEqual(self.execute(HETZNER / "check-preview.sh").returncode, 2)
         for bad in ("", "machine", "machine test-admin.relavium.ai login user password synthetic",
-                    "machine test-gateway.relavium.ai login user"):
+                    "machine test-gateway.relavium.ai login user",
+                    "machine test-gateway.relavium.ai login user login another password synthetic",
+                    "machine test-gateway.relavium.ai login user password synthetic\n" * 2):
             login.write_text(bad)
             login.chmod(0o600)
             result = self.execute(HETZNER / "check-preview.sh")
@@ -222,6 +224,7 @@ class Dispatch(unittest.TestCase):
         self.pr_run = dict(id=100, run_number=12, run_attempt=1, event="pull_request",
                            head_branch="development", head_repository=dict(full_name=self.repo),
                            head_sha="b" * 40, pull_requests=[dict(number=1)],
+                           display_title="Portal PR 1 - " + "b" * 40,
                            status="completed", conclusion="success")
         self.push = dict(self.pr_run, head_sha=self.sha, head_branch="Master", event="push", pull_requests=[])
         policy = dict(custom_branch_policies=True, protected_branches=False)
@@ -315,6 +318,16 @@ gh() {
                 self.assertFalse(self.permits(step, **{key: value}))
         for ref in ("refs/heads/development", "refs/heads/master", "refs/tags/Master"):
             self.assertFalse(self.permits(step, GITHUB_REF=ref))
+
+    def test_closed_pr_requires_its_own_run(self):
+        step = "Require the merged PR"
+        failed = dict(self.pr_run, conclusion="failure")
+        for title in (None, "Portal PR 2 - " + "b" * 40, "Portal PR 1 - " + "c" * 40):
+            unrelated = dict(self.pr_run, display_title=title, pull_requests=[], run_number=15)
+            for runs in ([unrelated], [failed, unrelated]):
+                self.assertFalse(self.permits(step, dict(validation=dict(workflow_runs=runs))))
+            matching = dict(self.pr_run, pull_requests=[])
+            self.assertTrue(self.permits(step, dict(validation=dict(workflow_runs=[unrelated, matching]))))
 
     def test_release_eligibility(self):
         step = "Require the merged PR"

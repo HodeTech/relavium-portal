@@ -23,6 +23,8 @@ Use this logical model for migration and contract review. [ADR-0009](../decision
 
 A tenant-scoped relationship must include owner scope at every lookup, join, cache, export and asynchronous continuation. Revalidate membership when executing new work. Never reuse an account identifier from an untrusted message as an authorization decision.
 
+The isolated API and gateway accept fixture identities supplied by the harness. An object passing schema validation cannot prove session authenticity. Before attaching any request adapter, introduce a separate verified context type constructed only after session, device, owner and capability checks. Keep transport parameters separate and test mismatches at that adapter. Reassess the shared non-login function owner and its exact grants before moving beyond the disposable database.
+
 Keep provider credentials in the gateway secret service and CLI credentials on the client. Store processor references in place of payment details. Model payloads, streamed completions and generated media stay out of durable Portal data. Customer-submitted support text is a separate restricted category. Do not attach raw model input automatically.
 
 Before accepting a data category, name its purpose, processing location, access roles, retention, deletion behavior, backup treatment and reviewer. Resolve competing deletion, tax and dispute obligations at P00-04. Exercise removal from derived views, indexes, active sessions and restored copies. See [data standards](../standards/database-and-migrations.md).

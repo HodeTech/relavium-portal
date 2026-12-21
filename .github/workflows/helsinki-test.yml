@@ -1,5 +1,8 @@
 name: Helsinki test · Portal and Admin
 
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('Portal PR {0} - {1}', github.event.number, github.event.pull_request.head.sha) || format('Portal {0} - {1}', github.event_name, github.sha) }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -86,8 +89,11 @@ jobs:
           wg_unit=$(find "$tools/wg" -name 'wg-quick@.service' -type f)
           sed "s|/usr/bin/wg-quick|$tools/wg/usr/bin/wg-quick|g" "$wg_unit" > "$tools/wg-quick@.service"
           sed "s|/usr/bin/caddy|$tools/caddy|g" relavium-portal-preview.service > "$tools/relavium-portal-preview.service"
-          SYSTEMD_UNIT_PATH="$tools:" systemd-analyze --man=no verify "$PWD/previews.slice" \
-            "$tools/relavium-portal-preview.service" test-deploy/*-sshd.service
+          # verify prepends every input directory to its search path. Use one
+          # directory so the unmodified source unit cannot shadow the copy.
+          cp previews.slice test-deploy/*-sshd.service "$tools/"
+          cd "$tools"
+          SYSTEMD_UNIT_PATH="$tools:" systemd-analyze --man=no verify previews.slice ./*.service
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -190,17 +196,18 @@ jobs:
             jq -se --arg url "https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&pullRequest=$pr" '
               [.[].check_runs[] | select(.app.id == 12526 and .name == "SonarCloud Code Analysis" and
                 .details_url == $url)] | length == 1 and .[0].conclusion == "success"' >/dev/null
-          # A closed PR may no longer be listed on the run. The merged PR above
-          # binds the commit, source branch and repository independently.
+          # The event-derived title persists even if GitHub omits closed PR links.
+          # Check that binding before selecting the newest attempt for this PR.
           require_validation() {
             local event="$1" branch="$2" sha="$3"
             gh api "$repo/actions/workflows/helsinki-test.yml/runs?event=$event&branch=$branch&head_sha=$sha&per_page=100" --paginate |
               jq -se --arg event "$event" --arg branch "$branch" --arg sha "$sha" --argjson pr "$pr" '
                 [.[].workflow_runs[] | select(.head_sha == $sha and .event == $event and
-                  .head_branch == $branch and .head_repository.full_name == env.GITHUB_REPOSITORY)] |
+                  .head_branch == $branch and .head_repository.full_name == env.GITHUB_REPOSITORY and
+                  ($event != "pull_request" or .display_title == "Portal PR \($pr) - \($sha)"))] |
                 max_by(.run_number, .run_attempt, .id) |
                 .conclusion == "success" and .status == "completed" and
-                ($event != "pull_request" or ((.pull_requests // []) | length == 0 or any(.[]; .number == $pr)))' >/dev/null
+                ($event != "pull_request" or all((.pull_requests // [])[]; .number == $pr))' >/dev/null
           }
           require_validation pull_request development "$source"
           require_validation push Master "$GITHUB_SHA"

@@ -1,22 +1,36 @@
 -- Cluster roles belong to one disposable writer. Keep each file atomic even under autocommit.
 DO $migration$
-DECLARE public_schema CONSTANT text := 'public';
+DECLARE
+  public_schema CONSTANT text := 'public';
+  catalog_schema CONSTANT regnamespace := 'pg_catalog'::regnamespace;
+  custodian CONSTANT name := 'pilot';
+  account_role CONSTANT name := 'p_account';
+  receipts_role CONSTANT name := 'p_receipts';
+  worker_role CONSTANT name := 'p_worker';
+  gateway_role CONSTANT name := 'p_gateway';
+  correction_role CONSTANT name := 'p_correct';
+  audit_role CONSTANT name := 'p_audit';
+  account_identity CONSTANT name[] := ARRAY['owners','devices'];
+  purchase_documents CONSTANT name[] := ARRAY['purchases','invoices'];
+  receipt_writes CONSTANT name[] := purchase_documents || ARRAY['receipts','outbox']::name[];
+  immutable_history CONSTANT name[] := receipt_writes || ARRAY['access_history','delivered','postings']::name[];
+  relation_name name;
 BEGIN
 SET LOCAL lock_timeout = '2s';
 SET LOCAL search_path = pg_catalog,pg_temp;
 -- The pinned initdb creates pilot and predefined pg_* roles. User OIDs start at 16384.
-IF EXISTS (SELECT FROM pg_roles WHERE rolname <> 'pilot'
+IF EXISTS (SELECT FROM pg_roles WHERE rolname <> custodian
            AND (rolname !~ '^pg_' OR oid >= 16384 OR rolcanlogin OR rolsuper OR rolbypassrls))
    OR EXISTS (SELECT FROM pg_database WHERE datname NOT IN ('template0','template1','postgres'))
-   OR current_database() <> 'postgres' OR current_user <> 'pilot'
+   OR current_database() <> 'postgres' OR current_user <> custodian
    OR EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN (public_schema,'information_schema') AND nspname !~ '^pg_')
    OR EXISTS (SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass
               AND refobjid=public_schema::regnamespace)
-   OR EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql' OR extnamespace <> 'pg_catalog'::regnamespace)
-   OR EXISTS (SELECT FROM pg_proc WHERE pronamespace='pg_catalog'::regnamespace AND oid >= 16384)
-   OR EXISTS (SELECT FROM pg_class WHERE relnamespace='pg_catalog'::regnamespace AND oid >= 16384)
-   OR EXISTS (SELECT FROM pg_type WHERE typnamespace='pg_catalog'::regnamespace AND oid >= 16384)
-  THEN RAISE EXCEPTION 'fresh disposable cluster required' USING ERRCODE='55000'; END IF;
+   OR EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql' OR extnamespace <> catalog_schema)
+   OR EXISTS (SELECT FROM pg_proc WHERE pronamespace=catalog_schema AND oid >= 16384)
+   OR EXISTS (SELECT FROM pg_class WHERE relnamespace=catalog_schema AND oid >= 16384)
+   OR EXISTS (SELECT FROM pg_type WHERE typnamespace=catalog_schema AND oid >= 16384)
+  THEN RAISE object_not_in_prerequisite_state USING MESSAGE='fresh disposable cluster required'; END IF;
 CREATE ROLE p_account NOLOGIN;
 CREATE ROLE p_receipts NOLOGIN;
 CREATE ROLE p_worker NOLOGIN;
@@ -46,11 +60,14 @@ CREATE TABLE devices (
   active boolean NOT NULL DEFAULT true,
   PRIMARY KEY (scope,device)
 );
+-- Use the same allowlist for the binding constraint and the extra-membership check.
+EXECUTE format('CREATE FUNCTION pilot.service_roles() RETURNS name[] LANGUAGE sql IMMUTABLE RETURN %L::name[]',
+               ARRAY[account_role,receipts_role,worker_role,gateway_role,correction_role,audit_role]);
 CREATE TABLE authority (
   grant_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   principal name UNIQUE NOT NULL,
   scope uuid NOT NULL REFERENCES owners,
-  purpose name NOT NULL CHECK (purpose IN ('p_account','p_receipts','p_worker','p_gateway','p_correct','p_audit')),
+  purpose name NOT NULL CHECK (purpose = ANY(pilot.service_roles())),
   active boolean NOT NULL DEFAULT true
 );
 -- The login binding is provisioned only by the fixture owner.
@@ -102,7 +119,7 @@ BEGIN
     WHERE principal=session_user AND active AND scope=target AND a.purpose=expected
       AND pg_has_role(session_user,expected,'usage')
       AND NOT EXISTS (
-        SELECT FROM unnest(ARRAY['p_account','p_receipts','p_worker','p_gateway','p_correct','p_audit','p_effect']::name[]) AS role_name
+        SELECT FROM unnest(pilot.service_roles() || ARRAY['p_effect'::name]) AS role_name
         WHERE role_name<>expected AND pg_has_role(session_user,role_name,'member')));
 END
 $$;
@@ -172,7 +189,7 @@ CREATE TABLE postings (
   original_micro_usd bigint,
   micro_usd bigint NOT NULL CHECK (micro_usd<>0),
   actor name NOT NULL DEFAULT session_user,
-  reason text NOT NULL CHECK(reason IN ('confirmed','measured','duplicate-meter','wrong-rate')),
+  reason text NOT NULL, -- the purpose-specific constraint below fixes the allowed reasons
   posted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY(scope,posting), UNIQUE(scope,purchase,posting,micro_usd),
   FOREIGN KEY(scope,purchase) REFERENCES purchases,
@@ -194,55 +211,45 @@ CREATE TABLE postings (
 CREATE UNIQUE INDEX single_funding ON postings(scope,purchase) WHERE purpose='fund';
 CREATE UNIQUE INDEX single_attempt ON postings(scope,attempt) WHERE purpose='usage';
 CREATE INDEX by_purchase ON postings(scope,purchase);
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['owners','devices','access_history','purchases','receipts','invoices','outbox','delivered','postings'] LOOP
-    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',t);
-    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',t);
-  END LOOP;
-END
-$$;
+FOREACH relation_name IN ARRAY account_identity || immutable_history LOOP
+  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',relation_name);
+  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',relation_name);
+END LOOP;
 -- Direct readers and effect functions have separate policies. Check the login's
 -- purpose even inside a definer. Grant writing only to the effects that need it.
-CREATE POLICY account ON owners FOR SELECT TO p_account USING (authorized(scope,'p_account'));
-CREATE POLICY account ON devices FOR SELECT TO p_account USING (authorized(scope,'p_account'));
-CREATE POLICY account ON purchases FOR SELECT TO p_account USING (authorized(scope,'p_account'));
-CREATE POLICY account ON invoices FOR SELECT TO p_account USING (authorized(scope,'p_account'));
-CREATE POLICY account ON postings FOR SELECT TO p_account USING (authorized(scope,'p_account'));
-CREATE POLICY worker ON outbox FOR SELECT TO p_worker USING (authorized(scope,'p_worker'));
-CREATE POLICY worker ON delivered FOR SELECT TO p_worker USING (authorized(scope,'p_worker'));
+FOREACH relation_name IN ARRAY account_identity || purchase_documents || 'postings'::name LOOP
+  EXECUTE format('CREATE POLICY account ON %I FOR SELECT TO %I USING (authorized(scope,%L))',
+                 relation_name,account_role,account_role);
+END LOOP;
+FOREACH relation_name IN ARRAY ARRAY['outbox','delivered'] LOOP
+  EXECUTE format('CREATE POLICY worker ON %I FOR SELECT TO %I USING (authorized(scope,%L))',
+                 relation_name,worker_role,worker_role);
+END LOOP;
 
-CREATE POLICY receipt ON owners FOR SELECT TO p_effect USING (authorized(scope,'p_receipts'));
-CREATE POLICY receipt ON purchases TO p_effect USING (authorized(scope,'p_receipts'));
-CREATE POLICY receipt ON receipts TO p_effect USING (authorized(scope,'p_receipts'));
-CREATE POLICY receipt ON invoices TO p_effect USING (authorized(scope,'p_receipts'));
-CREATE POLICY receipt ON outbox TO p_effect USING (authorized(scope,'p_receipts'));
-CREATE POLICY worker_effect ON purchases FOR SELECT TO p_effect USING (authorized(scope,'p_worker'));
-CREATE POLICY worker_effect ON outbox FOR SELECT TO p_effect USING (authorized(scope,'p_worker'));
-CREATE POLICY worker_effect ON delivered TO p_effect USING (authorized(scope,'p_worker'));
-CREATE POLICY device_lock ON devices TO p_effect USING (authorized(scope,'p_gateway')) WITH CHECK (false);
-CREATE POLICY usage ON postings TO p_effect USING (authorized(scope,'p_gateway'))
-  WITH CHECK (purpose='usage' AND authorized(scope,'p_gateway'));
-CREATE POLICY correction ON postings TO p_effect USING (authorized(scope,'p_correct'))
-  WITH CHECK (purpose='correction' AND authorized(scope,'p_correct'));
-CREATE POLICY funding ON postings FOR INSERT TO p_effect
-  WITH CHECK (purpose='fund' AND authorized(scope,'p_worker'));
+EXECUTE format('CREATE POLICY receipt ON owners FOR SELECT TO p_effect USING (authorized(scope,%L))',receipts_role);
+FOREACH relation_name IN ARRAY receipt_writes LOOP
+  EXECUTE format('CREATE POLICY receipt ON %I TO p_effect USING (authorized(scope,%L))',relation_name,receipts_role);
+END LOOP;
+EXECUTE format('CREATE POLICY worker_effect ON purchases FOR SELECT TO p_effect USING (authorized(scope,%L))',worker_role);
+EXECUTE format('CREATE POLICY worker_effect ON outbox FOR SELECT TO p_effect USING (authorized(scope,%L))',worker_role);
+EXECUTE format('CREATE POLICY worker_effect ON delivered TO p_effect USING (authorized(scope,%L))',worker_role);
+EXECUTE format('CREATE POLICY device_lock ON devices TO p_effect USING (authorized(scope,%L)) WITH CHECK (false)',gateway_role);
+EXECUTE format('CREATE POLICY usage ON postings TO p_effect USING (authorized(scope,%1$L))
+                WITH CHECK (purpose=''usage'' AND authorized(scope,%1$L))',gateway_role);
+EXECUTE format('CREATE POLICY correction ON postings TO p_effect USING (authorized(scope,%1$L))
+                WITH CHECK (purpose=''correction'' AND authorized(scope,%1$L))',correction_role);
+EXECUTE format('CREATE POLICY funding ON postings FOR INSERT TO p_effect
+                WITH CHECK (purpose=''fund'' AND authorized(scope,%L))',worker_role);
 
 CREATE FUNCTION protect_history() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog,pilot,pg_temp AS $$
 BEGIN
   RAISE EXCEPTION 'append-only history' USING ERRCODE='55000';
 END
 $$;
-DO $$
-DECLARE t text;
-BEGIN
-  FOREACH t IN ARRAY ARRAY['access_history','purchases','receipts','invoices','outbox','delivered','postings'] LOOP
-    EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON %I '
-                   'FOR EACH STATEMENT EXECUTE FUNCTION protect_history()',t);
-  END LOOP;
-END
-$$;
+FOREACH relation_name IN ARRAY immutable_history LOOP
+  EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON %I '
+                 'FOR EACH STATEMENT EXECUTE FUNCTION protect_history()',relation_name);
+END LOOP;
 CREATE TRIGGER keep_binding BEFORE DELETE OR TRUNCATE ON authority FOR EACH STATEMENT EXECUTE FUNCTION protect_history();
 CREATE TRIGGER keep_binding BEFORE DELETE OR TRUNCATE ON devices FOR EACH STATEMENT EXECUTE FUNCTION protect_history();
 GRANT SELECT ON devices,owners,purchases,receipts,invoices,outbox,delivered,postings TO p_effect;
@@ -251,6 +258,13 @@ GRANT UPDATE(active) ON devices TO p_effect;
 GRANT SELECT ON owners,devices,invoices,purchases TO p_account;
 GRANT SELECT (scope,posting,purchase,purpose,operation,attempt,original,micro_usd,posted_at) ON postings TO p_account;
 GRANT SELECT ON outbox,delivered TO p_worker;
+
+-- Every effect gives the same bounded response for a changed retry.
+CREATE FUNCTION reject_conflict() RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog,pilot,pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'conflict';
+END
+$$;
 
 -- One intent per payment. Repeated provider event IDs and repeated economic outcomes are separate checks.
 CREATE FUNCTION receive(expected_owner opaque,order_ref opaque,ev opaque,external_ref opaque,op opaque,amount bigint,occurred timestamptz) RETURNS uuid
@@ -264,14 +278,14 @@ BEGIN
   IF p IS NULL THEN
     SELECT purchase INTO p FROM pilot.purchases
       WHERE scope=s AND external_id=external_ref AND order_id=order_ref AND operation=op AND micro_usd=amount;
-    IF NOT FOUND THEN RAISE EXCEPTION 'conflict'; END IF;
+    IF NOT FOUND THEN PERFORM pilot.reject_conflict(); END IF;
   ELSE
     INSERT INTO pilot.invoices(scope,purchase) VALUES(s,p);
     INSERT INTO pilot.outbox(scope,purchase) VALUES(s,p);
   END IF;
   INSERT INTO pilot.receipts(scope,event_id,purchase,occurred_at) VALUES(s,ev,p,occurred) ON CONFLICT DO NOTHING;
   IF NOT EXISTS (SELECT 1 FROM pilot.receipts WHERE scope=s AND event_id=ev AND purchase=p AND occurred_at=occurred)
-    THEN RAISE EXCEPTION 'conflict'; END IF;
+    THEN PERFORM pilot.reject_conflict(); END IF;
   RETURN p;
 END
 $$;
@@ -301,7 +315,7 @@ BEGIN
   SELECT * INTO prior FROM pilot.postings WHERE scope=s AND purpose='usage' AND attempt=physical;
   IF FOUND THEN
     IF ROW(prior.operation,prior.device,prior.purchase,prior.rate,prior.micro_usd) IS DISTINCT FROM ROW(op,device_id,lot,price,-amount)
-      THEN RAISE EXCEPTION 'conflict'; END IF;
+      THEN PERFORM pilot.reject_conflict(); END IF;
     RETURN prior.posting;
   END IF;
   IF amount IS NULL OR amount<=0 OR
@@ -326,7 +340,7 @@ BEGIN
   IF NOT FOUND THEN
     SELECT posting INTO result FROM pilot.postings WHERE scope=s AND original=target AND operation=op
       AND micro_usd=amount AND reason=why;
-    IF NOT FOUND THEN RAISE EXCEPTION 'conflict'; END IF;
+    IF NOT FOUND THEN PERFORM pilot.reject_conflict(); END IF;
   END IF;
   RETURN result;
 END

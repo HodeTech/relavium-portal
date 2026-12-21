@@ -16,6 +16,9 @@ HOME = "/var/empty/test-deploy"
 APPS = ("website", "catalog", "portal")
 ROOT_UID = 0
 ACTIVE = "ci/active"
+# Pin the two WireGuard host routes independently of the staged listener.
+PORTAL_SERVER = ipaddress.IPv4Interface("10.203.77.1/32")
+PORTAL_PEER = ipaddress.IPv4Interface("10.203.77.2/32")
 
 
 def check_destination(path, *, directory=False):
@@ -74,8 +77,8 @@ def check_ssh_policy(config, *, portal=False):
     directory = "portal-test" if portal else "test-deploy"
     receiver = ("portal/" if portal else "") + "receive.py"
     expected = {
-        "port": [port], "listenaddress": [("10.203.77.1" if portal else address) + ":" + port],
-        "allowusers": ["test-portal@10.203.77.2"] if portal else ["test-website", "test-catalog"],
+        "port": [port], "listenaddress": [f"{PORTAL_SERVER.ip if portal else address}:{port}"],
+        "allowusers": [f"test-portal@{PORTAL_PEER.ip}"] if portal else ["test-website", "test-catalog"],
         "authorizedkeysfile": [f"/etc/ssh/{directory}/%u.keys"],
         "authenticationmethods": ["publickey"], "maxsessions": ["1"],
         "authorizedkeyscommand": ["none"], "trustedusercakeys": ["none"],

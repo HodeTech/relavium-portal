@@ -40,7 +40,7 @@ const pending = refunds.find((b) => b.state === "pending");
 const decisions = refunds.filter((b) => b.state !== "pending");
 const unopened = { state: "unopened", next: "first", usedBps: 0 };
 const bytes = (value: string) => new TextEncoder().encode(value);
-function checkVersions() {
+function checkOriginalVersions() {
   // Freeze the actual 34d82de vectors and independent 3302d7b reader across writer changes.
   for (const [path, digest] of [
     [
@@ -50,44 +50,69 @@ function checkVersions() {
     ["tests/prior/main.ts", "e0bdf2c482f1ad5781742037cf8b25e72b014622de580a47cd54736eeeff9758"],
   ] as const)
     assert.equal(createHash("sha256").update(readFileSync(path)).digest("hex"), digest);
-  for (const old of original.examples) {
-    const kind = old.body.kind;
-    if (kind === "account" || kind === "lookup") {
-      assert.deepEqual(read(old, clock, owner, ["pilot-1"], null), old.body);
-      assert.equal(read(old, clock, owner, ["pilot-2"], null), "unsupported");
-      assert.equal(read(old, clock, "other", versions, null), "denied");
-      if (kind === "account")
-        assert.deepEqual(projectAccount(bytes(JSON.stringify(old)), owner, clock, null), old);
-      if (kind === "lookup" || old.body.short.state === "uncertain")
-        assert.equal(
-          read({ ...old, version: "pilot-2" }, clock, owner, versions, null),
-          "unsupported",
-        );
-    } else if (serviceVersion(kind) === "pilot-2") {
-      assert.equal(read(old, clock, owner, versions, null), "unsupported");
-      if (kind !== "withdraw")
-        assert.equal(
-          read({ ...old, version: "pilot-2" }, clock, owner, versions, null),
-          "unsupported",
-        );
-    }
-  }
+  for (const old of original.examples) checkOriginalEnvelope(old);
   for (const old of [original.controls.initial, original.controls.final])
-    assert.equal(readPermissions(old, owner, 1, clock, 1), "unsupported");
-  assert.deepEqual([...new Set(supplement.examples.map((x) => x.body.kind))].sort(), [
-    "account",
-    "approval",
-    "device",
-    "lookup",
-    "offer",
-    "order",
-    "payment",
-    "public",
-    "receipt",
-    "refund",
-    "status",
-    "withdraw",
-  ]);
+    assert.equal(readPermissions(old, owner, 1, clock, 1, null), "unsupported");
+}
+function checkOriginalEnvelope(old: (typeof original.examples)[number]) {
+  const kind = old.body.kind;
+  if (kind === "account" || kind === "lookup") {
+    assert.deepEqual(read(old, clock, owner, ["pilot-1"], null), old.body);
+    assert.equal(read(old, clock, owner, ["pilot-2"], null), "unsupported");
+    assert.equal(read(old, clock, "other", versions, null), "denied");
+    if (kind === "account")
+      assert.deepEqual(projectAccount(bytes(JSON.stringify(old)), owner, clock, null), old);
+    if (kind === "lookup" || old.body.short.state === "uncertain")
+      assert.equal(
+        read({ ...old, version: "pilot-2" }, clock, owner, versions, null),
+        "unsupported",
+      );
+  } else if (serviceVersion(kind) === "pilot-2") {
+    assert.equal(read(old, clock, owner, versions, null), "unsupported");
+    if (kind !== "withdraw")
+      assert.equal(
+        read({ ...old, version: "pilot-2" }, clock, owner, versions, null),
+        "unsupported",
+      );
+  }
+}
+function checkRollbackProjection(item: (typeof fixtures.examples)[number]) {
+  assert.equal(read(item, clock, owner, ["pilot-1"], null), "unsupported");
+  const legacy = { ...item, version: "pilot-1" };
+  if (item.body.kind !== "account") {
+    assert.equal(read(legacy, clock, owner, versions, null), "unsupported");
+    return;
+  }
+  const encoded = bytes(JSON.stringify(item));
+  assert.deepEqual(projectAccount(encoded, owner, clock, null, "pilot-2"), item);
+  const w = item.body.short;
+  if (w.state === "uncertain" || "pausedSeconds" in w) {
+    assert.throws(() => projectAccount(encoded, owner, clock, null), /unavailable/);
+    assert.equal(read(legacy, clock, owner, versions, null), "unsupported");
+    return;
+  }
+  assert.deepEqual(projectAccount(encoded, owner, clock, null), legacy);
+  assert.deepEqual(read(legacy, clock, owner, versions, null), item.body);
+}
+function checkVersions() {
+  checkOriginalVersions();
+  assert.deepEqual(
+    [...new Set(supplement.examples.map((x) => x.body.kind))].sort((a, b) => a.localeCompare(b)),
+    [
+      "account",
+      "approval",
+      "device",
+      "lookup",
+      "offer",
+      "order",
+      "payment",
+      "public",
+      "receipt",
+      "refund",
+      "status",
+      "withdraw",
+    ],
+  );
   assert.equal(supplement.examples.length, 44);
   for (const item of fixtures.examples) {
     assert.equal(item.version, serviceVersion(item.body.kind));
@@ -97,22 +122,7 @@ function checkVersions() {
       read(bytes(JSON.stringify(item)), clock, owner, versions, previous, publication),
       item.body,
     );
-    if (item.version === "pilot-2") {
-      assert.equal(read(item, clock, owner, ["pilot-1"], null), "unsupported");
-      const legacy = { ...item, version: "pilot-1" };
-      const encoded = bytes(JSON.stringify(item));
-      if (item.body.kind === "account") {
-        assert.deepEqual(projectAccount(encoded, owner, clock, null, "pilot-2"), item);
-        const w = item.body.short;
-        if (w.state !== "uncertain" && !("pausedSeconds" in w)) {
-          assert.deepEqual(projectAccount(encoded, owner, clock, null), legacy);
-          assert.deepEqual(read(legacy, clock, owner, versions, null), item.body);
-        } else {
-          assert.throws(() => projectAccount(encoded, owner, clock, null), /unavailable/);
-          assert.equal(read(legacy, clock, owner, versions, null), "unsupported");
-        }
-      } else assert.equal(read(legacy, clock, owner, versions, null), "unsupported");
-    }
+    if (item.version === "pilot-2") checkRollbackProjection(item);
     assert.equal(read(item, clock, owner, [], null), "unsupported");
     assert.equal(read(item, Date.parse(item.expires), owner, versions, null), "stale");
     assert.equal(read({ ...item, version: "next" }, clock, owner, versions, null), "unsupported");
@@ -203,7 +213,10 @@ function checkDeviceTransitions() {
     "revoked",
   ];
   const devices = bodies.filter((b) => b.kind === "device");
-  assert.deepEqual(devices.map((x) => x.state).sort(), [...states].sort());
+  assert.deepEqual(
+    devices.map((x) => x.state).sort((a, b) => a.localeCompare(b)),
+    [...states].sort((a, b) => a.localeCompare(b)),
+  );
   for (const prior of devices) {
     for (const state of states) {
       const body = { ...prior, state, revision: prior.revision + 1 };
@@ -301,7 +314,7 @@ function checkBounds() {
     { body: { ...challenge.body, expires: "2026-12-19T14:04:59Z" } },
   ])
     assert.equal(read({ ...challenge, ...change }, clock, null, versions, null), "unsupported");
-  for (const at of [clock - 1, NaN, Infinity, clock + 0.5])
+  for (const at of [clock - 1, Number.NaN, Infinity, clock + 0.5])
     assert.equal(read(challenge, at, null, versions, null), "stale");
   const basis = { ...request.body.basis, unknown: "x" };
   assert.equal(
@@ -329,7 +342,7 @@ function checkBounds() {
   for (const value of ["0.000000", "0.000001", "999999999999.999999"])
     assert.equal(usd.parse(value), value);
   assert.equal(stamp(1000), "1970-01-01T00:00:01Z");
-  for (const value of [1500, 1000.1, NaN, Infinity]) assert.throws(() => stamp(value));
+  for (const value of [1500, 1000.1, Number.NaN, Infinity]) assert.throws(() => stamp(value));
 }
 function checkReplay() {
   const sample = (kind: string, state?: string) => {
@@ -579,7 +592,10 @@ function checkPolicy() {
       assert.equal(p.reserveFallback(owner, "op-held", 3000001n), false);
       assert.ok(p.reserveFallback(owner, "op-held", 1000000n));
       const held = p.read(owner);
-      assert.equal(readPermissions(before, owner, held.revision, clock, held.sequence), "stale");
+      assert.equal(
+        readPermissions(before, owner, held.revision, clock, held.sequence, held),
+        "stale",
+      );
       assert.equal(held.limits.daily.remaining, "2000000");
       assert.ok(held.effective.fallback.enabled && held.effective.extra.enabled);
     }
@@ -715,6 +731,7 @@ function checkEffective(current: ReturnType<Policy["read"]>, settled: ReturnType
         snapshot.revision,
         clock,
         snapshot.sequence,
+        null,
       ),
       snapshot,
     );
@@ -737,36 +754,89 @@ function checkEffective(current: ReturnType<Policy["read"]>, settled: ReturnType
   }
 
   assert.equal(
-    readPermissions(fixtures.controls.initial, owner, current.revision, clock, current.sequence),
+    readPermissions(
+      fixtures.controls.initial,
+      owner,
+      current.revision,
+      clock,
+      current.sequence,
+      current,
+    ),
     "stale",
   );
   assert.equal(read(fixtures.examples[0], clock, owner, versions, 2), "stale");
+}
+function checkPermissionHistory() {
+  const { initial, final, afterRefusal } = supplement.snapshots;
+  // Deliberately low floors isolate comparison against the last trusted body.
+  const next = (input: unknown, prior: unknown) =>
+    readPermissions(input, owner, 1, clock, 1, prior);
+  assert.deepEqual(next(initial, null), initial);
+  assert.deepEqual(next(final, initial), final);
+  assert.deepEqual(next(afterRefusal, final), afterRefusal);
+  assert.equal(next(final, afterRefusal), "stale");
+  assert.equal(next({ ...afterRefusal, revision: final.revision - 1 }, final), "stale");
+  assert.equal(next({ ...final, revision: final.revision + 1 }, afterRefusal), "stale");
+  assert.equal(next({ ...final, revision: final.revision + 1 }, final), "stale");
+  assert.equal(next({ ...afterRefusal, sequence: final.sequence }, final), "stale");
+  assert.equal(next({ ...final, effectiveAt: "2026-12-19T13:59:59Z" }, final), "stale");
+  assert.equal(next(afterRefusal, { ...final, owner: "other" }), "denied");
+  for (const invalid of [undefined, {}, final.revision, { ...final, sequence: 0 }])
+    assert.equal(next(afterRefusal, invalid), "stale");
+  const reordered = (obj: object) => Object.fromEntries(Object.entries(obj).reverse());
+  const replay = {
+    ...reordered(final),
+    saved: reordered(final.saved),
+    limits: reordered(final.limits),
+  };
+  assert.deepEqual(next(bytes(JSON.stringify(replay)), final), final);
+  assert.deepEqual(next(final, replay), final);
+
+  // Same revision permits genuine changes to available capacity only.
+  const changed = structuredClone(afterRefusal);
+  changed.saved.backup = "backup-b";
+  assert.deepEqual(permissions.parse(changed), changed);
+  assert.equal(next(changed, final), "stale");
+  const edited = { ...changed, revision: final.revision + 1 };
+  assert.deepEqual(next(edited, final), edited);
+  const reenabled = structuredClone(afterRefusal);
+  reenabled.saved.extra = true;
+  reenabled.effective.extra = { enabled: true, reason: "allowed" };
+  reenabled.effective.fallback = { enabled: true, reason: "allowed" };
+  assert.deepEqual(permissions.parse(reenabled), reenabled);
+  assert.equal(next(reenabled, final), "stale");
+  assert.equal(next(reenabled, afterRefusal), "stale");
+  assert.equal(readPermissions(afterRefusal, owner, final.revision + 1, clock, 1, final), "stale");
+  assert.equal(
+    readPermissions(afterRefusal, owner, 1, clock, afterRefusal.sequence + 1, final),
+    "stale",
+  );
 }
 function checkPermissionBounds() {
   const { final: s } = fixtures.controls;
   const { revision, sequence } = s;
   const reset = Date.parse(s.limits.daily.reset);
-  assert.equal(readPermissions(s, "other", revision, clock, sequence), "denied");
+  assert.equal(readPermissions(s, "other", revision, clock, sequence, null), "denied");
   assert.equal(
-    readPermissions({ ...s, owner: "other" }, owner, revision, clock, sequence),
+    readPermissions({ ...s, owner: "other" }, owner, revision, clock, sequence, null),
     "denied",
   );
   assert.equal(
-    readPermissions({ ...s, version: "pilot-1" }, owner, revision, clock, sequence),
+    readPermissions({ ...s, version: "pilot-1" }, owner, revision, clock, sequence, null),
     "unsupported",
   );
   assert.equal(
-    readPermissions({ ...s, tenant: "other" }, owner, revision, clock, sequence),
+    readPermissions({ ...s, tenant: "other" }, owner, revision, clock, sequence, null),
     "unsupported",
   );
-  assert.equal(readPermissions(s, owner, revision + 1, clock, sequence), "stale");
-  assert.equal(readPermissions(s, owner, revision, clock, sequence + 1), "stale");
-  assert.deepEqual(readPermissions(s, owner, revision, reset - 1, sequence), s);
-  for (const at of [clock - 1, reset, reset + 1, NaN, Infinity, -Infinity, clock + 0.5])
-    assert.equal(readPermissions(s, owner, revision, at, sequence), "stale");
-  for (const floor of [NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    assert.equal(readPermissions(s, owner, floor, clock, sequence), "stale");
-    assert.equal(readPermissions(s, owner, revision, clock, floor), "stale");
+  assert.equal(readPermissions(s, owner, revision + 1, clock, sequence, null), "stale");
+  assert.equal(readPermissions(s, owner, revision, clock, sequence + 1, null), "stale");
+  assert.deepEqual(readPermissions(s, owner, revision, reset - 1, sequence, null), s);
+  for (const at of [clock - 1, reset, reset + 1, Number.NaN, Infinity, -Infinity, clock + 0.5])
+    assert.equal(readPermissions(s, owner, revision, at, sequence, null), "stale");
+  for (const floor of [Number.NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(readPermissions(s, owner, floor, clock, sequence, null), "stale");
+    assert.equal(readPermissions(s, owner, revision, clock, floor, null), "stale");
   }
   for (const key of ["daily", "monthly", "automatic"] as const) {
     const period = s.limits[key];
@@ -785,13 +855,13 @@ function checkPermissionBounds() {
     ]) {
       const limits = { ...s.limits, [key]: { ...period, ...change } };
       assert.equal(
-        readPermissions({ ...s, limits }, owner, revision, clock, sequence),
+        readPermissions({ ...s, limits }, owner, revision, clock, sequence, null),
         "unsupported",
       );
     }
     const limits = { ...s.limits, [key]: { ...period, reset: "2026-12-19T14:00:01Z" } };
     assert.equal(
-      readPermissions({ ...s, limits }, owner, revision, clock + 1000, sequence),
+      readPermissions({ ...s, limits }, owner, revision, clock + 1000, sequence, null),
       "stale",
     );
   }
@@ -800,10 +870,10 @@ function checkPermissionBounds() {
   missing.saved.monthly = null;
   missing.limits.monthly.remaining = null;
   missing.effective.monthly = { enabled: false, reason: "disabled" };
-  assert.equal(readPermissions(missing, owner, revision, clock, sequence), "unsupported");
+  assert.equal(readPermissions(missing, owner, revision, clock, sequence, null), "unsupported");
   missing.saved.fallback = false;
   missing.effective.fallback = { enabled: false, reason: "disabled" };
-  assert.deepEqual(readPermissions(missing, owner, revision, clock, sequence), missing);
+  assert.deepEqual(readPermissions(missing, owner, revision, clock, sequence, null), missing);
   assert.throws(() => capacity(null, { committed: -1n, pending: 0n, reset: s.limits.daily.reset }));
   assert.throws(() => capacity(null, { committed: 0n, pending: -1n, reset: s.limits.daily.reset }));
 }
@@ -1179,6 +1249,7 @@ checkDeviceTransitions();
 checkStatus();
 checkBounds();
 checkPermissionBounds();
+checkPermissionHistory();
 checkWire();
 checkRevisions();
 checkReplay();

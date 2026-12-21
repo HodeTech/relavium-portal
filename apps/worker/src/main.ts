@@ -25,15 +25,30 @@ export function worker(input: unknown) {
       }
       let current = initial(exporter.sample());
       let following: Minute | undefined;
+      let unplacedLoss = false;
       let rejected = 0;
       function advance(slot: number) {
         if (following?.start === slot) return following;
         if (following) rejected += following.collected;
         return new Minute(slot);
       }
-      function select(ended: number | undefined) {
+      function sample() {
         const now = exporter.sample();
         current ??= initial(now);
+        // An invalid reading cannot tell us whether the rejected observation
+        // crossed a boundary. Resolve that gap before choosing or closing a slot.
+        if (unplacedLoss && current && Number.isSafeInteger(now)) {
+          const slot = Math.floor(now / 60000) * 60000;
+          if (slot > current.start) {
+            following = advance(slot);
+            following.invalidate();
+          }
+          unplacedLoss = false;
+        }
+        return now;
+      }
+      function select(ended: number | undefined) {
+        const now = sample();
         if (!current) {
           rejected++;
           return;
@@ -46,6 +61,7 @@ export function worker(input: unknown) {
           ended > now
         ) {
           current.invalidate();
+          if (!Number.isSafeInteger(now)) unplacedLoss = true;
           const slot = Math.floor(now / 60000) * 60000;
           if (slot > current.start && (!following || slot > following.start))
             following = advance(slot);
@@ -68,8 +84,7 @@ export function worker(input: unknown) {
         return following;
       }
       function finishIfDue(gauges: unknown) {
-        const now = exporter.sample();
-        current ??= initial(now);
+        const now = sample();
         if (!current) return;
         let next = Math.floor(now / 60000) * 60000;
         if (!Number.isSafeInteger(now)) {

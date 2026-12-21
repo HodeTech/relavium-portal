@@ -105,10 +105,10 @@ function previewFiles(entries, base, name) {
   </head>
   <body>
     <div id="root">
-      <div id="loading" role="status">
-        <p lang="en">Loading the preview… If it takes too long, reload this page.</p>
-        <p lang="tr">Önizleme yükleniyor… Uzun sürerse sayfayı yenileyin.</p>
-      </div>
+      <output id="loading">
+        <span lang="en">Loading the preview… If it takes too long, reload this page.</span>
+        <span lang="tr">Önizleme yükleniyor… Uzun sürerse sayfayı yenileyin.</span>
+      </output>
       <noscript><p role="alert">Enable JavaScript and reload the page. <span lang="tr">JavaScript’i etkinleştirip sayfayı yenileyin.</span></p></noscript>
     </div>
   </body>

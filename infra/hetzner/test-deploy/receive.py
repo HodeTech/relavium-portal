@@ -215,8 +215,7 @@ def check_reader(release):
             time.sleep(0.3)
 
 
-def check_access(app, root, release):
-    # Both Caddy and the restricted receiver must reach the selected release.
+def caddy_permissions(app, root, release):
     # Only static operator baselines may use Caddy's group for file contents.
     shared = app in ("website", "catalog") and release.parent == root
     if shared:
@@ -231,6 +230,11 @@ def check_access(app, root, release):
         shift = 3 if info.st_gid in groups else 0
         return info.st_mode & (bit << shift)
 
+    return allowed
+
+
+def check_preview_path(root, release, allowed):
+    # Both Caddy and the restricted receiver must reach the selected release.
     for directory in (root.parent, root, root / "ci"):
         try:
             info = directory.lstat()
@@ -242,6 +246,11 @@ def check_access(app, root, release):
                 and allowed(info, 0o001), "Untraversable preview path")
         if directory == root / "ci":
             require(info.st_mode & 0o700 == 0o700, "Inaccessible receiver directory")
+
+
+def check_access(app, root, release):
+    allowed = caddy_permissions(app, root, release)
+    check_preview_path(root, release, allowed)
     stack = [release]
     while stack:
         path = stack.pop()

@@ -10,7 +10,7 @@ function policyFrom(caddy) {
     [18789, "admin"],
   ]) {
     const block = `http://:${port} { import preview ${app} }`;
-    assert.ok(caddy.split(/\s+/).join(" ").includes(block), "Missing preview import");
+    assert.ok(caddy.replaceAll(/\s+/g, " ").includes(block), "Missing preview import");
   }
   const snippet = caddy.split("(preview) {")[1]?.split("\n}")[0];
   assert.ok(snippet?.includes("Content-Security-Policy"), "Policy outside preview");
@@ -230,6 +230,27 @@ async function confirmState(page, lang, index) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
+async function checkLargeText(page, lang) {
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+  });
+  const selection = page.locator(".selection");
+  for (const index of [2, 9]) {
+    await page.getByRole("combobox").selectOption({ index });
+    await selection.waitFor({ state: "visible" });
+    assert.equal(await selection.innerText(), languages[lang].options[index]);
+    assert.ok(
+      await selection.evaluate(
+        (node) =>
+          node.scrollWidth <= node.clientWidth &&
+          node.scrollHeight <= node.clientHeight &&
+          document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+}
+
 async function forcedContrast(page) {
   assert.ok(await page.evaluate(() => matchMedia("(forced-colors: active)").matches));
   const styles = await page
@@ -282,6 +303,7 @@ async function exercise(page, name, revision) {
       await page.getByRole("combobox").selectOption({ index });
       await confirmState(page, lang, index);
     }
+    await checkLargeText(page, lang);
     await page.getByRole("combobox").selectOption({ index: 7 });
     await page.getByRole("button").tap();
     await confirmState(page, lang === "tr" ? "en" : "tr", 7);
@@ -395,6 +417,7 @@ await withChromium(async (browser) => {
   for (const name of apps) {
     const base = previewDirectory(name);
     const manifest = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
+    // The historical decoder fetches a fixture. It is never a publishable static origin.
     const origin = name === "prior" ? "https://sample.invalid" : `https://${name}.invalid`;
     const context = await browser.newContext({
       offline: true,
