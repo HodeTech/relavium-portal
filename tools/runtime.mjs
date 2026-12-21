@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,6 +38,15 @@ function binary(parent, name, version, file) {
   const path = resolve(directory, "bin", file);
   assert.equal(realpathSync(path), path);
   return path;
+}
+export function checkLock(workspace) {
+  const message = "Run pnpm install --offline --frozen-lockfile";
+  const lock = resolve(workspace, "node_modules/.pnpm/lock.yaml");
+  assert.ok(existsSync(lock), `Missing installed dependencies. ${message}`);
+  assert.ok(
+    readFileSync(lock).equals(readFileSync(resolve(workspace, "pnpm-lock.yaml"))),
+    `Stale installed lock. ${message}`,
+  );
 }
 export function bunBinary() {
   return binary(resolve(root, "node_modules"), bunName, runtime.bun, "bun");

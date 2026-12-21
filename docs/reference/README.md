@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
-The contracts describe required behavior. The isolated [pilot-1 examples](pilot-1.json), [migrations](../../packages/database/migrations) and [operational checks](operations.md#isolated-observation-profile) cover a subset. See [P01 evidence](../roadmap/p01-evidence.md) for scope and the [decision queue](../decisions/README.md) for open choices. No integration credentials are provisioned.
+The contracts describe required behavior. The isolated [service examples](service-contracts.md#isolated-pilot-1), [migrations](../../packages/database/migrations) and [operational checks](operations.md#isolated-observation-profile) cover a subset. See [P01 evidence](../roadmap/p01-evidence.md) for scope and the [decision queue](../decisions/README.md) for open choices. No integration credentials are provisioned.
 
 | Contract | Use it for |
 | --- | --- |
@@ -20,4 +20,4 @@ The contracts describe required behavior. The isolated [pilot-1 examples](pilot-
 
 Business amounts and the approved formula live in [product decisions](../analysis/private/product-decisions.md). The [architecture index](../architecture/README.md) explains how these contracts fit together. Every future machine-readable contract should have one named owner, version, compatibility fixtures and a link here.
 
-For P01 isolated consumers use the [version rules](service-contracts.md#isolated-pilot-1), [original examples](pilot-1.json), [pilot-2 supplement](pilot-2.json) and [private contracts package](../../packages/contracts/src/index.ts). Negotiate each message kind independently. The original account projection remains valid for rollback. No endpoint is provisioned.
+For P01 isolated consumers use the [version rules](service-contracts.md#isolated-pilot-1), [original examples](pilot-1.json), [pilot-2 supplement](pilot-2.json) and [private contracts package](../../packages/contracts/src/index.ts). Negotiate each message kind independently. The rollback reader accepts the original unopened account sample. A paused window or an attempt-aware status query requires `pilot-2`. No endpoint is provisioned.

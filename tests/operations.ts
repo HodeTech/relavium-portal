@@ -127,7 +127,14 @@ const terminal = {
 assert.throws(() => minute.close(start + 59999, values));
 for (let i = 0; i < 19; i++)
   assert.ok(
-    minute.observe({ ...terminal, operation: `op-${i}`, firstMs: i + 1, ended: start + 100 }),
+    minute.observe({
+      ...terminal,
+      operation: `op-${i}`,
+      attempt: `attempt-${i}`,
+      firstMs: i + 1,
+      durationMs: i + 10,
+      ended: start + 100,
+    }),
   );
 assert.ok(minute.observe({ ...terminal, result: "uncertain" }));
 assert.ok(!minute.observe({ ...terminal, result: "uncertain" }));
@@ -149,6 +156,12 @@ assert.deepEqual(internal.alerts, ["gateway", "reconciliation", "publication"]);
 assert.equal(internal.eligible, 20);
 assert.equal(internal.totals.ok / internal.eligible, 0.95);
 assert.equal(internal.queueMs.n, 23);
+assert.deepEqual(internal.durationMs, { n: 19, p50: 19, p95: 28 });
+assert.ok(!new Minute(start).observe({ ...terminal, durationMs: 0 }));
+const mismatched = new Minute(start);
+assert.ok(mismatched.observe(terminal));
+assert.ok(!mismatched.observe({ ...terminal, operation: "changed" }));
+assert.ok(!mismatched.close(start + 60000, values).internal.complete);
 assert.deepEqual(internal.firstMs, { n: 20, p50: 9, p95: 18 });
 assert.deepEqual(
   observation,
@@ -320,12 +333,46 @@ assert.equal(receiver.current(), null);
 now = start + 86400000;
 assert.deepEqual(new Receiver(clock).receive(authority, id, observation), { id, state: "stored" });
 now++;
-assert.deepEqual(new Receiver(clock).receive(authority, id, observation), { status: 422 });
+assert.deepEqual(new Receiver(clock).receive(authority, id, observation), {
+  status: 422,
+  error: "expired",
+});
 assert.deepEqual(receive(), { id, state: "duplicate" });
 now = start + 60000 + 7 * 86400000;
 assert.deepEqual(receive(), { id, state: "duplicate" });
 now++;
-assert.deepEqual(receive(), { status: 422 });
+assert.deepEqual(receive(), { status: 422, error: "expired" });
+
+// The producer can admit a final-millisecond event that expires in transit.
+now = start + 86400000;
+const atReceiver = new Receiver(() => now + 1);
+const crossingExpiry = new Exporter(clock, async (event) =>
+  atReceiver.receive(authority, event.id, event),
+);
+assert.ok(crossingExpiry.enqueue(observation));
+assert.ok(crossingExpiry.enqueue(zero));
+await crossingExpiry.tick();
+assert.deepEqual(crossingExpiry.status(), { buffered: 1, lost: 1, quarantined: null });
+now += 500;
+await crossingExpiry.tick();
+assert.deepEqual(crossingExpiry.status(), { buffered: 0, lost: 1, quarantined: null });
+
+for (const error of ["map", "version", "invalid", null, "EXPIRED"]) {
+  const incompatible = new Exporter(clock, async () => ({ status: 422, error }));
+  assert.ok(incompatible.enqueue(zero));
+  await incompatible.tick();
+  assert.equal(incompatible.status().quarantined, "incompatible");
+}
+for (const elapsed of [200, 201]) {
+  now = start + 60000;
+  const ack = new Exporter(clock, async (event) => {
+    now += elapsed;
+    return { id: event.id, state: "stored" };
+  });
+  assert.ok(ack.enqueue(observation));
+  await ack.tick();
+  assert.equal(ack.status().buffered, elapsed === 200 ? 0 : 1);
+}
 
 now = start + 60000;
 let sends = 0;
@@ -346,6 +393,10 @@ const stalled = full.tick();
 assert.ok(!full.resume("scope"));
 await Promise.all([stalled, full.tick()]);
 assert.ok(aborted);
+const stop = new AbortController();
+const draining = full.drain(stop.signal);
+stop.abort();
+assert.equal(await draining, false);
 assert.ok(!full.resume("scope"));
 now += 5000;
 await full.tick();
@@ -396,6 +447,15 @@ assert.deepEqual(delivered, [id, zero.id]);
 assert.deepEqual(rollback.status(), { buffered: 0, lost: 0, quarantined: null });
 assert.ok(rollback.enqueue(zero));
 const beforeRollback = now;
+for (const bad of [Number.NaN, beforeRollback - 1]) {
+  const guard = new Exporter(clock, async () => null);
+  const stale = guard.sample();
+  now = bad;
+  // A JavaScript caller cannot substitute the last valid sample.
+  assert.equal(Reflect.apply(guard.enqueue, guard, [observation, stale]), false);
+  assert.deepEqual(guard.status(), { buffered: 0, lost: 1, quarantined: null });
+  now = beforeRollback;
+}
 now--;
 assert.ok(!rollback.enqueue(observation));
 assert.deepEqual(rollback.status(), { buffered: 1, lost: 1, quarantined: null });
@@ -471,6 +531,7 @@ let incident: Awaited<ReturnType<typeof site.pulse>>;
 for (now = start + 5000; now <= start + 60000; now += 5000) incident = await site.pulse(values);
 assert.equal(incident?.internal.health, "degraded");
 assert.equal(incident?.internal.firstMs.n, 20);
+assert.equal(incident?.internal.durationMs.n, 20);
 assert.deepEqual(incident?.internal.alerts, ["gateway", "reconciliation", "publication"]);
 assert.equal(incident?.queued, true);
 assert.equal(site.status().buffered, 1);
@@ -555,7 +616,9 @@ boundary.finish(values);
 now = start + 60001;
 const previous = { ...terminal, ended: start + 59999, result: "interrupted" };
 assert.ok(boundary.terminal(previous));
-assert.ok(boundary.terminal({ ...terminal, operation: "next", ended: now }));
+assert.ok(
+  boundary.terminal({ ...terminal, operation: "next", attempt: "next-attempt", ended: now }),
+);
 const prior = boundary.finish(values);
 assert.equal(prior.internal.totals.interrupted, 1);
 assert.ok(prior.internal.complete);
@@ -588,22 +651,25 @@ assert.ok(monotonic.ready());
 now -= 13999;
 assert.ok(!monotonic.ready());
 assert.ok(await monotonic.refresh(async () => true));
-for (const broken of [Number.NaN, now - 1]) {
-  const delayedProbe = Promise.withResolvers<boolean>();
-  const before = now;
-  const started = Promise.withResolvers<void>();
-  const refresh = monotonic.refresh(() => {
-    started.resolve();
-    return delayedProbe.promise;
-  });
-  await started.promise;
-  now = broken;
-  assert.ok(!monotonic.ready());
-  now = before;
-  delayedProbe.resolve(true);
-  assert.ok(!(await refresh));
-  assert.ok(!monotonic.ready());
-  assert.ok(await monotonic.refresh(async () => true));
+for (const probePath of ["refresh", "ready"]) {
+  for (const broken of [Number.NaN, now - 1]) {
+    const delayedProbe = Promise.withResolvers<boolean>();
+    const before = now;
+    const started = Promise.withResolvers<void>();
+    const refresh = monotonic.refresh(() => {
+      started.resolve();
+      return delayedProbe.promise;
+    });
+    await started.promise;
+    now = broken;
+    if (probePath === "refresh") assert.equal(await monotonic.refresh(async () => true), false);
+    else assert.ok(!monotonic.ready());
+    now = before;
+    delayedProbe.resolve(true);
+    assert.ok(!(await refresh));
+    assert.ok(!monotonic.ready());
+    assert.ok(await monotonic.refresh(async () => true));
+  }
 }
 const stable = new Readiness(clock);
 assert.ok(await stable.refresh(async () => true));
@@ -643,13 +709,17 @@ assert.ok(metrics?.alerts.includes("gateway"));
 assert.equal((await capacity.ingress.request("/health/ready")).status, 200);
 
 const delayedAck = Promise.withResolvers<unknown>();
-const live = new Exporter(clock, () => delayedAck.promise);
+const began = Promise.withResolvers<void>();
+const live = new Exporter(clock, () => {
+  began.resolve();
+  return delayedAck.promise;
+});
 assert.ok(live.enqueue(observation));
 now++;
 for (let i = 1; i < 60; i++) assert.ok(live.enqueue(bucket(start - i * 60000, empty())));
 now += 59998;
 const sending = live.tick();
-await Promise.resolve();
+await began.promise;
 now++;
 assert.ok(live.enqueue(zero));
 delayedAck.resolve({ id: observation.id, state: "stored" });
@@ -665,7 +735,7 @@ for (const prune of [false, true]) {
   if (prune) now += 60000;
   assert.ok(late.enqueue(zero));
   deferred.resolve({ status: prune ? 413 : 409 });
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.ok(await late.drain(AbortSignal.timeout(5000)));
   assert.deepEqual(late.status(), { buffered: 1, lost: 1, quarantined: null });
 }
 for (const status of [429, 503]) {
@@ -683,7 +753,7 @@ for (const status of [429, 503]) {
   assert.ok(late.enqueue(zero));
   now = status === 429 ? Number.NaN : reliable - 1;
   deferred.resolve({ status, retryAfterSeconds: 10 });
-  await Bun.sleep(1);
+  assert.ok(await late.drain(AbortSignal.timeout(5000)));
   now = reliable + 9999;
   await late.tick();
   assert.equal(sends, 1);
@@ -703,7 +773,7 @@ for (const status of [403, 429]) {
   await late.tick();
   now += 3000;
   deferred.resolve({ status, retryAfterSeconds: 10 });
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.ok(await late.drain(AbortSignal.timeout(5000)));
   await late.tick();
   assert.equal(sends, 1);
   assert.equal(late.status().quarantined, status === 403 ? "scope" : null);
@@ -827,7 +897,20 @@ for (const failure of ["scope", "incompatible"] as const) {
   assert.deepEqual(restored.current(), empty());
 }
 
+now = Number.NaN;
+const noClock = worker(rehearsal).observations(clock, sink);
+assert.equal(noClock.nextBoundary(), undefined);
+assert.equal(noClock.terminal(terminal), false);
+assert.equal(noClock.finishIfDue(healthy), undefined);
 now = start;
+assert.equal(noClock.finishIfDue(healthy), undefined);
+assert.equal(noClock.nextBoundary(), start + 60000);
+now += 60000;
+assert.ok(!noClock.finish(healthy).internal.complete);
+now += 86400000;
+await noClock.tick();
+now = start;
+assert.equal(noClock.finishIfDue(healthy), undefined);
 const oldWorker = worker(rehearsal).observations(clock, sink);
 now += 60000;
 assert.ok(oldWorker.finish(healthy).queued);
@@ -957,6 +1040,37 @@ now += 60000;
 const recovered = unstableClock.finish(healthy);
 assert.equal(recovered.internal.capacityRefusalMs.n, 0);
 assert.equal(recovered.internal.complete, false);
+
+now = start;
+// Losing the clock during enqueue or immediately afterwards taints the new
+// minute even if it ultimately receives enough successful attempts.
+for (const failAt of [2, 3]) {
+  for (const fault of [Number.NaN, start + 59999]) {
+    now = start;
+    let calls = 0;
+    const interrupted = worker(rehearsal).observations(
+      () => (now > start && ++calls === failAt ? fault : now),
+      sink,
+    );
+    now += 60000;
+    assert.equal(interrupted.finish(healthy).queued, failAt === 3);
+    for (let i = 0; i < 20; i++)
+      assert.ok(interrupted.terminal({ ...terminal, attempt: `attempt-${i}`, ended: now }));
+    now += 60000;
+    const report = interrupted.finish(healthy).internal;
+    assert.equal(report.eligible, 20);
+    assert.equal(report.complete, false);
+    assert.equal(report.health, "unknown");
+  }
+}
+now = start;
+const reversed = observed(clock, sink);
+now += 120000;
+await reversed.tick();
+now -= 60000;
+assert.equal(await reversed.pulse(healthy), undefined);
+now += 60000;
+assert.equal((await reversed.pulse(healthy))?.missed, 1);
 
 now = start;
 // Move the minute boundary through every sample of a single pulse. A slot

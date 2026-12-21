@@ -3,14 +3,19 @@ DO $migration$
 DECLARE public_schema CONSTANT text := 'public';
 BEGIN
 SET LOCAL lock_timeout = '2s';
-IF EXISTS (SELECT FROM pg_roles WHERE rolname IN
-    ('p_account','p_receipts','p_worker','p_gateway','p_correct','p_effect','p_audit'))
-   OR EXISTS (SELECT FROM pg_database WHERE NOT datistemplate AND datname <> current_database())
+SET LOCAL search_path = pg_catalog,pg_temp;
+-- The pinned initdb creates pilot and predefined pg_* roles. User OIDs start at 16384.
+IF EXISTS (SELECT FROM pg_roles WHERE rolname <> 'pilot'
+           AND (rolname !~ '^pg_' OR oid >= 16384 OR rolcanlogin OR rolsuper OR rolbypassrls))
+   OR EXISTS (SELECT FROM pg_database WHERE datname NOT IN ('template0','template1','postgres'))
    OR current_database() <> 'postgres' OR current_user <> 'pilot'
    OR EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN (public_schema,'information_schema') AND nspname !~ '^pg_')
    OR EXISTS (SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass
               AND refobjid=public_schema::regnamespace)
-   OR EXISTS (SELECT FROM pg_extension WHERE extnamespace=public_schema::regnamespace)
+   OR EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql' OR extnamespace <> 'pg_catalog'::regnamespace)
+   OR EXISTS (SELECT FROM pg_proc WHERE pronamespace='pg_catalog'::regnamespace AND oid >= 16384)
+   OR EXISTS (SELECT FROM pg_class WHERE relnamespace='pg_catalog'::regnamespace AND oid >= 16384)
+   OR EXISTS (SELECT FROM pg_type WHERE typnamespace='pg_catalog'::regnamespace AND oid >= 16384)
   THEN RAISE EXCEPTION 'fresh disposable cluster required' USING ERRCODE='55000'; END IF;
 CREATE ROLE p_account NOLOGIN;
 CREATE ROLE p_receipts NOLOGIN;
@@ -57,6 +62,37 @@ ALTER TABLE authority FORCE ROW LEVEL SECURITY;
 -- A definer can lock its caller's binding but cannot change it. Never grant p_effect to logins.
 CREATE POLICY binding ON authority TO p_effect USING
   (principal=session_user AND NOT pg_has_role(session_user,'p_effect','member')) WITH CHECK (false);
+
+-- Custodian-only history. The fixture permits exactly one change to a binding: its active flag.
+CREATE TABLE access_history (
+  revision bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  scope uuid NOT NULL REFERENCES owners,
+  binding text NOT NULL CHECK (binding IN ('authority','devices')),
+  target uuid NOT NULL,
+  prior_active boolean,
+  active boolean NOT NULL,
+  reason text NOT NULL CHECK (reason IN ('provisioning','revocation-check','restore-after-check')),
+  actor name NOT NULL DEFAULT session_user,
+  changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE FUNCTION record_access() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog,pilot,pg_temp AS $$
+DECLARE target_id uuid;
+BEGIN
+  IF TG_OP='UPDATE' THEN
+    IF (to_jsonb(NEW)-'active') <> (to_jsonb(OLD)-'active') THEN
+      RAISE EXCEPTION 'immutable binding' USING ERRCODE='55000';
+    END IF;
+    IF NEW.active=OLD.active THEN RETURN NEW; END IF;
+  END IF;
+  IF TG_TABLE_NAME='authority' THEN target_id:=NEW.grant_id; ELSE target_id:=NEW.device; END IF;
+  INSERT INTO pilot.access_history(scope,binding,target,prior_active,active,reason)
+    VALUES(NEW.scope,TG_TABLE_NAME,target_id,OLD.active,NEW.active,
+      CASE WHEN TG_OP='INSERT' THEN 'provisioning' WHEN NEW.active THEN 'restore-after-check' ELSE 'revocation-check' END);
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER audit_binding AFTER INSERT OR UPDATE ON authority FOR EACH ROW EXECUTE FUNCTION record_access();
+CREATE TRIGGER audit_binding AFTER INSERT OR UPDATE ON devices FOR EACH ROW EXECUTE FUNCTION record_access();
 
 CREATE FUNCTION authorized(target uuid, expected name) RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
@@ -133,28 +169,35 @@ CREATE TABLE postings (
   attempt opaque,
   rate opaque,
   original uuid,
+  original_micro_usd bigint,
   micro_usd bigint NOT NULL CHECK (micro_usd<>0),
   actor name NOT NULL DEFAULT session_user,
   reason text NOT NULL CHECK(reason IN ('confirmed','measured','duplicate-meter','wrong-rate')),
   posted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  PRIMARY KEY(scope,posting), UNIQUE(scope,purchase,posting),
+  PRIMARY KEY(scope,posting), UNIQUE(scope,purchase,posting,micro_usd),
   FOREIGN KEY(scope,purchase) REFERENCES purchases,
-  FOREIGN KEY(scope,purchase,original) REFERENCES postings(scope,purchase,posting),
+  -- Only usage is negative. Bind the signed evidence to the exact debit in the same lot.
+  FOREIGN KEY(scope,purchase,original,original_micro_usd) REFERENCES postings(scope,purchase,posting,micro_usd),
   UNIQUE NULLS NOT DISTINCT(scope,purpose,operation,attempt),
   UNIQUE(scope,original),
   FOREIGN KEY(scope,device) REFERENCES devices,
   CHECK (CASE purpose
-    WHEN 'fund' THEN micro_usd>0 AND device IS NULL AND attempt IS NULL AND original IS NULL AND rate IS NULL
-    WHEN 'usage' THEN micro_usd<0 AND device IS NOT NULL AND attempt IS NOT NULL AND original IS NULL AND rate IS NOT NULL
-    WHEN 'correction' THEN micro_usd>0 AND device IS NULL AND attempt IS NULL AND original IS NOT NULL AND rate IS NULL
+    WHEN 'fund' THEN reason='confirmed' AND micro_usd>0 AND device IS NULL AND attempt IS NULL
+      AND original IS NULL AND original_micro_usd IS NULL AND rate IS NULL
+    WHEN 'usage' THEN reason='measured' AND micro_usd<0 AND device IS NOT NULL AND attempt IS NOT NULL
+      AND original IS NULL AND original_micro_usd IS NULL AND rate IS NOT NULL
+    WHEN 'correction' THEN reason IN ('duplicate-meter','wrong-rate') AND micro_usd>0
+      AND device IS NULL AND attempt IS NULL AND original IS NOT NULL AND rate IS NULL
+      AND original_micro_usd IS NOT NULL AND original_micro_usd <= -micro_usd
     ELSE false END)
 );
 CREATE UNIQUE INDEX single_funding ON postings(scope,purchase) WHERE purpose='fund';
+CREATE UNIQUE INDEX single_attempt ON postings(scope,attempt) WHERE purpose='usage';
 CREATE INDEX by_purchase ON postings(scope,purchase);
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['owners','devices','purchases','receipts','invoices','outbox','delivered','postings'] LOOP
+  FOREACH t IN ARRAY ARRAY['owners','devices','access_history','purchases','receipts','invoices','outbox','delivered','postings'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',t);
   END LOOP;
@@ -194,12 +237,14 @@ $$;
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['purchases','receipts','invoices','outbox','delivered','postings'] LOOP
+  FOREACH t IN ARRAY ARRAY['access_history','purchases','receipts','invoices','outbox','delivered','postings'] LOOP
     EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON %I '
                    'FOR EACH STATEMENT EXECUTE FUNCTION protect_history()',t);
   END LOOP;
 END
 $$;
+CREATE TRIGGER keep_binding BEFORE DELETE OR TRUNCATE ON authority FOR EACH STATEMENT EXECUTE FUNCTION protect_history();
+CREATE TRIGGER keep_binding BEFORE DELETE OR TRUNCATE ON devices FOR EACH STATEMENT EXECUTE FUNCTION protect_history();
 GRANT SELECT ON devices,owners,purchases,receipts,invoices,outbox,delivered,postings TO p_effect;
 GRANT INSERT ON purchases,receipts,invoices,outbox,delivered,postings TO p_effect;
 GRANT UPDATE(active) ON devices TO p_effect;
@@ -217,8 +262,9 @@ BEGIN
   INSERT INTO pilot.purchases(scope,external_id,order_id,operation,micro_usd) VALUES(s,external_ref,order_ref,op,amount)
     ON CONFLICT DO NOTHING RETURNING purchase INTO p;
   IF p IS NULL THEN
-    SELECT purchase INTO STRICT p FROM pilot.purchases
+    SELECT purchase INTO p FROM pilot.purchases
       WHERE scope=s AND external_id=external_ref AND order_id=order_ref AND operation=op AND micro_usd=amount;
+    IF NOT FOUND THEN RAISE EXCEPTION 'conflict'; END IF;
   ELSE
     INSERT INTO pilot.invoices(scope,purchase) VALUES(s,p);
     INSERT INTO pilot.outbox(scope,purchase) VALUES(s,p);
@@ -252,9 +298,9 @@ BEGIN
   PERFORM 1 FROM pilot.devices WHERE scope=s AND device=device_id AND active FOR SHARE;
   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(s::text,0));
-  SELECT * INTO prior FROM pilot.postings WHERE scope=s AND purpose='usage' AND operation=op AND attempt=physical;
+  SELECT * INTO prior FROM pilot.postings WHERE scope=s AND purpose='usage' AND attempt=physical;
   IF FOUND THEN
-    IF ROW(prior.device,prior.purchase,prior.rate,prior.micro_usd) IS DISTINCT FROM ROW(device_id,lot,price,-amount)
+    IF ROW(prior.operation,prior.device,prior.purchase,prior.rate,prior.micro_usd) IS DISTINCT FROM ROW(op,device_id,lot,price,-amount)
       THEN RAISE EXCEPTION 'conflict'; END IF;
     RETURN prior.posting;
   END IF;
@@ -269,16 +315,18 @@ $$;
 
 CREATE FUNCTION correct(target uuid,op opaque,amount bigint,why text) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,pilot,pg_temp AS $$
-DECLARE s uuid:=pilot.require_scope('p_correct'); result uuid; lot uuid;
+DECLARE s uuid:=pilot.require_scope('p_correct'); result uuid; lot uuid; debit bigint;
 BEGIN
-  SELECT purchase INTO STRICT lot FROM pilot.postings WHERE scope=s AND posting=target AND purpose='usage'
-    AND amount BETWEEN 1 AND -micro_usd AND why IN ('duplicate-meter','wrong-rate');
-  INSERT INTO pilot.postings(scope,purchase,purpose,operation,original,micro_usd,reason)
-    VALUES(s,lot,'correction',op,target,amount,why)
+  SELECT purchase,micro_usd INTO STRICT lot,debit FROM pilot.postings
+    WHERE scope=s AND posting=target AND purpose='usage'
+    AND amount>0 AND micro_usd <= -amount AND why IN ('duplicate-meter','wrong-rate');
+  INSERT INTO pilot.postings(scope,purchase,purpose,operation,original,original_micro_usd,micro_usd,reason)
+    VALUES(s,lot,'correction',op,target,debit,amount,why)
     ON CONFLICT DO NOTHING RETURNING posting INTO result;
   IF NOT FOUND THEN
-    SELECT posting INTO STRICT result FROM pilot.postings WHERE scope=s AND original=target AND operation=op
+    SELECT posting INTO result FROM pilot.postings WHERE scope=s AND original=target AND operation=op
       AND micro_usd=amount AND reason=why;
+    IF NOT FOUND THEN RAISE EXCEPTION 'conflict'; END IF;
   END IF;
   RETURN result;
 END

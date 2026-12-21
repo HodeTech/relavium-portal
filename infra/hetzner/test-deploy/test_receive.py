@@ -39,13 +39,13 @@ def ui(script=b"fixture"):
         yield name + "/assets/index-1.css", b"body{}"
 
 
-def reader(generation=1):
+def reader(generation=1, revision=1):
     page = "page-11111111-2222-3333-4444-555555555555"
     route = {"id": "review", "generation": generation}
     binding = dict(route, envId="relavium-review", pageId=page,
                    hostname="relavium-review.localhost", publicKey="example")
     path = f"fixture/snapshots/relavium-review/{page}"
-    snapshot = json.dumps(dict(revision=1, pageKey="example", bindings=[route])).encode()
+    snapshot = json.dumps(dict(revision=revision, pageKey="example", bindings=[route])).encode()
     digest = hashlib.sha256(snapshot).hexdigest()
     return [
         ("reader.mjs", b"// synthetic reader"),
@@ -62,7 +62,8 @@ class Receipt(unittest.TestCase):
         self.addCleanup(os.umask, os.umask(0o022))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name) / "previews" / "product"
+        self.root.mkdir(parents=True)
         self.ci = self.root / "ci"
         self.ci.mkdir()
         (self.root / "original").mkdir()
@@ -132,6 +133,26 @@ class Receipt(unittest.TestCase):
         self.assertEqual(first.read_bytes(), second.read_bytes())
         with tarfile.open(first) as tar:
             self.assertCountEqual(tar.getnames(), dict(ui()))
+        with self.assertRaises(FileExistsError):
+            package_preview.package(apps, first)
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        failed = self.root / "failed.tar"
+        with patch.object(receive, "MAX", len(first.read_bytes()) - 1), self.assertRaisesRegex(
+                ValueError, "Invalid upload size"):
+            package_preview.package(apps, failed)
+        self.assertFalse(failed.exists())
+        real_open = Path.open
+
+        def short_write(path, mode, *args, **kwargs):
+            file = real_open(path, mode, *args, **kwargs)
+            if path == failed:
+                write = file.write
+                file.write = lambda data: write(data[:10])
+            return file
+
+        with patch.object(Path, "open", short_write), self.assertRaises(OSError):
+            package_preview.package(apps, failed)
+        self.assertFalse(failed.exists())
         dest.unlink()
         with self.assertRaisesRegex(ValueError, "Incomplete UI"):
             package_preview.package(apps, self.root / "failed.tar")
@@ -142,6 +163,66 @@ class Receipt(unittest.TestCase):
         self.assertIsNone(receive.COMMAND.fullmatch("publish website " + "a" * 64))
         with self.assertRaises(ValueError):
             receive.resolve_release(self.root, "../../outside")
+
+    def test_cleanup_with_no_active_preserves_the_original_failure(self):
+        (self.ci / "active").unlink()
+        with patch.object(receive, "unpack", side_effect=ValueError("bad archive")), self.assertRaisesRegex(
+                ValueError, "bad archive"):
+            self.publish()
+        self.assertEqual(list(self.ci.glob("release-*")), [])
+
+    def test_reject_unsafe_external_unpacker_entries_before_chmod(self):
+        external = self.root / "outside"
+        external.write_bytes(b"synthetic")
+        external.chmod(0o600)
+        for make in (lambda path: os.link(external, path), os.mkfifo, lambda path: path.symlink_to(external)):
+            def unsafe(data, dest):
+                make(dest / "index.html")
+            with patch.object(receive.runpy, "run_path", return_value={"inspect_archive": unsafe}), \
+                    patch.object(receive.os, "fchmod") as chmod, self.assertRaisesRegex(ValueError, "Invalid staged"):
+                receive.publish("website", self.root, b"static", "b" * 40, hashlib.sha256(b"static").hexdigest())
+            chmod.assert_not_called()
+            self.assertEqual(external.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(os.readlink(self.ci / "active"), "../original")
+            self.assertFalse(list(self.ci.glob("release-*")))
+
+    @patch.object(receive, "check")
+    @patch.object(receive, "verify_edge")
+    def test_repair_only_a_missing_previous_target_locally(self, edge, check):
+        prior = "release-" + "a" * 40 + "-missing"
+        previous = self.ci / "previous"
+        receive.point(previous, prior)
+        with self.assertRaisesRegex(ValueError, "Release missing"):
+            self.publish()
+        with (patch.object(receive, "BASE") as base, patch.object(receive.os, "umask"),
+              patch.object(receive.pwd, "getpwuid", return_value=Mock(pw_name="test-portal")),
+              patch.object(receive.signal, "signal"),
+              patch.object(receive.sys, "argv", ["receive", "repair-previous"]),
+              patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "repair-previous"})):
+            base.__truediv__.return_value = self.root
+            with self.assertRaises(ValueError):
+                receive.main()
+            del os.environ["SSH_ORIGINAL_COMMAND"]
+            for invalid in ("../other", "../original", "unknown"):
+                receive.point(previous, invalid)
+                with self.assertRaises(ValueError):
+                    receive.main()
+            receive.point(previous, prior)
+            (self.ci / prior).symlink_to("deleted")
+            with self.assertRaisesRegex(ValueError, "still exists"):
+                receive.main()
+            (self.ci / prior).unlink()
+            edge.side_effect = ValueError("unhealthy")
+            with self.assertRaisesRegex(ValueError, "unhealthy"):
+                receive.main()
+            self.assertEqual(os.readlink(previous), prior)
+            edge.side_effect = None
+            receive.main()
+            self.assertFalse(os.path.lexists(previous))
+            self.assertEqual(os.readlink(self.ci / "active"), "../original")
+            self.assertEqual(check.call_count, 2)
+            self.publish()
+            self.assertEqual(os.readlink(previous), "../original")
 
     def test_wrong_ui_origin(self):
         for portal, admin in (("Admin", "Portal"), ("Portal", "Portal"), ("Admin", "Admin")):
@@ -154,7 +235,7 @@ class Receipt(unittest.TestCase):
 
     def test_reader_needs_current_and_matching_snapshot(self):
         for files in (reader()[:4], reader()[:5], reader()[:5] + [(reader()[-1][0], b"{}")],
-                      reader(2)[:4] + reader()[4:]):
+                      reader(2)[:4] + reader()[4:], reader(revision=True)):
             with tempfile.TemporaryDirectory() as tmp:
                 data, dest = archive(files), Path(tmp)
                 with self.assertRaises((ValueError, FileNotFoundError)):
@@ -188,7 +269,8 @@ class Receipt(unittest.TestCase):
         self.assertEqual(get.call_args_list[0].kwargs,
                          {"binding": receive.reader_identity(self.root / "current")[0]})
         get.assert_any_call(18792, "relavium-review.localhost", "/bulletin", reader=True)
-        get.assert_called_with(18792, "relavium-review.localhost", "/staff/login", 404)
+        get.assert_called_with(18792, "relavium-review.localhost", "/staff/login", 404,
+                               binding=receive.reader_identity(self.root / "current")[0])
 
     @patch.object(receive, "verify_edge")
     @patch.object(receive.http.client, "HTTPConnection")
@@ -204,7 +286,8 @@ class Receipt(unittest.TestCase):
                                      b"History", b"Bulletin", b""]
         # All readiness attempts see the old binding. Only the restored release may serve it.
         connection.return_value.getresponse.side_effect = [
-            *([response] * 34), Mock(status=404, read=Mock(return_value=b""))]
+            *([response] * 34), Mock(status=404, read=Mock(return_value=b""),
+                                    getheader={"X-UptimeFinch-Preview": "synthetic"}.get)]
         response.status = 200
         data = archive(reader(2))
         digest = hashlib.sha256(data).hexdigest()
@@ -235,6 +318,7 @@ class Receipt(unittest.TestCase):
         receive.activate("uptimefinch", self.root, "../original", rollback=True)
         self.assertEqual(run.call_count, 4)
         self.assertEqual(os.readlink(self.ci / "active"), "../original")
+        self.assertFalse(os.path.lexists(self.ci / "previous"))
 
     @patch.object(receive.http.client, "HTTPSConnection")
     def test_edge_checks_only_the_publishing_product(self, connect):
@@ -275,6 +359,14 @@ class Receipt(unittest.TestCase):
                 receive.get(18792, "relavium-review.localhost", "/?lang=tr", reader=True)
         response.getheader.side_effect = {"X-UptimeFinch-Preview": "synthetic"}.get
         self.assertEqual(receive.get(18792, "relavium-review.localhost", "/?lang=tr", reader=True), b"TEST ")
+        response.status = 404
+        receive.get(18792, receive.READER_HOST, "/staff/login", 404, binding="current")
+        response.getheader.side_effect = {}.get
+        with self.assertRaisesRegex(ValueError, "Unexpected preview reader"):
+            receive.get(18792, receive.READER_HOST, "/staff/login", 404, binding="current")
+        response.getheader.side_effect = {"X-UptimeFinch-Preview": "synthetic", "X-UptimeFinch-Binding": "old"}.get
+        with self.assertRaisesRegex(ValueError, "Stale reader binding"):
+            receive.get(18792, receive.READER_HOST, "/staff/login", 404, binding="current")
 
     @patch.object(receive, "verify_edge")
     @patch.object(receive, "check")
@@ -512,6 +604,11 @@ class Receipt(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unreadable asset"):
                     receive.check_static(app, self.root, self.ci / active)
                 live.chmod(0o644)
+                for directory in (self.root.parent, self.root, self.ci):
+                    directory.chmod(0o700)
+                    with self.assertRaisesRegex(ValueError, "Untraversable preview path"):
+                        receive.check_static(app, self.root, self.ci / active)
+                    directory.chmod(0o755)
                 baseline.write_bytes(b"")
                 with self.assertRaisesRegex(ValueError, "Unreadable asset"):
                     receive.activate(app, self.root, "../original", rollback=True)
@@ -523,8 +620,10 @@ class Receipt(unittest.TestCase):
                     receive.activate(app, self.root, "../original", rollback=True)
                 self.assertEqual(os.readlink(self.ci / "active"), active)
                 groups.return_value = [baseline.stat().st_gid]
+                live.write_bytes(b"")
                 receive.activate(app, self.root, "../original", rollback=True)
                 self.assertEqual(live.read_bytes(), b"valid")
+                self.assertFalse(os.path.lexists(self.ci / "previous"))
 
     @patch.object(receive, "check")
     @patch.object(receive, "verify_edge")

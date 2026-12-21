@@ -35,7 +35,8 @@ export function eligible(c: Counts) {
   return c.ok + c.supplier + c.service + c.throttle + c.timeout + c.interrupted + c.uncertain;
 }
 export function stamp(ms: number) {
-  return new Date(ms).toISOString().replace(".000Z", "Z");
+  if (!Number.isSafeInteger(ms) || ms % 1000 !== 0) throw new RangeError("Whole seconds required");
+  return instant.parse(new Date(ms).toISOString().replace(".000Z", "Z"));
 }
 export const traffic = z
   .strictObject({

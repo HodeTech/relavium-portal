@@ -5,6 +5,7 @@ import { readUtc } from "./clock.ts";
 const receipt = z.strictObject({ id: z.string(), state: z.enum(["stored", "duplicate"]) });
 const rejection = z.object({
   status: z.int().min(400).max(599),
+  error: z.unknown().optional(),
   retryAfterSeconds: z.unknown().optional(),
 });
 const retryDelay = z.int().min(0).max(86400).optional();
@@ -16,7 +17,8 @@ type Entry = { event: Traffic; tries: number; queued: number; next: number };
 export class Exporter {
   private readonly queue: Entry[] = [];
   private busy = false;
-  private sending = false;
+  private sending: Promise<unknown> | undefined;
+  private epoch = 0;
   private loss = 0;
   private lastUtc = 0;
   private allowed = 0;
@@ -34,16 +36,36 @@ export class Exporter {
     this.quarantined = null;
     return true;
   }
+  // A timed-out transport may still be applying its final response policy.
+  // Wait only for that send, with a caller-owned shutdown deadline.
+  async drain(signal: AbortSignal) {
+    if (!this.sending) return true;
+    if (signal.aborted) return false;
+    const deadline = Promise.withResolvers<false>();
+    const stop = () => deadline.resolve(false);
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await Promise.race([this.sending.then(() => true), deadline.promise]);
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  }
+  get clockEpoch() {
+    return this.epoch;
+  }
   // A wall-clock correction cannot establish either elapsed time or delivery eligibility.
   sample() {
     const now = readUtc(this.clock);
-    if (!Number.isSafeInteger(now) || now < this.lastUtc) return Number.NaN;
+    if (!Number.isSafeInteger(now) || now < this.lastUtc) {
+      this.epoch++;
+      return Number.NaN;
+    }
     this.lastUtc = now;
     return now;
   }
-  // A synchronous minute close and its enqueue share one validated clock sample.
-  enqueue(value: unknown, now = this.sample()) {
-    if (now !== this.lastUtc) {
+  enqueue(value: unknown) {
+    const now = this.sample();
+    if (!Number.isSafeInteger(now)) {
       this.loss++;
       return false;
     }
@@ -52,7 +74,6 @@ export class Exporter {
     if (
       !item.success ||
       this.queue.length >= 60 ||
-      !Number.isSafeInteger(now) ||
       Date.parse(item.data.observed) > now ||
       now - Date.parse(item.data.start) > 86400000
     ) {
@@ -88,7 +109,7 @@ export class Exporter {
     // the reader rolled back to an unsupported map or schema.
     if (status === 401) this.quarantined = "authentication";
     else if (status === 403) this.quarantined = "scope";
-    else if (status === 422) this.quarantined = "incompatible";
+    else if (status === 422 && error?.error !== "expired") this.quarantined = "incompatible";
     else if (transient && !delay.success) this.quarantined = "retry-after";
 
     const wait = Math.max(tries === 1 ? 2000 : 5000, (delay.data ?? 0) * 1000);
@@ -108,7 +129,6 @@ export class Exporter {
     if (!entry || this.quarantined || this.sending || now < this.allowed || now < entry.next)
       return;
     this.busy = true;
-    this.sending = true;
     entry.tries++;
     this.allowed = now + 500;
     const controller = new AbortController();
@@ -132,8 +152,9 @@ export class Exporter {
           return { result, end, outcome };
         })
         .finally(() => {
-          this.sending = false;
+          this.sending = undefined;
         });
+      this.sending = sent;
       const reply = await Promise.race([sent, deadline]);
       if (this.queue[0] !== entry) return;
       const end = reply?.end ?? this.sample();

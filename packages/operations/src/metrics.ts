@@ -2,16 +2,21 @@ import { bucket, counts, eligible, empty, ref } from "@portal/contracts";
 import { z } from "zod";
 
 const ms = z.int().min(0).max(86400000);
-const sample = z.strictObject({
-  scope: ref,
-  operation: ref,
-  attempt: ref,
-  ended: z.int().positive(),
-  result: counts.keyof(),
-  queueMs: ms,
-  firstMs: ms.optional(),
-});
-const time = sample.pick({ ended: true }).strip();
+const sample = z
+  .strictObject({
+    scope: ref,
+    operation: ref,
+    attempt: ref,
+    ended: z.int().positive(),
+    result: counts.keyof(),
+    queueMs: ms,
+    firstMs: ms.optional(),
+    durationMs: ms.optional(),
+  })
+  .refine(
+    (x) => x.durationMs === undefined || x.firstMs === undefined || x.durationMs >= x.firstMs,
+  );
+const time = z.object({ ended: z.int().positive() });
 export function terminalTime(input: unknown) {
   return time.safeParse(input).data?.ended;
 }
@@ -83,7 +88,7 @@ export class Minute {
       this.complete = false;
       return "rejected";
     }
-    const key = `${event.scope}/${event.operation}/${event.attempt}`;
+    const key = `${event.scope}/${event.attempt}`;
     if (adjacent?.samples.has(key)) {
       adjacent.invalidate();
       this.invalidate();
@@ -110,11 +115,13 @@ export class Minute {
     this.closed = true;
     const totals = empty(),
       queue: number[] = [],
-      first: number[] = [];
+      first: number[] = [],
+      duration: number[] = [];
     for (const event of this.samples.values()) {
       totals[event.result]++;
       queue.push(event.queueMs);
       if (event.firstMs !== undefined) first.push(event.firstMs);
+      if (event.durationMs !== undefined) duration.push(event.durationMs);
     }
     this.samples.clear();
     const n = eligible(totals);
@@ -139,6 +146,7 @@ export class Minute {
         capacityRefusalMs,
         refusalLoss: this.refusalLoss,
         firstMs: distribution(first),
+        durationMs: distribution(duration),
         totals,
         eligible: n,
         complete: this.complete,

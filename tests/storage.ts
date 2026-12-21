@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { deliver, receiveConfirmed } from "../packages/database/src/index.ts";
 import { environment } from "./environment.ts";
-import { fixtures } from "./fixtures/examples.ts";
+import { fixtures, supplement } from "./fixtures/examples.ts";
 import { rehearsal } from "./fixtures/lab.ts";
 import { observed } from "./fixtures/observed.ts";
 import { legacy } from "./fixtures/outbox-v1.ts";
@@ -48,6 +48,8 @@ const funding = {
 };
 const authorized = { ...funding, kind: "prepaid", consent: "pay-only" };
 const payment = { ...example.body, ...funding, payment: "funds-a", event: "funds-confirmed" };
+assert.deepEqual(supplement.prepayment.order, authorized);
+assert.deepEqual(supplement.prepayment.event.body, payment);
 const clock = Date.parse(example.asOf);
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 const receipt = (body: unknown) => encode({ ...example, body });
@@ -105,6 +107,10 @@ async function bootstrap() {
   );
   const fresh = { code: "55000", message: "fresh disposable cluster required" };
   for (const ddl of [
+    "create role occupied login",
+    "create role occupied nologin bypassrls",
+    "create role occupied superuser",
+    "create function pg_catalog.occupied() returns integer language sql as 'select 1'",
     "create table public.occupied(id int)",
     "create type public.occupied as enum ('demo')",
     "create function public.occupied() returns integer language sql as 'select 1'",
@@ -191,6 +197,7 @@ async function verifyPrivileges() {
     );
     await assert.rejects(db`select pilot.require_scope('p_account')`, denied);
     await assert.rejects(db`select * from pilot.authority`, denied);
+    await assert.rejects(db`select * from pilot.access_history`, denied);
     await assert.rejects(db`truncate pilot.postings`, denied);
   }
   for (const db of [worker, input, gateway, staff]) {
@@ -213,8 +220,44 @@ async function verifyPrivileges() {
   assert.equal((await reviewer`select actor from pilot.correction_audit`)[0]?.actor, "correct_a");
   assert.equal(await count(reviewer, "postings"), 1);
   assert.equal(await count(connect("audit_b"), "correction_audit"), 0);
-  await assert.rejects(reviewer`select micro_usd from pilot.postings`, denied);
+  assert.equal(
+    (await reviewer`select posting from pilot.postings where purpose<>'correction'`).length,
+    0,
+  );
+  for (const column of ["purchase", "rate", "device", "attempt"])
+    await assert.rejects(reviewer`select ${reviewer(column)} from pilot.postings`, denied);
+  const trail = await reviewer`select * from pilot.correction_audit
+    where actor='correct_a' and operation='fix-a' and action='correction' and outcome='posted'
+    and reason='wrong-rate' and posted_at is not null`;
+  assert.equal(trail.length, 1);
+  const row = trail[0];
+  assert.ok(row);
+  assert.equal(row.original_micro_usd, "-1000000");
+  assert.equal(row.correction_micro_usd, "125000");
+  // A separate account read verifies the actual link without bypassing either role's scope.
+  const link = await account`select from pilot.postings p join pilot.postings c
+    on p.scope=c.scope and c.original=p.posting and p.purchase=c.purchase
+    where p.scope=${row.scope} and p.posting=${row.target} and c.posting=${row.result}
+    and p.purpose='usage' and p.micro_usd=${row.original_micro_usd}
+    and c.purpose='correction' and c.micro_usd=${row.correction_micro_usd}`;
+  assert.equal(link.length, 1);
   await assert.rejects(reviewer`delete from pilot.correction_audit`, denied);
+  await root`update pilot.authority set active=false where principal='audit_a'`;
+  assert.equal(await count(reviewer, "correction_audit"), 0);
+  await root`update pilot.authority set active=true where principal='audit_a'`;
+  assert.equal(await count(reviewer, "correction_audit"), 1);
+}
+
+// Wait for the actual database lock graph. The deadline bounds failures only.
+async function waitForLocks(tx: postgres.TransactionSql, principal: string, count: number) {
+  const limit = AbortSignal.timeout(5000);
+  while (!limit.aborted) {
+    await tx`select pg_stat_clear_snapshot()`;
+    const blocked = await tx`select pid from pg_stat_activity where usename=${principal}
+      and cardinality(pg_blocking_pids(pid))>0`;
+    if (blocked.length === count) return;
+  }
+  assert.fail("expected concurrent sessions did not block");
 }
 
 // Hold the revocation uncommitted until PostgreSQL confirms that the competing
@@ -224,14 +267,7 @@ async function revokeDuring(principal: string, action: () => Promise<unknown>) {
   await root.begin(async (tx) => {
     await tx`update pilot.authority set active=false where principal=${principal}`;
     result = Promise.allSettled([action()]);
-    const limit = AbortSignal.timeout(5000);
-    while (!limit.aborted) {
-      const rows =
-        await tx`select from pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid))`;
-      if (rows.length) return;
-      await Bun.sleep(5);
-    }
-    assert.fail("effect did not wait for authority");
+    await waitForLocks(tx, principal, 1);
   });
   assert.ok(result);
   const [effect] = await result;
@@ -246,15 +282,7 @@ async function overlapCorrections<T>(batch: () => Promise<T>) {
   await root.begin(async (tx) => {
     await tx`select from pilot.authority where principal='correct_stress' for update`;
     pending = batch();
-    const limit = AbortSignal.timeout(5000);
-    while (!limit.aborted) {
-      const blocked = await tx`select pid from pg_stat_activity
-        where usename='correct_stress' and cardinality(pg_blocking_pids(pid))>0`;
-      if (blocked.length === 8) return;
-      await Bun.sleep(10);
-      await tx`select pg_stat_clear_snapshot()`;
-    }
-    assert.fail("corrections did not overlap");
+    await waitForLocks(tx, "correct_stress", 8);
   });
   assert.ok(pending);
   return pending;
@@ -281,7 +309,7 @@ async function stressCorrections() {
   for (let i = 0; i < 100; i++) {
     const op = `use-${i}`;
     const usage =
-      await spend`select pilot.consume(${device},${lot},${op},'attempt','rate',1) as id`;
+      await spend`select pilot.consume(${device},${lot},${op},${`attempt-${i}`},'rate',1) as id`;
     const target = uuid.parse(usage[0]?.id);
     const fix = (key: string) =>
       writers`select pilot.correct(${target},${key},1,'wrong-rate') as id`;
@@ -290,8 +318,8 @@ async function stressCorrections() {
     const id = uuid.parse(replies[0]?.[0]?.id);
     assert.ok(replies.every((rows) => rows[0]?.id === id));
     ids.add(id);
-    const conflicts = [assert.rejects(fix(`other-${i}`), missing)];
-    if (i > 0) conflicts.push(assert.rejects(fix(`fix-${i - 1}`), missing));
+    const conflicts = [assert.rejects(fix(`other-${i}`), conflict)];
+    if (i > 0) conflicts.push(assert.rejects(fix(`fix-${i - 1}`), conflict));
     await Promise.all(conflicts);
     refused += conflicts.length;
   }
@@ -320,6 +348,11 @@ async function setup() {
     { code: "23505" },
   );
 
+  await assert.rejects(
+    root`insert into pilot.owners(owner_ref,tenant,account,billing_owner)
+      select 'other-owner',tenant,gen_random_uuid(),billing_owner from pilot.owners where owner_ref='owner-a'`,
+    { code: "23505" },
+  );
   const receive = (payload: unknown) =>
     receiveConfirmed(input, "owner-a", receipt(payload), authorized, clock);
   const receiveB = (db: postgres.Sql) =>
@@ -382,7 +415,13 @@ async function setup() {
   );
   assert.equal(await count(root, "receipts"), 0);
   const [a, replay, b] = await Promise.all([
-    receive(payment),
+    receiveConfirmed(
+      input,
+      "owner-a",
+      encode(supplement.prepayment.event),
+      supplement.prepayment.order,
+      clock,
+    ),
     receiveConfirmed(
       input,
       "owner-a",
@@ -399,11 +438,11 @@ async function setup() {
   // Also exercise durable deduplication independently of adapter-level order verification.
   await assert.rejects(
     input`select pilot.receive('owner-a','other','event-c','funds-a','prepay-a',1000000,now())`,
-    missing,
+    conflict,
   );
   await assert.rejects(
     input`select pilot.receive('owner-a','funding-a','event-c','funds-a','prepay-a',2000000,now())`,
-    missing,
+    conflict,
   );
   await assert.rejects(
     input`select pilot.receive('owner-a','order-c',${payment.event},'payment-c','buy-c',1000000,now())`,
@@ -494,8 +533,8 @@ async function setup() {
   assert.equal(exporter.status().buffered, 1);
   blocked.reject(new Error("synthetic"));
   await pending;
-  const use = (id: string, lot: string, op: string, amount: number) =>
-    gateway`select pilot.consume(${id},${lot},${op},'attempt-a','price-a',${amount}) as id`;
+  const use = (id: string, lot: string, op: string, amount: number, physical = `attempt-${op}`) =>
+    gateway`select pilot.consume(${id},${lot},${op},${physical},'price-a',${amount}) as id`;
   await assert.rejects(use(foreign, a, "other", 1), denied);
   await assert.rejects(use(device, b, "other", 1), unavailable);
   await revokeDuring("gateway_a", () => use(device, a, "revoked", 1));
@@ -519,6 +558,7 @@ async function setup() {
   const posting = uuid.parse(usage?.posting);
   assert.equal((await use(device, a, op, 1000000))[0]?.id, posting);
   await assert.rejects(use(device, a, op, 1), conflict);
+  await assert.rejects(use(device, a, "different", 1000000, `attempt-${op}`), conflict);
   const second = uuid.parse(
     (
       await root`insert into pilot.devices(scope) select scope from pilot.devices where device=${device} returning device`
@@ -564,7 +604,9 @@ async function setup() {
   assert.equal(corrections[1][0]?.id, correction);
   assert.ok(correction);
   assert.equal((await correct(staff, 125000))[0]?.id, correction);
-  await assert.rejects(correct(staff, 1), missing);
+  await assert.rejects(correct(staff, 1), conflict);
+  await assert.rejects(use(device, a, "different", 1, `attempt-${op}`), conflict);
+  assert.equal(await balance(account), "125000");
   await verifyPrivileges();
   for (const db of [staff, account, other, worker, gateway, input]) {
     await assert.rejects(db`select * from pilot.correction_audit`, { code: "42501" });
@@ -572,12 +614,6 @@ async function setup() {
   }
   await assert.rejects(staff`delete from pilot.postings`, denied);
   await assert.rejects(account`update pilot.postings set micro_usd=0`, denied);
-  const protectedHistory = { code: "55000", message: "append-only history" };
-  for (const table of ["postings", "invoices", "purchases", "receipts", "outbox", "delivered"]) {
-    await assert.rejects(root`update pilot.${root(table)} set scope=scope`, protectedHistory);
-    await assert.rejects(root`delete from pilot.${root(table)}`, protectedHistory);
-    await assert.rejects(root`truncate pilot.${root(table)} cascade`, protectedHistory);
-  }
   await root`update pilot.devices set active=false where scope=(select scope from pilot.devices where device=${device})`;
   await assert.rejects(use(device, a, "op-c", 1), denied);
   await assert.rejects(
@@ -595,14 +631,156 @@ async function setup() {
     await root`update pilot.authority set active=true where principal='account_a'`;
     assert.equal(await visible(), "1");
   });
+  await assert.rejects(
+    root.begin(async (tx) => {
+      await tx`update pilot.authority set active=false where principal='account_a'`;
+      throw new Error("interrupted revocation");
+    }),
+    /interrupted revocation/,
+  );
+  await verifyHistory();
+  await verifyStoredInputs();
+  await verifyConstraints();
+}
+async function verifyHistory() {
+  const protectedHistory = { code: "55000", message: "append-only history" };
+  for (const table of [
+    "access_history",
+    "postings",
+    "invoices",
+    "purchases",
+    "receipts",
+    "outbox",
+    "delivered",
+  ]) {
+    await assert.rejects(root`update pilot.${root(table)} set scope=scope`, protectedHistory);
+    await assert.rejects(root`delete from pilot.${root(table)}`, protectedHistory);
+    await assert.rejects(root`truncate pilot.${root(table)} cascade`, protectedHistory);
+  }
+
+  for (const table of ["authority", "devices"]) {
+    await assert.rejects(root`delete from pilot.${root(table)}`, protectedHistory);
+    await assert.rejects(root`truncate pilot.${root(table)} cascade`, protectedHistory);
+  }
+  await assert.rejects(
+    root`update pilot.authority set principal='other' where principal='account_a'`,
+    { code: "55000" },
+  );
+  const history = await root`select prior_active, h.active, reason from pilot.access_history h
+    join pilot.authority a on a.scope=h.scope and a.grant_id=h.target
+    where h.binding='authority' and h.actor='pilot' and a.principal='account_a' order by revision`;
+  assert.deepEqual(
+    history.map((x) => [x.prior_active, x.active, x.reason]),
+    [
+      [null, true, "provisioning"],
+      [true, false, "revocation-check"],
+      [false, true, "restore-after-check"],
+    ],
+  );
+  const revoked = await root`select from pilot.access_history h join pilot.devices d
+    on d.scope=h.scope and d.device=h.target join pilot.owners o on o.scope=h.scope
+    where o.owner_ref='owner-a' and h.binding='devices' and h.prior_active and not h.active
+    and h.reason='revocation-check' and h.actor='pilot' and not d.active`;
+  assert.equal(revoked.length, 2);
+}
+
+async function verifyStoredInputs() {
+  for (const [db, expected, deviceCount] of [
+    [account, "owner-a", 2],
+    [other, "owner-b", 1],
+  ] as const) {
+    const scopes = await db`select scope,owner_ref from pilot.owners`;
+    assert.deepEqual(
+      scopes.map((x) => x.owner_ref),
+      [expected],
+    );
+    const scope = uuid.parse(scopes[0]?.scope);
+    const devices = await db`select scope,active from pilot.devices`;
+    assert.equal(devices.length, deviceCount);
+    assert.ok(devices.every((d) => d.scope === scope && d.active === (expected === "owner-b")));
+    const receipts = await root`select event_id from pilot.receipts r
+      join pilot.purchases p using(scope,purchase) join pilot.invoices i using(scope,purchase)
+      join pilot.outbox o using(scope,purchase)
+      where p.scope=${scope} and p.micro_usd=1000000 and p.external_id='funds-a'
+      and p.operation='prepay-a' and p.order_id='funding-a' and o.contract='pilot-1' and o.revision=1
+      and r.occurred_at=${payment.occurred} order by event_id`;
+    assert.deepEqual(
+      receipts.map((x) => x.event_id),
+      expected === "owner-a" ? ["event-b", "funds-confirmed"] : ["funds-confirmed"],
+    );
+  }
+  for (const table of ["purchases", "invoices", "outbox"])
+    assert.equal(await count(root, table), 2);
+  assert.equal(await count(root, "receipts"), 3);
+}
+async function verifyConstraints() {
+  const unique = { code: "23505" },
+    invalid = { code: "23514" },
+    foreign = { code: "23503" };
+  for (const [order, operation] of [
+    ["funding-a", "another"],
+    ["another", "prepay-a"],
+  ] as const)
+    await assert.rejects(
+      root`insert into pilot.purchases(scope,external_id,order_id,operation,micro_usd)
+      select scope,'another',${order},${operation},1 from pilot.owners where owner_ref='owner-a'`,
+      unique,
+    );
+  for (const table of ["invoices", "outbox"])
+    await assert.rejects(
+      root`insert into pilot.${root(table)}(scope,purchase) select scope,purchase from pilot.purchases`,
+      unique,
+    );
+  await assert.rejects(
+    root`insert into pilot.purchases(scope,external_id,order_id,operation,micro_usd)
+    select scope,'another','another','another',0 from pilot.owners where owner_ref='owner-a'`,
+    invalid,
+  );
+  await assert.rejects(
+    root`insert into pilot.receipts(scope,event_id,purchase,occurred_at)
+    select o.scope,'foreign',p.purchase,now() from pilot.owners o join pilot.purchases p on p.scope<>o.scope`,
+    foreign,
+  );
+  await assert.rejects(
+    root`insert into pilot.outbox(scope,purchase,revision)
+    select scope,purchase,2 from pilot.purchases`,
+    invalid,
+  );
+  await assert.rejects(
+    root`insert into pilot.outbox(scope,purchase,contract)
+    select scope,purchase,'unknown' from pilot.purchases`,
+    invalid,
+  );
+  for (const reason of ["confirmed", "measured"])
+    await assert.rejects(
+      root`insert into pilot.postings(scope,purchase,purpose,operation,micro_usd,reason)
+      select scope,purchase,'fund','duplicate',1,${reason} from pilot.postings where purpose='fund'`,
+      reason === "confirmed" ? unique : invalid,
+    );
+  await assert.rejects(
+    root`insert into pilot.postings(scope,purchase,purpose,operation,attempt,device,rate,micro_usd,reason)
+    select scope,purchase,'usage','another',attempt,device,rate,-1,'measured' from pilot.postings where purpose='usage'`,
+    unique,
+  );
+  for (const [original, debit, amount, why, error] of [
+    ["fund", 1000000, 1, "wrong-rate", invalid],
+    ["fund", -1000000, 1, "wrong-rate", foreign],
+    ["usage", -1000000, 1000001, "wrong-rate", invalid],
+    ["usage", -1000000, 1, "measured", invalid],
+  ] as const)
+    await assert.rejects(
+      root`insert into pilot.postings(scope,purchase,purpose,operation,original,original_micro_usd,micro_usd,reason)
+      select scope,purchase,'correction','another',posting,${debit},${amount},${why} from pilot.postings where purpose=${original}`,
+      error,
+    );
 }
 async function check() {
   await verifyDefiners(root);
   await verifyPrivileges();
+  await verifyStoredInputs();
+  await verifyConstraints();
+  await verifyHistory();
   assert.equal(await count(root, "correction_audit"), 1);
-  const trail =
-    await root`select a.* from pilot.correction_audit a join pilot.postings p on a.scope=p.scope and a.target=p.posting join pilot.postings c on a.scope=c.scope and a.result=c.posting where p.purpose='usage' and c.original=p.posting and a.actor='correct_a' and a.operation='fix-a' and a.action='correction' and a.outcome='posted' and a.reason='wrong-rate' and a.posted_at=c.posted_at`;
-  assert.equal(trail.length, 1);
   const job = (await legacy(worker)).event;
   assert.equal(await deliver(worker, job), false);
   assert.equal(await count(account, "postings"), 3);
@@ -620,6 +798,20 @@ async function check() {
   assert.equal(
     await deliver(pending, uuid.parse((await pending`select event from pilot.outbox`)[0]?.event)),
     true,
+  );
+  // Reusing a local attempt reference in a different tenant is valid.
+  const attempt = z
+    .string()
+    .parse((await account`select attempt from pilot.postings where purpose='usage'`)[0]?.attempt);
+  const device = uuid.parse((await other`select device from pilot.devices`)[0]?.device);
+  const lot = uuid.parse((await other`select purchase from pilot.purchases`)[0]?.purchase);
+  await assert.rejects(
+    connect("gateway_b").begin(async (tx) => {
+      await tx`select pilot.consume(${device},${lot},'other',${attempt},'rate',1)`;
+      await tx`select pilot.consume(${device},${lot},'other','replacement','rate',1)`;
+      throw new Error("rollback scoped debits");
+    }),
+    /rollback scoped debits/,
   );
   assert.equal(await balance(other), "1000000");
   assert.equal(await balance(account), "125000");

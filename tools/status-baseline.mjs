@@ -1,4 +1,13 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -91,8 +100,16 @@ export function stageCache(lock, source, cache) {
     if (hex.length !== 128) continue;
     const file = join("_cacache/content-v2/sha512", hex.slice(0, 2), hex.slice(2, 4), hex.slice(4));
     const target = join(cache, file);
-    if (!existsSync(join(source, file))) continue;
+    const from = join(source, file);
+    const info = lstatSync(from, { throwIfNoEntry: false });
+    if (!info) continue;
+    assert.ok(
+      info.isFile() && realpathSync(from) === join(realpathSync(source), file),
+      "Invalid cache entry",
+    );
+    const bytes = readFileSync(from);
+    assert.equal(createHash("sha512").update(bytes).digest("hex"), hex, "Cache integrity mismatch");
     mkdirSync(dirname(target), { recursive: true });
-    copyFileSync(join(source, file), target);
+    writeFileSync(target, bytes, { mode: 0o600 });
   }
 }

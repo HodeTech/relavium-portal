@@ -2,8 +2,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/build.mjs"],
+      "passThroughEnv": ["HOME", "TMPDIR"],
       "cache": false
     }
   }

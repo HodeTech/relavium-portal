@@ -42,10 +42,11 @@ for (let i = 0; i <= 8; i++) {
       const sample = {
         scope: "owner-a",
         operation: `call-${j}`,
-        attempt: "first",
+        attempt: `first-${family}-${i}-${j}`,
         result: outcome,
         ended: at + 1200,
         queueMs: 13,
+        durationMs: 900,
         ...(j < 20 ? { firstMs: 700 } : {}),
       };
       assert.ok(collector.observe(sample));
@@ -70,6 +71,7 @@ for (let i = 0; i <= 8; i++) {
   }
 }
 assert.ok(legacy);
+assert.ok(traffic.safeParse(legacy).success);
 assert.equal(events.length, 16);
 assert.equal(new Set(events.map((e) => e.id)).size, 16);
 assert.deepEqual([...new Set(events.map((e) => e.series))], ["family-a-stream", "family-b-stream"]);
@@ -95,7 +97,9 @@ for (const family of series) {
 }
 for (const event of events) {
   assert.ok(!traffic.safeParse(event).success);
-  assert.ok(!/owner-a|call-|firstMs|queueMs|paymentLag|releaseDrift/.test(JSON.stringify(event)));
+  assert.ok(
+    !/owner-a|call-|firstMs|queueMs|durationMs|paymentLag|releaseDrift/.test(JSON.stringify(event)),
+  );
 }
 // The admission window includes its final millisecond and never extends on retry.
 now = start + 86400000;

@@ -13,21 +13,38 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { userInfo } from "node:os";
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pnpm, root, runtime, turboBinary } from "./runtime.mjs";
+import { checkLock, pnpm, root, runtime, turboBinary } from "./runtime.mjs";
 import { scratch } from "./scratch.mjs";
 import { sourceState, verifySource } from "./source.mjs";
 
 const apps = ["portal", "admin", "api", "gateway", "worker"];
 const directory = (name) => (name === "prior" ? "tests/prior" : `apps/${name}`);
 
-export function checkLock(workspace) {
-  const installed = readFileSync(join(workspace, "node_modules/.pnpm/lock.yaml"));
-  assert.ok(
-    installed.equals(readFileSync(join(workspace, "pnpm-lock.yaml"))),
-    "Stale installed lock. Run pnpm install --offline --frozen-lockfile",
+// Derive the store independently of the checkout and its installation metadata.
+export function trustedStore(workspace, manager, privateDir) {
+  const { PNPM_HOME, XDG_DATA_HOME } = process.env;
+  const store = execFileSync(process.execPath, [manager, "store", "path", "--silent"], {
+    cwd: privateDir,
+    encoding: "utf8",
+    env: {
+      PATH: "/usr/bin:/bin",
+      HOME: userInfo().homedir,
+      PNPM_HOME,
+      XDG_DATA_HOME,
+      COREPACK_ENABLE_NETWORK: "0",
+    },
+  }).trim();
+  const { storeDir } = JSON.parse(
+    readFileSync(join(workspace, "node_modules/.modules.yaml"), "utf8"),
   );
+  assert.ok(
+    store.startsWith("/") && storeDir === store,
+    "Installed store differs from the pinned pnpm store",
+  );
+  return store;
 }
 
 export async function release(target, direct = false) {
@@ -37,9 +54,8 @@ export async function release(target, direct = false) {
   if (direct) assert.equal(process.cwd(), resolve(root, directory(target)));
   const manager = pnpm(process.env.npm_execpath);
   checkLock(root);
-  // The pinned pnpm writes JSON here. Use only the existing trusted store location.
-  const { storeDir } = JSON.parse(readFileSync(join(root, "node_modules/.modules.yaml"), "utf8"));
   await scratch("portal-build-", async (home, run) => {
+    const storeDir = trustedStore(root, manager, home);
     const cwd = join(home, "workspace");
     symlinkSync(manager, join(home, "pnpm"));
     const env = {

@@ -54,36 +54,40 @@ jobs:
         run: |
           set -euo pipefail
           shellcheck infra/hetzner/*.sh infra/hetzner/portal.command infra/hetzner/test-deploy/install.sh
-          if command -v actionlint >/dev/null; then
-            actionlint .github/workflows/helsinki-test.yml
-          else
-            echo "::notice::actionlint unavailable. Check the workflow on the workstation."
-          fi
+          # These checks run without deployment credentials or package installation.
+          tools="$RUNNER_TEMP/validation"
+          mkdir -m 700 "$tools"
+          fetch() {
+            local url="$1" output="$2" digest="$3"
+            curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 --retry 2 -o "$tools/$output" "$url"
+            printf '%s  %s\n' "$digest" "$tools/$output" | sha256sum --check -
+          }
+          fetch https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz actionlint.tar.gz \
+            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          fetch https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz caddy.tar.gz \
+            5c218bc34c9197369263da7e9317a83acdbd80ef45d94dca5eff76e727c67cdd
+          fetch https://archive.ubuntu.com/ubuntu/pool/main/w/wireguard/wireguard-tools_1.0.20210914-1ubuntu4_amd64.deb wg.deb \
+            19790a3203a12791bfaf622ea000780a7558de858766100d52f802079d44c400
+          tar -xzf "$tools/actionlint.tar.gz" -C "$tools" actionlint
+          tar -xzf "$tools/caddy.tar.gz" -C "$tools" caddy
+          dpkg-deb --extract "$tools/wg.deb" "$tools/wg"
+          "$tools/actionlint" .github/workflows/helsinki-test.yml
+          echo "$tools" >> "$GITHUB_PATH"
           cd infra/hetzner
-          units=("$PWD/previews.slice")
-          if [[ -x /usr/sbin/sshd ]]; then
-            key="$RUNNER_TEMP/disposable"
-            ssh-keygen -q -t ed25519 -N '' -f "$key"
-            for config in test-deploy/*sshd.conf; do
-              sed "s|^HostKey .*|HostKey $key|" "$config" > "$RUNNER_TEMP/check.conf"
-              /usr/sbin/sshd -t -f "$RUNNER_TEMP/check.conf"
-            done
-            units+=(test-deploy/test-deploy-sshd.service)
-            if [[ -f /usr/lib/systemd/system/wg-quick@.service ]]; then
-              units+=(test-deploy/portal-test-sshd.service)
-            else
-              echo "::notice::Verify the private SSH unit on a system with wg-quick."
-            fi
-          else
-            echo "::notice::sshd unavailable. Check listener configuration and units separately."
-          fi
-          if [[ -x /usr/bin/caddy ]]; then
-            /usr/bin/caddy validate --config Caddyfile --adapter caddyfile
-            units+=(relavium-portal-preview.service)
-          else
-            echo "::notice::Check the private Caddyfile and service on a system with Caddy."
-          fi
-          systemd-analyze --man=no verify "${units[@]}"
+          "$tools/caddy" validate --config Caddyfile --adapter caddyfile
+          key="$RUNNER_TEMP/disposable"
+          ssh-keygen -q -t ed25519 -N '' -f "$key"
+          for config in test-deploy/*sshd.conf; do
+            sed "s|^HostKey .*|HostKey $key|" "$config" > "$RUNNER_TEMP/check.conf"
+            /usr/sbin/sshd -t -f "$RUNNER_TEMP/check.conf"
+            /usr/sbin/sshd -T -f "$RUNNER_TEMP/check.conf" >/dev/null
+          done
+          # Resolve uninstalled executables in temporary copies only. Do not start units.
+          wg_unit=$(find "$tools/wg" -name 'wg-quick@.service' -type f)
+          sed "s|/usr/bin/wg-quick|$tools/wg/usr/bin/wg-quick|g" "$wg_unit" > "$tools/wg-quick@.service"
+          sed "s|/usr/bin/caddy|$tools/caddy|g" relavium-portal-preview.service > "$tools/relavium-portal-preview.service"
+          SYSTEMD_UNIT_PATH="$tools:" systemd-analyze --man=no verify "$PWD/previews.slice" \
+            "$tools/relavium-portal-preview.service" test-deploy/*-sshd.service
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -174,24 +178,32 @@ jobs:
           gh api "$env_path/deployment-branch-policies" | jq -e '
             .total_count == 1 and .branch_policies[0].name == "Master" and
             .branch_policies[0].type == "branch"' >/dev/null
-          merged=$(gh api "$repo/commits/$GITHUB_SHA/pulls" | jq -cer '
-            [.[] | select(.merged_at and .merge_commit_sha == env.GITHUB_SHA and
+          merged=$(gh api "$repo/commits/$GITHUB_SHA/pulls" --paginate | jq -scer '
+            [.[][] | select(.merged_at and .merge_commit_sha == env.GITHUB_SHA and
               .head.repo.full_name == env.GITHUB_REPOSITORY and .head.ref == "development" and
               .base.repo.full_name == env.GITHUB_REPOSITORY and .base.ref == "Master")] |
             select(length == 1) | .[0] | {number, source: .head.sha}')
           source=$(jq -er '.source' <<< "$merged")
           pr=$(jq -er '.number' <<< "$merged")
           [[ "$source" =~ ^[0-9a-f]{40}$ && "$pr" =~ ^[1-9][0-9]*$ ]] || exit 1
-          gh api "$repo/commits/$source/check-runs?filter=latest&per_page=100" |
-            jq -e --arg url "https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&pullRequest=$pr" '
-              [.check_runs[] | select(.app.id == 12526 and .name == "SonarCloud Code Analysis" and
+          gh api "$repo/commits/$source/check-runs?filter=latest&per_page=100" --paginate |
+            jq -se --arg url "https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&pullRequest=$pr" '
+              [.[].check_runs[] | select(.app.id == 12526 and .name == "SonarCloud Code Analysis" and
                 .details_url == $url)] | length == 1 and .[0].conclusion == "success"' >/dev/null
-          gh api "$repo/actions/workflows/helsinki-test.yml/runs?event=pull_request&head_sha=$source&per_page=100" |
-            jq -e --argjson pr "$pr" --arg source "$source" '
-              [.workflow_runs[] | select(.head_sha == $source and any(.pull_requests[]?; .number == $pr))] |
-              .[0].conclusion == "success"' >/dev/null
-          gh api "$repo/actions/workflows/helsinki-test.yml/runs?event=push&branch=Master&head_sha=$GITHUB_SHA&per_page=1" |
-            jq -e '.workflow_runs[0] | .head_sha == env.GITHUB_SHA and .conclusion == "success"' >/dev/null
+          # A closed PR may no longer be listed on the run. The merged PR above
+          # binds the commit, source branch and repository independently.
+          require_validation() {
+            local event="$1" branch="$2" sha="$3"
+            gh api "$repo/actions/workflows/helsinki-test.yml/runs?event=$event&branch=$branch&head_sha=$sha&per_page=100" --paginate |
+              jq -se --arg event "$event" --arg branch "$branch" --arg sha "$sha" --argjson pr "$pr" '
+                [.[].workflow_runs[] | select(.head_sha == $sha and .event == $event and
+                  .head_branch == $branch and .head_repository.full_name == env.GITHUB_REPOSITORY)] |
+                max_by(.run_number, .run_attempt, .id) |
+                .conclusion == "success" and .status == "completed" and
+                ($event != "pull_request" or ((.pull_requests // []) | length == 0 or any(.[]; .number == $pr)))' >/dev/null
+          }
+          require_validation pull_request development "$source"
+          require_validation push Master "$GITHUB_SHA"
           [[ "$(gh api "$repo/git/ref/heads/Master" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 1
           [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || exit 1
           cd "$RUNNER_TEMP/release"
@@ -209,6 +221,7 @@ jobs:
           dpkg-deb --extract "$package" transport
           test -x transport/usr/bin/wg
       - name: Use only the approved operation and the dedicated test identity
+        id: transfer
         env:
           OPERATION: ${{ inputs.operation }}
           DEPLOY_HOST: ${{ vars.TEST_DEPLOY_HOST }}
@@ -256,12 +269,12 @@ jobs:
               -- test-portal@10.203.77.1 "$request"
           }
           verify_candidate
-          ready=$(receiver 90s probe </dev/null)
+          if ! ready=$(receiver 90s probe </dev/null); then
+            echo "Receiver probe failed. No upload attempted." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           pointer='(\.\./[a-zA-Z0-9_-]+|release-[0-9a-f]{40}-[a-z0-9_]{6,12})'
-          if [[ "$ready" =~ ^portal\ ready\ $pointer$ && "$OPERATION" == probe ]]; then
-            echo "::warning::Legacy access probe only. Upgrade and re-probe before publication."
-            ready="$ready (legacy receiver, previous and origins unverified)"
-          elif [[ ! "$ready" =~ ^portal\ ready\ $pointer\ previous=($pointer|none)$ ]]; then
+          if [[ ! "$ready" =~ ^portal\ ready\ $pointer\ previous=($pointer|none)$ ]]; then
             echo "::error::Missing receiver readiness or pointer evidence. No upload attempted."
             exit 1
           fi
@@ -280,6 +293,7 @@ jobs:
             echo "Receiver publication · $result" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Flag a concurrent update after the test operation
+        if: always() && (steps.transfer.outcome == 'success' || steps.transfer.outcome == 'failure')
         env:
           OPERATION: ${{ inputs.operation }}
           GH_TOKEN: ${{ github.token }}
@@ -295,6 +309,7 @@ jobs:
             exit 1
           }
       - name: Check the public HTTPS challenges without credentials
+        if: always() && (steps.transfer.outcome == 'success' || steps.transfer.outcome == 'failure')
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
           OPERATION: ${{ inputs.operation }}

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { scope } from "../packages/config/src/index.ts";
@@ -89,19 +90,49 @@ for (const service of [account, stream]) {
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { ready: false });
 }
-const reader = (await stream.request("/sample")).body.getReader();
-const writer = channel.writable.getWriter();
-async function send(value) {
-  const [frame] = await Promise.all([reader.read(), writer.write(new TextEncoder().encode(value))]);
-  assert.equal(new TextDecoder().decode(frame.value), value);
+function reload(target) {
+  return JSON.parse(
+    execFileSync(process.execPath, ["--no-env-file", "--no-install", "tools/reload.mjs", target], {
+      timeout: 5000,
+      encoding: "utf8",
+    }),
+  );
 }
-await send("ack");
-const live = `${work}/current`;
-symlinkSync(`${process.cwd()}/apps/portal/dist`, live);
-assert.deepEqual(validate("current", "portal"), current);
-symlinkSync(`${process.cwd()}/tests/prior/dist`, `${live}-prior`);
-const { renameSync } = await import("node:fs");
-renameSync(`${live}-prior`, live);
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: stream.fetch });
+try {
+  const response = fetch(new URL("/sample", server.url), {
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+
+  const writer = channel.writable.getWriter();
+  const encoder = new TextEncoder();
+  const ack = writer.write(encoder.encode("ack"));
+  const reader = (await response).body.getReader();
+  await ack;
+  assert.equal(new TextDecoder().decode((await reader.read()).value), "ack");
+  async function send(value) {
+    const [frame] = await Promise.all([
+      reader.read(),
+      writer.write(new TextEncoder().encode(value)),
+    ]);
+    assert.equal(new TextDecoder().decode(frame.value), value);
+  }
+
+  const live = `${work}/current`;
+  symlinkSync(`${process.cwd()}/apps/portal/dist`, live);
+  assert.deepEqual(reload("portal"), { site: current, admin });
+  symlinkSync(`${process.cwd()}/tests/prior/dist`, `${live}-prior`);
+  const { renameSync } = await import("node:fs");
+  renameSync(`${live}-prior`, live);
+  const prior = validate("current", "prior");
+  assert.deepEqual(reload("prior"), { site: prior, admin });
+  await send("complete");
+  await writer.close();
+  assert.equal((await reader.read()).done, true);
+} finally {
+  await server.stop(true);
+}
 const prior = validate("current", "prior");
 const extra = `${work}/prior-copy/`;
 cpSync("tests/prior/dist", extra, { recursive: true });
@@ -112,7 +143,7 @@ const input = fixtures.examples[1];
 const clock = Date.parse(input.asOf);
 const wire = (value) => new TextEncoder().encode(JSON.stringify(value));
 const invalidWire = (item) => [
-  item,
+  new TextEncoder().encode("{"),
   new Uint8Array([255]),
   new Uint8Array(8193),
   new TextEncoder().encode(JSON.stringify(item).replace("{", '{"asOf":null,')),
@@ -125,36 +156,35 @@ for (const invalid of invalidWire(input))
 for (const previous of [{ ...input.body, revision: 2 }, fixtures.examples[0].body]) {
   assert.throws(() => projectAccount(wire(input), "owner-a", clock, previous));
 }
+assert.throws(() => projectAccount(input, "owner-a", clock, null));
 writeFileSync(
   `${work}/snapshot`,
-  JSON.stringify([
-    ...fixtures.examples
-      .filter((x) => x.body.kind === "account")
-      .map((x) => projectAccount(wire(x), "owner-a", clock, null)),
-    { ...input, version: "future" },
-    { ...input, body: { ...input.body, owner: "other" } },
-    { ...input, expires: "2026-12-19T14:00:00Z" },
-    { ...input, asOf: "2026-12-19T14:00:01Z" },
-    { ...input, extra: true },
-  ]),
+  JSON.stringify(projectAccount(wire(input), "owner-a", clock, null)),
 );
+const supplement = JSON.parse(readFileSync("docs/reference/pilot-2.json", "utf8"));
+const modern = supplement.examples.find(
+  (x) => x.body.kind === "account" && x.body.short.state === "uncertain",
+);
+assert.deepEqual(projectAccount(wire(modern), "owner-a", clock, null, "pilot-2"), modern);
+assert.throws(() => projectAccount(wire(modern), "owner-a", clock, null));
 assert.equal(prior.name, "prior");
 assert.equal(prior.contract, current.contract);
 assert.notDeepEqual(prior.files, current.files);
 assert.deepEqual(validate("admin"), admin);
 assert.equal((await (await account.request("/version")).json()).revision, prior.contract);
-await send("complete");
-await writer.close();
-assert.equal((await reader.read()).done, true);
+
 console.log("Rollback compatible across five artifacts");
 
 const session = { owner: "owner-a", device: "device-a", active: true, capability: "status" };
-const supplement = JSON.parse(readFileSync("docs/reference/pilot-2.json", "utf8"));
 const [status, settled] = supplement.examples.filter((x) => x.body.kind === "status");
-const request = fixtures.examples.find((x) => x.body.kind === "lookup");
+const request = supplement.examples.find((x) => x.body.kind === "lookup");
 const query = wire(request),
   result = wire(status);
 assert.equal(lookup(session, query, result, clock, null).action, "lookup");
+const legacy = fixtures.examples.find((x) => x.body.kind === "lookup");
+for (const rejected of [request, wire(legacy)])
+  assert.equal(lookup(session, rejected, result, clock, null), "denied");
+assert.equal(lookup(session, query, status, clock, null), "denied");
 assert.equal(lookup(session, query, wire(settled), clock, status.body).action, "none");
 assert.equal(lookup(session, query, result, clock, settled.body), "denied");
 assert.equal(lookup({ ...session, active: false }, query, result, clock, null), "unauthenticated");

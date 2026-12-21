@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run as root from a reviewed operator-only staging directory, with dispatch paused.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd -P -- "$(dirname "$0")"
 fail() {
   echo "$1" >&2
   exit 1
@@ -14,6 +14,33 @@ private=/etc/relavium-portal-preview
 listener=test-deploy-sshd.service
 apps=(website catalog portal)
 
+# Check the entire source path before executing any staged Python or reading
+# configuration. Root alone must control every directory entry after this check.
+/usr/bin/python3 -I -B - "$listener" <<'PY'
+import os
+from pathlib import Path
+import stat
+import sys
+
+stage = Path.cwd()
+operator = 0
+if os.getuid() != operator:
+    sys.exit("Root staging required")
+for directory in (*reversed(stage.parents), stage, stage / "keys"):
+    info = directory.lstat()
+    private = directory in (stage, stage / "keys")
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != operator or
+            info.st_mode & (0o077 if private else 0o022)):
+        sys.exit("Unsafe staging directory")
+for source in ("install.sh", "receive.py", "prepare.py", "website-deploy.py", "catalog-deploy.py",
+               "sshd.conf", "Caddyfile", "previews.slice", "relavium-portal-preview.service",
+               sys.argv[1], "keys/test-website.keys", "keys/test-catalog.keys", "keys/test-portal.keys"):
+    info = (stage / source).lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != operator or info.st_mode & 0o022
+            or info.st_nlink != 1 or not info.st_size):
+        sys.exit("Unsafe staging file")
+PY
+
 # Never update a running listener or leave an old startup policy in force.
 for unit in "$listener" portal-test-sshd.service; do
   state=$(systemctl show "$unit" -p ActiveState --value)
@@ -25,15 +52,9 @@ for unit in "$listener" portal-test-sshd.service; do
   esac
 done
 
-for file in receive.py prepare.py website-deploy.py catalog-deploy.py sshd.conf Caddyfile \
-  previews.slice relavium-portal-preview.service "$listener"; do
-  [[ -f "$file" && -s "$file" && ! -L "$file" ]] || fail "Missing reviewed component $file"
-done
-[[ -d keys && ! -L keys ]] || fail "Expected a private key staging directory."
 keys=()
 for app in "${apps[@]}"; do
   file="keys/test-$app.keys"
-  [[ -f "$file" && ! -L "$file" ]] || fail "Expected a regular key file."
   keys+=("$file")
   [[ $(awk 'END {print NR}' "$file") == 1 ]] || fail "Expected a single public key."
   grep -Eq '^restrict ssh-ed25519 [a-zA-Z0-9+/=]+ [[:alnum:]_-]+$' "$file"
@@ -61,4 +82,7 @@ for setting in "FragmentPath=$units/previews.slice" CPUQuotaPerSecUSec=2s Memory
   grep -Fxq "$setting" <<< "$limits" || fail "Unexpected preview slice setting. Require $setting"
 done
 systemctl try-restart relavium-portal-preview.service
+if ! systemctl is-active --quiet relavium-portal-preview.service; then
+  echo "Portal preview inactive. Complete the operator start and loopback checks before activation."
+fi
 echo "Listener remains disabled. Verify the firewall, binding and service restrictions before activation."

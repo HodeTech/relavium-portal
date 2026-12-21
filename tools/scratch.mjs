@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 // Own one detached process group at a time. Stop it before cleaning up its workspace.
 export function children(env) {
@@ -36,7 +36,10 @@ export function children(env) {
     try {
       // events.once rejects on child errors too, including ENOENT before a PID exists.
       const [code] = await once(child, "exit");
-      if (force || interrupted || code !== 0) throw new Error("Isolated child stopped or failed");
+      const name = basename(program);
+      if (interrupted) throw new Error(`${name} interrupted`);
+      if (force) throw new Error(`${name} timed out after ${timeout} ms`);
+      if (code !== 0) throw new Error(`${name} failed with exit code ${code}`);
     } finally {
       clearTimeout(deadline);
       if (force) {

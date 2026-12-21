@@ -9,6 +9,8 @@ df -h / /opt/relavium-previews /var/lib
 systemctl show previews.slice -p ActiveState -p CPUQuotaPerSecUSec -p MemoryCurrent \
   -p MemoryPeak -p MemoryHigh -p MemoryMax -p TasksCurrent -p TasksMax
 
+systemctl show portal-test-sshd.service test-deploy-sshd.service -p Id -p ActiveState \
+  -p Slice -p MemoryCurrent -p MemoryPeak -p MemoryMax -p TasksCurrent -p TasksMax
 missing=0
 counters() {
   for metric in cpu.stat memory.events memory.pressure pids.current pids.events; do

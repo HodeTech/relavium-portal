@@ -38,12 +38,8 @@ export class Receiver {
       return JSON.stringify(value) === JSON.stringify(previous.value)
         ? { id, state: "duplicate" }
         : { status: 409 };
-    if (
-      !this.activeMap ||
-      Date.parse(value.observed) > now ||
-      now - Date.parse(value.start) > 86400000
-    )
-      return { status: 422 };
+    if (!this.activeMap || Date.parse(value.observed) > now) return { status: 422 };
+    if (now - Date.parse(value.start) > 86400000) return { status: 422, error: "expired" };
     this.rows.set(id, { value, received: now });
     return { id, state: "stored" };
   }

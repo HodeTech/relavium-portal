@@ -51,11 +51,14 @@ export function laboratory(
       const dispatched = monitor?.clock() ?? 0;
       let first: number | undefined;
       function finish(outcome: string) {
-        monitor?.terminal({
+        if (!monitor) return;
+        const ended = monitor.clock();
+        monitor.terminal({
           scope: "synthetic-a",
           operation: `op-${id}`,
-          attempt: "first",
-          ended: monitor.clock(),
+          attempt: `first-${id}`,
+          ended,
+          durationMs: ended - dispatched,
           result: outcome,
           queueMs: dispatched - queued,
           ...(first === undefined ? {} : { firstMs: first - dispatched }),

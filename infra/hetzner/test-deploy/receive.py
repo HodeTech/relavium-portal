@@ -86,7 +86,8 @@ def reader_identity(release):
     raw = (snapshots / f"revision-{revision}-{digest}.json").read_bytes()
     require(hashlib.sha256(raw).hexdigest() == digest, "Wrong reader snapshot")
     snapshot = json.loads(raw)
-    require(snapshot["revision"] == revision and snapshot["pageKey"] == binding["publicKey"]
+    require(type(snapshot["revision"]) is int and snapshot["revision"] == revision
+            and snapshot["pageKey"] == binding["publicKey"]
             and {"id": binding["id"], "generation": binding["generation"]} in snapshot["bindings"],
             "Wrong reader revision or page")
     # Match UptimeFinch bindingIdentity and its exact compact JSON encoding.
@@ -144,7 +145,10 @@ def get(port, host, path, status=200, *, reader=False, binding=None):
                 require(response.getheader("X-UptimeFinch-Preview") == "synthetic",
                         "Unexpected preview reader")
             if binding:
-                require(response.getheader("X-UptimeFinch-Binding") == binding, "Stale reader binding")
+                served = response.getheader("X-UptimeFinch-Binding")
+                # Unmatched public routes omit the binding. Never accept a different one.
+                missing = path == "/staff/login" and status == 404 and served is None
+                require(served == binding or missing, "Stale reader binding")
             body = response.read(MAX + 1)
             require(len(body) <= MAX, "Oversized origin response")
             return body
@@ -195,11 +199,12 @@ def check_reader(release):
         try:
             require(b"TEST " in get(READER_PORT, host, "/?lang=tr", binding=binding), "Missing preview banner")
             status = json.loads(get(READER_PORT, host, "/v1/status", binding=binding))
-            require(isinstance(status, dict) and status.get("page") == page and status.get("revision") == revision
+            require(isinstance(status, dict) and status.get("page") == page
+                    and type(status.get("revision")) is int and status["revision"] == revision
                     and isinstance(status.get("components"), list), "Invalid reader")
             require(get(READER_PORT, host, "/history", binding=binding).strip(), "Empty history")
             require(get(READER_PORT, host, "/bulletin", reader=True).strip(), "Empty bulletin")
-            get(READER_PORT, host, "/staff/login", 404)
+            get(READER_PORT, host, "/staff/login", 404, binding=binding)
             return
         except InterruptedError:
             # Cancellation from the receiver's signal handler must restore the old release.
@@ -210,33 +215,58 @@ def check_reader(release):
             time.sleep(0.3)
 
 
-def check_static(app, root, release):
-    # Baselines can be group-readable. CI releases must be readable by system Caddy.
-    ci = release.parent == root / "ci"
-    if not ci:
+def check_access(app, root, release):
+    # Both Caddy and the restricted receiver must reach the selected release.
+    # Only static operator baselines may use Caddy's group for file contents.
+    shared = app in ("website", "catalog") and release.parent == root
+    if shared:
         user = pwd.getpwnam("caddy")
         groups = set(os.getgrouplist(user.pw_name, user.pw_gid))
 
     def allowed(info, bit):
-        if ci:
+        if not shared:
             return info.st_mode & bit
         if info.st_uid == user.pw_uid:
             return info.st_mode & (bit << 6)
         shift = 3 if info.st_gid in groups else 0
         return info.st_mode & (bit << shift)
 
+    for directory in (root.parent, root, root / "ci"):
+        try:
+            info = directory.lstat()
+        except FileNotFoundError:
+            if directory == root / "ci" and release.parent == root:
+                continue  # Initial operator preflight, before ci is created.
+            raise
+        require(stat.S_ISDIR(info.st_mode) and info.st_mode & 0o001
+                and allowed(info, 0o001), "Untraversable preview path")
+        if directory == root / "ci":
+            require(info.st_mode & 0o700 == 0o700, "Inaccessible receiver directory")
     stack = [release]
     while stack:
         path = stack.pop()
         info = path.lstat()
         if stat.S_ISDIR(info.st_mode):
-            require(allowed(info, 0o001), "Untraversable directory")
+            require(info.st_mode & 0o505 == 0o505 and allowed(info, 0o001), "Untraversable directory")
             stack.extend(path.iterdir())
         else:
-            require(stat.S_ISREG(info.st_mode) and info.st_size
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size and info.st_mode & 0o400
                     and allowed(info, 0o004), "Unreadable asset")
+
+
+def check_static(app, root, release):
+    check_access(app, root, release)
     entry = INDEX if app == "website" else "catalog/index.html"
     require((release / entry).is_file(), "Missing static entry point")
+
+
+def validate_release(app, root, release):
+    if app == "portal":
+        check_access(app, root, release)
+        return web_files(release)
+    if app == "uptimefinch":
+        return reader_identity(release)
+    check_static(app, root, release)
 
 
 def check(app, root, release):
@@ -291,7 +321,7 @@ def point(link, target):
         sync_directory(link.parent)
 
 
-def resolve_release(root, name):
+def release_path(root, name):
     baseline = os.readlink(root / "baseline")
     require(re.fullmatch(r"[a-zA-Z0-9_-]+", baseline), "Invalid baseline")
     if name == "../" + baseline:
@@ -299,21 +329,58 @@ def resolve_release(root, name):
     else:
         require(RELEASE.fullmatch(name), "Unknown release name")
         path = root / "ci" / name
+    return path
+
+
+def resolve_release(root, name):
+    path = release_path(root, name)
     require(path.is_dir() and not path.is_symlink(), "Release missing")
     return path
 
 
-def inspect_pointers(root):
+def inspect_active(root):
     require(not root.is_symlink() and not (root / "ci").is_symlink()
             and os.readlink(root / "current") == ACTIVE, "Unexpected operator override")
     active = os.readlink(root / ACTIVE)
-    release = resolve_release(root, active)
+    return active, resolve_release(root, active)
+
+
+def inspect_pointers(root):
+    active, release = inspect_active(root)
     previous = root / PREVIOUS
     prior = os.readlink(previous) if os.path.lexists(previous) else None
     if prior is not None:
         require(prior != active, "Duplicate release pointers")
         resolve_release(root, prior)
     return active, release, prior
+
+
+def repair_previous(app, root):
+    """Local only, under the receiver lock. Never remove a release or a valid target."""
+    active, release = inspect_active(root)
+    previous = root / PREVIOUS
+    prior = os.readlink(previous)
+    require(prior != active, "Duplicate release pointers")
+
+    def require_missing():
+        target = release_path(root, prior)
+        try:
+            target.lstat()
+        except FileNotFoundError:
+            return
+        raise ValueError("Previous target still exists")
+
+    require_missing()
+    with verification_deadline():
+        validate_release(app, root, release)
+        check(app, root, release)
+        verify_edge(app)
+    require(os.readlink(previous) == prior and inspect_active(root) == (active, release),
+            "Release pointers changed")
+    require_missing()
+    previous.unlink()
+    sync_directory(previous.parent)
+    print(f"{app} active={active} previous=none", flush=True)
 
 
 def interrupted(*_):
@@ -369,13 +436,14 @@ def activation_targets(root, name, rollback):
     return inspect_pointers(root)
 
 
-def portal_reverse_target(release):
+def reverse_target(app, root, release):
     # Keep any damaged files for inspection without selecting them for reversal.
     if release is None:
         return None
     try:
-        web_files(release)
-    except (ValueError, FileNotFoundError, PermissionError, NotADirectoryError):
+        validate_release(app, root, release)
+    except (ValueError, KeyError, TypeError, FileNotFoundError, PermissionError, NotADirectoryError,
+            IsADirectoryError):
         return None
     return release
 
@@ -383,22 +451,17 @@ def portal_reverse_target(release):
 def activate(app, root, name, *, rollback=False):
     old, old_release, prior = activation_targets(root, name, rollback)
     new_release = resolve_release(root, name)
-    if app == "portal":
-        proposed = web_files(new_release)
-        if rollback:
-            old_release = portal_reverse_target(old_release)
-        elif proposed == web_files(old_release):
+    proposed = validate_release(app, root, new_release)
+    if rollback:
+        old_release = reverse_target(app, root, old_release)
+    else:
+        current = validate_release(app, root, old_release)
+        if app == "portal" and proposed == current:
             with verification_deadline():
                 check(app, root, old_release)
                 verify_edge(app)
             print(f"{app} unchanged active={old} previous={prior or 'none'}", flush=True)
             return False
-    if app in ("website", "catalog") and rollback:
-        check_static(app, root, new_release)
-    if app == "uptimefinch":
-        reader_identity(new_release)
-        if not rollback:
-            reader_identity(old_release)
     switch_release(app, root, name, new_release, old, old_release, prior)
     print(f"{app} active={name} previous={old if old_release else 'unavailable'}", flush=True)
     return True
@@ -433,27 +496,51 @@ def switch_release(app, root, name, new_release, old, old_release, prior):
             raise
 
 
+def seal_stage(stage):
+    # An external unpacker must produce an independent tree. Validate every
+    # entry before changing any permissions, and change only checked descriptors.
+    pending = [stage]
+    entries = []
+    while pending:
+        path = pending.pop()
+        info = path.lstat()
+        directory = stat.S_ISDIR(info.st_mode)
+        require(directory or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and path != stage),
+                "Invalid staged entry")
+        entries.append((path, info, directory))
+        if directory:
+            pending.extend(path.iterdir())
+    for path, info, directory in reversed(entries):
+        flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
+        fd = os.open(path, flags)
+        try:
+            current = os.fstat(fd)
+            require(os.path.samestat(info, current) and (directory or current.st_nlink == 1),
+                    "Staged entry changed")
+            os.fchmod(fd, 0o755 if directory else 0o644)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def publish(app, root, data, commit, digest):
     require(hashlib.sha256(data).hexdigest() == digest, "Transport digest mismatch")
     ci = root / "ci"
     stage = Path(tempfile.mkdtemp(prefix=f"release-{commit}-", dir=ci))
     try:
         unpack(app, data, stage)
-        for entry in reversed(list(stage.rglob("*"))):
-            require(not entry.is_symlink(), "Invalid link")
-            entry.chmod(0o755 if entry.is_dir() else 0o644)
-            if entry.is_dir():
-                sync_directory(entry)
-            else:
-                with entry.open("rb") as asset:
-                    os.fsync(asset.fileno())
-        stage.chmod(0o755)
-        sync_directory(stage)
+        seal_stage(stage)
         sync_directory(ci)
         changed = activate(app, root, stage.name)
     except BaseException:
-        if os.readlink(ci / "active") != stage.name:
-            shutil.rmtree(stage)
+        try:
+            selected = os.readlink(ci / "active") == stage.name
+        except FileNotFoundError:
+            selected = False
+        except OSError:
+            selected = True  # Unknown selection. Preserve the stage for the operator.
+        if not selected:
+            shutil.rmtree(stage, ignore_errors=True)
         raise
     if not changed:
         shutil.rmtree(stage)
@@ -472,7 +559,8 @@ def main():
     user = pwd.getpwuid(os.getuid()).pw_name
     app = user.removeprefix("test-")
     require(user == "test-" + app and app in HOSTS, "Unknown receiver identity")
-    local_rollback = sys.argv[1:] == ["rollback"] and "SSH_ORIGINAL_COMMAND" not in os.environ
+    local = "SSH_ORIGINAL_COMMAND" not in os.environ
+    local_rollback = local and sys.argv[1:] == ["rollback"]
     # Keep operator recovery for existing snapshots while the retired publisher stays disabled.
     require(app != "uptimefinch" or local_rollback, "Retired publishing route")
     root = BASE / app
@@ -481,6 +569,9 @@ def main():
         signal.signal(sig, interrupted)
     with open(root / "ci/.lock", "a", opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW)) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if local and sys.argv[1:] == ["repair-previous"]:
+            repair_previous(app, root)
+            return
         if sys.argv[1:]:
             require(local_rollback, "Expected local rollback")
             activate(app, root, os.readlink(root / PREVIOUS), rollback=True)
@@ -489,9 +580,10 @@ def main():
         if command == "probe":
             active, release, prior = inspect_pointers(root)
             with verification_deadline():
+                if prior is not None:
+                    validate_release(app, root, resolve_release(root, prior))
+                validate_release(app, root, release)
                 if app == "portal":
-                    if prior is not None:
-                        web_files(resolve_release(root, prior))
                     check_portal(release)
                 verify_edge(app)
             print(f"{app} ready {active} previous={prior or 'none'}")

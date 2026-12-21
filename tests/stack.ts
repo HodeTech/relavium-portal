@@ -19,10 +19,11 @@ const db = postgres({
 });
 try {
   const rows = await drizzle(db).execute(
-    sql`select current_setting('server_version_num') as version, inet_server_addr() as address`,
+    sql`select current_setting('server_version_num') as version, current_setting('listen_addresses') as listeners, inet_server_addr() as address`,
   );
   assert.equal(rows[0]?.version, "160016");
   assert.equal(rows[0]?.address, null);
+  assert.equal(rows[0]?.listeners, "");
 } finally {
   await db.end();
 }
@@ -91,15 +92,20 @@ for (const service of [api, gateway]) {
     const drain = server.stop(false).then(() => {
       drained = true;
     });
-    await Bun.sleep(30);
+    await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(signals, 0);
     assert.equal(drained, false);
     controller.abort();
     await Promise.race([
-      Promise.all([closed.promise, cancelled.promise]),
-      Bun.sleep(1500).then(() => assert.fail("disconnect timeout")),
+      Promise.all([closed.promise, cancelled.promise, drain]),
+      new Promise((_, reject) =>
+        AbortSignal.timeout(5000).addEventListener(
+          "abort",
+          () => reject(new Error("disconnect timeout")),
+          { once: true },
+        ),
+      ),
     ]);
-    await drain;
     reader.releaseLock();
   } finally {
     await server.stop(true);

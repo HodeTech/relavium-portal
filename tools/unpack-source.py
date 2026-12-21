@@ -10,7 +10,11 @@ if len(sys.argv) != 1:
 tree = pathlib.Path("src")
 tree.mkdir(mode=0o700)
 with tarfile.open("source.tar", "r:") as archive:
-    for entry in archive:
+    remaining = 512 * 1024 * 1024
+    for index, entry in enumerate(archive):
+        remaining -= entry.size
+        if index >= 100_000 or entry.size < 0 or remaining < 0:
+            raise ValueError("Comparison archive exceeds extraction limits")
         path = pathlib.PurePosixPath(entry.name)
         if path.is_absolute() or ".." in path.parts or not (entry.isdir() or entry.isfile()):
             raise ValueError("Expected only relative files and directories")

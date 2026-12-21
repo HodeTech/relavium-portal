@@ -12,7 +12,11 @@ const dependencies = [
 ].map((path) => dirname(realpathSync(path)));
 
 export function checkBrowser(id, root) {
-  if (!isAbsolute(id)) return;
+  if (!isAbsolute(id)) {
+    if (id === "\0vite/modulepreload-polyfill.js" || id === "vite/modulepreload-polyfill.js")
+      return;
+    throw new Error(`Module outside browser scope ${id}`);
+  }
   const path = realpathSync(id.split("?")[0]);
   const allowed = [
     root,

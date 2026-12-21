@@ -17,7 +17,10 @@ export class Policy {
     recharge: null,
     backup: null,
   };
-  private readonly receipts = new Map<string, { intent: string; revision: number }>();
+  private readonly receipts = new Map<
+    string,
+    { intent: string; result: number | "denied" | "stale" }
+  >();
   readonly events = [] as ReturnType<typeof notice.parse>[];
   revision = 1;
   sequence = 1;
@@ -87,7 +90,7 @@ export class Policy {
       automatic = capacity(c.recharge?.monthlyUSD ?? null, this.automatic);
     const limits = { daily, monthly, automatic };
     return {
-      version: "pilot-1",
+      version: "pilot-2",
       owner,
       revision: this.revision,
       sequence: this.sequence,
@@ -102,12 +105,15 @@ export class Policy {
     if (principal !== owner || m.owner !== owner) return "denied";
     const old = this.receipts.get(m.operation);
     const intent = JSON.stringify(m);
-    if (old) return old.intent === intent ? old.revision : "conflict";
-    if (m.expected !== this.revision) return "stale";
-    if (!this.apply(m.change)) return "denied";
+    if (old) return old.intent === intent ? old.result : "conflict";
+    if (m.expected !== this.revision || !this.apply(m.change)) {
+      const result = m.expected !== this.revision ? "stale" : "denied";
+      this.receipts.set(m.operation, { intent, result });
+      return result;
+    }
     this.sequence++;
     this.revision++;
-    this.receipts.set(m.operation, { intent, revision: this.revision });
+    this.receipts.set(m.operation, { intent, result: this.revision });
     this.events.push(
       notice.parse({
         version: m.version,

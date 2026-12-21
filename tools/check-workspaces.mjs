@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { isBuiltin } from "node:module";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseSync } from "vite";
 
 export function imports(base, path, source, dependencies) {
@@ -35,7 +36,10 @@ export function imports(base, path, source, dependencies) {
     assert.match(literal, /^["'][^"']+["']$/);
     requests.push(literal.slice(1, -1));
   }
+  const browser = ["ui", "portal", "admin", "contracts", "prior"].includes(basename(base));
   for (const name of requests) {
+    if (browser)
+      assert.ok(!isBuiltin(name) && !name.startsWith("node:"), "Node dependency in browser");
     assert.doesNotMatch(
       name,
       /\.json(?:$|[?#])|(?:^|\/)node_modules(?:\/|$)/,

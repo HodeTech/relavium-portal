@@ -18,6 +18,8 @@ Root guides serve contributors and agents. [Documents](README.md) hold design, c
 | [config](../packages/config) and [database](../packages/database) | Closed environment settings, transactional SQL, service roles and intent delivery | No browser dependencies or shared owner session |
 | [ui](../packages/ui) | Localized components, public revision and preview state | No secret, server grant or financial authority |
 | [operations](../packages/operations) | Readiness snapshots, attempt metrics and bounded local export | No raw observations in public or status results |
+| [Hetzner](../infra/hetzner) | Private preview, separate test listeners and receiver | Operator installation and recovery stay outside the web package |
+| [Helsinki workflow](../.github/workflows/helsinki-test.yml) | Validate PRs and Master builds and package six files | Only a separate owner dispatch can publish an eligible Master commit to test |
 | [tests](../tests) and [tools](../tools) | Synthetic consumers, prior reader, builds, isolated execution and restoration | Disposable fixtures only |
 
 Use the [local runbook](runbooks/development-environment.md) to exercise the [P01 contract](reference/pilot-1.json) and [versioned supplement](reference/pilot-2.json) and test a portal-only reversal. Add identity, policy, billing and metering packages when their consumer, test and dependency boundary are understood. Keep service releases independent and shared contracts compatible. A gateway worker is never a Portal-hosted agent runner.

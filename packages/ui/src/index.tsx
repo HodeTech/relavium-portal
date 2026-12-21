@@ -15,7 +15,7 @@ const english = {
   choice: [
     "In progress",
     "Before the first request",
-    "Before the next window",
+    "Next window not started",
     "Exhausted",
     "Checking a request",
     "No five-hour limit",
@@ -46,7 +46,7 @@ const turkish: typeof english = {
   choice: [
     "Kullanım sürüyor",
     "İlk istekten önce",
-    "Sonraki pencereden önce",
+    "Sonraki pencere başlamadı",
     "Limit doldu",
     "İstek kontrol ediliyor",
     "Beş saatlik sınır yok",
@@ -73,12 +73,15 @@ function Timestamp({ lang, value }: Readonly<{ lang: Language; value: string }>)
   return (
     <time dateTime={value}>
       {new Intl.DateTimeFormat(lang, {
-        timeZone: "UTC",
-        dateStyle: "medium",
-        timeStyle: "medium",
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "shortOffset",
         hourCycle: "h23",
-      }).format(new Date(value))}{" "}
-      UTC
+      }).format(new Date(value))}
     </time>
   );
 }
@@ -108,7 +111,7 @@ function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: stri
     const priorLang = document.documentElement.lang;
     const priorTitle = document.title;
     document.documentElement.lang = lang;
-    const workspace = screen === "admin" ? "Admin" : "Portal";
+    const workspace = screen === "portal" ? "Portal" : { en: "Admin", tr: "Yönetim" }[lang];
     document.title = `Relavium · ${workspace} · ${t.title[screen]}`;
     return () => {
       document.documentElement.lang = priorLang;
@@ -183,6 +186,7 @@ function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: stri
                 <meter
                   aria-label={t.heading}
                   aria-describedby="used"
+                  aria-valuetext={`${percent} ${t.used}`}
                   value={amount / 100}
                   max={100}
                 />
@@ -205,5 +209,16 @@ export function mount(screen: Screen, revision: string) {
   const root = document.getElementById("root");
   if (!root) return;
   root.classList.add("usage-preview");
-  createRoot(root).render(<Preview screen={screen} revision={revision} />);
+  createRoot(root, {
+    onUncaughtError() {
+      const notice = document.createElement("p");
+      notice.setAttribute("role", "alert");
+      notice.lang = new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en";
+      notice.textContent =
+        notice.lang === "tr"
+          ? "Önizleme açılamadı. Sayfayı yenileyip tekrar deneyin."
+          : "The preview could not open. Reload this page to try again.";
+      root.replaceChildren(notice);
+    },
+  }).render(<Preview screen={screen} revision={revision} />);
 }

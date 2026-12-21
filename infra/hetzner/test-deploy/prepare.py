@@ -26,7 +26,8 @@ def check_destination(path, *, directory=False):
         except FileNotFoundError:
             return
         expected = stat.S_ISDIR if directory or part != path else stat.S_ISREG
-        if not expected(info.st_mode) or info.st_uid != ROOT_UID or info.st_mode & 0o022:
+        if (not expected(info.st_mode) or info.st_uid != ROOT_UID or info.st_mode & 0o022
+                or (stat.S_ISREG(info.st_mode) and info.st_nlink != 1)):
             raise ValueError(f"Unexpected installation path {part}")
 
 
@@ -50,12 +51,54 @@ def check_account(name, account):
 
 
 def check_listener(source):
-    settings = [line.split("#", 1)[0].strip() for line in source.splitlines()]
-    addresses = [line for line in settings if line.lower().startswith("listenaddress")]
-    if len(addresses) != 1 or not addresses[0].startswith("ListenAddress "):
+    settings = [line.split("#", 1)[0].split() for line in source.splitlines()]
+    addresses = [s for s in settings if s and s[0].lower() == "listenaddress"]
+    if any(s and s[0].lower().split("=")[0] in ("include", "match") for s in settings):
+        raise ValueError("Expected an unconditional, standalone SSH configuration")
+    if len(addresses) != 1 or len(addresses[0]) != 2:
         raise ValueError("Require one explicit SSH listener address")
-    if ipaddress.ip_address(addresses[0].split(" ", 1)[1].strip()).is_unspecified:
+    address = ipaddress.ip_address(addresses[0][1])
+    if address.is_unspecified:
         raise ValueError("Require one explicit SSH listener address")
+    return str(address) if address.version == 4 else f"[{address}]"
+
+
+def check_ssh_policy(config, *, portal=False):
+    address = check_listener(config.read_text())
+    output = subprocess.check_output(["/usr/sbin/sshd", "-T", "-f", str(config.absolute())], text=True)
+    actual = {}
+    for line in output.splitlines():
+        key, _, value = line.partition(" ")
+        actual.setdefault(key.lower(), []).append(value)
+    port = "2225" if portal else "2224"
+    directory = "portal-test" if portal else "test-deploy"
+    receiver = ("portal/" if portal else "") + "receive.py"
+    expected = {
+        "port": [port], "listenaddress": [("10.203.77.1" if portal else address) + ":" + port],
+        "allowusers": ["test-portal@10.203.77.2"] if portal else ["test-website", "test-catalog"],
+        "authorizedkeysfile": [f"/etc/ssh/{directory}/%u.keys"],
+        "authenticationmethods": ["publickey"], "maxsessions": ["1"],
+        "authorizedkeyscommand": ["none"], "trustedusercakeys": ["none"],
+        "forcecommand": ["exec /usr/bin/timeout --kill-after=135s 150s /usr/bin/python3 -I "
+                         f"/usr/local/libexec/test-deploy/{receiver}"],
+    }
+    for setting in ("usepam", "strictmodes", "disableforwarding", "pubkeyauthentication"):
+        expected[setting] = ["yes"]
+    for setting in ("permitrootlogin", "permittty", "permituserrc", "permituserenvironment",
+                    "passwordauthentication", "kbdinteractiveauthentication"):
+        expected[setting] = ["no"]
+    for setting, values in expected.items():
+        if actual.get(setting) != values:
+            raise ValueError(f"Unexpected SSH setting {setting}")
+
+
+def check_shared_keys(directory):
+    check_destination(directory, directory=True)
+    if directory.exists():
+        for entry in directory.iterdir():
+            if entry.name not in ("sshd.conf", "test-website.keys", "test-catalog.keys"):
+                raise ValueError("Unexpected shared listener file")
+            check_destination(entry)
 
 
 def check_baseline(app, release, receiver):
@@ -66,12 +109,7 @@ def check_baseline(app, release, receiver):
         if (path.is_symlink() or info.st_uid != ROOT_UID or info.st_mode & 0o022 or
                 not (path.is_dir() or path.is_file())):
             raise ValueError(f"Expected an operator-owned {app} baseline")
-    if app == "portal":
-        receiver["web_files"](release)
-    else:
-        entry = release / ("index.html" if app == "website" else "catalog/index.html")
-        if not entry.is_file() or not entry.stat().st_size:
-            raise ValueError("Missing static entry point")
+    receiver["validate_release"](app, release.parent, release)
 
 
 def check_root_ownership(root):
@@ -94,7 +132,10 @@ def inspect_root(root, account, receiver):
         if baseline.lstat().st_uid != ROOT_UID:
             raise ValueError("Unexpected baseline link owner")
         original = os.readlink(baseline)
-        receiver["inspect_pointers"](root)
+        _, active, prior = receiver["inspect_pointers"](root)
+        receiver["validate_release"](root.name, root, active)
+        if prior:
+            receiver["validate_release"](root.name, root, receiver["resolve_release"](root, prior))
     else:
         if os.path.lexists(ci) or os.path.lexists(baseline):
             raise ValueError("Inspect partial preview setup before retry")
@@ -117,10 +158,8 @@ def initialize(root, account, before):
         (directory / "active").symlink_to("../" + before.name)
         directory.chmod(0o755)
         os.chown(directory, account.pw_uid, account.pw_gid)
-        permissions = root.stat().st_mode & 0o7777
         baseline.symlink_to(before.name)
         try:
-            root.chmod(permissions | 0o001)
             directory.rename(ci)
             if (ci / "active").resolve(strict=True) != before:
                 raise ValueError("Unexpected initial pointer")
@@ -132,13 +171,12 @@ def initialize(root, account, before):
                 if ci.exists():
                     ci.rename(directory)
                 baseline.unlink()
-                root.chmod(permissions)
     if current.resolve(strict=True) != before:
         raise ValueError("Preview target changed")
 
 
 def prepare(base):
-    check_listener(Path("sshd.conf").read_text())
+    check_ssh_policy(Path("sshd.conf"))
     receiver = runpy.run_path("receive.py")
     baselines = {}
     for app in APPS:
@@ -167,5 +205,8 @@ if __name__ == "__main__":
     for destination in sys.argv[1:]:
         check_destination(Path(destination))
     check_home(Path(HOME))
+    check_shared_keys(Path("/etc/ssh/test-deploy"))
     check_destination(Path("/opt/relavium-previews"), directory=True)
+    if not Path("/opt").stat().st_mode & 0o001:
+        raise ValueError("Expected searchable preview parent")
     prepare(Path("/opt/relavium-previews"))

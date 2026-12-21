@@ -11,6 +11,7 @@ esac
 creds=${RELAVIUM_PREVIEW_CREDENTIALS:-"$HOME/.config/relavium-test"}
 # Validate every credential before the first network request. lstat rejects links.
 python3 -I -B - "$creds" <<'PY' || exit 2
+import netrc
 import os
 from pathlib import Path
 import stat
@@ -23,8 +24,21 @@ for path in [root, *(root / f"{app}.netrc" for app in ("portal", "admin", "api",
     except OSError:
         sys.exit("Missing preview credentials")
     required = (stat.S_IFDIR | 0o700) if path == root else (stat.S_IFREG | 0o600)
-    if info.st_uid != os.getuid() or info.st_mode != required:
+    if info.st_uid != os.getuid() or info.st_mode != required or (path != root and info.st_nlink != 1):
         sys.exit("Require owner-only preview directory (0700) and netrc files (0600)")
+    if path == root:
+        continue
+    host = f"test-{path.stem}.relavium.ai"
+    try:
+        credentials = netrc.netrc(str(path))
+    except (netrc.NetrcParseError, OSError, ValueError):
+        # Parser exceptions can include private file contents.
+        sys.exit("Malformed preview credentials")
+    if set(credentials.hosts) != {host} or credentials.macros:
+        sys.exit("Expected credentials for one matching test host")
+    login, _, password = credentials.hosts[host]
+    if not login or not password:
+        sys.exit("Incomplete preview credentials")
 PY
 tmp=$(mktemp -d) || exit 2
 trap 'rm -f "$tmp/body" "$tmp/headers"; rmdir "$tmp"' EXIT

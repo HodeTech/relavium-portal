@@ -18,7 +18,7 @@ function uniqueKeys(text: string) {
 export function decodeObject(bytes: Uint8Array): unknown {
   if (bytes.byteLength > 8192) return undefined;
   try {
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const value: unknown = JSON.parse(text);
     if (!value || typeof value !== "object" || Array.isArray(value) || !uniqueKeys(text))
       return undefined;

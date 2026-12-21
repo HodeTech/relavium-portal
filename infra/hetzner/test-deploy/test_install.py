@@ -23,7 +23,13 @@ class Setup(unittest.TestCase):
         self.addCleanup(os.umask, os.umask(0o022))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name).resolve()
+        self.base = Path(temp.name).resolve() / "previews"
+        self.base.mkdir()
+        for mock in (patch.object(receive.pwd, "getpwnam",
+                                  return_value=SimpleNamespace(pw_name="caddy", pw_uid=99999, pw_gid=99999)),
+                     patch.object(receive.os, "getgrouplist", return_value=[99999])):
+            mock.start()
+            self.addCleanup(mock.stop)
         owner = patch.object(prepare, "ROOT_UID", os.getuid())
         owner.start()
         self.addCleanup(owner.stop)
@@ -112,6 +118,42 @@ class Setup(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.check_account(name, account)
 
+    def test_unreadable_preview_paths_block_initial_and_repeat_setup(self):
+        for app in prepare.APPS:
+            root = self.base / app
+            release = root / "original"
+            entry = next(release.rglob("index.html"))
+            for node in (self.base, root, release, entry.parent, entry):
+                original = node.stat().st_mode
+                for mode in ((0o700, 0o750) if node.is_dir() else (0o600, 0o640)):
+                    with self.subTest(app=app, node=node, mode=mode):
+                        node.chmod(mode)
+                        with self.assertRaises(ValueError):
+                            self.inspect(app)
+                        node.chmod(original)
+                        self.assertFalse((root / "ci").exists())
+            with patch.object(prepare.os, "chown"):
+                prepare.initialize(root, self.account, self.inspect(app))
+            (root / "ci").chmod(0o700)
+            with self.assertRaises(ValueError):
+                self.inspect(app)
+
+    def test_refuse_stale_shared_listener_files(self):
+        previous = Path.cwd()
+        os.chdir(self.base)
+        self.addCleanup(os.chdir, previous)
+        keys = Path("listener")
+        prepare.check_shared_keys(keys)
+        keys.mkdir()
+        for name in ("test-website.keys", "test-catalog.keys", "sshd.conf"):
+            (keys / name).touch()
+        prepare.check_shared_keys(keys)
+        for name in ("test-portal.keys", "retired.keys", "sshd.conf.save"):
+            (keys / name).touch()
+            with self.assertRaises(ValueError):
+                prepare.check_shared_keys(keys)
+            (keys / name).unlink()
+
     def test_private_destinations_and_empty_home(self):
         previous = Path.cwd()
         os.chdir(self.base)
@@ -157,6 +199,7 @@ class Service(unittest.TestCase):
     def test_scoped_listener_and_service_paths(self):
         config = (HERE / "sshd.conf").read_text()
         prepare.check_listener(config)
+        self.assertEqual(prepare.check_listener(config.replace("ListenAddress", "listenaddress")), "127.0.0.1")
         for bad in ["", "ListenAddress 0.0.0.0", "ListenAddress ::", config+"ListenAddress ::"]:
             with self.assertRaises(ValueError):
                 prepare.check_listener(bad)
@@ -235,16 +278,58 @@ class Service(unittest.TestCase):
                          "header_up -Authorization", "header_up -Cookie"):
                 self.assertIn(rule, block)
 
+    @unittest.skipUnless(Path("/usr/sbin/sshd").is_file() and shutil.which("ssh-keygen"),
+                         "Native SSH configuration check needs sshd and ssh-keygen")
+    def test_native_ssh_policy(self):
+        key = self.root / "synthetic"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key],
+                       check=True, timeout=10)
+        for portal in (True, False):
+            name = "portal-sshd.conf" if portal else "sshd.conf"
+            config = self.root / name
+            source = (HERE / name).read_text().replace("/etc/ssh/ssh_host_ed25519_key", str(key))
+            config.write_text(source)
+            result = subprocess.run(["/usr/sbin/sshd", "-t", "-f", config], timeout=10,
+                                    text=True, capture_output=True)
+            if "Missing privilege separation directory" in result.stderr:
+                self.skipTest("Native sshd requires a pre-existing privilege separation directory")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            prepare.check_ssh_policy(config, portal=portal)
+            for old, new in (("AllowUsers ", "AllowUsers test-portal "),
+                             ("ForceCommand exec", "ForceCommand echo"),
+                             ("%u.keys", "unexpected.keys"), ("PermitTTY no", "PermitTTY yes"),
+                             ("DisableForwarding yes", "DisableForwarding no"),
+                             ("PasswordAuthentication no", "PasswordAuthentication yes"),
+                             ("StrictModes yes", "StrictModes no")):
+                config.write_text(source.replace(old, new))
+                with self.subTest(portal=portal, setting=old), self.assertRaises(ValueError):
+                    prepare.check_ssh_policy(config, portal=portal)
+
+    @unittest.skipUnless(shutil.which("caddy"), "Native private configuration check needs Caddy")
+    def test_native_caddy(self):
+        subprocess.run(["caddy", "validate", "--config", HETZNER / "Caddyfile", "--adapter", "caddyfile"],
+                       env={"HOME": str(self.root), "PATH": os.environ["PATH"]}, check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("systemd-analyze") and Path("/usr/bin/caddy").exists()
+                         and Path("/usr/sbin/sshd").exists(),
+                         "Native unit verification needs systemd-analyze and the installed service binaries")
+    def test_native_units(self):
+        subprocess.run(["systemd-analyze", "--man=no", "verify", HETZNER / "previews.slice",
+                        HETZNER / "relavium-portal-preview.service", HERE / "test-deploy-sshd.service",
+                        HERE / "portal-test-sshd.service"], check=True, timeout=15)
+
     def test_install_blocks_active_listener_and_applies_private_config_only(self):
         # Isolate every host command. Only read-only text utilities use the real binaries.
         for command in ("awk", "grep", "sort", "cut", "wc", "dirname"):
             (self.root / command).symlink_to(shutil.which(command))
-        for command in ("install", "ssh-keygen", "sshd", "caddy", "python3"):
+        for command in ("install", "ssh-keygen", "sshd", "caddy"):
             self.stub(command)
+        self.stub("python3", f'if [ "$3" = "-" ]; then exec "{sys.executable}" "$@"; fi')
         self.stub("id", "echo 0")
         self.stub("stat", 'echo "${CONFIG_MODE:-0:0:644}"')
         self.stub("systemctl", """
 case "$1" in
+ is-active) exit 3 ;;
  list-unit-files) exit 1 ;;
  show)
    case "$4" in
@@ -265,15 +350,20 @@ esac""")
         source = (HERE / "install.sh").read_text()
         for prefix in ("/usr/bin/", "/usr/sbin/"):
             source = source.replace(prefix, "")
+        # Model the private scratch directory as the root of the operator tree.
+        source = source.replace("Path.cwd()", 'Path(".")').replace("operator = 0", "operator = os.getuid()")
         script.write_text(source.replace(PRIVATE, str(self.root / "private")))
+        script.chmod(0o700)
         for name in ("receive.py", "prepare.py", "website-deploy.py", "catalog-deploy.py",
                      "previews.slice", "sshd.conf", "Caddyfile",
                      "relavium-portal-preview.service",
                      "test-deploy-sshd.service"):
             (self.root / name).write_text("fixture")
-        (self.root / "keys").mkdir()
+            (self.root / name).chmod(0o600)
+        (self.root / "keys").mkdir(mode=0o700)
         for i, app in enumerate(prepare.APPS):
             (self.root / f"keys/test-{app}.keys").write_text(f"restrict ssh-ed25519 dummy{i} local\n")
+            (self.root / f"keys/test-{app}.keys").chmod(0o600)
 
         def invoke(state, enabled, mode="0:0:644", private="inactive", load="loaded", limit="3221225472"):
             self.logs.write_text("")
@@ -293,6 +383,8 @@ esac""")
         self.assertNotIn("try-restart", self.logs.read_text())
         fresh = invoke("inactive", "", load="not-found")
         self.assertEqual(fresh.returncode, 0, fresh.stderr)
+        self.assertIn("Portal preview inactive", fresh.stdout)
+        self.assertIn("systemctl enable --now relavium-portal-preview.service", (HERE / "README.md").read_text())
         result = invoke("inactive", "disabled")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.logs.read_text()
@@ -307,6 +399,21 @@ esac""")
         self.assertNotIn("systemctl start", log)
         self.assertNotIn("uptimefinch", log)
         self.assertIn("sshd.conf keys/test-website.keys keys/test-catalog.keys /etc/ssh/test-deploy/", log)
+        for item in (self.root, self.root / "keys", self.root / "prepare.py", self.root / "keys/test-portal.keys"):
+            mode = item.stat().st_mode
+            item.chmod(mode | 0o020)
+            with self.subTest(item=item):
+                self.assertNotEqual(invoke("inactive", "disabled").returncode, 0)
+                self.assertNotIn("systemctl", self.logs.read_text())
+            item.chmod(mode)
+        os.link(self.root / "receive.py", self.root / "alias")
+        self.assertNotEqual(invoke("inactive", "disabled").returncode, 0)
+        (self.root / "alias").unlink()
+        (self.root / "receive.py").rename(self.root / "real.py")
+        (self.root / "receive.py").symlink_to(self.root / "real.py")
+        self.assertNotEqual(invoke("inactive", "disabled").returncode, 0)
+        self.assertNotIn("systemctl", self.logs.read_text())
+        (self.root / "real.py").replace(self.root / "receive.py")
         (self.root / "previews.slice").unlink()
         self.assertNotEqual(invoke("inactive", "", load="not-found").returncode, 0)
         self.assertNotIn("install -", self.logs.read_text())

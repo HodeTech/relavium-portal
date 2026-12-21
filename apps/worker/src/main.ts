@@ -16,10 +16,14 @@ export function worker(input: unknown) {
     observations(clock: () => number, sink: Receiver) {
       if (sink.environment !== config.environment) throw new Error("Wrong observation audience");
       const exporter = new Exporter(clock, (value, signal) => sink.accept(value, signal));
-      const created = exporter.sample();
-      let current = new Minute(Math.floor(created / 60000) * 60000);
-      // A new process cannot prove uninterrupted coverage of volatile observations.
-      current.invalidate();
+      // Bootstrap only once UTC is known. A new process cannot prove prior coverage.
+      function initial(now: number) {
+        if (!Number.isSafeInteger(now)) return;
+        const first = new Minute(Math.floor(now / 60000) * 60000);
+        first.invalidate();
+        return first;
+      }
+      let current = initial(exporter.sample());
       let following: Minute | undefined;
       let rejected = 0;
       function advance(slot: number) {
@@ -29,6 +33,11 @@ export function worker(input: unknown) {
       }
       function select(ended: number | undefined) {
         const now = exporter.sample();
+        current ??= initial(now);
+        if (!current) {
+          rejected++;
+          return;
+        }
         if (
           !Number.isSafeInteger(now) ||
           ended === undefined ||
@@ -58,6 +67,28 @@ export function worker(input: unknown) {
         following = advance(slot);
         return following;
       }
+      function finishIfDue(gauges: unknown) {
+        const now = exporter.sample();
+        current ??= initial(now);
+        if (!current) return;
+        let next = Math.floor(now / 60000) * 60000;
+        if (!Number.isSafeInteger(now)) {
+          current.invalidate();
+          following?.invalidate();
+          return;
+        }
+        if (next <= current.start || (following && next < following.start)) return;
+        const epoch = exporter.clockEpoch;
+        const { internal, observation } = current.close(now, gauges);
+        const queued = exporter.enqueue(observation);
+        const after = exporter.sample();
+        if (Number.isSafeInteger(after)) next = Math.max(next, Math.floor(after / 60000) * 60000);
+        const missed = (next - current.start) / 60000 - 1;
+        current = advance(next);
+        if (missed > 0 || epoch !== exporter.clockEpoch) current.invalidate();
+        following = undefined;
+        return { internal, missed, queued };
+      }
       return {
         terminal(value: unknown) {
           const slot = select(terminalTime(value));
@@ -70,26 +101,14 @@ export function worker(input: unknown) {
           if (accepted === false) rejected++;
           return accepted ?? false;
         },
-        nextBoundary: () => current.start + 60000,
+        nextBoundary: () => (current ? current.start + 60000 : undefined),
+        finishIfDue,
         finish(gauges: unknown) {
-          const now = exporter.sample();
-          let next = Math.floor(now / 60000) * 60000;
-          if (
-            !Number.isSafeInteger(now) ||
-            next <= current.start ||
-            (following && next < following.start)
-          )
-            throw new Error("Minute unavailable");
-          const { internal, observation } = current.close(now, gauges);
-          const queued = exporter.enqueue(observation, now);
-          const after = exporter.sample();
-          if (Number.isSafeInteger(after)) next = Math.max(next, Math.floor(after / 60000) * 60000);
-          const missed = (next - current.start) / 60000 - 1;
-          current = advance(next);
-          if (missed > 0) current.invalidate();
-          following = undefined;
-          return { internal, missed, queued };
+          const result = finishIfDue(gauges);
+          if (!result) throw new Error("Minute unavailable");
+          return result;
         },
+        drain: (signal: AbortSignal) => exporter.drain(signal),
         tick: () => exporter.tick(),
         resume: (reason: Parameters<Exporter["resume"]>[0]) => exporter.resume(reason),
         status: () => ({ ...exporter.status(), rejected }),

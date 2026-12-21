@@ -30,11 +30,12 @@ export function lookup(
   const grant = reader.safeParse(session);
   if (!grant.success) return "unauthenticated";
   if (!(request instanceof Uint8Array && record instanceof Uint8Array)) return "denied";
-  const query = read(request, clock, grant.data.owner, ["pilot-1"], null);
+  const query = read(request, clock, grant.data.owner, ["pilot-2"], null);
   const state = read(record, clock, grant.data.owner, ["pilot-2"], previous);
   if (
     typeof query === "string" ||
     query.kind !== "lookup" ||
+    !("attempt" in query) ||
     typeof state === "string" ||
     state.kind !== "status"
   )

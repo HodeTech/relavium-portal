@@ -86,7 +86,7 @@ export function effectiveControls(saved: Choices, limits: Limits) {
   };
 }
 const snapshot = obj({
-  version: z.literal("pilot-1"),
+  version: z.literal("pilot-2"),
   owner: ref,
   revision: z.int().positive(),
   effectiveAt: instant,
@@ -148,7 +148,7 @@ export function readPermissions(
   if (
     !Number.isSafeInteger(minimumSequence) ||
     s.sequence < minimumSequence ||
-    !Number.isFinite(at) ||
+    !Number.isSafeInteger(at) ||
     !Number.isSafeInteger(minimumRevision) ||
     s.revision < minimumRevision ||
     Date.parse(s.effectiveAt) > at ||

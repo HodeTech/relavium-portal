@@ -1,7 +1,7 @@
 import { api } from "../../apps/api/src/main.ts";
 import { gateway } from "../../apps/gateway/src/main.ts";
 import { worker } from "../../apps/worker/src/main.ts";
-import { Readiness, readUtc } from "../../packages/operations/src/index.ts";
+import { Readiness } from "../../packages/operations/src/index.ts";
 import { laboratory, rehearsal } from "./lab.ts";
 
 // One private deployment under deterministic time. Drive pulse every five seconds.
@@ -31,9 +31,7 @@ export function observed(
         admission.refresh(async () => lab.available()),
         accounts.refresh(accountReady),
       ]);
-      // finish advances the worker's boundary using the post-enqueue clock.
-      // Never skip a still-open minute with a later, independent clock sample.
-      if (readUtc(clock) >= monitor.nextBoundary()) return monitor.finish(gauges);
+      return monitor.finishIfDue(gauges);
     },
     tick: monitor.tick,
     resume: monitor.resume,

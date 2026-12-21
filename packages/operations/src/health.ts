@@ -30,9 +30,8 @@ export class Readiness {
     return true;
   }
   async refresh(check: Probe) {
-    if (this.busy) return false;
     const start = this.sample();
-    if (!Number.isFinite(start)) return false;
+    if (!Number.isFinite(start) || this.busy) return false;
     const epoch = this.clockEpoch;
     this.busy = true;
     const controller = new AbortController();

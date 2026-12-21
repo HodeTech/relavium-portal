@@ -30,16 +30,27 @@ export const windowState = z
 export type WindowState = z.infer<typeof windowState>;
 const paidPlan = z.enum(["one", "plus", "pro", "ultra", "max"]);
 const plan = paidPlan.or(z.literal("free"));
-function applicableWindow(value: { plan: z.infer<typeof plan>; short: WindowState }) {
+function applicableWindow(value: {
+  plan: z.infer<typeof plan>;
+  short: Pick<WindowState, "state">;
+}) {
   return ["ultra", "max"].includes(value.plan) === (value.short.state === "absent");
 }
-export const account = obj({
+const accountFields = {
   kind: z.literal("account"),
   owner: ref,
   term: ref,
   revision: seq,
   plan,
-  short: windowState,
+};
+export const account = obj({ ...accountFields, short: windowState }).refine(applicableWindow);
+// The first account reader cannot represent a pause or an attempt identity.
+const priorAccount = obj({
+  ...accountFields,
+  short: z.union([
+    obj({ state: z.literal("uncertain"), operation: ref, candidate: instant }),
+    windowState.refine((w) => w.state !== "uncertain" && !("pausedSeconds" in w)),
+  ]),
 }).refine(applicableWindow);
 const offer = { offer: ref, release: ref };
 const basis = z.discriminatedUnion("kind", [
@@ -247,48 +258,60 @@ export const message = z.union([
     ]),
   }),
 ]);
-export function serviceVersion(kind: string) {
-  return [
-    "device",
-    "receipt",
-    "refund",
-    "withdraw",
-    "order",
-    "payment",
-    "public",
-    "offer",
-    "status",
-  ].includes(kind)
-    ? "pilot-2"
-    : "pilot-1";
+const serviceVersions = {
+  account: "pilot-2",
+  challenge: "pilot-1",
+  approval: "pilot-2",
+  device: "pilot-2",
+  public: "pilot-2",
+  offer: "pilot-2",
+  admission: "pilot-1",
+  frame: "pilot-1",
+  lookup: "pilot-2",
+  status: "pilot-2",
+  usage: "pilot-1",
+  receipt: "pilot-2",
+  refund: "pilot-2",
+  withdraw: "pilot-2",
+  order: "pilot-2",
+  payment: "pilot-2",
+  error: "pilot-1",
+} as const satisfies Record<z.infer<typeof message>["kind"], "pilot-1" | "pilot-2">;
+
+export function serviceVersion(kind: keyof typeof serviceVersions) {
+  return serviceVersions[kind];
 }
-export const envelope = obj({
-  version: z.enum(["pilot-1", "pilot-2"]),
-  asOf: instant,
-  expires: instant,
-  body: message,
-}).refine((x) => {
-  const b = x.body;
-  if (x.version !== serviceVersion(b.kind) || ("decidedAt" in b && b.decidedAt > x.asOf))
-    return false;
-  if (b.kind === "payment" && b.occurred > x.asOf) return false;
-  if (x.expires <= x.asOf || ("expires" in b && b.expires < x.expires)) return false;
-  if (!("short" in b)) return true;
-  const w = b.short;
-  // Refund history describes the restored rights at the decision instant. A later
-  // read of that decision cannot itself grant a live window.
-  if (b.kind === "refund")
-    return (
-      w.state !== "uncertain" &&
-      (!("start" in w) || (w.start <= b.decidedAt && b.decidedAt < w.reset))
-    );
-  if (w.state === "uncertain") return w.candidate <= x.asOf;
-  return !("start" in w) || (w.start <= x.asOf && x.expires <= w.reset);
-});
-type Body = z.infer<typeof message>;
+const priorRead = z.union([priorAccount, obj({ kind: z.literal("lookup"), ...customer })]);
+const retainedBody = z.union([message, priorAccount]);
+const validity = { asOf: instant, expires: instant };
+export const envelope = z
+  .union([
+    obj({ version: z.literal("pilot-1"), ...validity, body: priorRead }),
+    obj({ version: z.enum(["pilot-1", "pilot-2"]), ...validity, body: message }).refine(
+      (x) => x.version === serviceVersion(x.body.kind),
+    ),
+  ])
+  .refine((x) => {
+    const b = x.body;
+    if ("decidedAt" in b && b.decidedAt > x.asOf) return false;
+    if (b.kind === "payment" && b.occurred > x.asOf) return false;
+    if (x.expires <= x.asOf || ("expires" in b && b.expires < x.expires)) return false;
+    if (!("short" in b)) return true;
+    const w = b.short;
+    // Refund history describes the restored rights at the decision instant. A later
+    // read of that decision cannot itself grant a live window.
+    if (b.kind === "refund")
+      return (
+        w.state !== "uncertain" &&
+        (!("start" in w) || (w.start <= b.decidedAt && b.decidedAt < w.reset))
+      );
+    if (w.state === "uncertain") return w.candidate <= x.asOf;
+    return !("start" in w) || (w.start <= x.asOf && x.expires <= w.reset);
+  });
+type Body = z.infer<typeof envelope>["body"];
 type Versioned = Extract<Body, { revision: number }>;
 
-function scopeKey(body: Versioned) {
+function scopeKey(body: Versioned): string {
   switch (body.kind) {
     case "account":
       return body.owner;
@@ -305,7 +328,7 @@ function scopeKey(body: Versioned) {
   }
 }
 
-function advances(prior: Versioned, next: Versioned) {
+function advances(prior: Versioned, next: Versioned): boolean {
   if (prior.kind !== next.kind || scopeKey(prior) !== scopeKey(next)) return false;
   if (next.revision < prior.revision) return false;
   // Both bodies were normalized by the same strict schema, including nested fields.
@@ -330,16 +353,33 @@ function advances(prior: Versioned, next: Versioned) {
       return prior.action === "lookup";
     case "refund":
       return next.kind === "refund" && refundTransition(prior, next);
-    default:
+    case "account":
       return true;
   }
 }
 
 type DeviceState = Extract<Body, { kind: "device" }>["state"];
+const waiting = [
+  "pending",
+  "slowdown",
+  "approved",
+  "denied",
+  "expired",
+  "cancelled",
+  "revoked",
+] as const;
+const deviceTransitions: Record<DeviceState, readonly DeviceState[]> = {
+  pending: waiting,
+  slowdown: waiting,
+  approved: ["consumed", "cancelled", "expired", "revoked"],
+  consumed: ["revoked"],
+  denied: [],
+  cancelled: [],
+  expired: [],
+  revoked: [],
+};
 function deviceTransition(before: DeviceState, after: DeviceState) {
-  if (before === "consumed") return after === "revoked";
-  if (before === "approved") return ["consumed", "cancelled", "expired", "revoked"].includes(after);
-  return before === "pending" || before === "slowdown";
+  return deviceTransitions[before].includes(after);
 }
 
 type Refund = Extract<Body, { kind: "refund" }>;
@@ -371,17 +411,17 @@ function sameCase(
 }
 
 // The consumer supplies its trusted last body, or null on initial load. A numeric
-// floor alone can check policy freshness but cannot prove a same-revision replay.
+// revision is meaningful only for admission against the exact trusted policy.
 function current(body: Body, previous: unknown) {
   if (body.kind === "admission")
     return (
       Number.isSafeInteger(previous) &&
       typeof previous === "number" &&
       previous > 0 &&
-      body.policyRevision >= previous
+      body.policyRevision === previous
     );
   if (!("revision" in body) || previous === null) return true;
-  const prior = message.safeParse(previous);
+  const prior = retainedBody.safeParse(previous);
   return prior.success && "revision" in prior.data && advances(prior.data, body);
 }
 

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -11,12 +14,12 @@ import {
 import { join } from "node:path";
 import { checkBrowser } from "./boundaries.mjs";
 import { imports } from "./check-workspaces.mjs";
-import { checkLock, promote, release } from "./releases.mjs";
-import { platformTools, pnpm } from "./runtime.mjs";
+import { promote, release, trustedStore } from "./releases.mjs";
+import { checkLock, platformTools, pnpm } from "./runtime.mjs";
 import { scratch } from "./scratch.mjs";
 import { sourceState, verifySource } from "./source.mjs";
 import { stageCache } from "./status-baseline.mjs";
-import { stopWriter } from "./writer.mjs";
+import { stopWriter, writerGroup } from "./writer.mjs";
 
 assert.throws(
   () => imports("apps/api", "apps/api/src/test.ts", 'import "postgres"', {}),
@@ -31,6 +34,13 @@ for (const [file, source] of [
   ["test.html", '<script type="module" src="/other/main.tsx"></script>'],
 ])
   assert.throws(() => imports("apps/api", `apps/api/src/${file}`, source, {}));
+for (const name of ["node:fs", "fs", "node:path", "node:fs/promises"]) {
+  assert.throws(
+    () => imports("apps/portal", "apps/portal/src/sample.ts", `import "${name}"`, {}),
+    /Node dependency/,
+  );
+  assert.throws(() => checkBrowser(name, "apps/portal"), /outside browser scope/);
+}
 await assert.rejects(release("invalid"), /single known application/);
 assert.throws(() => platformTools("darwin-x64"), /Unsupported build host/);
 assert.throws(() => pnpm("pnpm"), /pinned pnpm/);
@@ -40,8 +50,10 @@ await scratch("portal-inputs-", async (fixture, run) => {
   const cache = join(fixture, "cache");
   const copy = join(fixture, "npm");
   const lock = join(fixture, "package-lock.json");
-  const file = join("_cacache/content-v2/sha512/00/00", "0".repeat(124));
-  const integrity = `sha512-${Buffer.alloc(64).toString("base64")}`;
+  const sum = createHash("sha512").update("cached").digest();
+  const hex = sum.toString("hex");
+  const file = join("_cacache/content-v2/sha512", hex.slice(0, 2), hex.slice(2, 4), hex.slice(4));
+  const integrity = `sha512-${sum.toString("base64")}`;
   mkdirSync(join(cache, file, ".."), { recursive: true });
   writeFileSync(join(cache, file), "cached");
   writeFileSync(lock, JSON.stringify({ packages: { one: { integrity } } }));
@@ -50,6 +62,12 @@ await scratch("portal-inputs-", async (fixture, run) => {
   writeFileSync(join(copy, file), "changed");
   assert.equal(readFileSync(join(cache, file), "utf8"), "cached");
 
+  writeFileSync(join(cache, file), "truncated");
+  assert.throws(() => stageCache(lock, cache, copy), /Cache integrity mismatch/);
+  unlinkSync(join(cache, file));
+  symlinkSync(join(copy, file), join(cache, file));
+  assert.throws(() => stageCache(lock, cache, copy), /Invalid cache entry/);
+  assert.throws(() => checkLock(fixture), /Missing installed dependencies/);
   const git = (...args) =>
     execFileSync("/usr/bin/git", args, {
       cwd: fixture,
@@ -60,9 +78,14 @@ await scratch("portal-inputs-", async (fixture, run) => {
   const path = join(app, "input.ts");
   mkdirSync(app, { recursive: true });
   writeFileSync(join(fixture, "pnpm-lock.yaml"), "lock");
-  writeFileSync(path, "first");
+  writeFileSync(path, "first", { mode: 0o755 });
+  mkdirSync(join(fixture, "packages/contracts/src"), { recursive: true });
+  writeFileSync(
+    join(fixture, "packages/contracts/src/revision.ts"),
+    'export const revision = "pilot-42";',
+  );
   mkdirSync(join(fixture, "tests/prior"), { recursive: true });
-  writeFileSync(join(fixture, "tests/prior/main.ts"), "");
+  writeFileSync(join(fixture, "tests/prior/main.ts"), "", { mode: 0o755 });
   writeFileSync(join(fixture, ".gitignore"), "node_modules/\n");
   git("add", ".");
   const commit = () =>
@@ -78,10 +101,32 @@ await scratch("portal-inputs-", async (fixture, run) => {
     );
   commit();
   const before = sourceState(fixture);
-  verifySource(before, fixture);
+  assert.equal(before.metadata.contract, "pilot-42");
+  const prior = process.env.GIT_DIR;
+  try {
+    process.env.GIT_DIR = join(fixture, "absent");
+    assert.deepEqual(sourceState(fixture), before);
+  } finally {
+    if (prior === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = prior;
+  }
+  git("config", "status.showUntrackedFiles", "no");
+  const other = join(app, "other.ts");
+  writeFileSync(other, "");
+  assert.equal(sourceState(fixture).metadata.dirty, true);
+  unlinkSync(other);
+  const moved = join(fixture, "outside");
+  renameSync(app, moved);
+  symlinkSync(moved, app);
+  assert.throws(() => sourceState(fixture), /Unexpected build input/);
+  unlinkSync(app);
+  renameSync(moved, app);
+  const fresh = sourceState(fixture);
+  assert.deepEqual(fresh.metadata, before.metadata);
+  verifySource(fresh, fixture);
   writeFileSync(path, "transient");
   writeFileSync(path, "first");
-  assert.throws(() => verifySource(before, fixture), /Build inputs changed/);
+  assert.throws(() => verifySource(fresh, fixture), /Build inputs changed/);
   for (const name of [
     "tsconfig.json",
     "apps/tsconfig.json",
@@ -116,10 +161,19 @@ await scratch("portal-inputs-", async (fixture, run) => {
   assert.throws(() => checkLock(fixture), /Stale installed lock/);
   writeFileSync(join(installed, "lock.yaml"), "lock");
   checkLock(fixture);
+  writeFileSync(
+    join(fixture, "node_modules/.modules.yaml"),
+    JSON.stringify({ storeDir: join(fixture, "wrong") }),
+  );
+  assert.throws(
+    () => trustedStore(fixture, pnpm(process.env.npm_execpath), fixture),
+    /Installed store differs/,
+  );
   writeFileSync(join(installed, "tampered.js"), "throw Error()");
   const stage = join(fixture, "copy");
   sourceState(fixture, stage);
   assert.ok(!existsSync(join(stage, "node_modules")));
+  assert.ok(lstatSync(join(stage, "tests/prior/main.ts")).mode & 0o100);
   assert.equal(readFileSync(join(stage, "pnpm-lock.yaml"), "utf8"), "lock");
   const previous = join(fixture, "previous");
   mkdirSync(previous);
@@ -146,9 +200,14 @@ const writer = {
   stderr: { destroy() {} },
   unref() {},
 };
-await stopWriter({ pid: undefined }, Promise.resolve());
-await assert.rejects(stopWriter(writer, Promise.resolve([1])), /Unclean database stop/);
-await assert.rejects(stopWriter(writer, new Promise(() => {}), 10), /Writer exit uncertain/);
+const group = (_, signal) => {
+  if (signal) signals.push(signal);
+  return false;
+};
+assert.throws(() => writerGroup(1, 0));
+await stopWriter({ pid: undefined }, Promise.resolve(), group);
+await assert.rejects(stopWriter(writer, Promise.resolve([1]), group), /Unclean database stop/);
+await assert.rejects(stopWriter(writer, new Promise(() => {}), group, 10), /Writer exit uncertain/);
 assert.deepEqual(signals, ["SIGINT", "SIGINT", "SIGQUIT", "SIGKILL"]);
 
 const stopped = Promise.withResolvers();
@@ -161,7 +220,28 @@ await assert.rejects(
       },
     },
     stopped.promise,
+    group,
     10,
   ),
   /Unclean database stop/,
 );
+
+const remaining = [];
+await assert.rejects(
+  stopWriter(writer, Promise.resolve([0]), (_, signal) => {
+    remaining.push(signal);
+    return true;
+  }),
+  /Writer descendants/,
+);
+assert.deepEqual(remaining, [0, "SIGKILL"]);
+await scratch("portal-archive-", async (cwd) => {
+  const unpack = () =>
+    execFileSync("python3", [join(process.cwd(), "tools/unpack-source.py")], {
+      cwd,
+      stdio: "pipe",
+    });
+  symlinkSync("missing", join(cwd, "link"));
+  execFileSync("/usr/bin/tar", ["-cf", "source.tar", "link"], { cwd });
+  assert.throws(unpack, /Expected only relative/);
+});

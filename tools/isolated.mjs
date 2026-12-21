@@ -5,12 +5,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { restore, verifyRecoveryGuards } from "./restore.mjs";
-import { bunBinary, runtime } from "./runtime.mjs";
+import { bunBinary, checkLock, root, runtime } from "./runtime.mjs";
 import { children } from "./scratch.mjs";
-import { stopWriter } from "./writer.mjs";
+import { stopWriter, writerGroup } from "./writer.mjs";
 
 assert.equal(process.versions.node, runtime.node);
 const { platform } = runtime;
+checkLock(root);
 const bun = bunBinary();
 const work = mkdtempSync(join(tmpdir(), "portal-"));
 const env = {
@@ -60,6 +61,7 @@ async function withWriter(bin, dir, test, ...args) {
   if (interrupted()) throw new Error("Interrupted before startup");
   const writer = spawn(resolve(bin, "postgres"), ["-D", dir, "-h", "", "-k", work], {
     env: { ...env, LC_ALL: "C" },
+    detached: true,
     stdio: ["ignore", "ignore", "pipe"],
   });
   safeToRemove = !writer.pid;
@@ -74,6 +76,7 @@ async function withWriter(bin, dir, test, ...args) {
     () => ready.reject(new Error("Local database startup timed out")),
     15000,
   );
+  let failure;
   try {
     await Promise.race([
       ready.promise,
@@ -83,11 +86,20 @@ async function withWriter(bin, dir, test, ...args) {
     ]);
     if (interrupted()) throw new Error("Interrupted at startup");
     await execute(test, ...args);
+  } catch (error) {
+    failure = error;
   } finally {
     clearTimeout(timeout);
-    await stopWriter(writer, exit);
-    safeToRemove = true;
   }
+  try {
+    await stopWriter(writer, exit, writerGroup);
+    safeToRemove = true;
+  } catch (error) {
+    console.error("Check postgres group", writer.pid, "for cluster", dir);
+    if (failure) throw new AggregateError([failure, error], "Database check and shutdown failed");
+    throw error;
+  }
+  if (failure) throw failure;
 }
 try {
   await execute("tests/isolation.ts");
@@ -139,7 +151,12 @@ try {
     await execute("tests/status-profile.ts");
     await run(process.execPath, [resolve("tools/build.mjs")], {
       cwd: "tests/prior",
-      env: { ...env, npm_execpath: process.env.npm_execpath },
+      env: {
+        ...env,
+        npm_execpath: process.env.npm_execpath,
+        PNPM_HOME: process.env.PNPM_HOME,
+        XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+      },
       stdio: "inherit",
     });
     await execute("tools/rollback.mjs");

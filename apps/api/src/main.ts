@@ -17,9 +17,20 @@ export function projectAccount(
   owner: string,
   clock: number,
   previous: unknown,
+  target: "pilot-1" | "pilot-2" = "pilot-1",
 ) {
   const value = snapshot instanceof Uint8Array ? decodeObject(snapshot) : undefined;
-  const body = read(value, clock, owner, [revision], previous);
+  if (!value || typeof value !== "object") throw new Error("unavailable");
+  const body = read(
+    value,
+    clock,
+    owner,
+    target === "pilot-1" ? ["pilot-1", "pilot-2"] : [target],
+    previous,
+  );
   if (typeof body === "string" || body.kind !== "account") throw new Error("unavailable");
-  return envelope.parse(value);
+  // Never drop an attempt or rewrite the original start to hide a paused window.
+  const projection = envelope.safeParse({ ...value, version: target });
+  if (!projection.success) throw new Error("unavailable");
+  return projection.data;
 }

@@ -20,7 +20,13 @@ export const samples = [
     start: "2026-12-19T21:10:30Z",
     reset: "2026-12-20T02:10:30Z",
   },
-  { state: "active", ...interval, usedBps: 8000 },
+  {
+    state: "active",
+    interval: "summer",
+    start: "2026-07-19T13:55:00Z",
+    reset: "2026-07-19T18:55:00Z",
+    usedBps: 8000,
+  },
   { state: "absent" },
 ] as const satisfies readonly WindowState[];
 export const plans = [
@@ -36,6 +42,7 @@ export const plans = [
   "Max",
 ] as const;
 export function asOf(sample: WindowState) {
+  if (sample.state === "active" && sample.interval === "summer") return "2026-07-19T14:00:00Z";
   return sample.state === "active" && sample.start > interval.start
     ? "2026-12-19T21:11:00Z"
     : "2026-12-19T14:00:00Z";

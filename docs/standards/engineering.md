@@ -4,7 +4,7 @@
 
 ## Responsibility
 
-Use the [proposed module map](../project-structure.md) to assign each change. Keep domain calculations deterministic given explicit time, price and policy inputs. Pass infrastructure through small interfaces owned by consumers. Transport code authenticates, parses and translates. Domain rules decide. Storage retains evidence. UI renders the authoritative result.
+Use the [workspace map](../project-structure.md) to assign each change. Keep domain calculations deterministic given explicit time, price and policy inputs. Pass infrastructure through small interfaces owned by consumers. Transport code authenticates, parses and translates. Domain rules decide. Storage retains evidence. UI renders the authoritative result.
 
 Keep dependencies directional. A shared contract cannot import an application, browser state, storage entity or provider SDK. No gateway secrets or admin capabilities in public build artifacts. Test server-only imports against each eventual client build. A shared package change exercises all consumers and their supported versions.
 

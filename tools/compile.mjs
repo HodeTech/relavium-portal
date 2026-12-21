@@ -27,6 +27,8 @@ if (web) {
     ],
   });
 } else {
+  const { HOME, TMPDIR } = process.env;
+  if (!HOME || HOME !== TMPDIR) throw new Error("Missing private compiler directory");
   execFileSync(
     bunBinary(),
     [
@@ -37,6 +39,6 @@ if (web) {
       "--target=bun",
       `--outfile=${stage}/main.js`,
     ],
-    { stdio: "inherit", env: { PATH: "/usr/bin:/bin", DO_NOT_TRACK: "1" } },
+    { stdio: "inherit", env: { HOME, TMPDIR, PATH: "/usr/bin:/bin", DO_NOT_TRACK: "1" } },
   );
 }

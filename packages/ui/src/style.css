@@ -131,6 +131,14 @@ body:has(> .usage-preview) {
   padding-inline-start: 12px;
   font-weight: 600;
 }
-#root:not(:empty) + #fallback {
-  display: none;
+#loading,
+noscript p {
+  max-width: 42rem;
+  margin: 10vh auto;
+  padding: 1rem;
+}
+@media (scripting: none) {
+  #loading {
+    display: none;
+  }
 }

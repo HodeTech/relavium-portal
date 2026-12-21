@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -39,6 +40,13 @@ export function restore(work, env) {
   absent(archive, "archive already exists");
   absent(restored, "restore destination already exists");
 
+  for (const file of readdirSync(source, { recursive: true, withFileTypes: true })) {
+    const info = lstatSync(join(file.parentPath, file.name));
+    assert.ok(
+      info.isDirectory() || (info.isFile() && info.nlink === 1),
+      "Unexpected cluster entry",
+    );
+  }
   const key = randomBytes(32),
     iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -93,6 +101,10 @@ export function verifyRecoveryGuards(work, env) {
     writeFileSync(pid, "synthetic");
     assert.throws(() => restore(test, env), /source writer must be stopped/);
     unlinkSync(pid);
+    const link = join(source, "unexpected");
+    symlinkSync(source, link);
+    assert.throws(() => restore(test, env), /Unexpected cluster entry/);
+    unlinkSync(link);
     symlinkSync(source, restored);
     assert.throws(() => restore(test, env), /restore destination already exists/);
     unlinkSync(restored);

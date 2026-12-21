@@ -11,5 +11,9 @@ export function readClock(clock: () => number) {
 
 export function readUtc(clock: () => number) {
   const now = readClock(clock);
-  return Number.isSafeInteger(now) && now >= 1000000000 && now <= 9999999999999 ? now : Number.NaN;
+  return Number.isSafeInteger(now) &&
+    Math.floor(now / 60000) * 60000 >= 1000000000 &&
+    now <= 9999999999999
+    ? now
+    : Number.NaN;
 }

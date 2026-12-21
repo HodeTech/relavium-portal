@@ -1,5 +1,7 @@
 # P01 evidence
 
+Each result describes its named revision and environment. Earlier reader coverage, UI states, ports and test totals are historical. Use the [latest comparison](#pr-1-compatibility-and-recovery) for the two subsequent reports and the [remaining acceptance criteria](#remaining-p01-acceptance) for release decisions.
+
 **Initial isolated checks · 2026-12-19 · Codex · development · P00-08.** Clean documentation baseline `0346274`. Darwin arm64, Node 22.23.1. These checks used synthetic inputs without deployment or external integrations. Later [Helsinki operations](#cx33-retirement-and-test-approval) used separate owner authority. Recheck changed inputs at their consumers.
 
 ## Stack and client input
@@ -42,8 +44,8 @@ Round one (release1, contracts1, browser1) on `34d82de` found weak reader isolat
 
 | Isolated recheck | Expected and observed | Verdict |
 | --- | --- | --- |
-| `pnpm build` and `pnpm test` | Five input fingerprints, independent prior reader consuming seven projected states and rejecting an unsupported version, uninterrupted test stream. Eight browser states in EN/TR. Splitting the revision export reduced portal JavaScript from 96.39 to 69.92 kB gzip. | PASS |
-| `pnpm typecheck` and contract suite | 55 envelopes. Status lookup rejects another attempt. Held exposure survives revocation until proven non-dispatch, releases once and permits a fresh reservation. Stale capacity rejected even at the same policy revision. Pending, stale and unrelated cases cannot match the separate order. | PASS |
+| `pnpm build` and `pnpm test` | Five input fingerprints, a revised test reader consuming seven projected states and rejecting an unsupported version (superseded as evidence of compatibility with the original reader), uninterrupted test stream. Eight browser states in EN/TR. Splitting the revision export reduced portal JavaScript from 96.39 to 69.92 kB gzip. | PASS |
+| `pnpm typecheck` and contract suite | 55 envelopes. Status lookup rejects another attempt. Held exposure survives revocation until proven non-dispatch, releases once and permits a fresh reservation. The earlier suite exercised policy examples. See the later independent capacity checks for boundary coverage. Pending, stale and unrelated cases cannot match the separate order. | PASS |
 
 P01-04 can consume the isolated identity, operation, amount and event shape. P01-05 can consume the five private artifacts. Full client and rollout decisions remain with their producers. Repeat on any changed revision.
 
@@ -62,8 +64,8 @@ Round one on `f416130` (ledger1, resilience1) found stale transaction authority 
 
 | Isolated retest · 15:46 UTC | Expected and observed | Verdict |
 | --- | --- | --- |
-| `acd95b4` independent concurrent corrections · records2 | 48 of 800 exact calls failed to return the prior result during contention. | FAIL |
-| `9ba6892` corrected SQL · records2 | 800 calls converged on 100 correction IDs and 100 micro-USD. All 199 conflicting changes refused. | PASS |
+| `acd95b4` SQL · records2 external exercise | 48 of 800 exact calls failed to return the prior result during contention. | FAIL |
+| `9ba6892` SQL · records2 external exercise | 800 calls converged on 100 correction IDs and 100 micro-USD. 199 refusals reported. The committed 800-call harness first appears at `c538fa5` and the explicit overlap check at `41867ef`. | PASS |
 | `9ba6892` clean `pnpm run ci` · Codex | Both storage phases passed, as did configuration rejection on built staging-rehearsal modules. Checkout, callback and inference routes returned 404 without fetch. | PASS |
 
 P01-06 may consume local storage and simulator results only. The operator retains full staging, replica failover, archive independence, load and restore objectives for authorized P10 work.
@@ -160,7 +162,7 @@ Second follow-up review on `d0d5ffa` (status_check2 and preview_check2) covered 
 
 First rename review of `c7243d6` identified an omitted restriction on the [previous reader directory](../runbooks/private-environments.md#uptimefinch-preview-transition) and a banner shared by both readers. The previous path stays denied through rollback retention. Compare public names and scope with [ADR-0006](../decisions/0006-uptimefinch.md). The implementation skill now routes work to the renamed owner. Local synthetic comparisons remain permitted under P00-08. The rename does not grant P00-07 or authorize a remote switch.
 
-Second rename review of `150ca1f` confirmed the new reader marker and rollback behavior with a simulated service restart. Both reader units use port 18787 and declare the same boot target. The [transition](../runbooks/private-environments.md#uptimefinch-preview-transition) now covers boot settings in both directions. No remote service or reboot was tested.
+Second rename review of `150ca1f` confirmed the new reader marker and rollback behavior with a simulated service restart. At that revision both reader units used port 18787 and declared the same boot target. The [later operator record](#cx33-retirement-and-test-approval) uses 18792 for UptimeFinch. The [transition](../runbooks/private-environments.md#uptimefinch-preview-transition) now covers boot settings in both directions. No remote service or reboot was tested.
 
 | Local verification on `150ca1f` | Expected and observed | Verdict |
 | --- | --- | --- |
@@ -178,7 +180,7 @@ Three independent reviewers examined `b67f9d3` for placement, infrastructure cos
 | Inventory and arithmetic | Recomputed six scenarios from counts and unit assumptions. Option B has 12 VMs, four LBs and two additional IPv4 addresses. Provider subtotal €124.33, modeled total €184.48. The Helsinki-only CPX substitution exceeds the €275 envelope. | PASS |
 | Paper loss cases | Subtracting any one site leaves at least one app, gateway, outbound proxy and LB pair, and two database hosts. Losing both German sites leaves no LB or synchronous peer. Counts establish neither reachability nor authority. | PASS |
 | Qualification arithmetic | 300 and 50 imply a cap of 40. A missing or failed required path holds launch. For 30-second streams, two mixes × 30 minutes × (100 + 300 + 600) starts per minute schedule 60,000 starts per path. The separate offered-demand exercise is excluded. | PASS |
-| Documents and dependencies | The historical check used local sibling and private records. The three named documents contain two Mermaid diagrams. Use the repeatable check scope below for the current revision. The 116-task graph is acyclic. P01-05 still depends directly on P01-02. P10-04 retains P00-07 and P10-03. | PASS |
+| Documents and dependencies | The historical check used local sibling and private records. The three named documents contain two Mermaid diagrams. Repeat the [local checks](../runbooks/development-environment.md#reproduce-locally) separately for changed inputs. The 116-task graph is acyclic. P01-05 still depends directly on P01-02. P10-04 retains P00-07 and P10-03. | PASS |
 | Deployment and performance | No provider account or stock check, reservation, installation, DNS or firewall change, load test, network drill, recovery timing or release occurred. A site-specific quote, approved access and deployed evidence remain outstanding. | NOT RUN |
 
 **Owner decision · 2026-12-20.** The product owner approved [Option B](../decisions/0010-pilot-production.md#decision) for the production pilot and acknowledged the [Europe-wide risk](../decisions/0010-pilot-production.md#europe-wide-outage-risk). Revisit DRC planning after the platform is operational. The design approval leaves [deployment readiness, cost approval and release](../runbooks/production-readiness.md#decisions-in-order) separate.
@@ -216,7 +218,7 @@ Two rounds with independent reviewers examined `c538fa5` and `9f4a341`. The firs
 | --- | --- | --- |
 | [Ubuntu, 9f4a341](https://github.com/HodeTech/relavium-portal/actions/runs/50634498467) | Chromium could not start its sandbox. The runner now selects its installed Chrome with the sandbox enabled. | FAIL |
 | [Ubuntu, d23d469](https://github.com/HodeTech/relavium-portal/actions/runs/50635386324) | A fixed delay sampled the stream before it slowed. The test now requires two consecutive slow intervals within ten samples and a 32 MiB budget. | FAIL |
-| Darwin arm64, clean offline checkout | Frozen installation, `pnpm run ci`, `pnpm run check:preview`, 30 offline receiver and operator tests, ShellCheck and actionlint passed. Five builds, 57 contract examples, eight EN/TR states, rollback and PostgreSQL restore passed. 800 corrections converged on 100 results and all 199 conflicts were refused. | PASS |
+| Darwin arm64, clean offline checkout | Frozen installation, `pnpm run ci`, `pnpm run check:preview`, 30 offline receiver and operator tests, ShellCheck and actionlint passed. Five builds, 57 contract examples, eight EN/TR states, rollback and PostgreSQL restore passed. 800 corrections converged on 100 results and 100 second corrections and 99 mismatched retries were refused. | PASS |
 | Darwin, disposable prior-reader build | At manifest write, edit and restore a source file, then repeat with a new commit. Both builds failed, removed staging and preserved the previous manifest. Typecheck also exercises unstaged deletion and transient configuration files. | PASS |
 | Darwin, `pnpm run test:status` | All four pinned UptimeFinch archives matched their expected behaviors. At 24 hours a new event returned 202 and replay returned 200. At 24 hours plus 1 ms the first three readers accepted a new event and `9a32958` returned 422. Interrupting a separate comparison stopped the child and removed the private directory. | PASS |
 | [Ubuntu x64, PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/50635532351) | Chrome 158.0.8127.88, local CI, 30 receiver and operator tests and packaging of both UI roots passed. Upload and deployment were skipped. | PASS |
@@ -236,7 +238,8 @@ Keep the explicit local rollback command and reject an inherited SSH command. Or
 
 | Environment | Observed result | Verdict |
 | --- | --- | --- |
-| Clean Darwin arm64 checkout and [Ubuntu PR](https://github.com/HodeTech/relavium-portal/actions/runs/50645890036) | Frozen install, five builds, EN/TR browser checks, storage and cold recovery, preview validation and 32 operator and receiver tests passed. The tests include deadline expiry during a slow read, both pointers restored and the deployment policy with missing or bypassable approval. Local ShellCheck, actionlint and the four offline UptimeFinch comparisons passed. | PASS |
+| Clean Darwin arm64 checkout | Frozen install, five builds, EN/TR browser checks, storage and cold recovery, preview validation and 32 operator and receiver tests passed. The tests include deadline expiry during a slow read, both pointers restored and the deployment policy with missing or bypassable approval. Local ShellCheck, actionlint and the four offline UptimeFinch comparisons passed. | PASS |
+| [Ubuntu x64 PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/50645890036) | PR validation of the same historical change passed. The sibling checks above ran locally. | PASS |
 | [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156276621560) | Gate passed with A for all three ratings. 10 maintenance suggestions remain. Explicit PostgreSQL role and purpose checks stay readable without dynamic SQL. The composite live region contains a heading, block text and meter. Replacing that container with an inline calculation result would change its content model. | PASS |
 | Existing Helsinki preview, authorized HTTPS | Both UI roots challenged anonymous requests and returned 200 after authentication. Both hid the manifest and Caddyfile. API and gateway returned 401 then 503. The two status origins returned matching component data in English and Turkish. Only the UptimeFinch origin reported the synthetic marker. See the [separate console check](#helsinki-console-inspection) for the service inventory. | PASS |
 | Served byte parity with `e7f060f` | The comparison exited 1 at Portal HTML after intentional UI changes. Later paths were not compared. Repeat on the selected revision before any dispatch and require all six matches afterwards. | FAIL |
@@ -290,7 +293,7 @@ The [register](tracking.md#p01) accepts P01-01 and then P01-02 for isolated use.
 
 ## CX33 retirement and test approval
 
-**2026-12-21 · P01-05 · Codex · Existing Helsinki CX33 and private Portal repository.** The owner authorized removal of StatusTide, test deployment and firewall preparation. [ADR-0011](../decisions/0011-portal-test-delivery.md) supersedes the independent approval requirement for Portal test only.
+**2026-12-21 · P01-05 · Codex · Existing Helsinki CX33 and private Portal repository.** The owner authorized retirement of the StatusTide test reader and preparation of the Portal test deployment and firewall. [ADR-0011](../decisions/0011-portal-test-delivery.md) supersedes the independent approval requirement for Portal test only.
 
 | Check | Observed result | Verdict |
 | --- | --- | --- |
@@ -323,7 +326,7 @@ The [register](tracking.md#p01) accepts P01-01 and then P01-02 for isolated use.
 | M11–M13 | Checked a stale lock, isolated compilation, direct builds, extra files in the prior UI and a mismatched server bundle before evaluation. A missing executable rejects through Node's event promise. The [build limits](../runbooks/development-environment.md#reproduce-locally) cover the trusted store, private scratch space and local replacement. | PASS |
 | M14–M15 | Tested ten synthetic states in both languages on both origins. Chromium exposed an empty native meter value text, so the test checks the normalized numeric range and localized accessible description. Keyboard, touch, 320 px width, forced colors, reload and disabled or missing script checks passed. | PASS |
 | M16–M21 | Tested absent units, shared limits, source restrictions, digest and policy checks, private origin and rollback failures. The sibling reader already denies the Portal root. Apply its [additional sandbox](../../infra/hetzner/test-deploy/README.md#reader-sandbox-during-a-coordinated-rebuild) only with the reader owner. The previous host installation remains distinct from this candidate. | PASS |
-| PostgreSQL 16 | Verified refusal of a populated public schema and effect-role membership drift, append-only history, writer revocation, migration timeouts and cold restore. All eight corrections in the first batch waited concurrently. The full run made 800 calls in 100 batches, yielding 100 results and 199 separate conflict refusals. | PASS |
+| PostgreSQL 16 | Verified refusal of a populated public schema and effect-role membership drift, append-only history, writer revocation, migration timeouts and cold restore. All eight corrections in the first batch waited concurrently. The full run made 800 calls in 100 batches, yielding 100 results and refusals of 100 second corrections and 99 mismatched retries. | PASS |
 | Manual accessibility and operational qualification | Screen-reader hardware, additional browsers, host replacement, owner dispatch, actual publication, a representative capacity exercise and production recovery require separate evidence. A legacy probe is insufficient to enable publication. | NOT RUN |
 
 **SSH parsing.** On Darwin, substitute only the host key path in temporary copies of both listener configurations with a disposable Ed25519 key. Run `/usr/sbin/sshd -t -f "$copy"` and `/usr/sbin/sshd -T -f "$copy"`. The private listener resolved to 10.203.77.1:2225 and only the Portal peer. The shared template resolved to 127.0.0.1:2224 and only the website and Catalog. Both disabled forwarding and forced their respective receiver under a bounded timeout. Neither command starts a listener.
@@ -374,3 +377,17 @@ e7971faa0382aec8d19d63bc8b21ae086d9c9af270f5f84943ab11c1b9e1195b portal/index.ht
 | Operator | Recovery from a broken web pair clears the unusable target and permits a fresh probe. All 45 tests passed with both 077 and 002 caller masks. | PASS |
 | Clean Darwin arm64 checkout | Frozen offline install, `pnpm run ci`, `pnpm run check:preview`, 45 operator tests, actionlint and ShellCheck passed. Verified local directory exchange and Finder metadata handling. All six SHA-256 values and the complete normalized archive match the [second digest block](#offline-candidate-digests). | PASS |
 | Procedure and scope | Private synthetic replay is permitted by P00-08. Real payment or reader integration still requires P00-07. Both implementation names use a single procedure. | PASS |
+
+## PR 1 compatibility and recovery
+
+**2026-12-21 · Codex · development · incoming PR head `579091a8cf7c3009fe33763e97c17e2b0a73e826`.** These repetitions are isolated. The authorized [earlier host work](#cx33-retirement-and-test-approval) has its own record.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| Clean Darwin arm64 · `pnpm install --offline --frozen-lockfile` and `pnpm run ci` | Five builds, 60 offline examples, ten UI states, PostgreSQL seed, 800 calls yielding 100 results, 100 second corrections and 99 mismatched retries refused, cold restore. | PASS |
+| Darwin arm64 · `pnpm run check:preview` and offline packaging | Six files verified. Normalized test.tar SHA-256 `432a6efa42acdc9d8f52b3581a99b9e0f6d92a6d43c47390bc5204658475153b`. | PASS |
+| Darwin arm64 · [operator suite](../runbooks/development-environment.md#preview-and-status-checks) | 45 tests, actionlint and ShellCheck passed. | PASS |
+| [Ubuntu x64 PR run](https://github.com/HodeTech/relavium-portal/actions/runs/50775177466) | GitHub validation and packaging succeeded. Test operation skipped. | PASS |
+| [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156688041546) | Successful check with zero annotations. | PASS |
+| Historical compatibility | The old `pilot-1` example file from `34d82de` and browser reader from `3302d7b` had both changed by `f53de87`. The later seven-state test did not demonstrate compatibility with that original reader. | FAIL |
+| Integrated client, production and live publication in this review | Keep P00-07, post-MVP handoff, host upgrade and owner dispatch separate. | NOT RUN |

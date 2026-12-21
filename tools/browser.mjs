@@ -5,6 +5,15 @@ import { basename, resolve } from "node:path";
 import { withChromium } from "./chromium.mjs";
 
 function policyFrom(caddy) {
+  for (const [port, app] of [
+    [18788, "portal"],
+    [18789, "admin"],
+  ]) {
+    const block = `http://:${port} { import preview ${app} }`;
+    assert.ok(caddy.split(/\s+/).join(" ").includes(block), "Missing preview import");
+  }
+  const snippet = caddy.split("(preview) {")[1]?.split("\n}")[0];
+  assert.ok(snippet?.includes("Content-Security-Policy"), "Policy outside preview");
   const headers = [...caddy.matchAll(/^[ \t]*Content-Security-Policy "([^"]+)"\s*$/gm)];
   assert.equal(headers.length, 1, "Expected exactly one preview policy");
   const policy = headers[0][1];
@@ -29,6 +38,10 @@ function policyFrom(caddy) {
 }
 const caddy = readFileSync("infra/hetzner/Caddyfile", "utf8");
 const policy = policyFrom(caddy);
+assert.throws(
+  () => policyFrom(caddy.replace("import preview admin", "")),
+  /Missing preview import/,
+);
 const loose = caddy.replace("script-src 'self'", "script-src * 'unsafe-inline'");
 assert.throws(() => policyFrom(loose), /Unexpected preview policy/);
 
@@ -42,7 +55,7 @@ const languages = {
     options: [
       "In progress",
       "Before the first request",
-      "Before the next window",
+      "Next window not started",
       "Exhausted",
       "Checking a request",
       "No five-hour limit",
@@ -62,7 +75,16 @@ const languages = {
     next: "Starts with your next included request",
     pending: "Checking the request status. Wait for confirmation before trying again.",
     reset: "Resets at",
-    times: ["Dec 19, 2026, 18:55:00 UTC", "Dec 20, 2026, 02:10:30 UTC"],
+    times: [
+      "Dec 19, 2026, 10:55:00 GMT-8",
+      "Dec 19, 2026, 18:10:30 GMT-8",
+      "Jul 19, 2026, 11:55:00 GMT-7",
+    ],
+    observed: [
+      "Dec 19, 2026, 06:00:00 GMT-8",
+      "Dec 19, 2026, 13:11:00 GMT-8",
+      "Jul 19, 2026, 07:00:00 GMT-7",
+    ],
     foot: "This sample uses fictional data. No account is connected.",
   },
   tr: {
@@ -74,7 +96,7 @@ const languages = {
     options: [
       "Kullanım sürüyor",
       "İlk istekten önce",
-      "Sonraki pencereden önce",
+      "Sonraki pencere başlamadı",
       "Limit doldu",
       "İstek kontrol ediliyor",
       "Beş saatlik sınır yok",
@@ -94,7 +116,16 @@ const languages = {
     next: "Sonraki paket içi kullanımınızda başlayacak",
     pending: "İsteğin durumu kontrol ediliyor. Tekrar denemeden önce sonucu bekleyin.",
     reset: "Pencerenin sıfırlanacağı zaman",
-    times: ["19 Ara 2026 18:55:00 UTC", "20 Ara 2026 02:10:30 UTC"],
+    times: [
+      "19 Ara 2026 10:55:00 GMT-8",
+      "19 Ara 2026 18:10:30 GMT-8",
+      "19 Tem 2026 11:55:00 GMT-7",
+    ],
+    observed: [
+      "19 Ara 2026 06:00:00 GMT-8",
+      "19 Ara 2026 13:11:00 GMT-8",
+      "19 Tem 2026 07:00:00 GMT-7",
+    ],
     foot: "Bu örnekte kurgusal veriler kullanılır. Bağlı bir hesap yok.",
   },
 };
@@ -103,7 +134,7 @@ async function confirmOrigin(page, name, lang, revision) {
   const t = languages[lang];
   const [heading, area] = t[name];
   const [text, target, action] = t.switch;
-  const workspace = name === "portal" ? "Portal" : "Admin";
+  const workspace = name === "portal" ? "Portal" : { en: "Admin", tr: "Yönetim" }[lang];
   assert.equal(await page.locator("html").getAttribute("lang"), lang);
   assert.equal(await page.locator("h1").innerText(), heading, "Wrong rendered preview");
   assert.equal(await page.title(), `Relavium · ${workspace} · ${heading}`);
@@ -137,12 +168,14 @@ async function confirmState(page, lang, index) {
   const t = languages[lang];
   const status = page.getByRole("status");
   const percent = t.percent[index];
-  const until = t.times[index === 7 ? 1 : 0];
+  const variant = { 7: 1, 8: 2 }[index] ?? 0;
+  const until = t.times[variant];
+  assert.equal(await page.locator(".timestamp time").innerText(), t.observed[variant]);
   const timed = [0, 3, 6, 7, 8].includes(index);
   const warning = { 3: t.stopped, 7: t.warning, 8: t.warning }[index];
   assert.equal(
     await page.locator(".timestamp time").getAttribute("datetime"),
-    index === 7 ? "2026-12-19T21:11:00Z" : "2026-12-19T14:00:00Z",
+    ["2026-12-19T14:00:00Z", "2026-12-19T21:11:00Z", "2026-07-19T14:00:00Z"][variant],
   );
   const detail = timed
     ? `${t.reset} ${until}`
@@ -165,6 +198,7 @@ async function confirmState(page, lang, index) {
     const meter = status.getByRole("meter", { name: t.heading, exact: true });
     assert.equal(await meter.count(), 1);
     const value = [38, 0, 0, 100, null, null, 0, 99.99, 80, null][index];
+    assert.equal(await meter.getAttribute("aria-valuetext"), `${percent} ${t.used}`);
     const cdp = await page.context().newCDPSession(page);
     try {
       const { nodes } = await cdp.send("Accessibility.getFullAXTree");
@@ -188,10 +222,47 @@ async function confirmState(page, lang, index) {
   assert.equal(await status.locator("time").count(), timed ? 1 : 0);
   if (timed) {
     assert.equal(await status.locator("time").innerText(), until);
-    const instant = index === 7 ? "2026-12-20T02:10:30Z" : "2026-12-19T18:55:00Z";
+    const instant = ["2026-12-19T18:55:00Z", "2026-12-20T02:10:30Z", "2026-07-19T18:55:00Z"][
+      variant
+    ];
     assert.equal(await status.locator("time").getAttribute("datetime"), instant);
   }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function forcedContrast(page) {
+  assert.ok(await page.evaluate(() => matchMedia("(forced-colors: active)").matches));
+  const styles = await page
+    .locator("h1, .metric, .warning, .timestamp, footer")
+    .evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const style = getComputedStyle(node);
+        let parent = node;
+        while (
+          parent &&
+          getComputedStyle(parent).backgroundColor.endsWith(", 0)") &&
+          getComputedStyle(parent).backgroundColor.startsWith("rgba(")
+        )
+          parent = parent.parentElement;
+        const background = parent ? getComputedStyle(parent).backgroundColor : "rgb(255, 255, 255)";
+        return [style.color, background, style.visibility, style.opacity, style.forcedColorAdjust];
+      }),
+    );
+  assert.equal(styles.length, 5);
+  const luminance = (color) => {
+    const channels = color.match(/\d+/g).map(Number);
+    assert.equal(channels.length, 3, color);
+    const [r, g, b] = channels
+      .map((n) => n / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  for (const [text, background, visibility, opacity, adjust] of styles) {
+    assert.deepEqual([visibility, opacity, adjust], ["visible", "1", "auto"]);
+    const a = luminance(text),
+      b = luminance(background);
+    assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, "Insufficient contrast");
+  }
 }
 
 async function exercise(page, name, revision) {
@@ -221,6 +292,13 @@ async function exercise(page, name, revision) {
   await page.emulateMedia({ forcedColors: "active" });
   await page.getByRole("combobox").selectOption({ index: 7 });
   await confirmState(page, "tr", 7);
+  await forcedContrast(page);
+  const warning = page.locator(".warning");
+  await warning.evaluate((node) => {
+    node.style.opacity = "0";
+  });
+  await assert.rejects(forcedContrast(page), assert.AssertionError);
+  await warning.evaluate((node) => node.style.removeProperty("opacity"));
   await page.emulateMedia({ forcedColors: "none" });
   // These mutations must each fail independently on the rendered Turkish sample.
   const meter = page.locator("meter");
@@ -263,18 +341,53 @@ function previewDirectory(name) {
   return `${home}/current/`;
 }
 
-async function checkDisabledScript(browser, origin, base, manifest) {
-  const noScript = await browser.newPage({ javaScriptEnabled: false, offline: true });
-  await noScript.route("**/*", (route) => {
+async function previewOnly(page, origin, base, manifest) {
+  const errors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     const file = url.pathname.slice(1) || "index.html";
     return url.origin === origin && Object.hasOwn(manifest.files, file)
-      ? route.fulfill({ path: base + file })
+      ? route.fulfill({ path: base + file, headers: { "content-security-policy": policy } })
       : route.abort();
   });
-  await noScript.goto(origin);
-  assert.match(await noScript.getByRole("alert").innerText(), /JavaScript.*Önizleme/);
+  return errors;
+}
+
+async function checkDisabledScript(browser, origin, base, manifest) {
+  const noScript = await browser.newPage({ javaScriptEnabled: false, offline: true });
+  const errors = await previewOnly(noScript, origin, base, manifest);
+  const disabled = await noScript.goto(origin);
+  assert.equal(disabled.headers()["content-security-policy"], policy);
+  assert.deepEqual(errors, []);
+  assert.match(await noScript.getByRole("alert").innerText(), /Enable JavaScript.*JavaScript’i/);
   await noScript.close();
+}
+
+async function checkLocalTime(browser, origin, name, base, manifest) {
+  const local = await browser.newPage({
+    timezoneId: "Europe/Istanbul",
+    offline: true,
+    serviceWorkers: "block",
+  });
+  const errors = await previewOnly(local, origin, base, manifest);
+  await local.route("**/*.css", (route) => route.fulfill({ contentType: "text/css", body: "" }));
+  await local.goto(`${origin}/?lang=tr`);
+  await local.locator("h1").waitFor();
+  await confirmOrigin(local, name, "tr", manifest.contract);
+  assert.equal(await local.locator("#loading, noscript").count(), 0);
+  for (const [index, at, until] of [
+    [7, "20 Ara 2026 00:11:00 GMT+3", "20 Ara 2026 05:10:30 GMT+3"],
+    [8, "19 Tem 2026 17:00:00 GMT+3", "19 Tem 2026 21:55:00 GMT+3"],
+  ]) {
+    await local.getByRole("combobox").selectOption({ index });
+    assert.equal(await local.locator(".timestamp time").innerText(), at);
+    assert.equal(await local.locator("[role=status] time").innerText(), until);
+  }
+  assert.deepEqual(errors, []);
+  await local.close();
 }
 
 await withChromium(async (browser) => {
@@ -293,7 +406,7 @@ await withChromium(async (browser) => {
     context.setDefaultTimeout(3000);
     const page = await context.newPage();
     const errors = [];
-    context.on("page", (popup) => {
+    page.on("popup", (popup) => {
       errors.push("unexpected page");
       void popup.close();
     });
@@ -334,13 +447,15 @@ await withChromium(async (browser) => {
     }
     await page.getByRole("heading", { level: 1 }).waitFor();
     if (name === "prior") {
+      await page.getByText("Starts with your first included request", { exact: true }).waitFor();
       assert.equal(
-        await page.locator("output[data-loaded]").innerText(),
-        "absent,first,next,active,active,exhausted,uncertain,Unavailable,Unavailable,Unavailable,Unavailable,Unavailable",
+        await page.locator("output").innerText(),
+        "Starts with your first included request",
       );
     } else await exercise(page, name, manifest.contract);
     if (name !== "prior") {
       await checkDisabledScript(browser, origin, base, manifest);
+      await checkLocalTime(browser, origin, name, base, manifest);
     }
     if (name === "portal") {
       // Supply the expected URLs with wrong bytes, independently of the manifest.
@@ -359,7 +474,8 @@ await withChromium(async (browser) => {
       );
       await page.reload();
       assert.equal(await page.locator("h1").count(), 0);
-      assert.match(await page.getByRole("alert").innerText(), /JavaScript.*Önizleme/);
+      assert.equal(await page.getByRole("alert").count(), 0);
+      assert.match(await page.locator("#loading").innerText(), /reload.*Önizleme yükleniyor/s);
       await assert.rejects(page.locator("h1").waitFor({ timeout: 150 }), { name: "TimeoutError" });
     }
     assert.deepEqual(errors, []);
