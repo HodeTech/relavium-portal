@@ -90,30 +90,49 @@ async function separateSeries() {
   }
 }
 
-function conflictingMinutes() {
-  for (const reversed of [false, true]) {
-    for (const malformed of ["series", "sample"]) {
-      const prior = new Minute(start);
-      const next = new Minute(start + 60000);
-      const [first, second] = reversed ? [next, prior] : [prior, next];
-      for (let i = 0; i < 20; i++)
-        assert.ok(first.observe({ ...event, ended: first.start, attempt: `sample-${i}` }, second));
-      const conflict = {
-        ...event,
-        ended: second.start,
-        attempt: "sample-1",
-        operation: "changed",
-        queueMs: malformed === "sample" ? -1 : 0,
-      };
-      const label = malformed === "series" ? "unregistered" : "route-b-stream";
-      assert.equal(second.recordFor(label, conflict, first), "rejected");
-      for (const slot of [prior, next]) {
-        const closed = slot.close(start + 120000, gauges);
-        assert.equal(closed.internal.health, "unknown");
-        assert.deepEqual(closed.observation, bucket(slot.start, empty(), false));
-      }
+function conflictingMinutes(reversed: boolean, invalidFirst: boolean) {
+  for (const malformed of ["series", "sample"]) {
+    const prior = new Minute(start);
+    const next = new Minute(start + 60000);
+    const [valid, invalid] = reversed ? [next, prior] : [prior, next];
+    const conflict = {
+      ...event,
+      ended: invalid.start,
+      attempt: "sample-1",
+      operation: "changed",
+      queueMs: malformed === "sample" ? -1 : 0,
+    };
+    const label = malformed === "series" ? "unregistered" : "route-b-stream";
+    const reject = () => assert.equal(invalid.recordFor(label, conflict, valid), "rejected");
+    if (invalidFirst) reject();
+    for (let i = 0; i < 21; i++) {
+      const accepted = valid.observe(
+        { ...event, ended: valid.start, attempt: `sample-${i}` },
+        invalid,
+      );
+      assert.equal(accepted, !invalidFirst || i !== 1);
+    }
+    if (!invalidFirst) reject();
+    for (const slot of [prior, next]) {
+      const closed = slot.close(start + 120000, gauges);
+      assert.equal(closed.internal.health, "unknown");
+      assert.deepEqual(closed.observation, bucket(slot.start, empty(), false));
     }
   }
+}
+
+function rejectedCapacity() {
+  const damaged = new Minute(start);
+  const following = new Minute(start + 60000);
+  for (let i = 0; i <= 10000; i++) {
+    assert.equal(damaged.recordFor("unknown", { ...event, attempt: `bad-${i}` }), "rejected");
+  }
+  assert.equal(damaged.collected, 0);
+  assert.ok(
+    !following.observe({ ...event, ended: following.start, attempt: "bad-10000" }, damaged),
+  );
+  assert.equal(following.close(start + 120000, gauges).internal.complete, false);
+  assert.equal(damaged.close(start + 120000, gauges).internal.complete, false);
 }
 
 async function lifecycle(stalled: boolean) {
@@ -217,7 +236,11 @@ async function lifecycle(stalled: boolean) {
 
 export async function checkObservationRuntime() {
   await separateSeries();
-  conflictingMinutes();
+  for (const reversed of [false, true]) {
+    conflictingMinutes(reversed, false);
+    conflictingMinutes(reversed, true);
+  }
+  rejectedCapacity();
   await lifecycle(false);
   await lifecycle(true);
 }

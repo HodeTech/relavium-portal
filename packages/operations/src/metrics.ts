@@ -75,6 +75,8 @@ function summarize(name: Series, samples: Sample[], complete: boolean) {
 // Attempt identity spans all series and both open minutes. Never export the keys.
 export class Minute {
   private readonly samples = new Map<string, { name: Series; event: Sample }>();
+  private readonly rejectedKeys = new Set<string>();
+  private identitiesLost = false;
   private readonly groups = new Map<Series, Sample[]>();
   private readonly refused: number[] = [];
   private refusalLoss = 0;
@@ -111,6 +113,18 @@ export class Minute {
   record(input: unknown, adjacent?: Minute) {
     return this.recordFor(primarySeries, input, adjacent);
   }
+  private rejectIdentity(key: string, adjacent?: Minute) {
+    this.invalidate();
+    if (!this.samples.has(key) && !this.rejectedKeys.has(key)) {
+      if (this.rejectedKeys.size < 10000) this.rejectedKeys.add(key);
+      else {
+        // Never evict an earlier conflict to make room for an untrusted key.
+        this.identitiesLost = true;
+        adjacent?.invalidate();
+      }
+    }
+    return "rejected" as const;
+  }
   recordFor(label: unknown, input: unknown, adjacent?: Minute) {
     if (this.closed) return "rejected";
     const parsed = sample.safeParse(input);
@@ -121,21 +135,20 @@ export class Minute {
       return "rejected";
     }
     const key = `${binding.scope}/${binding.attempt}`;
-    if (adjacent?.samples.has(key)) {
+    if (
+      adjacent &&
+      (adjacent.identitiesLost || adjacent.samples.has(key) || adjacent.rejectedKeys.has(key))
+    ) {
       adjacent.invalidate();
       this.invalidate();
       return "rejected";
     }
     const name = series.safeParse(label).data;
-    if (!parsed.success || !name) {
-      this.invalidate();
-      return "rejected";
-    }
+    if (!parsed.success || !name || this.rejectedKeys.has(key))
+      return this.rejectIdentity(key, adjacent);
     const event = parsed.data;
-    if (event.ended < this.start || event.ended >= this.start + 60000) {
-      this.invalidate();
-      return "rejected";
-    }
+    if (event.ended < this.start || event.ended >= this.start + 60000)
+      return this.rejectIdentity(key, adjacent);
     const previous = this.samples.get(key);
     if (previous) {
       if (previous.name === name && JSON.stringify(previous.event) === JSON.stringify(event))
@@ -144,10 +157,7 @@ export class Minute {
       return "rejected";
     }
     const group = this.groups.get(name) ?? [];
-    if (group.length >= 10000) {
-      this.complete = false;
-      return "rejected";
-    }
+    if (group.length >= 10000) return this.rejectIdentity(key, adjacent);
     group.push(event);
     this.groups.set(name, group);
     this.samples.set(key, { name, event });
@@ -165,6 +175,8 @@ export class Minute {
       if (name !== primarySeries) bySeries.push(summarize(name, events, this.complete));
     }
     this.groups.clear();
+    this.rejectedKeys.clear();
+    this.identitiesLost = false;
     this.samples.clear();
     const capacityRefusalMs = distribution(this.refused);
     this.refused.length = 0;

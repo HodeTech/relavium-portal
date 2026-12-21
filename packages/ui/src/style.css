@@ -49,6 +49,18 @@ body:has(> .usage-preview) {
 .usage-preview select:hover {
   background: #ebf7f3;
 }
+@media (max-width: 23rem) {
+  .usage-preview header {
+    gap: 8px;
+    padding: 12px 4vw;
+  }
+  .usage-preview strong {
+    font-size: 1.125rem;
+  }
+  .usage-preview header button {
+    padding-inline: 12px;
+  }
+}
 .usage-preview :focus-visible {
   outline: 3px solid #2357d7;
   outline-offset: 4px;

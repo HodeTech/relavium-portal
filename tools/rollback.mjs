@@ -231,12 +231,15 @@ try {
   }
   assert.notEqual(worker(rehearsal).config.namespace, task.config.namespace);
   const host = new AbortController();
+  let deliveries = 0;
   const runtime = scheduleObservations(
     rehearsal,
     Date.now,
     {
       environment: rehearsal.environment,
-      accept: async () => assert.fail("unexpected delivery"),
+      async accept() {
+        deliveries++;
+      },
     },
     {
       signal: host.signal,
@@ -250,6 +253,7 @@ try {
   for (const app of services) assert.equal((await app.request("/health/ready")).status, 200);
   host.abort();
   assert.ok(await runtime.stopped);
+  assert.equal(deliveries, 0);
   for (const app of services) assert.equal((await app.request("/health/ready")).status, 503);
   assert.equal(external, 0);
 } finally {
