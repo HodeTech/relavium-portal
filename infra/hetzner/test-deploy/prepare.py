@@ -1,4 +1,4 @@
-"""Validate the four operator baselines before creating users or switching links."""
+"""Validate the active operator baselines before creating users or switching links."""
 import grp
 import ipaddress
 from itertools import chain
@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 HOME = "/var/empty/test-deploy"
-APPS = ("website", "catalog", "portal", "uptimefinch")
+APPS = ("website", "catalog", "portal")
 ROOT_UID = 0
 ACTIVE = "ci/active"
 
@@ -46,8 +46,6 @@ def check_baseline(app, release, receiver):
             raise ValueError(f"Expected an operator-owned {app} baseline")
     if app == "portal":
         receiver["web_files"](release)
-    elif app == "uptimefinch":
-        receiver["reader_identity"](release)
     else:
         entry = release / ("index.html" if app == "website" else "catalog/index.html")
         if not entry.is_file() or not entry.stat().st_size:

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import prepare
 import receive
-from test_receive import archive, reader, ui
+from test_receive import archive, ui
 
 HERE = Path(__file__).resolve().parent
 HETZNER = HERE.parent
@@ -34,8 +34,6 @@ class Setup(unittest.TestCase):
             (root / "current").symlink_to("original")
             if app == "portal":
                 receive.unpack(app, archive(ui()), original)
-            elif app == "uptimefinch":
-                receive.unpack(app, archive(reader()), original)
             else:
                 index = original / ("index.html" if app == "website" else "catalog/index.html")
                 index.parent.mkdir(exist_ok=True)
@@ -77,7 +75,7 @@ class Setup(unittest.TestCase):
             self.inspect("portal")
         (root / "ci").unlink()
         for app, name in zip(prepare.APPS, ("index.html", "catalog/index.html",
-                                            "portal/index.html", "reader.mjs")):
+                                            "portal/index.html")):
             (self.base / app / "original" / name).write_bytes(b"")
             with self.subTest(app=app), self.assertRaises(ValueError):
                 self.inspect(app)
@@ -128,7 +126,9 @@ class Service(unittest.TestCase):
         for bad in ["", "ListenAddress 0.0.0.0", "ListenAddress ::", config+"ListenAddress ::"]:
             with self.assertRaises(ValueError):
                 prepare.check_listener(bad)
-        self.assertNotIn("test-portal", config)
+        self.assertEqual([line for line in config.splitlines() if line.startswith("AllowUsers")],
+                         ["AllowUsers test-website test-catalog"])
+        self.assertEqual(prepare.APPS, ("website", "catalog", "portal"))
         private = (HERE / "portal-sshd.conf").read_text()
         prepare.check_listener(private)
         self.assertIn("ListenAddress 10.203.77.1\n", private)
@@ -158,13 +158,13 @@ class Service(unittest.TestCase):
         # Isolate every host command. Only read-only text utilities use the real binaries.
         for command in ("awk", "grep", "sort", "cut", "wc", "dirname"):
             (self.root / command).symlink_to(shutil.which(command))
-        for command in ("install", "ssh-keygen", "visudo", "sshd", "caddy", "python3"):
+        for command in ("install", "ssh-keygen", "sshd", "caddy", "python3"):
             self.stub(command)
         self.stub("id", "echo 0")
         self.stub("stat", 'echo "${CONFIG_MODE:-0:0:644}"')
         self.stub("systemctl", """
 case "$1" in
- is-active) echo "$ACTIVE" ;;
+ is-active) if [ "$2" = portal-test-sshd.service ]; then echo "$PRIVATE_STATE"; else echo "$ACTIVE"; fi ;;
  list-unit-files) echo test-deploy-sshd.service ;;
  is-enabled) echo "$ENABLED" ;;
 esac""")
@@ -174,21 +174,23 @@ esac""")
             source = source.replace(prefix, "")
         script.write_text(source.replace(PRIVATE, str(self.root / "private")))
         for name in ("receive.py", "website-deploy.py", "catalog-deploy.py",
-                     "uptimefinch-sandbox.conf", "relavium-portal-preview.service",
+                     "relavium-portal-preview.service",
                      "test-deploy-sshd.service"):
             (self.root / name).write_text("fixture")
         (self.root / "keys").mkdir()
         for i, app in enumerate(prepare.APPS):
             (self.root / f"keys/test-{app}.keys").write_text(f"restrict ssh-ed25519 dummy{i} local\n")
 
-        def invoke(state, enabled, mode="0:0:644"):
+        def invoke(state, enabled, mode="0:0:644", private="inactive"):
             self.logs.write_text("")
             return subprocess.run(["/bin/bash", str(script)], cwd=self.root, timeout=5,
                                   capture_output=True, text=True, env=dict(self.env, ACTIVE=state,
-                                  ENABLED=enabled, CONFIG_MODE=mode))
+                                  ENABLED=enabled, PRIVATE_STATE=private, CONFIG_MODE=mode))
         for state, enabled in [("active", "enabled"), ("inactive", "enabled"), ("activating", "disabled")]:
             self.assertNotEqual(invoke(state, enabled).returncode, 0)
             self.assertNotIn("install -", self.logs.read_text())
+        self.assertNotEqual(invoke("inactive", "disabled", private="active").returncode, 0)
+        self.assertNotIn("install -", self.logs.read_text())
         self.assertNotEqual(invoke("inactive", "disabled", "800:0:644").returncode, 0)
         self.assertNotIn("try-restart", self.logs.read_text())
         result = invoke("inactive", "disabled")
@@ -200,6 +202,8 @@ esac""")
         self.assertIn("systemctl try-restart relavium-portal-preview.service", log)
         self.assertNotIn("systemctl enable", log)
         self.assertNotIn("systemctl start", log)
+        self.assertNotIn("uptimefinch", log)
+        self.assertIn("sshd.conf keys/test-website.keys keys/test-catalog.keys /etc/ssh/test-deploy/", log)
 
     def test_operator_tunnel_requires_private_pins(self):
         (self.root / "python3").symlink_to(sys.executable)

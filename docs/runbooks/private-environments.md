@@ -20,9 +20,9 @@ The separately authorized [Helsinki preview](helsinki-preview.md) serves the two
 
 ## UptimeFinch preview transition
 
-The [Portal preview unit](../../infra/hetzner/relavium-portal-preview.service) denies access to the UptimeFinch reader, commercial preview and previous reader directory. The former path remains only as a deny rule during rollback retention. At an authorized [cutover](../../../UptimeFinch/docs/runbooks/helsinki-preview.md#prepare-the-brand-cutover), stage the directories first. Reload the unit definitions and restart the Portal preview before exposing content. Confirm the directories are inaccessible from its mount namespace and recheck both web roots. Repeat when adding a directory that was absent at startup. Remove the previous restriction only after retiring the old directory and rollback target.
+The [Portal preview unit](../../infra/hetzner/relavium-portal-preview.service) denies access to the UptimeFinch reader, commercial preview and previous reader directory. Keep the former path denied during rollback retention. Restart the private Portal service after an authorized restoration of a previously absent directory. Confirm it is inaccessible from the Portal mount namespace and recheck both web roots.
 
-The [dedicated UptimeFinch service](../../../UptimeFinch/infra/hetzner/uptimefinch-preview.service) now binds loopback 18792. The earlier Relavium preview was configured for 18787. Record both active and boot-enabled states. Check the new service for `X-UptimeFinch-Preview: synthetic`. Neither installation nor rollback of UptimeFinch should stop the earlier Relavium endpoint. Use the [shared host plan](../architecture/helsinki-test.md#status-duplication) before considering consolidation.
+The [dedicated UptimeFinch service](../../../UptimeFinch/infra/hetzner/uptimefinch-preview.service) uses loopback 18792. Check for `X-UptimeFinch-Preview: synthetic`. The [retired reader](../architecture/helsinki-test.md#legacy-reader-retirement) on 18787 must stay absent during normal operation. Keep UptimeFinch changes separate from Portal maintenance.
 
 ## Sizing and reversal
 

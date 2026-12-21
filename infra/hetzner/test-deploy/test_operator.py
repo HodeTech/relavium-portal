@@ -173,14 +173,17 @@ class Dispatch(unittest.TestCase):
                         EXPECTED="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
         (self.root / "release").mkdir()
         (self.root / "release/test.tar").touch()
-        self.pr = dict(merged_at="2026-12-21", merge_commit_sha=self.sha,
+        self.pr = dict(number=1, merged_at="2026-12-21", merge_commit_sha=self.sha,
                        head=dict(repo=dict(full_name=self.repo), ref="development", sha="b" * 40),
                        base=dict(repo=dict(full_name=self.repo), ref="Master"))
-        self.check = dict(app=dict(id=12526), name="SonarCloud Code Analysis", conclusion="success")
+        self.check = dict(app=dict(id=12526), name="SonarCloud Code Analysis", conclusion="success",
+                          details_url="https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&pullRequest=1")
+        self.pr_run = dict(head_sha="b" * 40, pull_requests=[dict(number=1)], conclusion="success")
         policy = dict(custom_branch_policies=True, protected_branches=False)
         self.results = dict(event=dict(repository=dict(private=True)),
                             environment=dict(deployment_branch_policy=policy),
                             targets=dict(total_count=1, branch_policies=[dict(name="Master", type="branch")]),
+                            validation=dict(workflow_runs=[self.pr_run]),
                             pulls=[self.pr], checks=dict(check_runs=[self.check]),
                             runs=dict(workflow_runs=[dict(head_sha=self.sha, conclusion="success")]))
 
@@ -199,6 +202,7 @@ gh() {
     */deployment-branch-policies) cat "$RUNNER_TEMP/targets";;
     */commits/"$GITHUB_SHA"/pulls) cat "$RUNNER_TEMP/pulls";;
     */commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs*) cat "$RUNNER_TEMP/checks";;
+    */runs*event=pull_request*head_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb*) cat "$RUNNER_TEMP/validation";;
     */runs*event=push*branch=Master*head_sha="$GITHUB_SHA"*) cat "$RUNNER_TEMP/runs";;
     */git/ref/heads/Master) echo "${HEAD_SHA:-$GITHUB_SHA}";;
     *) exit 90;;
@@ -242,6 +246,10 @@ gh() {
             dict(pulls=[dict(self.pr, merge_commit_sha="b" * 40)]),
             dict(pulls=[dict(self.pr, head=dict(self.pr["head"], repo=dict(full_name="fork")))]),
             dict(pulls=[dict(self.pr, head=dict(self.pr["head"], ref="test"))]),
+            dict(validation=dict(workflow_runs=[])),
+            dict(validation=dict(workflow_runs=[dict(self.pr_run, pull_requests=[dict(number=11)])])),
+            dict(validation=dict(workflow_runs=[dict(self.pr_run, conclusion="failure"), self.pr_run])),
+            dict(checks=dict(check_runs=[dict(self.check, details_url=self.check["details_url"] + "1")])),
             dict(checks=dict(check_runs=[dict(self.check, app=dict(id=1))])),
             dict(checks=dict(check_runs=[dict(self.check, conclusion="failure")])),
             dict(runs=dict(workflow_runs=[dict(head_sha=self.sha, conclusion="failure")])),
