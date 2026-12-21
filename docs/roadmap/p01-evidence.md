@@ -523,3 +523,21 @@ For receiver recovery, locate the operator's root-only 2026-12-21 backup, verify
 **2026-12-21 · three Codex reviewers · `946190c..5f51537`.** The storage reviewer confirmed the scoped payment and restore assertions. Both the storage and experience reviewers requested an exact source pin. The experience reviewer identified ambiguous first-install instructions and the missing legacy lookup condition. Separate maintenance from provisioning, preserve static origin titles and keep lookup blocked without an authorized attempt ID.
 
 The runtime reviewer reproduced an incorrect healthy minute when a conflicting attempt arrived with an invalid series. The regression reproduced locally before correction. Check the identity across adjacent minutes even on malformed input. Include both UTC bounds on each retained private report. Keep a referenced shutdown deadline after cancelling both timers. The focused Node 22 harness had exited with an unsettled await while Bun completed. It now terminates on a stalled receiver.
+
+### Second independent review and final checks
+
+**2026-12-21 · three new Codex reviewers · `946190c..2f862c5`.** The runtime and scope reviewers identified the reverse arrival case. The malformed event could arrive first, lose its identity and leave a later conflicting minute healthy. Reproduced the missing rejection. Retain bounded rejected keys through close and report incomplete coverage on overflow. The delivery and scope reviewers found an assertion hidden by transport error handling. The built host now counts sink calls and asserts zero after shutdown. Clarified when the operator can enable a future job and distinguished the development name from the selected Helsinki pair.
+
+**Corrected implementation · `567aa181c10fd199047608e1b47450121cdd89ae` · same isolated workstation.** Use this revision for the checks below. Neither review round granted deployment permission.
+
+| Check | Observed result | Verdict |
+| --- | --- | --- |
+| `pnpm run ci` | Five applications built. Browser checks, 61 contract cases, staging separation, rollback, scope and restore passed. The 800 concurrent correction calls still produced 100 results. | PASS |
+| Worker · Bun and focused Node 22 harness | Both chronological directions and both arrival orders for malformed samples and unknown series produced incomplete empty exports. Rejected-key overflow stayed bounded. A UTC fault retained the previous window, recovery replaced it, and shutdown completed even with an unresponsive receiver. | PASS |
+| `pnpm run check:preview` and offline Chromium | Both manifests matched the clean commit. Portal and Admin in EN and TR had no horizontal overflow at 320, 360, 375, 390, 430, 768 and 1280 CSS pixels. At 320 the shorter header kept the language switch beside the product name. | PASS |
+| `sh tools/client-baseline.sh ../Relavium accounts` | Relavium `785d85d55` matched 7 original accounts, 8 refusals and 8 supplementary accounts. All 28 decoder tests passed. The shipped host comparison remains outstanding. | PASS |
+| `pnpm run test:status` | Repeated all four offline reader comparisons. Historical and corrected late-event behavior matched the recorded results. | PASS |
+| Workflow and register | Verified relative links and anchors in the changed documents and checked 116 tasks for cycles with and without conditional inputs. The existing implementation and verification procedures still apply. Recovery and timing regressions live with their tests. | PASS |
+| Publication and connected qualification | No new dispatch, production allocation, live inference, checkout or connected staging was part of these checks. | NOT RUN |
+
+**Review prompt.** Compare `946190c..567aa18`. Check the two restored owners before and after a retry, both arrival orders for conflicting attempts, the retained UTC window and the primary-only export. Compare development previews with the unchanged Helsinki release before considering any future publication.
