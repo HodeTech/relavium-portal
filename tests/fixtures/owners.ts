@@ -4,6 +4,37 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type postgres from "postgres";
 import { environment } from "../environment.ts";
+// Hash canonical rows on the private writer. Never persist or print individual proofs.
+export async function verifySnapshot(db: postgres.Sql, seed = false) {
+  const file = join(environment().socket, "access-digest");
+  const digest = createHash("sha256");
+  for (const table of [
+    "identity.member",
+    "identity.principal",
+    "identity.account",
+    "identity.history",
+    "identity.session",
+    "identity.verification",
+    "identity.claims",
+    "identity.challenge",
+    "identity.deviceCode",
+    "identity.connection",
+    "identity.notice",
+    "identity.allowance",
+    "identity.observations",
+    "pilot.devices",
+    "workforce.principal",
+    "workforce.session",
+    "workforce.claims",
+  ]) {
+    const rows = await db`select to_jsonb(t)::text as item from ${db(table)} t order by 1`;
+    digest.update(JSON.stringify([table, rows.map((r) => r.item)]));
+  }
+  const hash = digest.digest("hex");
+  if (seed) writeFileSync(file, hash, { mode: 0o600, flag: "wx" });
+  else assert.equal(readFileSync(file, "utf8"), hash);
+}
+
 export async function verifyOwners(db: postgres.Sql, seed = false) {
   const file = join(environment().socket, "owner-digest");
   const rows =

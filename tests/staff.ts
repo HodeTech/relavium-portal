@@ -24,7 +24,11 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
     verify(person, person === "owner" ? { event } : {});
     const res = await request(signin);
     assert.equal(res.status, 200);
-    return res.headers.get("set-cookie")?.split(";")[0] ?? "";
+    const raw = res.headers.get("set-cookie") ?? "";
+    assert.ok(raw.startsWith("__Secure-staff.session_token="));
+    for (const flag of ["httponly", "secure", "samesite=strict", "max-age=900"])
+      assert.ok(raw.toLowerCase().includes(flag));
+    return raw.split(";")[0] ?? "";
   }
   const owner = await login("owner");
   verify("owner", { event });
@@ -43,6 +47,8 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   assert.equal((await api.request(`${admin}/private/v1/account`)).status, 404);
   await assert.rejects(identity`select * from workforce.principal`, { code: "42501" });
   await assert.rejects(db`select * from identity.principal`, { code: "42501" });
+  assert.equal((await request(view, `${owner}x`)).status, 401);
+  assert.equal((await request(view, owner)).headers.has("set-cookie"), false);
   const initial = await read();
   const [one, two] = initial.resources;
   assert.ok(one && two);
@@ -88,8 +94,10 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
     reason: "case-review",
     revision: authorized.revision,
   };
+  const allowed = { ...check, permission: "support", operation: crypto.randomUUID() };
   for (const permission of capability.options) {
-    const input = { ...check, permission, operation: crypto.randomUUID() };
+    const input =
+      permission === "support" ? allowed : { ...check, permission, operation: crypto.randomUUID() };
     assert.equal(
       (await request(input, worker)).status,
       save.role.permissions.includes(permission) ? 200 : 403,
@@ -111,7 +119,12 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
     operation: crypto.randomUUID(),
     revision: authorized.revision,
   };
+  assert.equal((await request(allowed, worker)).status, 200);
   assert.equal((await request(revoke, owner)).status, 200);
+  assert.equal((await request(allowed, worker)).status, 409);
+  const [receipt] =
+    await root`select rehearsal,before_state is null as absent from workforce.audit where operation=${allowed.operation}`;
+  assert.ok(receipt?.rehearsal && receipt.absent);
   assert.equal((await request(stale, worker)).status, 409);
   const after = await read(worker);
   assert.deepEqual(after.resources, []);
@@ -232,5 +245,42 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   await assert.rejects(root`truncate workforce.directory_history`, { code: "55000" });
   await assert.rejects(db`delete from workforce.audit`, { code: "42501" });
   await assert.rejects(root`truncate workforce.audit`, { code: "55000" });
+  const leaving = await login("reviewer");
+  const signedOut = await request({ action: "signout" }, leaving);
+  assert.equal(signedOut.status, 200);
+  assert.ok(
+    signedOut.headers
+      .getSetCookie()
+      .some((v) => v.startsWith("__Secure-staff.session_token=") && v.includes("Max-Age=0")),
+  );
+  assert.equal((await request(view, leaving)).status, 401);
+  const expired = await login("reviewer");
+  await root`update workforce.session set "expiresAt"=now() where "userId"='reviewer'`;
+  assert.equal((await request(view, expired)).status, 401);
+  for (const value of ['["unknown"]', '["refund","refund"]', "[{}]", "{}"]) {
+    await assert.rejects(
+      db`update workforce.role set permissions=${value}::text::jsonb where id=${id}`,
+      { code: "23514" },
+    );
+  }
+  await assert.rejects(db`update workforce.policy set revision=revision-1`, { code: "55000" });
+  await assert.rejects(root`truncate workforce.policy`, { code: "55000" });
+  await assert.rejects(root`update workforce.principal set active=false where owner`, {
+    code: "23514",
+  });
+  await assert.rejects(root`update workforce.principal set owner=false where owner`, {
+    code: "55000",
+  });
+  for (const next of ["reviewer", "owner"]) {
+    await root.begin(async (tx) => {
+      await tx`update workforce.principal set owner=false where owner`;
+      await tx`update workforce.principal set owner=true where id=${next}`;
+    });
+  }
+  assert.equal((await request(view, owner)).status, 401);
+  assert.equal(
+    (await root`select from workforce.directory_history where reason='owner-change'`).length,
+    4,
+  );
   console.log("Independent staff grants, audit, cross-origin refusals and live revocation passed");
 }

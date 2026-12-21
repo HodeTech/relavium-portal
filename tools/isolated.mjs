@@ -28,6 +28,7 @@ const env = {
   TZ: "UTC",
 };
 let safeToRemove = true;
+let recoveryPending = false;
 const { run, interrupted, dispose } = children(env);
 function execute(file, ...args) {
   return run(bun, ["--no-env-file", "--no-install", file, ...args]);
@@ -52,6 +53,7 @@ async function database(test) {
     await withWriter(bin, dir, test, "seed");
     if (interrupted()) throw new Error("Interrupted before recovery");
     verifyRecoveryGuards(work, env);
+    recoveryPending = true;
     const restored = restore(work, env);
     await withWriter(bin, restored, test, "restore");
   } else await withWriter(bin, dir, test);
@@ -85,9 +87,12 @@ async function withWriter(bin, dir, test, ...args) {
       }),
     ]);
     if (interrupted()) throw new Error("Interrupted at startup");
+    if (args[0] === "restore") await execute("tools/fence.mjs", test);
     await execute(test, ...args);
+    if (args[0] === "restore" && test !== "tests/accounts.ts") recoveryPending = false;
     if (test === "tests/accounts.ts" && args[0] === "restore") {
       await execute("tools/account-service.mjs");
+      recoveryPending = false;
       await browser("tools/accounts.mjs");
     }
   } catch (error) {
@@ -172,6 +177,6 @@ try {
   } else throw new Error("Unknown isolated check");
 } finally {
   dispose();
-  if (safeToRemove) rmSync(work, { recursive: true, force: true });
+  if (safeToRemove && !recoveryPending) rmSync(work, { recursive: true, force: true });
   else console.error("Retained isolated database for operator review", work);
 }

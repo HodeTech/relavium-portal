@@ -60,7 +60,9 @@ async function authorize(
   );
   if (prior) {
     if (!prior.same) return refuse("conflict", 409);
-    // A receipt never conveys permission to repeat the operation.
+    // Exercises answer a current-policy question. Mutations retain historical receipts.
+    if (input.action === "exercise" && prior.outcome === "allowed" && input.revision !== revision)
+      return refuse("conflict", 409);
     if (prior.outcome === "allowed") return reply({ recorded: true, outcome: prior.outcome });
     return prior.outcome === "conflict" ? refuse("conflict", 409) : refuse();
   }
@@ -75,7 +77,7 @@ async function authorize(
     const next = revision + (change ? 1 : 0);
     if (change) await db.execute(sql`update workforce.policy set revision=${next}`);
     await db.execute(sql`insert into workforce.audit(actor,operation,action,target,scope,reason,outcome,prior_revision,revision,intent,before_state)
-   values(${actor},${operation},${action},${target},${outcome === "allowed" ? (resource?.scope ?? null) : null},${input.reason},${outcome},${revision},${next},${intent}::jsonb,${JSON.stringify(before)}::jsonb)`);
+   values(${actor},${operation},${action},${target},${outcome === "allowed" ? (resource?.scope ?? null) : null},${input.reason},${outcome},${revision},${next},${intent}::jsonb,${before === null ? null : JSON.stringify(before)}::jsonb)`);
     if (outcome === "allowed") return reply({ outcome, revision: next });
     return refuse(outcome, outcome === "conflict" ? 409 : 403);
   }
@@ -133,7 +135,12 @@ export async function staff(
   if (!parsed.success) return refuse("invalid", 400);
   const input = parsed.data;
   if (input.action === "signout") {
-    const result = await auth.api.signOut({ headers, asResponse: true });
+    const current = await auth.api.getSession({ headers });
+    if (current)
+      await db.execute(
+        sql`delete from workforce.session where id=${current.session.id} and "userId"=${current.user.id}`,
+      );
+    const result = await auth.api.clearStaff({ headers, asResponse: true });
     if (!result.ok) throw new Error("unavailable");
     return reply({ signedOut: true }, 200, result);
   }

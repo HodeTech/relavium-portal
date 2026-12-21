@@ -34,10 +34,11 @@ CREATE TABLE account (
 );
 CREATE UNIQUE INDEX one_active_link ON account("userId","providerId") WHERE active;
 CREATE TABLE claims (event uuid PRIMARY KEY, accepted_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE challenge (email text PRIMARY KEY, recovery boolean NOT NULL, sent timestamptz NOT NULL);
+CREATE TABLE challenge (email text NOT NULL, recovery boolean NOT NULL, sent timestamptz NOT NULL,
+  invalidated boolean NOT NULL DEFAULT false, PRIMARY KEY(email,recovery));
 GRANT UPDATE(active,"updatedAt") ON account TO p_identity;
 GRANT INSERT ON claims TO p_identity;
-GRANT SELECT,INSERT,UPDATE ON challenge TO p_identity;
+GRANT SELECT,INSERT,UPDATE(sent,invalidated) ON challenge TO p_identity;
 CREATE TABLE member (
   principal text PRIMARY KEY REFERENCES principal, scope uuid NOT NULL UNIQUE REFERENCES pilot.owners,
   plan text NOT NULL DEFAULT 'Free' CHECK(plan='Free'),
@@ -66,6 +67,7 @@ BEGIN
   RETURN NEW;
 END
 $$;
+REVOKE ALL ON FUNCTION revoke_sessions() FROM PUBLIC;
 CREATE TRIGGER deactivate AFTER UPDATE OF active ON member FOR EACH ROW
   WHEN (NOT NEW.active) EXECUTE FUNCTION revoke_sessions();
 CREATE FUNCTION enroll() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER

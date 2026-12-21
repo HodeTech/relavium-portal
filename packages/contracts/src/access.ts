@@ -12,7 +12,7 @@ const label = z
   .string()
   .trim()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,47}$/);
-export const review = z.strictObject({ challenge: z.uuid(), label, expires: z.int() });
+export const review = z.strictObject({ challenge: z.uuid(), label, expires: z.int().positive() });
 export const devicePageSize = 20;
 export function reference(device: string) {
   return device.slice(0, 13).toUpperCase();
@@ -30,7 +30,8 @@ export const accountView = z.strictObject({
   language,
   currency,
   revision: z.int().positive(),
-  linked: z.array(issuer),
+  linked: z.array(issuer).refine((ids) => new Set(ids).size === ids.length),
+  acknowledged: z.boolean(),
   sharing: z.enum(["clear", "warn", "verify"]),
   ...devicePage.shape,
   success: z.boolean(),

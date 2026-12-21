@@ -4,13 +4,16 @@ import postgres from "postgres";
 import { deliverNotices } from "../apps/api/src/main.ts";
 import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
+import { environment } from "../tests/environment.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { withChromium } from "./chromium.mjs";
 
+const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, ...isolated } = process.env;
+const { socket } = environment(isolated);
 const connect = (username) =>
-  postgres({ host: process.env.HOME, username, database: "postgres", max: 3, onnotice() {} });
+  postgres({ host: socket, username, database: "postgres", max: 3, onnotice() {} });
 const db = connect("p_identity"),
   completion = connect("p_completion");
 const staff = connect("p_staff"),

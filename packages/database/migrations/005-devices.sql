@@ -7,7 +7,7 @@ CREATE TABLE "deviceCode" (
  "userId" text REFERENCES member, "expiresAt" timestamptz NOT NULL,
  status text NOT NULL CHECK(status IN ('pending','denied','approved','cancelled')),
  "lastPolledAt" timestamptz, "pollingInterval" integer NOT NULL, "clientId" text NOT NULL, scope text,
- challenge uuid UNIQUE NOT NULL DEFAULT gen_random_uuid(), target uuid, label text,
+ challenge uuid UNIQUE NOT NULL DEFAULT gen_random_uuid(), target uuid REFERENCES member(scope), label text,
  next_poll timestamptz NOT NULL DEFAULT clock_timestamp()+interval '5 seconds'
 );
 CREATE INDEX code_expiry ON "deviceCode"("expiresAt");
@@ -33,6 +33,19 @@ CREATE TABLE allowance (
 );
 ALTER TABLE member ADD COLUMN sharing text NOT NULL DEFAULT 'clear' CHECK(sharing IN ('clear','warn','verify')),
  ADD COLUMN warned_at timestamptz, ADD COLUMN checks integer NOT NULL DEFAULT 0, ADD COLUMN checked_at timestamptz;
+CREATE FUNCTION sharing_history() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ INSERT INTO identity.history(actor,target,reason,active)
+ VALUES(session_user,NEW.scope::text,CASE WHEN OLD.sharing IS DISTINCT FROM NEW.sharing
+ THEN 'sharing-'||NEW.sharing ELSE 'acknowledge' END,NEW.active);
+ RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION sharing_history() FROM PUBLIC;
+CREATE TRIGGER sharing_history AFTER UPDATE OF sharing,warned_at ON member
+ FOR EACH ROW WHEN (OLD.sharing IS DISTINCT FROM NEW.sharing OR OLD.warned_at IS DISTINCT FROM NEW.warned_at)
+ EXECUTE FUNCTION sharing_history();
 CREATE TABLE observations (event uuid PRIMARY KEY, principal text NOT NULL REFERENCES member);
 GRANT SELECT,INSERT,UPDATE,DELETE ON "deviceCode" TO p_identity;
 GRANT SELECT,INSERT,UPDATE(activity,session_id) ON connection TO p_identity;
@@ -44,6 +57,10 @@ CREATE FUNCTION record_connection() RETURNS trigger LANGUAGE plpgsql SECURITY DE
 SET search_path=pg_catalog,pg_temp AS $$
 DECLARE customer uuid;
 BEGIN
+ IF (TG_OP='INSERT' AND NEW.session_id IS NULL) OR
+    (TG_OP='UPDATE' AND OLD.session_id IS NULL AND NEW.session_id IS NOT NULL) THEN
+   RAISE EXCEPTION 'Invalid device transition' USING ERRCODE='55000';
+ END IF;
  IF TG_OP='UPDATE' AND (NEW.session_id IS NOT NULL OR OLD.session_id IS NULL) THEN RETURN NEW; END IF;
  UPDATE identity.member SET revision=revision+1 WHERE principal=NEW.principal RETURNING scope INTO customer;
  IF TG_OP='INSERT' THEN

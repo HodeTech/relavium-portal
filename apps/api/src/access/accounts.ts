@@ -8,8 +8,16 @@ import {
 } from "@portal/contracts";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { portal } from "./auth.ts";
-import { type Auth, claim, type DB, type LocalServices, refuse, reply } from "./common.ts";
+import { codeMinutes, portal } from "./auth.ts";
+import {
+  type Auth,
+  claim,
+  type DB,
+  IdentityConflict,
+  type LocalServices,
+  refuse,
+  reply,
+} from "./common.ts";
 import { connected, decide, expireDevices } from "./devices.ts";
 
 const assertion = z.strictObject({
@@ -41,15 +49,16 @@ async function emailAccess(db: DB, auth: Auth, input: Action<"send" | "verify">)
   await serialize(db, email);
   if (input.action === "send") {
     const sent =
-      await db.execute(sql`insert into identity.challenge values(${email},${recovery},clock_timestamp())
-   on conflict(email) do update set sent=excluded.sent,recovery=excluded.recovery
+      await db.execute(sql`insert into identity.challenge(email,recovery,sent) values(${email},${recovery},clock_timestamp())
+   on conflict(email,recovery) do update set sent=excluded.sent,invalidated=false
    where identity.challenge.sent<=clock_timestamp()-interval '30 seconds'`);
     if (!sent.count) return refuse("wait", 429);
     await auth.api.sendVerificationOTP({ body: { email, type: "sign-in" } });
     return reply({ sent: true });
   }
   const [current] = await db.execute(
-    sql`select recovery from identity.challenge where email=${email} and sent>clock_timestamp()-interval '5 minutes'`,
+    sql`select recovery from identity.challenge where email=${email} and recovery=${recovery}
+      and not invalidated and sent>clock_timestamp()-make_interval(mins=>${codeMinutes}::int)`,
   );
   if (current?.recovery !== recovery) return refuse("code", 400);
   if (
@@ -71,6 +80,9 @@ async function emailAccess(db: DB, auth: Auth, input: Action<"send" | "verify">)
   if (user.email !== email) throw new Error("unavailable");
   await enroll(db, user.id, input.language);
   if (recovery) {
+    await db.execute(
+      sql`update identity.challenge set invalidated=true where email=${email} and not recovery`,
+    );
     await db.execute(
       sql`update identity.member set revision=revision+1,recoveries=recoveries+1 where principal=${user.id}`,
     );
@@ -139,11 +151,12 @@ async function social(
       await db.execute(sql`insert into identity.account(id,"userId","providerId","accountId")
    values(gen_random_uuid(),${id},${a.issuer},${a.subject}) on conflict do nothing`);
     if (!added.count) {
-      if (!owner) throw new Error("conflict");
+      if (!owner) throw new IdentityConflict();
       return refuse("conflict", 409);
     }
   }
   if (input.action === "link") {
+    if (bound?.active) return reply({ linked: true });
     await db.execute(sql`update identity.member set revision=revision+1 where principal=${id}`);
     return reply({ linked: true });
   }
@@ -176,7 +189,7 @@ export async function customer(
   }
   const id = login.user.id;
   const readMember = () =>
-    db.execute(sql`select scope,plan,language,currency,revision,sharing,first_success is not null as success
+    db.execute(sql`select scope,plan,language,currency,revision,sharing,warned_at is not null as acknowledged,first_success is not null as success
    from identity.member where principal=${id} and active for update`);
   let [member] = await readMember();
   if (member && (await expireDevices(db, id))) [member] = await readMember();

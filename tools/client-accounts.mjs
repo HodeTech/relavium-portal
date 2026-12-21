@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { readManagedAccount } = await import(pathToFileURL(resolve("isolated/managed/account.js")));
+const { readManagedAccount } = await import(pathToFileURL(resolve(process.argv[2])));
 const pins = [
   ["pilot-1", "2bda6627c9bf1aac7165767e38e0f95eb571409e6af5c677544128cbfac96d7e"],
   ["pilot-2", "efd3ebc12cefac97680e321de69b3d3131c13c8fa7e39396caff5cfa85594032"],

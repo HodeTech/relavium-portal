@@ -18,6 +18,7 @@ const initial = accountView.parse({
   revision: 1,
   linked: ["github"],
   sharing: "clear",
+  acknowledged: false,
   success: true,
   next: null,
   expires: now + hour,

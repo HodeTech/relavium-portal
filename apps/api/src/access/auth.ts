@@ -1,6 +1,7 @@
+import { createHmac } from "node:crypto";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthEndpoint } from "better-auth/api";
-import { setSessionCookie } from "better-auth/cookies";
+import { deleteSessionCookie, setSessionCookie } from "better-auth/cookies";
 import { betterAuth } from "better-auth/minimal";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { emailOTP } from "better-auth/plugins/email-otp";
@@ -76,8 +77,14 @@ export function authority(
   origin: string,
   secret: string,
   capture: (email: string, otp: string) => void,
+  challenge?: { email: string; recovery: boolean },
 ) {
   const staff = origin === admin;
+  const purpose = challenge?.recovery ? "recovery" : "login";
+  const digest = (kind: string, value: string) =>
+    createHmac("sha256", secret)
+      .update(JSON.stringify([kind, purpose, challenge?.email, value]))
+      .digest("hex");
   return betterAuth({
     baseURL: origin,
     secret,
@@ -85,6 +92,7 @@ export function authority(
     database: drizzleAdapter(db, { provider: "pg", schema: staff ? workforce : accounts }),
     logger: { disabled: true },
     telemetry: { enabled: false },
+    verification: { storeIdentifier: { hash: async (value) => digest("identifier", value) } },
     session: { expiresIn: staff ? 900 : 3600, disableSessionRefresh: true },
     advanced: {
       cookiePrefix: staff ? "staff" : "customer",
@@ -100,7 +108,7 @@ export function authority(
         validateClient: (id) => id === "relavium-cli",
       }),
       emailOTP({
-        storeOTP: "hashed",
+        storeOTP: { hash: async (otp) => digest("otp", otp) },
         otpLength: 6,
         expiresIn: codeMinutes * 60,
         allowedAttempts: 3,
@@ -109,6 +117,12 @@ export function authority(
       {
         id: "verified-identity",
         endpoints: {
+          // Staff have no OAuth account table or provider logout. Only clear local cookies.
+          clearStaff: createAuthEndpoint.serverOnly({ method: "POST" }, async (ctx) => {
+            if (!staff) throw new Error("denied");
+            deleteSessionCookie(ctx);
+            return ctx.json({ ok: true });
+          }),
           // Server-only. The adapter has already verified a single-use local assertion.
           issueVerified: createAuthEndpoint.serverOnly(
             { method: "POST", body: z.object({ principal: z.string() }) },

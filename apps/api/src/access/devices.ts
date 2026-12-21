@@ -34,9 +34,10 @@ export async function connected(db: DB, id: string, after?: string) {
 }
 export async function decide(db: DB, auth: Auth, headers: Headers, id: string, input: Decision) {
   if (input.action === "acknowledge") {
-    await db.execute(
-      sql`update identity.member set warned_at=coalesce(warned_at,clock_timestamp()) where principal=${id} and sharing='warn'`,
+    const changed = await db.execute(
+      sql`update identity.member set warned_at=clock_timestamp(),revision=revision+1 where principal=${id} and sharing='warn' and warned_at is null`,
     );
+    if (!changed.count) return refuse("conflict", 409);
     return reply({ ok: true });
   }
   if (input.action === "revoke") {
@@ -80,8 +81,8 @@ const fingerprint = (value: string) => sql`sha256(convert_to(${value},'UTF8'))`;
 async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | "cancel" }>) {
   const proof = input.device_code;
   // Lock the owner before a bound challenge, matching browser revocation order.
-  const [member] = await db.execute(sql`select principal,sharing from identity.member
- where active and principal=(select "userId" from identity."deviceCode" where "deviceCode"=${proof}) for update`);
+  const [member] = await db.execute(sql`select principal,active,sharing from identity.member
+ where principal=(select "userId" from identity."deviceCode" where "deviceCode"=${proof}) for update`);
   const [row] =
     await db.execute(sql`select challenge,"userId",label,status,"expiresAt"<=clock_timestamp() as expired,
  next_poll>clock_timestamp() as early from identity."deviceCode" where "deviceCode"=${proof} for update`);
@@ -103,7 +104,9 @@ async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | 
     );
     return reply({ cancelled: true });
   }
-  if (row.early || row.status === "pending") {
+  // Binding may commit between the two reads. Retry in lock order on the next poll.
+  const newlyBound = row.userId && !member;
+  if (row.early || row.status === "pending" || newlyBound) {
     const [updated] = await db.execute(sql`update identity."deviceCode" set
     "pollingInterval"="pollingInterval"+${row.early ? 5000 : 0},
     next_poll=clock_timestamp()+("pollingInterval"+${row.early ? 5000 : 0})*interval '1 ms'
@@ -119,7 +122,7 @@ async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | 
       400,
     );
   }
-  if (!member || member.principal !== row.userId || member.sharing === "verify")
+  if (!member?.active || member.principal !== row.userId || member.sharing === "verify")
     return refuse("access_denied", 400);
   const token = await auth.api.deviceToken({
     body: { grant_type: input.grant_type, device_code: proof, client_id: input.client_id },
@@ -151,7 +154,11 @@ async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) 
       sql`update identity.connection set session_id=${next.id} where device=${link.device}`,
     );
     await db.execute(sql`delete from identity.session where id=${link.session_id}`);
-    return reply({ access_token: next.token, expires: next.expiresAt.getTime() });
+    return reply({
+      access_token: next.token,
+      expires: next.expiresAt.getTime(),
+      expires_in: Math.floor((next.expiresAt.getTime() - next.createdAt.getTime()) / 1000),
+    });
   }
   if (input.action === "admit") {
     // One synthetic unit for the whole account. No model call or financial posting.
@@ -174,6 +181,12 @@ export async function host(db: DB, auth: Auth, _headers: Headers, body: unknown)
   const input = parsed.data;
   if (input.action === "poll" || input.action === "cancel") return poll(db, auth, input);
   if (input.action !== "start") return use(db, auth, input);
+  if (
+    input.target &&
+    !(await db.execute(sql`select from identity.member where scope=${input.target} and active`))
+      .length
+  )
+    return refuse("device", 403);
   const issued = await auth.api.deviceCode({ body: { client_id: input.client_id } });
   const [saved] = await db.execute(
     sql`update identity."deviceCode" set label=${input.label},target=${input.target ?? null} where "deviceCode"=${issued.device_code} returning challenge`,
@@ -191,6 +204,7 @@ export async function host(db: DB, auth: Auth, _headers: Headers, body: unknown)
 
 // Local outbox. The private sink deduplicates by notice ID across retries.
 export async function deliverNotices(services: LocalServices) {
+  const failed = new Set<string>();
   await services.database.begin(async (db) => {
     await db`set local lock_timeout='2s'`;
     await db`set local statement_timeout='3s'`;
@@ -217,16 +231,23 @@ export async function deliverNotices(services: LocalServices) {
  order by n.connected desc,n.id limit 100 for update of m,n skip locked`;
       if (!events.length) break;
       for (const row of events) {
-        services.capture({
-          purpose: row.connected ? "device-connected" : "device-disconnected",
-          id: row.id,
-          to: row.email,
-          language: row.language,
-          label: row.label,
-          deviceRef: reference(row.device),
-        });
+        if (failed.has(row.id)) continue;
+        try {
+          services.capture({
+            purpose: row.connected ? "device-connected" : "device-disconnected",
+            id: row.id,
+            to: row.email,
+            language: row.language,
+            label: row.label,
+            deviceRef: reference(row.device),
+          });
+        } catch {
+          failed.add(row.id);
+          continue;
+        }
         await db`update identity.notice set delivered=true where id=${row.id}`;
       }
     }
   });
+  if (failed.size) throw new Error("Local notice capture incomplete");
 }

@@ -62,7 +62,7 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   };
   const owner = await login("bob@example.invalid", "two");
   const email = "alice@example.invalid";
-  await root`update identity.challenge set sent=sent-interval '1 minute'`;
+  await root`update identity.challenge set sent=sent-interval '1 minute' where email=${email}`;
   const send = { action: "send", email, language: "en", recovery: false };
   await request(send);
   const other =
@@ -84,8 +84,9 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
     client_id,
   };
   assert.equal((await host({ ...start, version: "pilot-1" })).status, 400);
-  async function begin(target = scope) {
-    const result = await host({ ...start, target });
+  assert.equal((await host({ ...start, target: crypto.randomUUID() })).status, 403);
+  async function begin(target: string | null = scope) {
+    const result = await host({ ...start, target: target ?? undefined });
     assert.equal(result.status, 200);
     const { challenge, device_code, user_code, interval, expires_in } = issued.parse(
       await result.json(),
@@ -102,6 +103,8 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
       expires_in,
       poll,
       due,
+      early: () =>
+        root`update identity."deviceCode" set next_poll=now()+interval '5 minutes' where challenge=${challenge}`,
       inspect,
       decide,
       cancel: () => host({ action: "cancel", device_code }),
@@ -113,6 +116,7 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
     error: "authorization_pending",
     interval: 5,
   });
+  await challenge.early();
   assert.deepEqual(await (await challenge.poll()).json(), { error: "slow_down", interval: 10 });
   assert.equal((await challenge.inspect(other)).status, 403);
   assert.equal((await challenge.decide()).status, 403);
@@ -133,9 +137,21 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   const cancelled = await begin();
   assert.equal((await cancelled.cancel()).status, 200);
   assert.equal((await cancelled.poll()).status, 400);
+  const untargeted = await begin(null);
+  assert.ok((await untargeted.inspect()).ok);
+  assert.equal((await untargeted.inspect(other)).status, 403);
+  assert.ok((await untargeted.decide()).ok);
+  assert.ok((await untargeted.cancel()).ok);
+  assert.deepEqual(await (await untargeted.poll()).json(), { error: "invalid_grant" });
+  await root`update identity.member set checks=10,checked_at=now() where scope=${scope}`;
+  assert.equal((await untargeted.inspect()).status, 429);
+  await root`update identity.member set checks=0 where scope=${scope}`;
   const blocked = await begin();
-  for (let interval = 10; interval <= 60; interval += 5)
+  for (let interval = 10; interval <= 60; interval += 5) {
+    await blocked.early();
     assert.deepEqual(await (await blocked.poll()).json(), { error: "slow_down", interval });
+  }
+  await blocked.early();
   assert.deepEqual(await (await blocked.poll()).json(), { error: "access_denied" });
   assert.equal((await view()).devices.length, 0);
   const tokens: string[] = [];
@@ -152,6 +168,7 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
       waits.push(seconds);
       // Advance a private polling deadline except once, when the server asks us to slow down.
       if (waits.length !== 2) await terminal.due();
+      else await terminal.early();
       if (waits.length === 4) {
         assert.equal((await terminal.inspect()).status, 200);
         assert.equal((await terminal.decide()).status, 200);
@@ -195,8 +212,32 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal(delayed, 1);
   for (let i = 1; i < 6; i++) {
     const connection = await begin();
-    assert.equal((await connection.inspect()).status, 200);
-    assert.equal((await connection.decide()).status, 200);
+    if (i === 1) {
+      // Hold the binding invisible until poll has read the unbound owner and waits on the row.
+      let polling: Promise<Response> | Response | undefined;
+      await root.begin(async (tx) => {
+        await tx`update identity."deviceCode" set "userId"=(select principal from identity.member where scope=${scope}),status='approved',next_poll=now() where challenge=${connection.challenge}`;
+        polling = connection.poll();
+        const stop = Date.now() + 1500;
+        while (
+          !(
+            await tx`select from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid))`
+          ).length
+        ) {
+          assert.ok(Date.now() < stop, "Poll did not reach the binding lock");
+          await Bun.sleep(5);
+          await tx`select pg_stat_clear_snapshot()`;
+        }
+      });
+      assert.ok(polling);
+      assert.deepEqual(await (await polling).json(), {
+        error: "authorization_pending",
+        interval: 5,
+      });
+    } else {
+      assert.equal((await connection.inspect()).status, 200);
+      assert.equal((await connection.decide()).status, 200);
+    }
     assert.equal((await view()).devices.length, i);
     await connection.due();
     const results = await Promise.all([connection.poll(), connection.poll()]);
@@ -210,15 +251,31 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
     });
     tokens.push(credential.parse(await success.json()).access_token);
   }
+  await root`update identity.connection set activity=now()-interval '1 minute' where principal=(select principal from identity.member where scope=${scope})`;
   const six = await view();
   assert.equal(six.devices.length, 6);
   assert.equal(six.success, false);
   assert.equal(six.sharing, "clear");
   assert.equal((await db`select from identity.allowance`).length, 0);
   assert.equal((await root`select from pilot.devices where active`).length, 6);
+  const [heldNotice] = await db`select id from identity.notice order by id limit 1`;
+  await assert.rejects(
+    deliverNotices({
+      ...services,
+      capture(mail) {
+        if (mail.id === heldNotice?.id) throw new Error("test capture unavailable");
+        services.capture(mail);
+      },
+    }),
+    /incomplete/,
+  );
+  const delivered = async () => (await db`select from identity.notice where delivered`).length;
+  assert.equal(await delivered(), 5);
   await deliverNotices(services);
+  assert.equal(await delivered(), 6);
   await db`update identity.notice set delivered=false`;
   await deliverNotices(services);
+  assert.equal(await delivered(), 6);
   assert.equal(messages.length, 6);
   assert.ok(
     messages.every(
@@ -236,7 +293,8 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   const old = tokens[0];
   const rotate = await host({ action: "rotate", token: old });
   assert.equal(rotate.status, 200);
-  tokens[0] = credential.parse(await rotate.json()).access_token;
+  const rotated = credential.extend({ expires_in: z.int().positive() }).parse(await rotate.json());
+  tokens[0] = rotated.access_token;
   assert.equal((await check(old)).status, 403);
   const admissions = tokens.map((token) => ({
     action: "admit",
@@ -265,7 +323,8 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal((await check(tokens[0])).status, 403);
   assert.equal((await check(tokens[1])).status, 200);
   assert.equal((await view()).devices.length, 5);
-  await root`update identity.session set "expiresAt"=now() where token=${tokens[2] ?? ""}`;
+  assert.ok(tokens[2]);
+  await root`update identity.session set "expiresAt"=now() where token=${tokens[2]}`;
   await deliverNotices(services);
   assert.equal((await root`select from pilot.devices where active`).length, 4);
   assert.equal((await host({ action: "rotate", token: tokens[2] })).status, 403);
@@ -279,6 +338,9 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   await report(crypto.randomUUID());
   assert.equal((await view()).sharing, "warn");
   assert.equal((await browser({ action: "acknowledge" })).status, 200);
+  assert.equal((await view()).acknowledged, true);
+  assert.equal((await browser({ action: "acknowledge" })).status, 409);
+  await signals`select identity.report(${scope},${crypto.randomUUID()},clock_timestamp()-interval '1 hour',true,true)`;
   await report(event);
   assert.equal((await view()).sharing, "warn");
   await report(crypto.randomUUID());
@@ -327,13 +389,18 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.ok(orphan);
   assert.equal((await browser({ action: "revoke", device: orphan.device }, other)).status, 200);
   const previous = await pair(other);
-  await root`update identity.challenge set sent=sent-interval '1 minute'`;
+  await root`update identity.challenge set sent=sent-interval '1 minute' where email=${email}`;
   const recovery = { ...send, recovery: true };
   assert.ok((await request(recovery)).ok);
+  const recoveryCode = messages.pop()?.code;
+  assert.ok((await request(send)).ok);
+  const loginCode = messages.pop()?.code;
   const fresh =
-    (await request({ ...recovery, action: "verify", otp: messages.pop()?.code })).headers
+    (await request({ ...recovery, action: "verify", otp: recoveryCode })).headers
       .get("set-cookie")
       ?.split(";")[0] ?? "";
+  assert.equal((await request({ ...send, action: "verify", otp: loginCode })).status, 400);
+  assert.equal((await request(send)).status, 429);
   assert.equal((await check(previous.active.access_token)).status, 403);
   assert.equal((await previous.pending.poll()).status, 400);
   assert.equal((await view(fresh)).devices.length, 0);
@@ -365,6 +432,15 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal(last.next, null);
   assert.ok(last.devices.every((item) => item.device > (page.next ?? "")));
   assert.equal((await browser({ action: "revoke", device: "all" }, fresh)).status, 200);
+  assert.equal(
+    (
+      await request(
+        { action: "devices", after: page.next, revision: page.revision, scope: page.scope },
+        fresh,
+      )
+    ).status,
+    409,
+  );
   // A disabled member cannot receive queued notices, even after reactivation.
   await db`update identity.notice set delivered=false where device=${device}`;
   await root`update identity.member set active=false where scope=${scope}`;
@@ -378,7 +454,10 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
     (await db`select from identity.notice where device=${device} and suppressed`).length,
     2,
   );
-  await pair(fresh); // Leave one active connection and one unconsumed approval for cold restore.
+  await root`update identity.member set checks=0 where scope=${target}`;
+  await pair(fresh);
+  const pending = await begin(target);
+  assert.ok((await pending.inspect(fresh)).ok);
   console.log(
     "Device approval, private probes, six shared clients, revocation and notification replay passed",
   );

@@ -44,7 +44,7 @@ if [ "$mode" = accounts ]; then
   local_pnpm exec tsc --target es2022 --module nodenext --skipLibCheck --strict \
     --outDir isolated --rootDir src src/managed/account.ts
   env -i HOME="$work/home" TMPDIR="$work/tmp" PATH="$PATH" CI=1 \
-    node "$portal/tools/client-accounts.mjs"
+    node "$portal/tools/client-accounts.mjs" "$work/src/apps/cli/isolated/managed/account.js"
   env -i HOME="$work/home" TMPDIR="$work/tmp" PATH="$PATH" CI=1 \
     node_modules/.bin/vitest run --no-cache src/managed/account.test.ts
   exit 0
