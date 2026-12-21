@@ -10,7 +10,7 @@ mode=${2:-baseline}
 case "$mode" in
   baseline|prior-hosts) revision=e18cd3bce9b49dc265990871873f51ece4a564a5 ;;
   hosts) revision=6697f305b25e1919f30a2c1959aed935dd80c136 ;;
-  accounts) revision=7734561a44076c80c06b072771dd4cec792840f3 ;;
+  accounts) revision=785d85d55ea95e22d5a74821ee6bdee717d14fd4 ;;
   *) echo "Expected baseline, prior-hosts, hosts or accounts" >&2; exit 2 ;;
 esac
 echo "Isolated Relavium CLI source $revision"
