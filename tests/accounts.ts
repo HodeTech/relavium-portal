@@ -117,10 +117,16 @@ async function identity() {
   for (let i = 0; i < 3; i++) assert.equal((await request({ ...limit, otp: wrong })).status, 400);
   assert.equal((await request(limit)).status, 400);
   offer("third@example.invalid", "three");
+  assert.equal((await request({ ...login, issuer: "google" })).status, 403);
+  offer(a, "three");
+  assert.equal((await request({ ...login, issuer: "google" })).status, 409);
+  offer("third@example.invalid", "four");
   const third = cookie(await request({ ...login, issuer: "google" }));
   assert.equal((await account(third)).language, "en");
   await root`update identity.member set active=false where scope=${(await account(third)).scope}`;
   assert.equal((await request(view, third)).status, 401);
+  offer(b, "two");
+  assert.equal((await request(login, third)).status, 200);
   assert.equal((await request(view, other, portal)).headers.get("cache-control"), "no-store");
   await assert.rejects(db`select * from pilot.owners`, { code: "42501" });
 }
@@ -136,6 +142,35 @@ try {
     await assert.rejects(migration("004-identity", true), /interrupted/);
     await migration("004-identity");
     await identity();
+    await send("pending@example.invalid");
+    assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
+  } else {
+    assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
+    await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
+    for (const table of ["verification", "challenge", "session"])
+      assert.equal((await db`select from identity.${db(table)}`).length, 0);
+    assert.equal((await db`select from identity.member where not active`).length, 1);
+    assert.equal((await db`select from identity.account where not active`).length, 2);
+    const restored = cookie(await request(await send(a)));
+    const before = await account(restored);
+    assert.equal(
+      before.scope,
+      (
+        await db`select scope from identity.member join identity.principal on id=principal where email=${a}`
+      )[0]?.scope,
+    );
+    assert.deepEqual(before.linked, []);
+    offer(a, "three");
+    assert.equal(
+      (
+        await request(
+          { action: "link", issuer: "google", revision: before.revision, scope: before.scope },
+          restored,
+        )
+      ).status,
+      200,
+    );
+    assert.deepEqual((await account(restored)).linked, ["google"]);
   }
   const [pair] =
     await root`select count(*)::int as n,count(distinct billing_owner)::int as payers,count(distinct tenant)::int as tenants from identity.member join pilot.owners using(scope) where plan='Free'`;

@@ -148,7 +148,7 @@ body:has(.workspace) {
   border-color: transparent;
   background: transparent;
 }
-.workspace button:where(:hover):not(.primary) {
+.workspace button:where(:hover):not(.primary, [aria-current]) {
   background: #e9f5f1;
 }
 .workspace button:disabled {

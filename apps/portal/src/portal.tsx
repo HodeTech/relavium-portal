@@ -70,13 +70,13 @@ function Guide({ lang }: Readonly<{ lang: Language }>) {
         </li>
         <li>
           {tr
-            ? "Model seçicisinde Relavium’u ve bir Free modeli seçin. Bu adımı atlayabilirsiniz."
-            : "In the model picker, choose Relavium and a Free model. You can skip this step."}
+            ? "Model seçicisinde Relavium’u ve bir Free modeli seçin. Atlarsanız mevcut sağlayıcınızla devam edersiniz."
+            : "In the model picker, choose Relavium and a Free model. Skip to keep your current provider."}
         </li>
         <li>
           {tr
-            ? "İlk isteğinizi CLI üzerinden gönderin. Başarılı olduğunda ana sayfanızda kullanımı göreceksiniz."
-            : "Send your first request in the CLI. Once it succeeds, you’ll see usage on your home page."}
+            ? "CLI üzerinden seçtiğiniz Relavium modeline istek gönderin. Yalnızca Relavium Access ile ilk başarılı isteğiniz ana sayfayı kullanıma geçirir."
+            : "Send a request to the selected Relavium model in the CLI. Only a successful Relavium Access request switches your home page to usage."}
         </li>
       </ol>
       <small>
@@ -147,6 +147,7 @@ function SignIn({ state }: Readonly<{ state: Workspace }>) {
           <label>
             {tr ? "E-posta giriş kodu" : "Email sign-in code"}
             <input
+              disabled={busy}
               ref={code}
               required
               inputMode="numeric"
@@ -178,6 +179,7 @@ function SignIn({ state }: Readonly<{ state: Workspace }>) {
               {tr ? "E-posta" : "Email"}
               <input
                 required
+                disabled={busy}
                 type="email"
                 maxLength={128}
                 placeholder="name@example.invalid"
@@ -234,6 +236,9 @@ export function Portal() {
   const heading = useRef<HTMLHeadingElement>(null);
   const tr = lang === "tr";
   const index = tr ? 1 : 0;
+  useLayoutEffect(() => {
+    if (!user) setPage(undefined);
+  }, [user]);
   const area = page ?? (user?.success ? "usage" : "setup");
   const intent = { scope: user?.scope, revision: user?.revision };
   function preferences(language: Language, currency: string) {
@@ -253,7 +258,10 @@ export function Portal() {
   }
   function toggle() {
     if (user) preferences(languages[lang], user.currency);
-    else setLang(languages[lang]);
+    else {
+      setDone("");
+      setLang(languages[lang]);
+    }
   }
   return (
     <Frame

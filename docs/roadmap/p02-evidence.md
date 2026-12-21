@@ -17,3 +17,9 @@
 | --- | --- | --- |
 | P02-01 local candidate · pnpm test:accounts | Applied 004 after interrupted expansion. Concurrent sign-in gave one success, one refusal. Verified issuer binding, recovery, expiry, revocation and three unique tenants and payers after restore with no posting. | PASS |
 | P02-02 local candidate · pnpm build and pnpm test:accounts | Initial keyboard navigation lost focus to a late animation frame. Moved focus at layout commit. Both offline journeys passed at 1180 and 320 CSS pixels with restored service data, keyboard and touch. Only an independent completion changed the default on reload. | PASS |
+
+### Account review round one
+
+Three independent reviewers inspected 36261b3..adf7f40. Recovery discarded the original issuer binding. Preserve inactive ownership and test rejection under a different address. Invalidate sessions on deactivation and run [proof invalidation](../../packages/database/restore-access.sql) before post-restore reads. Test a pending code, an inactive member and explicit re-link. Compare the original worker and ledger digest across interrupted and completed expansion. Run the validated Bun API against the restored writer.
+
+The browser reviewers identified stale language on conflict, retained navigation, a sign-out with a lost response, editable pending mail input, low active-hover contrast and an ambiguous first request. Reconcile after interrupted actions, clear other tabs during sign-out, exercise sign-out failures on both sides of the commit and test the stale currency edit in a second tab. Sanitize proof input failures.

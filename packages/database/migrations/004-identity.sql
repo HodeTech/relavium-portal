@@ -30,11 +30,12 @@ CREATE TABLE account (
   "refreshTokenExpiresAt" timestamptz, scope text, password text,
   CHECK (num_nonnulls("accessToken","refreshToken","idToken","accessTokenExpiresAt","refreshTokenExpiresAt",scope,password)=0),
   "createdAt" timestamptz NOT NULL DEFAULT now(), "updatedAt" timestamptz NOT NULL DEFAULT now(),
-  UNIQUE("providerId","accountId"), UNIQUE("userId","providerId")
+  active boolean NOT NULL DEFAULT true, UNIQUE("providerId","accountId")
 );
+CREATE UNIQUE INDEX one_active_link ON account("userId","providerId") WHERE active;
 CREATE TABLE claims (event uuid PRIMARY KEY, accepted_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE challenge (email text PRIMARY KEY, recovery boolean NOT NULL, sent timestamptz NOT NULL);
-GRANT DELETE ON account TO p_identity;
+GRANT UPDATE(active,"updatedAt") ON account TO p_identity;
 GRANT INSERT ON claims TO p_identity;
 GRANT SELECT,INSERT,UPDATE ON challenge TO p_identity;
 CREATE TABLE member (
@@ -58,6 +59,15 @@ END
 $$;
 REVOKE ALL ON FUNCTION confirm_success(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION confirm_success(uuid) TO p_completion;
+CREATE FUNCTION revoke_sessions() RETURNS trigger LANGUAGE plpgsql
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+  DELETE FROM identity.session WHERE "userId"=NEW.principal;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER deactivate AFTER UPDATE OF active ON member FOR EACH ROW
+  WHEN (NOT NEW.active) EXECUTE FUNCTION revoke_sessions();
 CREATE FUNCTION enroll() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

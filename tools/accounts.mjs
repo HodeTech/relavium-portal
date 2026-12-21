@@ -20,16 +20,21 @@ async function workspace(browser, name, width) {
     hasTouch: true,
   });
   const faults = [];
+  const delivery = { signout: "normal", pause: null };
   await context.route("**/*", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin === origin) {
       if (url.pathname.startsWith("/private/v1/") && req.method() === "POST") {
+        const action = req.postDataJSON().action;
+        if (action === "send" && delivery.pause) await delivery.pause;
+        if (action === "signout" && delivery.signout === "before") return route.abort();
         const res = await api.request(req.url(), {
           method: req.method(),
           headers: await req.allHeaders(),
           body: req.postDataBuffer(),
         });
+        if (action === "signout" && delivery.signout === "after") return route.abort();
         const headers = Object.fromEntries(res.headers);
         const [cookie] = res.headers.getSetCookie();
         if (cookie) headers["set-cookie"] = cookie;
@@ -68,10 +73,28 @@ async function workspace(browser, name, width) {
     await context.close();
     assert.deepEqual(faults, []);
   };
-  return { page, button, heading, fits, close };
+  return { page, button, heading, fits, close, delivery };
 }
+async function fillProof(field, value) {
+  try {
+    await field.fill(value);
+  } catch {
+    throw new Error("Private proof input failed");
+  }
+}
+await assert.rejects(
+  fillProof(
+    {
+      fill() {
+        throw new Error("sensitive");
+      },
+    },
+    "",
+  ),
+  { message: "Private proof input failed" },
+);
 async function customer(browser, tr) {
-  const { page, button, heading, fits, close } = await workspace(
+  const { page, button, heading, fits, close, delivery } = await workspace(
     browser,
     "portal",
     tr ? 320 : 1180,
@@ -84,12 +107,16 @@ async function customer(browser, tr) {
   await fits();
   const input = page.getByLabel(tr ? "E-posta" : "Email", { exact: true });
   await input.fill(email);
+  const pending = Promise.withResolvers();
+  delivery.pause = pending.promise;
   await input.press("Enter");
+  await page.locator("input:disabled").waitFor();
+  pending.resolve();
   await heading(tr ? "E-postanızı kontrol edin" : "Check your email");
   const mail = messages.at(-1);
   assert.ok(mail?.code && mail.to === email && mail.language === (tr ? "tr" : "en"));
   const code = page.getByLabel(tr ? "E-posta giriş kodu" : "Email sign-in code");
-  await code.fill(mail.code);
+  await fillProof(code, mail.code);
   await code.press("Enter");
   await heading(setup);
   await fits();
@@ -101,15 +128,31 @@ async function customer(browser, tr) {
     await heading(name);
     await fits();
   }
+  const active = page.locator("nav [aria-current]");
+  await active.hover();
+  assert.equal(
+    await active.evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgb(8, 105, 89)",
+  );
   const select = page.getByRole("combobox");
   await select.selectOption("EUR");
   await page.getByText(tr ? "Tercihler kaydedildi." : "Preferences saved.").waitFor();
   offer(email, tr ? "customer-tr" : "customer-en");
   await button(tr ? "GitHub bağla" : "Link GitHub").tap();
   await page.getByText(tr ? "Hesap bağlandı." : "Account linked.").waitFor();
+  const peer = await page.context().newPage();
+  peer.setDefaultTimeout(3500);
+  await peer.goto(`${portal}/account`);
+  await peer.getByRole("button", { name: tr ? "Hesap" : "Account", exact: true }).click();
   await button(tr ? "English" : "Türkçe").click();
   await heading(tr ? "Account" : "Hesap");
   assert.equal(await select.inputValue(), "EUR");
+  const peerCurrency = peer.getByRole("combobox");
+  await peerCurrency.selectOption("GBP");
+  await peer.getByRole("alert").waitFor();
+  await peer.getByRole("heading", { name: tr ? "Account" : "Hesap", exact: true }).waitFor();
+  await peerCurrency.selectOption("GBP");
+  await peer.getByText(tr ? "Preferences saved." : "Tercihler kaydedildi.").waitFor();
   await page.reload();
   await heading(tr ? "Get started" : "Başlangıç");
   await button(tr ? "Türkçe" : "English").click();
@@ -124,9 +167,27 @@ async function customer(browser, tr) {
     );
   await page.reload();
   await heading(usage);
-  await button(tr ? "Çıkış yap" : "Sign out").tap();
+  await peer.reload();
+  await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
+  await peer.getByRole("button", { name: usage, exact: true }).click();
+  const exit = button(tr ? "Çıkış yap" : "Sign out");
+  if (tr) {
+    delivery.signout = "before";
+    await exit.tap();
+    await page.getByRole("alert").waitFor();
+    await heading(usage);
+    await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
+    delivery.signout = "after";
+  }
+  await exit.tap();
   await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
   assert.ok(!(await page.locator("body").innerText()).includes(email));
+  await peer
+    .getByRole("heading", { name: tr ? "Giriş yap veya kaydol" : "Sign in or register" })
+    .waitFor();
+  offer(tr ? "newtr@example.invalid" : "newen@example.invalid", tr ? "newtr" : "newen");
+  await peer.getByRole("button", { name: /Google/ }).click();
+  await peer.getByRole("heading", { name: setup, level: 1 }).waitFor();
   await close();
 }
 try {

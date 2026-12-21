@@ -71,9 +71,14 @@ async function emailAccess(db: DB, auth: Auth, input: Action<"send" | "verify">)
   await enroll(db, user.id, input.language);
   if (recovery) {
     await db.execute(
+      sql`update identity.member set revision=revision+1 where principal=${user.id}`,
+    );
+    await db.execute(
       sql`delete from identity.session where "userId"=${user.id} and token<>${token}`,
     );
-    await db.execute(sql`delete from identity.account where "userId"=${user.id}`);
+    await db.execute(
+      sql`update identity.account set active=false,"updatedAt"=now() where "userId"=${user.id} and active`,
+    );
   }
   return reply({ signedIn: true }, 200, result);
 }
@@ -101,12 +106,12 @@ async function social(
   const adapter = (await auth.$context).internalAdapter;
   const existing = await adapter.findUserByEmail(a.email);
   const [bound] = await db.execute(
-    sql`select "userId" from identity.account where "providerId"=${a.issuer} and "accountId"=${a.subject}`,
+    sql`select "userId",active from identity.account where "providerId"=${a.issuer} and "accountId"=${a.subject}`,
   );
   if (bound && bound.userId !== existing?.user.id) return refuse();
   if (owner) {
     if (existing?.user.id !== owner) return refuse();
-  } else if (existing && !bound) return refuse("link", 409);
+  } else if (existing && !bound?.active) return refuse("link", 409);
   const id =
     existing?.user.id ??
     (
@@ -115,7 +120,20 @@ async function social(
         { method: "test" },
       )
     ).id;
-  if (!bound) {
+  if (bound && !bound.active) {
+    if (
+      !owner ||
+      (
+        await db.execute(
+          sql`select id from identity.account where "userId"=${id} and "providerId"=${a.issuer} and active`,
+        )
+      ).length
+    )
+      return refuse("conflict", 409);
+    await db.execute(
+      sql`update identity.account set active=true,"updatedAt"=now() where "userId"=${id} and "providerId"=${a.issuer} and "accountId"=${a.subject}`,
+    );
+  } else if (!bound) {
     const added =
       await db.execute(sql`insert into identity.account(id,"userId","providerId","accountId")
    values(gen_random_uuid(),${id},${a.issuer},${a.subject}) on conflict do nothing`);
@@ -170,7 +188,7 @@ export async function customer(
     return refuse("session", 401);
   if (input.action === "view") {
     const links = await db.execute(
-      sql`select "providerId" from identity.account where "userId"=${id} order by 1`,
+      sql`select "providerId" from identity.account where "userId"=${id} and active order by 1`,
     );
     return reply(
       accountView.parse({

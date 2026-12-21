@@ -925,7 +925,14 @@ try {
   if (process.argv[2] === "seed") {
     await setup();
     await reconcileFunding(false);
-    writeFileSync(manifest, await historyDigest(), { flag: "wx", mode: 0o600 });
+    const original = await historyDigest();
+    const pending = await legacy(worker);
+    await assert.rejects(migrate("004-identity", true), /simulated interruption/);
+    assert.equal(await historyDigest(), original);
+    await migrate("004-identity");
+    assert.deepEqual(await legacy(worker), pending);
+    assert.equal(await historyDigest(), original);
+    writeFileSync(manifest, original, { flag: "wx", mode: 0o600 });
   } else if (process.argv[2] === "restore") {
     await check();
     await stressCorrections();

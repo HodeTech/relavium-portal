@@ -87,6 +87,8 @@ async function withWriter(bin, dir, test, ...args) {
     if (interrupted()) throw new Error("Interrupted at startup");
     await execute(test, ...args);
     if (test === "tests/accounts.ts" && args[0] === "restore")
+      await execute("tools/account-service.mjs");
+    if (test === "tests/accounts.ts" && args[0] === "restore")
       await browser("--experimental-transform-types", "tools/accounts.mjs");
   } catch (error) {
     failure = error;

@@ -4,10 +4,10 @@ import { privateAccounts } from "../../apps/api/src/main.ts";
 import { rehearsal } from "./lab.ts";
 export const portal = "https://portal.invalid";
 export const admin = "https://admin.invalid";
-export function lab(database: postgres.Sql) {
+export function lab(database: postgres.Sql, factory = privateAccounts) {
   const messages: Mail[] = [];
   let next: Record<string, unknown> | undefined;
-  const api = privateAccounts(rehearsal, {
+  const api = factory(rehearsal, {
     database,
     identify(issuer, nonce) {
       const claim = next;

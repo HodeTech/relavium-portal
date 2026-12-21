@@ -85,6 +85,7 @@ export function useWorkspace<T extends { language?: Language }>(
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const generation = useRef(0);
+  const peers = useRef<BroadcastChannel | null>(null);
   const refresh = useCallback(
     async (body?: unknown, success = "", read = true) => {
       const run = ++generation.current;
@@ -92,30 +93,34 @@ export function useWorkspace<T extends { language?: Language }>(
       setError("");
       setDone("");
       const current = () => generation.current === run;
+      const apply = async () => {
+        const value = decode(await send(path, { action: "view" }));
+        if (!current()) return;
+        setUser(value);
+        if (value.language) setLang(value.language);
+      };
       try {
         const result = body ? await send(path, body) : undefined;
         if (!current()) return;
-        if (read) {
-          const value = decode(await send(path, { action: "view" }));
-          if (!current()) return;
-          setUser(value);
-          if (value.language) setLang(value.language);
-        }
+        if (read) await apply();
+        if (!current()) return;
         setDone(success);
         return result;
       } catch (e) {
         if (!current()) return;
         const reason = e instanceof Error ? e.message : "unavailable";
-        if (reason === "session" || !body) {
+        if (reason === "session") {
           setUser(null);
-          if (!body && reason === "session") return;
-        }
-        if (reason === "conflict" || reason === "denied") {
+          if (!body) return;
+        } else if (!body) setUser(undefined);
+        else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           try {
-            const value = decode(await send(path, { action: "view" }));
-            if (current()) setUser(value);
-          } catch {
-            if (current()) setUser(null);
+            await apply();
+          } catch (readError) {
+            if (current())
+              setUser(
+                readError instanceof Error && readError.message === "session" ? null : undefined,
+              );
           }
         }
         if (current()) setError(reason);
@@ -143,11 +148,18 @@ export function useWorkspace<T extends { language?: Language }>(
     window.addEventListener("pagehide", clear);
     window.addEventListener("pageshow", restore);
     const channel = new BroadcastChannel(path);
-    channel.onmessage = () => {
+    peers.current = channel;
+    let timer: number | undefined;
+    channel.onmessage = (event) => {
+      clearTimeout(timer);
+
       clear();
-      update();
+      if (event.data === "reset") update();
+      else timer = window.setTimeout(update, 18000);
     };
     return () => {
+      clearTimeout(timer);
+      peers.current = null;
       channel.close();
       window.removeEventListener("pagehide", clear);
       window.removeEventListener("pageshow", restore);
@@ -155,14 +167,14 @@ export function useWorkspace<T extends { language?: Language }>(
   }, [refresh, path]);
   function signout() {
     setUser(undefined);
-    void refresh({ action: "signout" }, "", false).then((result) => {
-      setUser(null);
-      if (result) {
-        const channel = new BroadcastChannel(path);
-        channel.postMessage("reset");
-        channel.close();
-      }
-    });
+    peers.current?.postMessage("clear");
+    void refresh({ action: "signout" }, "", false)
+      .then((result) => {
+        if (result) setUser(null);
+      })
+      .finally(() => {
+        peers.current?.postMessage("reset");
+      });
   }
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -225,6 +237,11 @@ export function Frame({
           <p className="error" role="alert">
             {notice(error, lang)}
           </p>
+        )}
+        {error && !busy && !signout && (
+          <button type="button" onClick={() => location.reload()}>
+            {tr ? "Durumu kontrol et" : "Check status"}
+          </button>
         )}
         <div aria-busy={busy}>{children}</div>
       </main>

@@ -78,6 +78,7 @@ for (const factory of [api, gateway, worker]) {
     assert.throws(() => factory({ ...config, ...extra }));
 }
 const account = api(config);
+assert.equal((await account.request("/private/v1/account", { method: "POST" })).status, 404);
 const stream = gateway(config);
 const task = worker(config);
 const fixtures = JSON.parse(readFileSync("docs/reference/pilot-1.json", "utf8"));
