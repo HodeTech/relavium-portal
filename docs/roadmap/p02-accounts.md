@@ -12,7 +12,7 @@ Give an individual immediate Free access. Keep identity, device approval, provid
 
 **[Isolated development](entry-review.md#isolated-development).** Use disposable individuals, a local identity service and captured messages. Run device approval against a private client. Disable external sign-in, real mail delivery and public registration.
 
-Use [ADR-0012](../decisions/0012-isolated-accounts.md) and the [private authority profile](../reference/access-control.md#private-authority-profile) for the isolated implementation. [Evidence](p02-evidence.md) separates local checks from integration.
+Use [ADR-0012](../decisions/0012-isolated-accounts.md) and the [private authority profile](../reference/access-control.md#private-authority-profile) for the isolated implementation. [Evidence](p02-evidence.md) separates local checks from integration. The [PR 2 review](p02-review.md) records corrections, negative cases and remaining integration work.
 
 **Email.** [HodeMail](../reference/hodemail.md) owns delivery. Require separate sign-in, recovery and device notice coverage, including EN/TR, before integrated acceptance. Keep [the rehearsal](p02-evidence.md#hodemail-preparation) offline.
 

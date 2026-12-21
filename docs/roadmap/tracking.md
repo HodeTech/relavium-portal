@@ -47,7 +47,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P01
 
-**Completed 2026-12-21 · [PR 1](https://github.com/HodeTech/relavium-portal/pull/1).** The isolated Portal implementation, [two review rounds](p01-evidence.md#two-independent-rounds) and [Master validation](p01-evidence.md#pr-1-merge-verification) are complete. The table separates this work from full task acceptance.
+**Isolated implementation merged 2026-12-21 · [PR 1](https://github.com/HodeTech/relavium-portal/pull/1).** The isolated Portal implementation, [two review rounds](p01-evidence.md#two-independent-rounds) and [Master validation](p01-evidence.md#pr-1-merge-verification) are complete. The table separates this work from full task acceptance.
 
 **[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Remaining checks and owners](p01-evidence.md#remaining-p01-acceptance)
 
@@ -62,7 +62,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P02
 
-**[Accounts, devices and staff access](p02-accounts.md)** · 5 tasks
+**[Accounts, devices and staff access](p02-accounts.md)** · 5 tasks · [Isolated PR 2 follow-up](p02-review.md)
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |

@@ -10,7 +10,7 @@ Root guides serve contributors and agents. [Documents](README.md) hold design, c
 
 | Path | Current private behavior | Boundary |
 | --- | --- | --- |
-| [portal](../apps/portal) and [admin](../apps/admin) | Separate EN/TR static previews and private customer and staff journeys on reserved origins | No real identities, grant decisions, price calculation or server imports |
+| [portal](../apps/portal) and [admin](../apps/admin) | Separate EN/TR static previews and [in-memory private entries](../tools/accounts.mjs) for customer and staff journeys on reserved origins | No real identities, grant decisions, price calculation or server imports |
 | [api](../apps/api) | Scoped account projection, version, readiness and [in-process identity and staff services](reference/access-control.md#private-authority-profile) | No dispatch, external identity or mail service |
 | [gateway](../apps/gateway) | Scoped attempt lookup, version and local readiness | No real inference, provider credential or workflow execution |
 | [worker](../apps/worker) | Notice validation and asynchronous aggregate handling | No external delivery |
