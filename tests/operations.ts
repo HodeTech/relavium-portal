@@ -668,6 +668,29 @@ for (const prune of [false, true]) {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(late.status(), { buffered: 1, lost: 1, quarantined: null });
 }
+for (const status of [429, 503]) {
+  now = start + 120000;
+  const deferred = Promise.withResolvers<unknown>();
+  let sends = 0;
+  const late = new Exporter(clock, async (event) => {
+    sends++;
+    return sends === 1 ? deferred.promise : { id: event.id, state: "stored" };
+  });
+  assert.ok(late.enqueue(observation));
+  await late.tick();
+  now += 30000;
+  const reliable = now;
+  assert.ok(late.enqueue(zero));
+  now = status === 429 ? Number.NaN : reliable - 1;
+  deferred.resolve({ status, retryAfterSeconds: 10 });
+  await Bun.sleep(1);
+  now = reliable + 9999;
+  await late.tick();
+  assert.equal(sends, 1);
+  now++;
+  await late.tick();
+  assert.equal(sends, 2);
+}
 for (const status of [403, 429]) {
   now = start + 120000;
   let sends = 0;

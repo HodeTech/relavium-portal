@@ -19,7 +19,7 @@ import { scratch } from "./scratch.mjs";
 import { sourceState, verifySource } from "./source.mjs";
 
 const apps = ["portal", "admin", "api", "gateway", "worker"];
-const directory = (name) => (name === "prior" ? "tests/prior" : "apps/" + name);
+const directory = (name) => (name === "prior" ? "tests/prior" : `apps/${name}`);
 
 export function checkLock(workspace) {
   const installed = readFileSync(join(workspace, "node_modules/.pnpm/lock.yaml"));
@@ -81,13 +81,13 @@ export async function release(target, direct = false) {
         env,
       });
     } else {
-      const filter = target ? "@portal/" + target : "...@portal/contracts";
+      const filter = target ? `@portal/${target}` : "...@portal/contracts";
       await run(
         turboBinary(cwd),
         [
           "run",
           "build",
-          "--filter=" + filter,
+          `--filter=${filter}`,
           "--env-mode=strict",
           "--cache=local:",
           "--no-update-notifier",

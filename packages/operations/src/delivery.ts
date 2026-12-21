@@ -75,7 +75,7 @@ export class Exporter {
       }
     }
   }
-  private responsePolicy(result: unknown, tries: number, now: number, end: number) {
+  private responsePolicy(result: unknown, tries: number) {
     const error = rejection.safeParse(result).data;
     const status = error?.status;
     const delay = retryDelay.safeParse(error?.retryAfterSeconds);
@@ -88,7 +88,9 @@ export class Exporter {
     else if (transient && !delay.success) this.quarantined = "retry-after";
 
     const wait = Math.max(tries === 1 ? 2000 : 5000, (delay.data ?? 0) * 1000);
-    const next = (Number.isSafeInteger(end) ? Math.max(end, now) : now) + wait;
+    // Late responses can arrive after a timeout and intervening samples. Never
+    // anchor a queue-wide delay before the last reliable clock reading.
+    const next = this.lastUtc + wait;
     if (!Number.isSafeInteger(next)) this.quarantined = "retry-after";
     if (!this.quarantined && transient) this.allowed = Math.max(this.allowed, next);
     return { permanent: status !== undefined && !transient && !this.quarantined, next };
@@ -120,7 +122,7 @@ export class Exporter {
         .catch(() => null)
         .then((result) => {
           const end = this.sample();
-          const outcome = this.responsePolicy(result, entry.tries, now, end);
+          const outcome = this.responsePolicy(result, entry.tries);
           if (controller.signal.aborted && outcome.permanent && this.queue[0] === entry)
             this.drop();
           return { result, end, outcome };
@@ -142,8 +144,7 @@ export class Exporter {
         this.queue.shift();
         return;
       }
-      const { permanent, next } =
-        reply?.outcome ?? this.responsePolicy(null, entry.tries, now, end);
+      const { permanent, next } = reply?.outcome ?? this.responsePolicy(null, entry.tries);
       if (permanent || entry.tries >= 3 || this.expired(entry, end)) this.drop();
       else if (!this.quarantined) entry.next = next;
     } finally {

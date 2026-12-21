@@ -327,3 +327,40 @@ The [register](tracking.md#p01) accepts P01-01 and then P01-02 for isolated use.
 | Manual accessibility and operational qualification | Screen-reader hardware, additional browsers, host replacement, owner dispatch, actual publication, a representative capacity exercise and production recovery require separate evidence. A legacy probe is insufficient to enable publication. | NOT RUN |
 
 **SSH parsing.** On Darwin, substitute only the host key path in temporary copies of both listener configurations with a disposable Ed25519 key. Run `/usr/sbin/sshd -t -f "$copy"` and `/usr/sbin/sshd -T -f "$copy"`. The private listener resolved to 10.203.77.1:2225 and only the Portal peer. The shared template resolved to 127.0.0.1:2224 and only the website and Catalog. Both disabled forwarding and forced their respective receiver under a bounded timeout. Neither command starts a listener.
+
+### Offline candidate digests
+
+The six SHA-256 values identify each HTML document, stylesheet and script. For both clean builds, the [same packager](../../infra/hetzner/test-deploy/package_preview.py) from `41867ef` also produced a normalized `test.tar` for comparison. The archive digest does not identify a previous workflow upload. Compare a future publication against its own reviewed manifest and the receiver result.
+
+**`a302113` · Darwin arm64 · PASS**
+
+```text
+62eb44421acd135b08b7b9af9863cf3f1c29c6c0708b913159b3780ed4e106d0 admin/assets/index-Cc2aAIlZ.css
+38eafcc5f62608107ea1808e97e4217b0cf6a432a41c1fbadea227c0ac812422 admin/assets/index-D-BGRf6J.js
+914a5a033b180a7aebc8b57a3f372b0434d3ae11c39f4c95bb08f61b00932ad5 admin/index.html
+21a2e4accba923412d2e6c1fe25aeb0e4e807278b7609c058ad87e38788cb343 portal/assets/index-BYJNU18F.js
+62eb44421acd135b08b7b9af9863cf3f1c29c6c0708b913159b3780ed4e106d0 portal/assets/index-Cc2aAIlZ.css
+240724cbaf1af9a878f98933bb005c299d1c7b98b6e52f6b3f6b8cdfb906fd53 portal/index.html
+363ea748e7aa5dde65f353b212f82ae9d4f27770d72c6dc6eb84b013a86a2c59 test.tar
+```
+
+**`41867ef` · Darwin arm64 · PASS**
+
+```text
+4121f7d4fc9de6792aa4ac6050646bba2b8856ff904c75d205e58810e796d507 admin/assets/index-BPRGvj_q.css
+09fdd35769b7074601056b8fe08012a684736209126dbee5a89c8b9583fd0f6a admin/assets/index-T8TSvOoN.js
+671188d76a8ed83e8c55d813b829dae4eb0ed9d56518e56b1dcc60e6a0a767ea admin/index.html
+4121f7d4fc9de6792aa4ac6050646bba2b8856ff904c75d205e58810e796d507 portal/assets/index-BPRGvj_q.css
+2f7da9bfc3fa9128676c2e4cbfcd1d0c5ef13b579ea0aea2c5050c8a79520c4a portal/assets/index-BzreP6nw.js
+e7971faa0382aec8d19d63bc8b21ae086d9c9af270f5f84943ab11c1b9e1195b portal/index.html
+432a6efa42acdc9d8f52b3581a99b9e0f6d92a6d43c47390bc5204658475153b test.tar
+```
+
+### Independent checks
+
+**Round one · `41867ef` · 2026-12-21.** Three independent reviewers examined contract and financial history, delivery and worker clocks, and the preview operator path. Regression checks now distinguish a renewed quote from its public release, preserve historical refund decisions beyond a window reset and measure a late retry delay from the last reliable clock value. Static rollback checks the baseline permissions available to Caddy. Publication requires the old active pointer to become the reported previous pointer.
+
+| Check | Scope | Verdict |
+| --- | --- | --- |
+| Clean build at `41867ef` | Frozen offline install, lint, types, stack, five applications, 60 examples, isolated tests, PostgreSQL restore, offline Chromium preview, 45 operator tests, actionlint and ShellCheck on Darwin arm64 | PASS |
+| Round one corrections | Targeted contract and worker checks, lint, types, actionlint and 45 operator tests | PASS |

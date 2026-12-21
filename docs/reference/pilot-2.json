@@ -181,6 +181,7 @@
       "body": {
         "kind": "offer",
         "revision": 1,
+        "releaseRevision": 1,
         "offer": "offer-a",
         "release": "release-a",
         "owner": "owner-a",
@@ -201,6 +202,7 @@
       "body": {
         "kind": "offer",
         "revision": 1,
+        "releaseRevision": 1,
         "offer": "offer-a",
         "release": "release-a",
         "owner": "owner-a",

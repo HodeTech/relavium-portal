@@ -212,16 +212,26 @@ def check_reader(release):
 def check_static(app, root, release):
     # Baselines can be group-readable. CI releases must be readable by system Caddy.
     ci = release.parent == root / "ci"
+    if not ci:
+        user = pwd.getpwnam("caddy")
+        groups = set(os.getgrouplist(user.pw_name, user.pw_gid))
+
+    def allowed(info, bit):
+        if ci:
+            return info.st_mode & bit
+        shift = 6 if info.st_uid == user.pw_uid else 3 if info.st_gid in groups else 0
+        return info.st_mode & (bit << shift)
+
     stack = [release]
     while stack:
         path = stack.pop()
         info = path.lstat()
         if stat.S_ISDIR(info.st_mode):
-            require(info.st_mode & (0o001 if ci else 0o011), "Untraversable directory")
+            require(allowed(info, 0o001), "Untraversable directory")
             stack.extend(path.iterdir())
         else:
             require(stat.S_ISREG(info.st_mode) and info.st_size
-                    and info.st_mode & (0o004 if ci else 0o044), "Unreadable asset")
+                    and allowed(info, 0o004), "Unreadable asset")
     entry = INDEX if app == "website" else "catalog/index.html"
     require((release / entry).is_file(), "Missing static entry point")
 

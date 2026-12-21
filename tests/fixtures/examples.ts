@@ -123,10 +123,11 @@ const bodies = [
     state,
     revision: i + 1,
   })),
-  { kind: "offer", revision: 1, ...quote, expires },
+  { kind: "offer", revision: 1, releaseRevision: 1, ...quote, expires },
   {
     kind: "offer",
     revision: 1,
+    releaseRevision: 1,
     ...quote,
     basis: { kind: "included", term: "term-a", proof: "basis-a" },
     expires,

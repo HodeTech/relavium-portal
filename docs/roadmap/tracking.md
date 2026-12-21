@@ -46,7 +46,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P01
 
-**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Helsinki and UptimeFinch follow-up](p01-evidence.md#helsinki-and-uptimefinch-follow-up)
+**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Helsinki and UptimeFinch follow-up](p01-evidence.md#helsinki-and-uptimefinch-follow-up) · [PR 1 review](p01-evidence.md#pr-1-follow-up-review)
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |

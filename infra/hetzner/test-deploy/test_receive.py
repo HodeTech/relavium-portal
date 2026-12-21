@@ -470,7 +470,9 @@ class Receipt(unittest.TestCase):
                     receive.check(app, self.root, release)
 
     @patch.object(receive, "verify_edge")
-    def test_static_unpack_and_baseline_rollback(self, _edge):
+    @patch.object(receive.pwd, "getpwnam", return_value=Mock(pw_uid=99999, pw_gid=99999, pw_name="caddy"))
+    @patch.object(receive.os, "getgrouplist", return_value=[os.getgid()])
+    def test_static_unpack_and_baseline_rollback(self, groups, _caddy, _edge):
         for app in ("website", "catalog"):
             with self.subTest(app=app):
                 script = self.root / f"{app}-deploy.py"
@@ -496,6 +498,11 @@ class Receipt(unittest.TestCase):
                 self.assertEqual(os.readlink(self.ci / "active"), active)
                 baseline.write_bytes(b"valid")
                 baseline.chmod(0o640)
+                groups.return_value = [baseline.stat().st_gid + 1]
+                with self.assertRaisesRegex(ValueError, "Unreadable asset"):
+                    receive.activate(app, self.root, "../original", rollback=True)
+                self.assertEqual(os.readlink(self.ci / "active"), active)
+                groups.return_value = [baseline.stat().st_gid]
                 receive.activate(app, self.root, "../original", rollback=True)
                 self.assertEqual(live.read_bytes(), b"valid")
 

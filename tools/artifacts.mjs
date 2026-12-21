@@ -15,7 +15,7 @@ export function validate(app, expectedName = app) {
       target,
       realpathSync(expectedName === "prior" ? "tests/prior/dist" : "apps/portal/dist"),
     );
-    return inspect(target + "/", expectedName);
+    return inspect(`${target}/`, expectedName);
   }
   return inspect(`apps/${app}/dist/`, expectedName);
 }
@@ -23,7 +23,7 @@ export function validate(app, expectedName = app) {
 export async function loadServers(root = "apps") {
   const paths = ["api", "gateway", "worker"].map((name) => {
     const base = resolve(root, name, "dist");
-    inspect(base + "/", name);
+    inspect(`${base}/`, name);
     return pathToFileURL(resolve(base, "main.js")).href;
   });
   return Promise.all(paths.map((url) => import(url)));
@@ -43,7 +43,7 @@ export function inspect(base, expectedName) {
     assert.equal(paths.length, 4);
     for (const path of ["artifact.json", "index.html", "assets"]) assert.ok(paths.includes(path));
     assert.ok(paths.some((path) => /^assets\/index-[a-zA-Z0-9_-]+\.js$/.test(path)));
-    assert.ok(lstatSync(base + "index.html").isFile());
+    assert.ok(lstatSync(`${base}index.html`).isFile());
   } else {
     assert.deepEqual(
       new Set(entries.map((item) => item.name)),

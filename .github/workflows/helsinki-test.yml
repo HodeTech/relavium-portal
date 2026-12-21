@@ -266,10 +266,13 @@ jobs:
           fi
           echo "Receiver probe · $ready" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$OPERATION" == publish ]]; then
+            active=${ready#portal ready }
+            active=${active%% *}
             verify_candidate
             if ! result=$(receiver 310s "publish $GITHUB_SHA $DIGEST" < test.tar) ||
-               [[ ! "$result" =~ ^portal\ active=release-$GITHUB_SHA-[a-z0-9_]{6,12}\ previous=$pointer$ &&
-                  "$result" != "portal unchanged active=${ready#portal ready }" ]]; then
+               [[ "$result" != "portal unchanged active=${ready#portal ready }" &&
+                  ( ! "$result" =~ ^portal\ active=release-$GITHUB_SHA-[a-z0-9_]{6,12}\ previous=$pointer$ ||
+                    "${result##* previous=}" != "$active" ) ]]; then
               echo "Publication outcome unknown. Inspect both release pointers before any further action." >> "$GITHUB_STEP_SUMMARY"
               exit 1
             fi

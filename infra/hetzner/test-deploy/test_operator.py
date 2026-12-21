@@ -360,12 +360,13 @@ ssh() {
                    TUNNEL_KEY="fixture", SERVER_KEY="fixture", GH_TOKEN="fixture",
                    DIGEST=hashlib.sha256(b"test data").hexdigest(), TMPDIR=str(self.root))
         legacy = "portal ready ../1143552"
+        mismatch = f"portal active=release-{self.sha}-abcdef previous=../different"
         unchanged = dict(OPERATION="publish", RESULT="portal unchanged active=../1143552 previous=none")
         for change in [{}, dict(OPERATION="publish"), unchanged, dict(PROBE=legacy), dict(TUNNEL_KEY=""),
                        dict(BROKEN="yes"), dict(HEAD_SHA="c" * 40), dict(OPERATION="rollback"),
                        dict(PRIVATE="false"), dict(DIGEST="d" * 64), dict(OPERATION="publish", PROBE=legacy),
                        dict(OPERATION="publish", TAMPER="yes"), dict(PROBE="malformed"),
-                       dict(OPERATION="publish", RESULT="unknown")]:
+                       dict(OPERATION="publish", RESULT=mismatch), dict(OPERATION="publish", RESULT="unknown")]:
             with self.subTest(change=change):
                 (self.root / "release/test.tar").write_text("test data")
                 summary = self.root / "summary"
@@ -378,7 +379,7 @@ ssh() {
                 self.assertNotIn("2224", log)
                 if "link add" in log:
                     self.assertTrue(log.endswith("ip link del wg-portal\n"))
-                if change.get("RESULT") == "unknown":
+                if change.get("RESULT") in ("unknown", mismatch):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(log.count(" publish "), 1)
                     self.assertIn("outcome unknown", summary.read_text())

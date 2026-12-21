@@ -122,6 +122,7 @@ export const message = z.union([
   obj({
     kind: z.literal("offer"),
     revision: seq,
+    releaseRevision: seq,
     ...offer,
     owner: ref,
     route: ref,
@@ -274,6 +275,13 @@ export const envelope = obj({
   if (x.expires <= x.asOf || ("expires" in b && b.expires < x.expires)) return false;
   if (!("short" in b)) return true;
   const w = b.short;
+  // Refund history describes the restored rights at the decision instant. A later
+  // read of that decision cannot itself grant a live window.
+  if (b.kind === "refund")
+    return (
+      w.state !== "uncertain" &&
+      (!("start" in w) || (w.start <= b.decidedAt && b.decidedAt < w.reset))
+    );
   if (w.state === "uncertain") return w.candidate <= x.asOf;
   return !("start" in w) || (w.start <= x.asOf && x.expires <= w.reset);
 });
@@ -310,6 +318,8 @@ function advances(prior: Versioned, next: Versioned) {
           next.state === "withdrawn" ||
           prior.release !== next.release)
       );
+    case "offer":
+      return next.kind === "offer" && next.releaseRevision >= prior.releaseRevision;
     case "device":
       return next.kind === "device" && deviceTransition(prior.state, next.state);
     case "status":
@@ -400,7 +410,7 @@ function published(offer: Extract<Body, { kind: "offer" }>, publication: unknown
     body.state === "available" &&
     body.offer === offer.offer &&
     body.release === offer.release &&
-    body.revision === offer.revision &&
+    body.revision === offer.releaseRevision &&
     Date.parse(asOf) <= now &&
     now < Date.parse(expires)
   );

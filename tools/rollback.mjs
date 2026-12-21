@@ -20,19 +20,19 @@ const current = validate("portal");
 const sample = `${work}/preview-files/`;
 cpSync("apps/portal/dist", sample, { recursive: true });
 assert.deepEqual(inspect(sample, "portal"), current);
-const index = readFileSync(sample + "index.html", "utf8");
+const index = readFileSync(`${sample}index.html`, "utf8");
 for (const markup of ["<script>alert(1)</script>", '<img src="https://other.invalid/">']) {
-  writeFileSync(sample + "index.html", index + markup);
+  writeFileSync(`${sample}index.html`, index + markup);
   assert.throws(() => inspect(sample, "portal"), /Unexpected preview document/);
 }
-writeFileSync(sample + "index.html", index);
-const linked = work + "/linked";
+writeFileSync(`${sample}index.html`, index);
+const linked = `${work}/linked`;
 symlinkSync(sample, linked);
-assert.throws(() => inspect(linked + "/", "portal"), /Invalid release root/);
-const empty = work + "/empty-server/";
+assert.throws(() => inspect(`${linked}/`, "portal"), /Invalid release root/);
+const empty = `${work}/empty-server/`;
 cpSync("apps/api/dist", empty, { recursive: true });
-unlinkSync(empty + "main.js");
-writeFileSync(empty + "artifact.json", JSON.stringify({ ...validate("api"), files: {} }));
+unlinkSync(`${empty}main.js`);
+writeFileSync(`${empty}artifact.json`, JSON.stringify({ ...validate("api"), files: {} }));
 assert.throws(() => inspect(empty, "api"), assert.AssertionError);
 assert.throws(() => provenance({ ...admin, unexpected: true }, "admin"), assert.AssertionError);
 writeFileSync(`${sample}private.json`, "{}");
@@ -50,14 +50,14 @@ for (const field of ["source", "inputs", "contract", "lock", "name", "dirty"])
 
 // Even a valid earlier module must stay unevaluated if the final bundle is stale.
 for (const app of ["api", "gateway", "worker"]) {
-  const dir = work + "/" + app + "/dist/";
-  cpSync("apps/" + app + "/dist", dir, { recursive: true });
+  const dir = `${work}/${app}/dist/`;
+  cpSync(`apps/${app}/dist`, dir, { recursive: true });
   const source = "globalThis.rollbackProbe = true;";
-  writeFileSync(dir + "main.js", source);
+  writeFileSync(`${dir}main.js`, source);
   if (app !== "worker") {
     const release = validate(app);
     release.files["main.js"] = createHash("sha256").update(source).digest("hex");
-    writeFileSync(dir + "artifact.json", JSON.stringify(release));
+    writeFileSync(`${dir}artifact.json`, JSON.stringify(release));
     inspect(dir, app);
   }
 }
@@ -103,10 +103,10 @@ symlinkSync(`${process.cwd()}/tests/prior/dist`, `${live}-prior`);
 const { renameSync } = await import("node:fs");
 renameSync(`${live}-prior`, live);
 const prior = validate("current", "prior");
-const extra = work + "/prior-copy/";
+const extra = `${work}/prior-copy/`;
 cpSync("tests/prior/dist", extra, { recursive: true });
 assert.deepEqual(inspect(extra, "prior"), prior);
-writeFileSync(extra + "assets/artifact.json", "{}");
+writeFileSync(`${extra}assets/artifact.json`, "{}");
 assert.throws(() => inspect(extra, "prior"), assert.AssertionError);
 const input = fixtures.examples[1];
 const clock = Date.parse(input.asOf);

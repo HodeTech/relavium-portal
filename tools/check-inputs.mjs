@@ -30,7 +30,7 @@ for (const [file, source] of [
   ["test.css", '@import "../other/style.css"'],
   ["test.html", '<script type="module" src="/other/main.tsx"></script>'],
 ])
-  assert.throws(() => imports("apps/api", "apps/api/src/" + file, source, {}));
+  assert.throws(() => imports("apps/api", `apps/api/src/${file}`, source, {}));
 await assert.rejects(release("invalid"), /single known application/);
 assert.throws(() => platformTools("darwin-x64"), /Unsupported build host/);
 assert.throws(() => pnpm("pnpm"), /pinned pnpm/);
@@ -41,7 +41,7 @@ await scratch("portal-inputs-", async (fixture, run) => {
   const copy = join(fixture, "npm");
   const lock = join(fixture, "package-lock.json");
   const file = join("_cacache/content-v2/sha512/00/00", "0".repeat(124));
-  const integrity = "sha512-" + Buffer.alloc(64).toString("base64");
+  const integrity = `sha512-${Buffer.alloc(64).toString("base64")}`;
   mkdirSync(join(cache, file, ".."), { recursive: true });
   writeFileSync(join(cache, file), "cached");
   writeFileSync(lock, JSON.stringify({ packages: { one: { integrity } } }));
@@ -133,7 +133,7 @@ await scratch("portal-inputs-", async (fixture, run) => {
   const nested = join(app, "node_modules/react");
   mkdirSync(nested, { recursive: true });
   writeFileSync(join(nested, "index.js"), "");
-  for (const file of [path, join(nested, "index.js"), app + "/../../pnpm-lock.yaml"])
+  for (const file of [path, join(nested, "index.js"), `${app}/../../pnpm-lock.yaml`])
     assert.throws(() => checkBrowser(file, app), /outside browser scope/);
 });
 console.log("Workspace dependencies, input changes, deletions and browser scope verified");

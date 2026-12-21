@@ -181,6 +181,34 @@ function checkReplay() {
       "stale",
     );
   }
+  const later = { asOf: "2026-12-19T19:00:00Z", expires: "2026-12-19T19:05:00Z" };
+  const replayAt = Date.parse(later.asOf);
+  const decision = sample("refund", "withdrawn");
+  assert.deepEqual(
+    read({ ...decision, ...later }, replayAt, owner, versions, decision.body),
+    decision.body,
+  );
+  const quote = sample("offer");
+  const refreshed = { ...quote.body, revision: 2, expires: later.expires };
+  const currentPublic = { ...available, ...later };
+  assert.deepEqual(
+    read(
+      { ...quote, ...later, body: refreshed },
+      replayAt,
+      owner,
+      versions,
+      quote.body,
+      currentPublic,
+    ),
+    refreshed,
+  );
+  assert.equal(
+    read({ ...quote, ...later, body: refreshed }, replayAt, owner, versions, quote.body, {
+      ...withdrawn,
+      ...later,
+    }),
+    "stale",
+  );
   const approved = sample("device", "approved"),
     consumed = sample("device", "consumed");
   for (const change of [{ challenge: "other" }, { device: "other" }, { owner: "other" }])
