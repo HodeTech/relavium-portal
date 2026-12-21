@@ -90,6 +90,32 @@ async function separateSeries() {
   }
 }
 
+function conflictingMinutes() {
+  for (const reversed of [false, true]) {
+    for (const malformed of ["series", "sample"]) {
+      const prior = new Minute(start);
+      const next = new Minute(start + 60000);
+      const [first, second] = reversed ? [next, prior] : [prior, next];
+      for (let i = 0; i < 20; i++)
+        assert.ok(first.observe({ ...event, ended: first.start, attempt: `sample-${i}` }, second));
+      const conflict = {
+        ...event,
+        ended: second.start,
+        attempt: "sample-1",
+        operation: "changed",
+        queueMs: malformed === "sample" ? -1 : 0,
+      };
+      const label = malformed === "series" ? "unregistered" : "route-b-stream";
+      assert.equal(second.recordFor(label, conflict, first), "rejected");
+      for (const slot of [prior, next]) {
+        const closed = slot.close(start + 120000, gauges);
+        assert.equal(closed.internal.health, "unknown");
+        assert.deepEqual(closed.observation, bucket(slot.start, empty(), false));
+      }
+    }
+  }
+}
+
 async function lifecycle(stalled: boolean) {
   let now = start;
   const tasks = new Map<number, () => void>();
@@ -141,13 +167,31 @@ async function lifecycle(stalled: boolean) {
   pulse();
   pulse();
   assert.equal(runtime.status().buffered, 1);
-  assert.equal(runtime.status().latest?.internal.gaugesAvailable, false);
+  const initial = runtime.status().latest;
+  assert.ok(initial);
+  assert.equal(initial.internal.gaugesAvailable, false);
+  assert.equal(Date.parse(initial.start), start);
+  assert.equal(Date.parse(initial.end), start + 60000);
   assert.ok(!JSON.stringify(runtime.status()).includes("private-"));
   tick();
   tick();
   await turn();
   assert.equal(checks, 1);
   assert.equal(calls, 1);
+  if (!stalled) {
+    now = Number.NaN;
+    pulse();
+    assert.equal(runtime.status().latest?.start, initial.start);
+    now = start + 120000;
+    pulse();
+    const recovered = runtime.status().latest;
+    assert.ok(recovered);
+    assert.equal(recovered.start, initial.end);
+    assert.equal(Date.parse(recovered.end), now);
+    assert.equal(recovered.internal.complete, false);
+    tick();
+    await turn();
+  }
   assert.ok(runtime.terminalFor("route-b-stream", { ...event, ended: now }));
   assert.ok(runtime.capacityRefusal(now, 4));
   controller.abort();
@@ -167,12 +211,13 @@ async function lifecycle(stalled: boolean) {
   assert.equal(runtime.status().unclosed, 2);
   assert.equal(runtime.status().buffered, Number(stalled));
   assert.equal(runtime.status().lost, 0);
-  assert.equal(calls, 1);
+  assert.equal(calls, stalled ? 1 : 2);
   reply.resolve(null);
 }
 
 export async function checkObservationRuntime() {
   await separateSeries();
+  conflictingMinutes();
   await lifecycle(false);
   await lifecycle(true);
 }

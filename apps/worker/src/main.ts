@@ -111,7 +111,7 @@ export function worker(input: unknown) {
         current = advance(next);
         if (missed > 0 || epoch !== exporter.clockEpoch) current.invalidate();
         following = undefined;
-        return { internal, missed, queued };
+        return { start: observation.start, end: observation.observed, internal, missed, queued };
       }
       function terminalFor(series: unknown, value: unknown) {
         const slot = select(terminalTime(value));

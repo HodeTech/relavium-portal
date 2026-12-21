@@ -508,7 +508,7 @@ For receiver recovery, locate the operator's root-only 2026-12-21 backup, verify
 
 ## Isolated foundation follow-up
 
-**2026-12-21 · Codex · development after `946190c` · P00-08 · Darwin arm64, Node 22.23.1 and Bun 1.5.0.** The [product naming decision](../product-scope.md#relavium-access) applies to the local UI. The [client adapter](handoffs.md#cli-contract-ownership) remains with Relavium.
+**2026-12-21 · Codex · development `5f515372143fe90a06e89e94828631c8cbc847ee` · P00-08 · Darwin arm64, Node 22.23.1 and Bun 1.5.0.** A clean rebuild with `pnpm run ci` and `pnpm run check:preview` verified the committed inputs. The [product naming decision](../product-scope.md#relavium-access) applies to the local UI. The [client adapter](handoffs.md#cli-contract-ownership) remains with Relavium.
 
 | Check and environment | Observed result | Verdict |
 | --- | --- | --- |
@@ -517,3 +517,9 @@ For receiver recovery, locate the operator's root-only 2026-12-21 backup, verify
 | P01-06 · isolated worker | [Controlled timers](../../tests/observation-runtime.ts) kept readiness responsive with a stuck account probe, rejected late readiness after stop and bounded a stalled delivery. The built host started and stopped the default timers. Three 20-attempt groups independently reported operational, down and degraded. Only the primary counts entered the local receiver. | PASS |
 | P01-06 · offline readers | `pnpm run test:status` reproduced the [four pinned results](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader), including three historical 202 responses and the corrected 422 for a new event one millisecond late. | PASS |
 | Full P01 acceptance | See [remaining dependencies](#remaining-p01-acceptance) for the released client, subsequent storage review, infrastructure approval and integrated qualification. | BLOCKED |
+
+### First independent review
+
+**2026-12-21 · three Codex reviewers · `946190c..5f51537`.** The storage reviewer confirmed the scoped payment and restore assertions. Both the storage and experience reviewers requested an exact source pin. The experience reviewer identified ambiguous first-install instructions and the missing legacy lookup condition. Separate maintenance from provisioning, preserve static origin titles and keep lookup blocked without an authorized attempt ID.
+
+The runtime reviewer reproduced an incorrect healthy minute when a conflicting attempt arrived with an invalid series. The regression reproduced locally before correction. Check the identity across adjacent minutes even on malformed input. Include both UTC bounds on each retained private report. Keep a referenced shutdown deadline after cancelling both timers. The focused Node 22 harness had exited with an unsettled await while Bun completed. It now terminates on a stalled receiver.

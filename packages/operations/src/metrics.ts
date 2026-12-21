@@ -16,6 +16,7 @@ const sample = z
   .refine(
     (x) => x.durationMs === undefined || x.firstMs === undefined || x.durationMs >= x.firstMs,
   );
+const identity = z.object({ scope: ref, attempt: ref });
 const time = z.object({ ended: z.int().positive() });
 export function terminalTime(input: unknown) {
   return time.safeParse(input).data?.ended;
@@ -105,24 +106,33 @@ export class Minute {
     return true;
   }
   observe(input: unknown, adjacent?: Minute) {
-    return this.recordFor(primarySeries, input, adjacent) === "collected";
+    return this.record(input, adjacent) === "collected";
+  }
+  record(input: unknown, adjacent?: Minute) {
+    return this.recordFor(primarySeries, input, adjacent);
   }
   recordFor(label: unknown, input: unknown, adjacent?: Minute) {
     if (this.closed) return "rejected";
     const parsed = sample.safeParse(input);
+    // Even a malformed sample can contradict a previously counted attempt.
+    const binding = parsed.success ? parsed.data : identity.safeParse(input).data;
+    if (!binding) {
+      this.invalidate();
+      return "rejected";
+    }
+    const key = `${binding.scope}/${binding.attempt}`;
+    if (adjacent?.samples.has(key)) {
+      adjacent.invalidate();
+      this.invalidate();
+      return "rejected";
+    }
     const name = series.safeParse(label).data;
     if (!parsed.success || !name) {
-      this.complete = false;
+      this.invalidate();
       return "rejected";
     }
     const event = parsed.data;
     if (event.ended < this.start || event.ended >= this.start + 60000) {
-      this.complete = false;
-      return "rejected";
-    }
-    const key = `${event.scope}/${event.attempt}`;
-    if (adjacent?.samples.has(key)) {
-      adjacent.invalidate();
       this.invalidate();
       return "rejected";
     }

@@ -6,7 +6,7 @@ The [product record](analysis/private/product-decisions.md) sets commercial scop
 
 ## Relavium Access
 
-**Owner decision · 2026-12-21.** Use **Relavium Access** in English and Turkish for the service that lets customers choose a model and send selected calls through Relavium. Keep **Relavium** as the official provider name and **Managed inference** as the engineering term. Portal and Admin remain distinct workspaces. The name grants no access, changes no identifier or price and implies no automatic switch from a personal key. Workflows and history remain local. See the [CLI handoff](roadmap/handoffs.md#cli-contract-ownership).
+**Owner decision · 2026-12-21.** Use **Relavium Access** in English and Turkish for the service that lets customers choose a model and send selected calls through Relavium. Keep **Relavium** as the official provider name and **Managed inference** as the engineering term. Portal and Admin remain distinct workspaces. The running previews display the product name in the header and localized page title. Preserve the static HTML origin titles used by the [receiver](../infra/hetzner/test-deploy/receive.py). The name grants no access, changes no identifier or price and implies no automatic switch from a personal key. Workflows and history remain local. See the [CLI handoff](roadmap/handoffs.md#cli-contract-ownership).
 
 ## Journeys
 

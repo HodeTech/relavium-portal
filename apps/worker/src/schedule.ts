@@ -55,9 +55,15 @@ export function schedule(monitor: Monitor, options: Schedule) {
     accounts.stop();
     admission.stop();
     // Tick has its own 200 ms limit. A timed-out receiver may still be running.
-    const deadline = AbortSignal.timeout(500);
-    await sending;
-    done.resolve(monitor.drain(deadline));
+    // Keep the deadline alive even when stopping removed the last interval.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), 500);
+    try {
+      await sending;
+      done.resolve(await monitor.drain(deadline.signal));
+    } finally {
+      clearTimeout(timer);
+    }
   }
   signal.addEventListener("abort", stop, { once: true });
   pulse();
