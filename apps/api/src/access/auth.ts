@@ -68,6 +68,7 @@ function tables(name: string) {
 const accounts = tables("identity"),
   workforce = tables("workforce");
 
+export const codeMinutes = 5;
 export const portal = "https://portal.invalid";
 export const admin = "https://admin.invalid";
 export function authority(
@@ -100,7 +101,8 @@ export function authority(
       }),
       emailOTP({
         storeOTP: "hashed",
-        expiresIn: 300,
+        otpLength: 6,
+        expiresIn: codeMinutes * 60,
         allowedAttempts: 3,
         sendVerificationOTP: async ({ email, otp }) => capture(email, otp),
       }),

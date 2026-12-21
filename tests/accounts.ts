@@ -33,10 +33,24 @@ async function account(session: string) {
 }
 async function send(email: string, recovery = false) {
   const input = { action: "send", language: "tr", email, recovery };
+  const before = messages.length;
+  for (const extra of [
+    { sender: "accounts" },
+    { subject: "override" },
+    { template: "other" },
+    { locale: "en-US" },
+  ]) {
+    assert.equal((await request({ ...input, ...extra })).status, 400);
+  }
+  assert.equal(messages.length, before);
   assert.equal((await request(input)).status, 200);
   assert.equal((await request(input)).status, 429);
+  assert.equal(messages.length, before + 1);
   const mail = messages.at(-1);
   assert.ok(mail?.code && mail.to === email && mail.body.includes("5 dakika"));
+  assert.equal(mail.purpose, recovery ? "recovery" : "sign-in");
+  assert.ok(/^\d{6}$/.test(mail.code) && !mail.subject.includes(mail.code));
+  assert.equal(mail.validMinutes, 5);
   return { ...input, action: "verify", otp: mail.code };
 }
 async function identity() {

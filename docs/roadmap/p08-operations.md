@@ -46,7 +46,7 @@ Connect account search, customer history, plan and payment status, model review,
 
 **Depends on** [P02-05](p02-accounts.md#p02-05-separate-staff-privileges), [P06-07](p06-checkout.md#p06-07-deliver-documents-and-payment-history), [P07-04](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request), [P08-02](p08-operations.md#p08-02-explain-historical-usage).
 
-Receive portal forms and email into one inbox. Verify customer ownership of linked payments or usage. Support topics, assignment, internal notes, status, portal replies, email threading and the customer refund link.
+Receive portal forms and email into one inbox. Require [HodeMail inbound support](../reference/hodemail.md#inbound-support) and scoped outbound replies. A delivery receipt cannot create a customer reply. Verify customer ownership of linked payments or usage. Support topics, assignment, internal notes, status, portal replies, email threading and the customer refund link.
 
 **Acceptance.** Free and paid users can start, follow and reply from either channel. Internal notes never appear in outgoing replies or customer views. Assigning a ticket grants no refund permission. Open the real support link and payment history for the same subscription. Verify one P07-04 preview and case across both paths. Test the customer's keep and withdraw choices and stale status refresh in both languages. Use staff decision fixtures here and verify the live interaction between test accounts at P10-04. Support cannot withdraw or authorize a purchase for the customer.
 

@@ -1,11 +1,41 @@
 import type postgres from "postgres";
-import type { LocalServices, Mail } from "../../apps/api/src/access/common.ts";
+import type { LocalMail, LocalServices } from "../../apps/api/src/access/common.ts";
 import { privateAccounts } from "../../apps/api/src/main.ts";
 import { rehearsal } from "./lab.ts";
 export const portal = "https://portal.invalid";
 export const admin = "https://admin.invalid";
+// Local stand-in for rendering. No credentials, sender selection or external delivery.
+function renderSample(mail: LocalMail) {
+  const tr = mail.language === "tr";
+  const locale = tr ? "tr-TR" : "en-US";
+  if (mail.code !== undefined) {
+    const recovery = mail.purpose === "recovery";
+    const purpose = recovery
+      ? tr
+        ? "hesap kurtarma kodu"
+        : "account recovery code"
+      : tr
+        ? "giriş kodu"
+        : "sign-in code";
+    const subject = `Relavium Access ${purpose}`;
+    const body = tr
+      ? `${subject}: ${mail.code}. ${mail.validMinutes} dakika geçerlidir. Bu kod CLI cihazınızı bağlamaz. Kimseyle paylaşmayın.`
+      : `${subject}: ${mail.code}. It expires in ${mail.validMinutes} minutes. It cannot connect a CLI device. Never share it.`;
+    return { ...mail, locale, subject, body };
+  }
+  const subject =
+    mail.purpose === "device-connected"
+      ? tr
+        ? "CLI cihazı bağlandı"
+        : "CLI device connected"
+      : tr
+        ? "CLI bağlantısı kesildi"
+        : "CLI device disconnected";
+  const body = `${subject} · ${mail.label} · ${mail.deviceRef}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`;
+  return { ...mail, locale, subject, body };
+}
 export function lab(database: postgres.Sql, factory = privateAccounts) {
-  const messages: Mail[] = [];
+  const messages: ReturnType<typeof renderSample>[] = [];
   let next: Record<string, unknown> | undefined;
   const services: LocalServices = {
     database,
@@ -24,7 +54,8 @@ export function lab(database: postgres.Sql, factory = privateAccounts) {
       };
     },
     capture(mail) {
-      if (!mail.id || !messages.some((item) => item.id === mail.id)) messages.push(mail);
+      if (!mail.id || !messages.some((item) => item.id === mail.id))
+        messages.push(renderSample(mail));
     },
   };
   const api = factory(rehearsal, services);

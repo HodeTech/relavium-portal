@@ -82,7 +82,7 @@ For **each** scenario record its number, expected and actual behavior, redacted 
 | 32 | [P06-02](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | Suggest EUR for Germany in Turkish. Keep the TRY override after switching to English and continue charging USD. |
 | 33 | [P06-06](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | One shared default method for renewal and authorized recharge. Changing it cannot enable automatic purchases. |
 | 34 | [P06-06](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases), [P07-03](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | Use a backup only for an authorized renewal. Stop retries after success, keep the original deadline on failure and never try it for top-ups. |
-| 35 | [P07-03](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | For June 30 check June 27 monthly and May 31 and June 23 annual messages in both languages. Suppress future reminders on cancellation. |
+| 35 | [P07-03](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | For June 30 check June 27 monthly and May 31 and June 23 annual messages in both languages. Verify the expected USD amount, plan, local renewal date and authenticated management destination. Suppress future reminders on cancellation. |
 
 ## Campaigns and credit
 
@@ -147,6 +147,19 @@ These checks cover failure paths that a successful walkthrough cannot establish.
 | F · Cost and capacity | [P04-07](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions), [P10-01](p10-pilot-release.md#p10-01-qualify-model-recommendations), [P10-02](p10-pilot-release.md#p10-02-measure-capacity-and-cost) | Exceed the Free alert target, repeat admission with one gateway unavailable, measure queueing and compare estimates with actual per-route costs. Keep public registration available. |
 | G · Recovery authority | [P10-03](p10-pilot-release.md#p10-03-prove-recovery-and-operating-readiness), [P10-04](p10-pilot-release.md#p10-04-verify-the-full-candidate) | Rehearse provider suspension, partial rollout, database recovery and a failed reversal. Name the operator, impacted accounts, safe resumption criteria and remaining exposure. |
 | H · Public status | [P10-02](p10-pilot-release.md#p10-02-measure-capacity-and-cost), [P10-03](p10-pilot-release.md#p10-03-prove-recovery-and-operating-readiness), [P10-04](p10-pilot-release.md#p10-04-verify-the-full-candidate) | Verify the [UptimeFinch cases](#uptimefinch-acceptance) with both teams. Preserve the 48 numbered journeys. |
+| I · Product email | P02, P06–P10 | Record the [HodeMail checks](#hodemail-acceptance) for each required message family. |
+
+### HodeMail acceptance
+
+Apply the [mail profile](../reference/hodemail.md) by purpose. Use synthetic, local evidence first. Require separate integrated verdicts on approved matching revisions for every required path before P10-04. No email integration is qualified by a fixture or a provider test alone.
+
+| Check | Required evidence |
+| --- | --- |
+| Mail 1 · P02 · journeys 1, 18, 20, 23 | English and Turkish sign-in, replacement, expiry, independent recovery, connected and disconnected device notices. No approval by email state. Reject wrong application, account or language. Simulate delayed and reordered delivery and repeat after restore. |
+| Mail 2 · P06 and P07 · journeys 24, 26–29, 35 | Match authorized receipts, expected USD renewal amounts, reminder dates and destinations. Exercise cancellation, refund hold, failed renewal, revoked document access and overlap with mandatory merchant mail. |
+| Mail 3 · P08 · journeys 21–23 | Match both reply directions to the same authorized ticket. Reject a forged sender, an unrelated owner, an unsafe attachment and a duplicate inbound event. No internal notes in customer messages. |
+| Mail 4 · P09 · journey 42 | Exercise every visibility mode. Withdraw consent during a wave. Verify suppression before handoff, independent subscriber preferences and no impact on code delivery. |
+| Mail 5 · P10-02/03/04 | Measure peak queue delay against code lifetime, quotas, per-application cost and non-email paging. Exercise a lost 202, duplicate key, changed body, stale event, expired cursor, bounce, complaint, cancellation race, unknown outcome and a send-disabled restore. No direct supplier fallback. |
 
 ### UptimeFinch acceptance
 

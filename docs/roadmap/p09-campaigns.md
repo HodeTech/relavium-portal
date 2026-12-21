@@ -26,7 +26,7 @@ Create and review a first-payment discount for new monthly subscriptions or a di
 
 **Depends on** [P09-01](p09-campaigns.md#p09-01-define-campaign-terms).
 
-Support registration or subscription history, current plan, named accounts and all eligible accounts. Allow shared and assigned codes. Expose portal-only, portal plus opted-in email, and unlisted distribution. Enforce audience and personal ownership again at redemption.
+Support registration or subscription history, current plan, named accounts and all eligible accounts. Allow shared and assigned codes. Require [HodeMail campaign support](../reference/hodemail.md#coverage-and-producer-requests) and recheck consent at handoff for promotional email. Expose portal-only, portal plus opted-in email, and unlisted distribution. Enforce audience and personal ownership again at redemption.
 
 **Acceptance.** Distinguish a returning subscriber from a never-paid user. A leaked or unlisted code never overrides eligibility. Test one, a configured maximum and unrestricted per-account use.
 

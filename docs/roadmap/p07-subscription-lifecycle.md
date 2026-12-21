@@ -34,7 +34,7 @@ Serialize plan changes with active reservations and payment confirmation. Reconf
 
 **Depends on** [P07-02](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change), [P06-06](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases).
 
-Send reminders three days before monthly renewal and 30 and seven days before annual renewal. Stop them when disabled. Retry for up to three days after expiry with Free access. Use an authorized backup only after default failure. A delayed success starts a full term on the success date.
+Send reminders three days before monthly renewal and 30 and seven days before annual renewal. Apply [decision 123](../analysis/private/product-decisions.md#123-individual-renewal-reminders) with the expected USD charge, plan, date and management link. Keep the calendar in Portal and recheck eligibility before [HodeMail](../reference/hodemail.md#coverage-and-producer-requests) handoff. Renewal v2 lacks the required charge. Stop remaining reminders when renewal is disabled. Retry for up to three days after expiry with Free access. Use an authorized backup only after default failure. A delayed success starts a full term on the success date.
 
 **Acceptance.** Pause auto-recharge during retries. Resume only on success if still authorized. Turn it off at effective cancellation or exhausted recovery. A late or duplicated event cannot renew twice or backdate the term. With a pending-refund fixture, pause reminders, retries and recharge. Check withdrawal and denial against current revocations and shifted dates.
 

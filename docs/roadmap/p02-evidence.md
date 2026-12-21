@@ -159,3 +159,20 @@ Require a new confirmation after a revision change. Clear a cancelled review eve
 | Organization authorization, connected services, independent usability testing, assistive technology, physical devices and other browser engines | The organization screens are design proposals. P11 and P12 retain the prerequisite and acceptance checks in the [register](tracking.md#p11). | NOT RUN |
 
 **Workflow review.** Extended the existing local checks and updated the preview procedure. The skills and release boundaries still apply. For review follow the same individual across two organization examples. Compare a management-only user with a user who also holds a paid seat. Check that a removed member has no automatic switch to personal spending.
+
+## HodeMail preparation
+
+**2026-12-22 · Darwin arm64 · Codex self-review · development on 4d72c00 · Portal input fingerprint 6a86c98223cf.** [ADR-0013](../decisions/0013-hodemail.md) · [Consumer profile](../reference/hodemail.md) · [Handoffs](handoffs.md#hodemail-in-parallel). The [pinned producer](https://github.com/HodeTech/HodeMail/blob/4e8769e141cc0029605d08d69b1ac1204ecb4c3f/contracts/openapi.yaml) is a local API contract. No service connection was attempted.
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| Portal · `pnpm run ci` | Passed lint, types, isolated stack, builds, contract examples, storage and account journeys. [Sign-in and recovery](../../tests/accounts.ts) use separate local purposes. Unknown sender, subject, locale and template overrides were rejected. A rate-limited repeat produced no second capture. | PASS |
+| Portal · [browser suite](../../tools/accounts.mjs) within local CI | English and Turkish at 320 and 1180 pixels. Confirmed sign-in and recovery field labels, local language mapping, five-minute sign-in intent and ordered connected and disconnected notices without a code. Existing device replay, revocation and restore checks passed. | PASS |
+| HodeMail 4e8769e · offline `checks/contract.py` | Producer checks passed for OpenAPI 0.2.0, three examples, 31 invalid cases, five responses, both guides and 370 local links. No provider or mailbox involved. | PASS |
+| Consumer comparison · offline schema validation | Applied the producer Submission schema in both locales to its own sign-in and renewal examples. Five-minute text-code inputs passed. Numeric codes, extra subject, provider, HTML, recovery and device keys were rejected. This checks field compatibility only. | PASS |
+| Renewal v2 · [decision 123](../analysis/private/product-decisions.md#123-individual-renewal-reminders) | Adding the expected USD charge failed schema validation and the pinned renderer omits the amount. P07-03 needs a compatible new template and approved billing destination before integrated acceptance. | BLOCKED |
+| Live email qualification | P00-07, approved processing and environment, critical login qualification and message-family evidence remain open. Recovery, device, documents, support and promotional delivery cannot be inferred from S01–S03. | NOT RUN |
+
+To repeat the producer checks offline, use the pinned HodeMail checkout and its prepared environment. Run `.venv/bin/python -B checks/contract.py` there. For the consumer comparison, validate fresh copies of `contracts/examples/sign-in.json` and `renewal.json` against `components.schemas.Submission` with JSON Schema 2020-12 and format checks. Repeat for `en-US` and `tr-TR`. Change one field at a time from a passing example, including `template.variables.expectedUsd` as a decimal string for renewal. Recheck the renderer before revising the blocked verdict.
+
+**Workflow review.** The existing isolation workflow remains applicable. Keep rendering in the test fixture and inspect [mail acceptance](verification.md#hodemail-acceptance) before relying on delivery. Review the same code challenge and device notice through a lost response and a restore when a real outbox is authorized. Current capture is in memory and cannot prove that handoff.

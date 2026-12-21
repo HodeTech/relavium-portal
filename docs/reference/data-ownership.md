@@ -20,6 +20,7 @@ For the [P02 private profile](access-control.md#private-authority-profile), the 
 | Order, merchant receipt, refund, invoice | Commerce service | Merchant environment, account and external reference plus internal business effect | Merchant confirmations and document history |
 | Campaign, hold, redemption, expense | Promotion service | Versioned terms, scoped redemption, expense reference | Hold history, order and actual costs |
 | Ticket, public reply, private note | Support service | Tenant, customer and thread with independent visibility | Authorized thread and delivery history |
+| [Email](hodemail.md) intent and receipt | Portal owns the business event and consent. HodeMail owns dispatch and transport evidence. | Scoped recipient, purpose, occurrence and immutable submission key. Separate event cursor per application environment and consumer. | Protected pending work, redacted message revision, cancellation and suppression reconciliation before replay |
 | Event receipt, delivery, audit | Owning service or scoped consumer | Producer, purpose, actor, target and delivery identity | Durable event and operation evidence |
 
 ## Isolation and lifecycle

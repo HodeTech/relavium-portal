@@ -154,6 +154,9 @@ async function customer(browser, tr, width) {
   if (tr) await page.getByRole("alert").waitFor();
   const mail = messages.at(-1);
   assert.ok(mail?.code && mail.to === email && mail.language === (tr ? "tr" : "en"));
+  assert.equal(mail.purpose, "sign-in");
+  assert.equal(mail.locale, tr ? "tr-TR" : "en-US");
+  assert.equal(mail.validMinutes, 5);
   const code = page.getByLabel(tr ? "E-posta giriş kodu" : "Email sign-in code");
   await fillProof(code, mail.code === "000000" ? "111111" : "000000");
   await code.press("Enter");
@@ -484,6 +487,11 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
   for (const id of sessions.keys()) {
     const pair = notices.filter((m) => m.body.includes(id) && m.language === (tr ? "tr" : "en"));
     assert.deepEqual(
+      pair.map((m) => m.purpose),
+      ["device-connected", "device-disconnected"],
+    );
+    assert.ok(pair.every((m) => !m.code && m.locale === (tr ? "tr-TR" : "en-US")));
+    assert.deepEqual(
       pair.map((m) => m.subject),
       tr
         ? ["CLI cihazı bağlandı", "CLI bağlantısı kesildi"]
@@ -503,10 +511,13 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
   await button(tr ? "Hesabı kurtar" : "Recover account").tap();
   await page.getByLabel(tr ? "E-posta" : "Email", { exact: true }).fill(email);
   await button(tr ? "Kod gönder" : "Send code").tap();
-  const input = page.getByLabel(tr ? "E-posta giriş kodu" : "Email sign-in code");
+  const input = page.getByLabel(tr ? "Hesap kurtarma kodu" : "Account recovery code");
   await input.waitFor();
   const recovery = messages.at(-1);
   assert.ok(recovery.code && recovery.to === email);
+  assert.equal(recovery.purpose, "recovery");
+  assert.equal(recovery.locale, tr ? "tr-TR" : "en-US");
+  assert.match(recovery.subject, tr ? /kurtarma/ : /recovery/);
   await fillProof(input, recovery.code);
   await input.press("Enter");
   await heading(ready);

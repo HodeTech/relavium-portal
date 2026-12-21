@@ -16,6 +16,7 @@ The contracts describe required behavior. The isolated [service examples](servic
 | [Events and errors](events-and-errors.md) | Repeatability and caller recovery actions |
 | [Operations](operations.md) | Monitoring, availability, capacity and recovery measurements |
 | [UptimeFinch](uptimefinch.md) | Public impact, independent checks, proposed asynchronous delivery and compatibility |
+| [HodeMail](hodemail.md) | Product mail, template readiness, inbound support, delivery status, retries and suppression |
 | [Integration evidence](integration-evidence.md) | Per-route and per-vendor permission and compatibility checks |
 
 Business amounts and the approved formula live in [product decisions](../analysis/private/product-decisions.md). The [architecture index](../architecture/README.md) explains how these contracts fit together. Every future machine-readable contract should have one named owner, version, compatibility fixtures and a link here.

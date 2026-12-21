@@ -12,6 +12,7 @@ Identify the actor, tenant, operation, asset, destination, authorization owner a
 | Session and device proofs | Scoped identity flow and protected host storage | Public Catalog, analytics, support notes and terminal history |
 | Model context or generated output | In-flight processing on approved routes. Local host retains history. | Durable Portal jobs, reverse-proxy logs, traces, error reports and backups |
 | Payment data | Merchant-hosted entry and scoped processor references | Raw card details, customer-visible internal cost and unrestricted exports |
+| [HodeMail](../reference/hodemail.md) | Scoped server identities, approved templates, minimum authorized variables and protected recipients | Direct supplier calls, shared project keys, browser or CLI credentials, message contents and addresses in telemetry |
 | Customer communications | Restricted support context and authorized delivery | Public records, unrelated organizations and automatic attachment of prompts |
 | Internal audit and policy | Authorized staff record, redacted before and after, reason and decision | Customer UI and unbounded operational logs |
 

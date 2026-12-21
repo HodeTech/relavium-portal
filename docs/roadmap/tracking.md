@@ -24,6 +24,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Consuming work | Required before the stated effect | What may proceed in isolation |
 | --- | --- | --- |
 | Any real integration in Portal, Relavium or Catalog | P00-07 with current scope, including every intended deployment and test environment | Local service substitutes and private builds |
+| Product email · [HodeMail](handoffs.md#hodemail-in-parallel) | P00-07 before any real binding. [Per-purpose qualification](verification.md#hodemail-acceptance) before relying on delivery. | Synthetic local capture and offline contract review |
 | P03-03 and P05-01 · actual deployment and provider access | P00-03 for each primary and fallback route, P00-07 for real integration | Private offers, denial cases and local upstreams |
 | P04-01 · binding financial rules | P00-06 with reviewed examples and resolution of affected product decisions | Fixed synthetic rates, versioning and arithmetic |
 | P06-01 · merchant integration | P00-02 and P00-07 before any external sandbox | Local checkout and event replay |
@@ -65,10 +66,10 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P02-01 Create and recover an account](p02-accounts.md#p02-01-create-and-recover-an-account) | P01-04, P01-05 | In progress | Codex · 2026-12-21 · [Account and restore](p02-evidence.md#handoff) · Portal · qualify issuers and mail |
+| [P02-01 Create and recover an account](p02-accounts.md#p02-01-create-and-recover-an-account) | P01-04, P01-05 | In progress | Codex · 2026-12-21 · [Account and restore](p02-evidence.md#handoff) · Portal · qualify issuers and [HodeMail login and recovery](p02-evidence.md#hodemail-preparation) |
 | [P02-02 Build localized onboarding](p02-accounts.md#p02-02-build-localized-onboarding) | P02-01 | In progress | Codex · 2026-12-21 · [EN/TR journeys](p02-evidence.md#handoff) · Portal · verify the supported client guide and completion source |
 | [P02-03 Provide device approval](p02-accounts.md#p02-03-provide-device-approval) | P02-01, P01-03 | In progress | Codex · 2026-12-21 · [Private grant](p02-evidence.md#handoff) · Portal · qualify the agreed device profile |
-| [P02-04 Manage sessions and sharing signals](p02-accounts.md#p02-04-manage-sessions-and-sharing-signals) | P02-03, P02-02 | In progress | Codex · 2026-12-21 · [Six clients](p02-evidence.md#handoff) · Portal · verify integrated limits and delivery |
+| [P02-04 Manage sessions and sharing signals](p02-accounts.md#p02-04-manage-sessions-and-sharing-signals) | P02-03, P02-02 | In progress | Codex · 2026-12-21 · [Six clients](p02-evidence.md#handoff) · Portal · verify integrated limits and [HodeMail device notices](p02-evidence.md#hodemail-preparation) |
 | [P02-05 Separate staff privileges](p02-accounts.md#p02-05-separate-staff-privileges) | P02-01, P01-06 | In progress | Codex · 2026-12-21 · [Staff isolation](p02-evidence.md#handoff) · Portal · verify real staff authentication |
 
 ## P03

@@ -1,25 +1,30 @@
-import { decodeObject } from "@portal/contracts";
+import { customerAction, decodeObject, type Language } from "@portal/contracts";
 import { sql } from "drizzle-orm";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type postgres from "postgres";
-import { authority, portal } from "./auth.ts";
+import { authority, codeMinutes, portal } from "./auth.ts";
 
 export interface LocalServices {
   database: postgres.Sql;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
-  capture: (mail: Mail) => void;
+  // Synchronous test capture only. Never substitute network I/O here.
+  capture: (mail: LocalMail) => void;
 }
-export interface Mail {
-  id?: string;
-  to: string;
-  subject: string;
-  body: string;
-  language: "en" | "tr";
-  code?: string;
-}
+// Business intents for the private rehearsal. HodeMail owns the eventual
+// template catalog. Recovery and device notices have no approved template yet.
+export type LocalMail = { to: string; language: Language } & (
+  | { purpose: "sign-in" | "recovery"; code: string; validMinutes: typeof codeMinutes; id?: never }
+  | {
+      purpose: "device-connected" | "device-disconnected";
+      id: string;
+      label: string;
+      deviceRef: string;
+      code?: never;
+    }
+);
 export type DB = PostgresJsDatabase;
 export type Auth = ReturnType<typeof authority>;
 export function reply(data: unknown, status = 200, cookies?: Response) {
@@ -67,21 +72,20 @@ export function endpoint(
     const body = decodeObject(new Uint8Array(await req.arrayBuffer()));
     if (!body) return refuse("invalid", 400);
     const headers = new Headers({ cookie: req.headers.get("cookie") ?? "", origin });
-    const mail: Mail[] = [];
+    const mail: LocalMail[] = [];
     const response = await store.transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
       const auth = authority(db, origin, secret, (email, code) => {
-        if (origin !== portal) throw new Error("denied");
-        const tr = typeof body === "object" && "language" in body && body.language === "tr";
+        const intent = customerAction.parse(body);
+        if (origin !== portal || intent.action !== "send" || intent.email !== email)
+          throw new Error("denied");
         mail.push({
+          purpose: intent.recovery ? "recovery" : "sign-in",
           to: email,
           code,
-          language: tr ? "tr" : "en",
-          subject: tr ? "Relavium Access giriş kodu" : "Relavium Access sign-in code",
-          body: tr
-            ? `Giriş kodunuz: ${code}. 5 dakika geçerlidir. Bu kod CLI cihazınızı bağlamaz. Kimseyle paylaşmayın.`
-            : `Your sign-in code is ${code}. It expires in 5 minutes. It cannot connect a CLI device. Never share it.`,
+          validMinutes: codeMinutes,
+          language: intent.language,
         });
       });
       const result = await handle(db, auth, headers, body, services);

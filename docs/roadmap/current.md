@@ -17,6 +17,10 @@ The owner can pursue company formation, merchant acceptance and written provider
 
 Apply the [real integration checklist](entry-review.md#real-integration) before building any real binding. [P00-07](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) requires its own evidence and decision. Follow P10-04, P10-05 and P10-06 for candidate review, controlled purchase and public release.
 
+## Parallel HodeMail work
+
+[ADR-0013](../decisions/0013-hodemail.md) selects HodeMail for all email. Keep [P02 capture](p02-evidence.md#hodemail-preparation) local. Coordinate [template and rollout gaps](handoffs.md#hodemail-in-parallel) now, especially recovery, device notices and renewal amounts. Inbound support and campaigns require separate capabilities. No live binding follows from this choice.
+
 ## Parallel UptimeFinch work
 
 The owner selected [UptimeFinch](../decisions/0006-uptimefinch.md) for `status.relavium.ai`. Compare the [handoff](handoffs.md#uptimefinch-in-parallel) and use a local receiver during isolated development. No UptimeFinch release is required for P00-07 or P05-07. Collect paired evidence in P10 before relying on the public status path.

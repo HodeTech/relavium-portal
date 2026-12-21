@@ -8,7 +8,6 @@ import {
 } from "@portal/contracts";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { portal } from "./auth.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
 
 type Host = z.infer<typeof hostAction>;
@@ -218,20 +217,13 @@ export async function deliverNotices(services: LocalServices) {
  order by n.connected desc,n.id limit 100 for update of m,n skip locked`;
       if (!events.length) break;
       for (const row of events) {
-        const tr = row.language === "tr";
-        const subject = row.connected
-          ? tr
-            ? "CLI cihazı bağlandı"
-            : "CLI device connected"
-          : tr
-            ? "CLI bağlantısı kesildi"
-            : "CLI device disconnected";
         services.capture({
+          purpose: row.connected ? "device-connected" : "device-disconnected",
           id: row.id,
           to: row.email,
-          subject,
           language: row.language,
-          body: `${subject} · ${row.label} · ${reference(row.device)}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`,
+          label: row.label,
+          deviceRef: reference(row.device),
         });
         await db`update identity.notice set delivered=true where id=${row.id}`;
       }

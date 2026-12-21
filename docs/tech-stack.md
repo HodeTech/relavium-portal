@@ -14,7 +14,8 @@ Use the [original proposal](analysis/private/product-decisions.md#deployment-and
 | Operations | Docker Compose, Caddy, GitHub Actions, OpenTelemetry, Prometheus and Grafana | Separate release and rollback paths, redaction, isolated credentials, usable alerts |
 | Hosting | [Approved Hetzner Option B](decisions/0010-pilot-production.md) with FSN1 and HEL1, NBG1 in reserve, off-site encrypted copies and managed secret custody | Current quotes, permitted locations, real capacity and recovery measurements. Separate infrastructure from provider spending. |
 | Public service status | [UptimeFinch is selected](decisions/0006-uptimefinch.md). Its stack and host are evaluated in the separate HodeTech project. | [Joint evidence](roadmap/verification.md#uptimefinch-acceptance) for independence, scope, privacy, coverage, delivery and cost. |
-| External contracts | A single approved MoR, authorized models, mail and exchange rate sources | Dated capability records for each integration and a safe result on dependency failure |
+| Email | [HodeMail](decisions/0013-hodemail.md) for all product email. Capture synthetic intents in isolation. | [Per-purpose qualification](reference/hodemail.md) including sender, templates, delivery evidence and recovery |
+| External contracts | A single approved MoR, authorized models and exchange rate sources | Dated capability records for each integration and a safe result on dependency failure |
 
 ## Selection record
 

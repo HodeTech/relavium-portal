@@ -11,6 +11,10 @@
 5. The authorized communications owner decides on notices and regulatory review with the responsible advisers. Record what is confirmed, scope, next update and safe customer action. Keep customer data and secrets out of public messages.
 6. Resume only after the incident lead verifies the cause is contained, current permissions and balances agree, monitoring is active and an independent reviewer checks affected controls. Record residual risk and follow-up owner.
 
+## HodeMail interruption
+
+Identify the affected application, environment and purpose. Use scoped redacted delivery evidence and [reconciliation rules](../reference/hodemail.md#failure-and-recovery). Pause the affected producer, preserve queued identities and expire stale proofs. Never replay uncertain submissions through another provider. Keep independent non-email paging and status publication available. Check access, suppression and the original business state before resuming. Compare accepted IDs with observed outcomes and record unresolved gaps without message content.
+
 ## Public status during an incident
 
 Use this procedure for P10 drills and, after authorization, confirmed customer impact. The [UptimeFinch profile](../reference/uptimefinch.md) defines what may be disclosed.

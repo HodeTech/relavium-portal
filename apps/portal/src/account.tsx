@@ -75,7 +75,13 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
                 : "The code expires in 5 minutes. Do not enter your CLI device code here."}
             </p>
             <label>
-              {tr ? "E-posta giriş kodu" : "Email sign-in code"}
+              {recovery
+                ? tr
+                  ? "Hesap kurtarma kodu"
+                  : "Account recovery code"
+                : tr
+                  ? "E-posta giriş kodu"
+                  : "Email sign-in code"}
               <input
                 aria-invalid={state.error === "code"}
                 disabled={busy}
