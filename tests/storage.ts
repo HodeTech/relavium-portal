@@ -930,6 +930,8 @@ try {
     await assert.rejects(migrate("004-identity", true), /simulated interruption/);
     assert.equal(await historyDigest(), original);
     await migrate("004-identity");
+    await migrate("005-devices");
+    await migrate("006-staff");
     assert.deepEqual(await legacy(worker), pending);
     assert.equal(await historyDigest(), original);
     writeFileSync(manifest, original, { flag: "wx", mode: 0o600 });

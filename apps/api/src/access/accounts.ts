@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { portal } from "./auth.ts";
 import { type Auth, claim, type DB, type LocalServices, refuse, reply } from "./common.ts";
+import { connected, decide } from "./devices.ts";
 
 const assertion = z.strictObject({
   issuer,
@@ -175,7 +176,7 @@ export async function customer(
   }
   const id = login.user.id;
   const [member] =
-    await db.execute(sql`select scope,plan,language,currency,revision,first_success is not null as success
+    await db.execute(sql`select scope,plan,language,currency,revision,sharing,first_success is not null as success
    from identity.member where principal=${id} and active for update`);
   if (
     !member ||
@@ -193,6 +194,7 @@ export async function customer(
     return reply(
       accountView.parse({
         ...member,
+        devices: await connected(db, id),
         expires: login.session.expiresAt.getTime(),
         email: login.user.email,
         linked: links.map((row) => row.providerId),
@@ -205,6 +207,7 @@ export async function customer(
     if (login.session.createdAt.getTime() + 300000 <= Date.now()) return refuse("recent", 403);
     return social(db, auth, input, services, id);
   }
+  if (input.action !== "preferences") return decide(db, auth, headers, id, input);
   await db.execute(
     sql`update identity.member set language=${input.language},currency=${input.currency},revision=revision+1 where principal=${id}`,
   );

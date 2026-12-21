@@ -8,6 +8,7 @@ import {
 } from "@portal/contracts/access";
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useLayoutEffect, useRef, useState } from "react";
+import { Devices, Warning } from "./devices.tsx";
 
 const titles = {
   setup: ["Get started", "Başlangıç"],
@@ -40,7 +41,6 @@ const pages = {
     "For sign-in problems, use email recovery. If a device is unfamiliar, disconnect it under CLI devices. Support messages are disabled in this rehearsal.",
     "Giriş sorunlarında e-postayla hesap kurtarmayı kullanın. Tanımadığınız bir cihaz varsa CLI cihazları bölümünde bağlantısını kesin. Bu denemede destek mesajları kapalı.",
   ],
-  devices: ["No connected devices.", "Bağlı cihaz yok."],
 };
 const methods = { github: "GitHub", google: "Google" };
 const languages = { en: "tr", tr: "en" } as const;
@@ -249,7 +249,8 @@ export function Portal() {
     if (prior.current !== scope) setPage(undefined);
     prior.current = scope;
   }, [scope]);
-  const area = page ?? (user?.success ? "usage" : "setup");
+  const area =
+    page ?? (location.pathname === "/device" ? "devices" : user?.success ? "usage" : "setup");
   const intent = { scope: user?.scope, revision: user?.revision };
   function preferences(language: Language, currency: string) {
     void refresh(
@@ -292,6 +293,7 @@ export function Portal() {
           <b>
             {user.email} · {user.plan}
           </b>
+          <Warning user={user} busy={busy} refresh={refresh} />
           <div className="layout">
             <nav aria-label="Portal">
               {Object.entries(titles).map(([id, label]) => (
@@ -312,7 +314,9 @@ export function Portal() {
               <h1 tabIndex={-1} ref={heading}>
                 {titles[area][index]}
               </h1>
-              {area === "setup" ? (
+              {area === "devices" ? (
+                <Devices key={user.scope} user={user} busy={busy} refresh={refresh} />
+              ) : area === "setup" ? (
                 <Guide lang={lang} />
               ) : area === "account" ? (
                 <>

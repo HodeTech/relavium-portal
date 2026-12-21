@@ -29,3 +29,12 @@ The browser reviewers identified stale language on conflict, retained navigation
 Two new reviewers inspected 36261b3..a9ecb13. Full local CI and the static preview passed on a9ecb13. The review found that clearing mail cooldowns weakened the restore, and a count comparison could miss swapped owners. Preserve send timestamps, invalidate verification rows and compare a private SHA-256 digest of identity, scope, tenant, account, payer and plan across restore and both returning clients. Append binding and recovery history in the same transaction. Keep private details out of error output.
 
 Test both languages at both widths. Recheck a resumed or expired session, focus the default home and test an interrupted email response followed by a rejected and then correct code. These are private input checks for P02-03 through P02-05. Repeat on changing the API, browser or migration.
+
+## Device and staff inputs
+
+| Check | Observed | Verdict |
+| --- | --- | --- |
+| P02-01 and P02-02 · fbdb623 · pnpm run ci and pnpm run check:preview | Two reviews and corrections, issuer ownership, immutable journal, cold recovery, restored Bun reader, EN/TR at 320 and 1180 and unchanged preview isolation. P02-03/04/05 consume only these local inputs. | PASS |
+| P02-03 private grant · pnpm build and pnpm test:accounts | A headless client waited through pending and slowdown. Rejected a different account, cancellation, denial, expiry and replay. One concurrent poll got the credential. The browser tested a separate verification page. Readiness fixtures separated working login and failed approval. | PASS |
+| P02-04 shared scope · same rehearsal | Six independent sessions, one synthetic admission, replacement credentials, last activity, private notifications with replay, single and all revocation, corroboration followed by warning and verification. | PASS |
+| P02-05 synthetic grants · same rehearsal | Scoped payment read and support with independent denial of refund and subscription edit. Removed the role in a second browser, refused the stale action and re-read current permissions. Confirmed catalog review without publication. | PASS |

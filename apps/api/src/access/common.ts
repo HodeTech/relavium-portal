@@ -13,6 +13,7 @@ export interface LocalServices {
   capture: (mail: Mail) => void;
 }
 export interface Mail {
+  id?: string;
   to: string;
   subject: string;
   body: string;

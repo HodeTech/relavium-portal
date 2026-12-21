@@ -1,0 +1,187 @@
+import { type CustomerAction, hostAction, review } from "@portal/contracts";
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import { portal } from "./auth.ts";
+import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
+
+type Host = z.infer<typeof hostAction>;
+type Decision = Extract<CustomerAction, { action: "review" | "decide" | "revoke" | "acknowledge" }>;
+const stamp = (col: "activity" | "expiresAt") =>
+  sql`floor(extract(epoch from ${sql.identifier(col)})*1000)::float8`;
+export async function connected(db: DB, id: string) {
+  return Array.from(
+    await db.execute(sql`select device,label,${stamp("activity")} as activity
+ from identity.connection c join identity.session s on s.id=c.session_id and s."userId"=c.principal
+ where principal=${id} and "expiresAt">clock_timestamp() order by device`),
+  );
+}
+export async function decide(db: DB, auth: Auth, headers: Headers, id: string, input: Decision) {
+  if (input.action === "acknowledge") {
+    await db.execute(
+      sql`update identity.member set warned_at=coalesce(warned_at,clock_timestamp()) where principal=${id} and sharing='warn'`,
+    );
+    return reply({ ok: true });
+  }
+  if (input.action === "revoke") {
+    const all = input.device === "all";
+    const result = await db.execute(sql`delete from identity.session s using identity.connection c
+  where c.principal=${id} and s."userId"=${id} and s.id=c.session_id ${all ? sql`` : sql`and device=${input.device}`}`);
+    if (all)
+      await db.execute(
+        sql`delete from identity."deviceCode" where "userId"=${id} or target=${input.scope}`,
+      );
+    if (!all && !result.count) return refuse();
+    return reply({ revoked: true });
+  }
+  if (input.action === "review") {
+    const [guard] = await db.execute(sql`update identity.member set
+   checks=case when checked_at>clock_timestamp()-interval '1 minute' then checks+1 else 1 end,
+   checked_at=case when checked_at>clock_timestamp()-interval '1 minute' then checked_at else clock_timestamp() end
+   where principal=${id} returning checks`);
+    if (!guard || z.int().parse(guard.checks) > 10) return refuse("throttled", 429);
+  }
+  const [row] =
+    await db.execute(sql`select challenge,label,"userCode","userId",${stamp("expiresAt")} as expires from identity."deviceCode"
+ where ${input.action === "review" ? sql`"userCode"=${input.code}` : sql`challenge=${input.challenge}`}
+ and status='pending' and ("userId" is null or "userId"=${id}) and (target is null or target=${input.scope})
+ and "expiresAt">clock_timestamp() for update`);
+  if (!row) return refuse("device", 403);
+  if (input.action === "review") {
+    const data = await auth.api.deviceVerify({ headers, query: { user_code: input.code } });
+    if (data.client_id !== "relavium-cli") throw new Error("denied");
+    return reply(
+      review.parse({ challenge: row.challenge, label: row.label, expires: row.expires }),
+    );
+  }
+  if (row.userId !== id) return refuse();
+  const body = { userCode: z.string().parse(row.userCode) };
+  if (input.approve) await auth.api.deviceApprove({ headers, body });
+  else await auth.api.deviceDeny({ headers, body });
+  return reply({ approved: input.approve });
+}
+const fingerprint = (value: string) => sql`sha256(convert_to(${value},'UTF8'))`;
+async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | "cancel" }>) {
+  const proof = input.device_code;
+  // Lock the owner before a bound challenge, matching browser revocation order.
+  const [member] = await db.execute(sql`select principal,sharing from identity.member
+ where active and principal=(select "userId" from identity."deviceCode" where "deviceCode"=${proof}) for update`);
+  const [row] =
+    await db.execute(sql`select challenge,"userId",label,status,"expiresAt"<=clock_timestamp() as expired,
+ next_poll>clock_timestamp() as early from identity."deviceCode" where "deviceCode"=${proof} for update`);
+  if (!row) {
+    const [receipt] = await db.execute(
+      sql`select challenge from identity.connection where proof=${fingerprint(proof)}`,
+    );
+    return receipt
+      ? reply({ error: "invalid_grant", receipt: receipt.challenge }, 400)
+      : refuse("invalid_grant", 400);
+  }
+  if (input.action === "cancel" || row.expired || row.status === "denied") {
+    await db.execute(sql`delete from identity."deviceCode" where challenge=${row.challenge}`);
+    return input.action === "cancel"
+      ? reply({ cancelled: true })
+      : refuse(row.expired ? "expired_token" : "access_denied", 400);
+  }
+  if (row.early || row.status === "pending") {
+    const [updated] = await db.execute(sql`update identity."deviceCode" set
+    "pollingInterval"="pollingInterval"+${row.early ? 5000 : 0},
+    next_poll=clock_timestamp()+("pollingInterval"+${row.early ? 5000 : 0})*interval '1 ms'
+    where challenge=${row.challenge} returning "pollingInterval"/1000 as seconds`);
+    if (!updated || z.int().parse(updated.seconds) > 60) {
+      await db.execute(sql`delete from identity."deviceCode" where challenge=${row.challenge}`);
+      return refuse("access_denied", 400);
+    }
+    return reply(
+      { error: row.early ? "slow_down" : "authorization_pending", interval: updated.seconds },
+      400,
+    );
+  }
+  if (!member || member.principal !== row.userId || member.sharing === "verify")
+    return refuse("access_denied", 400);
+  const token = await auth.api.deviceToken({
+    body: { grant_type: input.grant_type, device_code: proof, client_id: input.client_id },
+  });
+  const added =
+    await db.execute(sql`insert into identity.connection(principal,label,challenge,session_id,proof)
+ select ${member.principal},${row.label},${row.challenge},id,${fingerprint(proof)}
+ from identity.session where token=${token.access_token} and "userId"=${member.principal}`);
+  if (added.count !== 1) throw new Error("unavailable");
+  return reply({ ...token, receipt: row.challenge });
+}
+
+async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) {
+  const [owner] = await db.execute(sql`select principal,scope,sharing from identity.member
+ where active and principal=(select "userId" from identity.session where token=${input.token}) for update`);
+  if (!owner || owner.sharing === "verify") return refuse();
+  const [link] =
+    await db.execute(sql`update identity.connection c set activity=clock_timestamp() from identity.session s
+ where c.principal=${owner.principal} and s.id=c.session_id and s."userId"=c.principal and s.token=${input.token}
+ and s."expiresAt">clock_timestamp() returning c.device,c.session_id`);
+  if (!link) return refuse();
+  if (input.action === "rotate") {
+    const next = await (await auth.$context).internalAdapter.createSession(
+      z.string().parse(owner.principal),
+    );
+    await db.execute(
+      sql`update identity.connection set session_id=${next.id} where device=${link.device}`,
+    );
+    await db.execute(sql`delete from identity.session where id=${link.session_id}`);
+    return reply({ access_token: next.token, expires: next.expiresAt.getTime() });
+  }
+  if (input.action === "admit") {
+    // One synthetic unit for the whole account. No model call or financial posting.
+    const claimed = await db.execute(
+      sql`insert into identity.allowance values(${owner.principal},${input.operation},${link.device}) on conflict do nothing`,
+    );
+    if (!claimed.count) return refuse("limit", 409);
+  }
+  return reply({ scope: owner.scope, device: link.device });
+}
+export async function host(db: DB, auth: Auth, _headers: Headers, body: unknown) {
+  const parsed = hostAction.safeParse(body);
+  if (!parsed.success) return refuse("invalid", 400);
+  const input = parsed.data;
+  if (input.action === "poll" || input.action === "cancel") return poll(db, auth, input);
+  if (input.action !== "start") return use(db, auth, input);
+  const issued = await auth.api.deviceCode({ body: { client_id: input.client_id } });
+  const [saved] = await db.execute(
+    sql`update identity."deviceCode" set label=${input.label},target=${input.target ?? null} where "deviceCode"=${issued.device_code} returning challenge`,
+  );
+  if (!saved) throw new Error("unavailable");
+  return reply({
+    challenge: saved.challenge,
+    user_code: issued.user_code,
+    device_code: issued.device_code,
+    interval: issued.interval,
+    verification_uri: issued.verification_uri,
+    expires_in: issued.expires_in,
+  });
+}
+
+// Local outbox. The private sink deduplicates by notice ID across retries.
+export async function deliverNotices(services: LocalServices) {
+  await services.database.begin(async (db) => {
+    const events =
+      await db`select n.id,n.connected,c.label,m.language,p.email from identity.notice n
+ join identity.connection c on n.device=c.device join identity.member m using(principal) join identity.principal p on p.id=m.principal
+ where not delivered order by n.connected desc,n.id limit 100 for update of n`;
+    for (const row of events) {
+      const tr = row.language === "tr";
+      const subject = row.connected
+        ? tr
+          ? "CLI cihazı bağlandı"
+          : "CLI device connected"
+        : tr
+          ? "CLI bağlantısı kesildi"
+          : "CLI device disconnected";
+      services.capture({
+        id: row.id,
+        to: row.email,
+        subject,
+        language: row.language,
+        body: `${subject} · ${row.label}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`,
+      });
+      await db`update identity.notice set delivered=true where id=${row.id}`;
+    }
+  });
+}

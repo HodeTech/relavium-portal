@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
-import { lab, portal } from "../tests/fixtures/identity.ts";
+import { deliverNotices } from "../apps/api/src/main.ts";
+import { admin, lab, portal } from "../tests/fixtures/identity.ts";
+import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { withChromium } from "./chromium.mjs";
 
@@ -9,7 +11,9 @@ const connect = (username) =>
   postgres({ host: process.env.HOME, username, database: "postgres", max: 3, onnotice() {} });
 const db = connect("p_identity"),
   completion = connect("p_completion");
-const { api, offer, messages } = lab(db);
+const staff = connect("p_staff");
+const office = directory(staff);
+const { api, offer, messages, request, services } = lab(db);
 async function workspace(browser, name, width) {
   const origin = `https://${name}.invalid`;
   const manifest = validate(name);
@@ -29,7 +33,7 @@ async function workspace(browser, name, width) {
         const action = req.postDataJSON().action;
         if (action === "send" && delivery.pause) await delivery.pause;
         if (action === "signout" && delivery.signout === "before") return route.abort();
-        const res = await api.request(req.url(), {
+        const res = await (name === "admin" ? office.api : api).request(req.url(), {
           method: req.method(),
           headers: await req.allHeaders(),
           body: req.postDataBuffer(),
@@ -198,14 +202,100 @@ async function customer(browser, tr, width) {
   await peer.getByRole("button", { name: /Google/ }).click();
   await peer.getByRole("heading", { name: setup, level: 1 }).waitFor();
   await heading(setup);
+  if (width === 320) await deviceBrowser(page, button, heading, fits, tr);
   await page.context().clearCookies();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
   assert.ok(!(await page.locator("body").innerText()).includes(email));
   await close();
 }
+async function deviceBrowser(page, button, heading, fits, tr) {
+  const cli = (input) => request(input, "", portal, "cli");
+  const client_id = "relavium-cli";
+  const label = "Mobile workstation";
+  const start = await cli({ action: "start", client_id, label, version: "pilot-2" });
+  assert.equal(start.status, 200);
+  const { user_code, device_code, challenge, verification_uri } = await start.json();
+  await page.goto(verification_uri);
+  await heading(tr ? "CLI cihazları" : "CLI devices");
+  const code = page.getByLabel(tr ? "CLI cihaz kodu" : "CLI device code");
+  await fillProof(code, user_code);
+  await code.press("Enter");
+  await page.getByText(label, { exact: true }).waitFor();
+  await fits();
+  await button(tr ? "Bağlantıyı onayla" : "Approve connection").tap();
+  await page
+    .getByRole("status")
+    .filter({ hasText: /Approved|Onaylandı/ })
+    .waitFor();
+  await db`update identity."deviceCode" set next_poll=now() where challenge=${challenge}`;
+  const poll = await cli({
+    action: "poll",
+    device_code,
+    client_id,
+    grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+  });
+  assert.equal(poll.status, 200);
+  const { access_token } = await poll.json();
+  await button(tr ? "Yenile" : "Refresh").tap();
+  await button(tr ? "Tüm bağlantıları kes" : "Disconnect all").click();
+  await fits();
+  await button(tr ? "Bağlantıyı kesmeyi onayla" : "Confirm disconnect").click();
+  await page.getByText(tr ? "Bağlı cihaz yok." : "No connected devices.").waitFor();
+  assert.equal((await cli({ action: "check", token: access_token })).status, 403);
+  await deliverNotices(services);
+  assert.ok(messages.some((m) => m.language === (tr ? "tr" : "en") && m.body.includes(label)));
+}
+async function adminBrowser(browser) {
+  const owner = await workspace(browser, "admin", 1180);
+  const worker = await workspace(browser, "admin", 320);
+  async function login(view, subject, tr) {
+    await view.page.goto(`${admin}/staff${tr ? "?lang=tr" : ""}`);
+    office.verify(subject);
+    await view.button(tr ? "Geçiş anahtarı ile giriş yap" : "Sign in with passkey").tap();
+    await view.heading(tr ? "Personel erişimi" : "Staff access");
+    await view.fits();
+  }
+  await login(owner, "owner", false);
+  await login(worker, "staff", true);
+  const reason = owner.page.getByLabel("Reason for action");
+  const pick = worker.page.getByLabel("İşlem gerekçesi");
+  await pick.selectOption("case-review");
+  assert.equal(await worker.button("İadeyi onayla").isEnabled(), false);
+  assert.equal(await worker.button("Aboneliği düzenle").isEnabled(), false);
+  await worker.button("Ödemeleri görüntüle").click();
+  await worker.page.getByText("İzin doğrulandı. Gerçek işlem yapılmadı.").waitFor();
+  await reason.selectOption("access-review");
+  const role = owner.page.getByRole("combobox", { name: "Role", exact: true });
+  await role.selectOption({ label: "Customer care" });
+  await owner.page.getByLabel("Staff member").selectOption("staff");
+  await owner.button("Remove assignment").click();
+  await owner.page.getByText("Access updated.").waitFor();
+  await worker.button("Ödemeleri görüntüle").tap();
+  await worker.page.getByRole("alert").waitFor();
+  await worker.page.getByText("Atanmış erişim yok.").waitFor();
+  await reason.selectOption("access-review");
+  await owner.page.getByLabel("Role name").fill("Reviewers");
+  await owner.page.getByLabel("Review catalog").check();
+  await owner.button("Save role").click();
+  await owner.page.getByText("Access updated.").waitFor();
+  await reason.selectOption("access-review");
+  await role.selectOption({ label: "Reviewers" });
+  await owner.page.getByLabel("Staff member").selectOption("staff");
+  await owner.button("Assign role").click();
+  await owner.page.getByText("Access updated.").waitFor();
+  await worker.button("Yenile").click();
+  await worker.button("Kataloğu incele").waitFor();
+  await pick.selectOption("training");
+  assert.ok(await worker.button("Kataloğu incele").isEnabled());
+  assert.ok(!(await worker.button("Kataloğu yayınla").isEnabled()));
+  await worker.fits();
+  await worker.close();
+  await owner.close();
+}
 try {
   await withChromium(async (browser) => {
+    await adminBrowser(browser);
     for (const width of [320, 1180])
       for (const tr of [true, false]) await customer(browser, tr, width);
   });
@@ -213,4 +303,5 @@ try {
 } finally {
   await db.end();
   await completion.end();
+  await staff.end();
 }

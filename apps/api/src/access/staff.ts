@@ -1,0 +1,184 @@
+import { capability, type StaffChange, staffAction, staffView } from "@portal/contracts/staff";
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import { admin } from "./auth.ts";
+import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
+
+const proof = z.strictObject({
+  issuer: z.literal("staff"),
+  audience: z.literal(admin),
+  nonce: z.uuid(),
+  event: z.uuid(),
+  subject: z.string().max(64),
+  verified: z.literal(true),
+  method: z.literal("passkey"),
+  userVerified: z.literal(true),
+  expires: z.int(),
+});
+
+async function signIn(db: DB, auth: Auth, services: LocalServices) {
+  const nonce = crypto.randomUUID();
+  const claim = proof.safeParse(services.identify("staff", nonce));
+  if (!claim.success) return refuse();
+  const a = claim.data;
+  if (a.nonce !== nonce || a.expires <= Date.now() || a.expires > Date.now() + 60000)
+    return refuse();
+  if (
+    !(await db.execute(sql`insert into workforce.claims values(${a.event}) on conflict do nothing`))
+      .count
+  )
+    return refuse();
+  const [person] = await db.execute(
+    sql`select id from workforce.principal where id=${a.subject} and active`,
+  );
+  if (!person) return refuse();
+  const result = await auth.api.issueVerified({ body: { principal: a.subject }, asResponse: true });
+  if (!result.ok) throw new Error("unavailable");
+  return reply({ signedIn: true }, 200, result);
+}
+async function resources(db: DB, actor: string, owner: boolean) {
+  return Array.from(
+    await db.execute(sql`select r.id,r.label, coalesce(jsonb_agg(distinct p.value) filter (where p.value is not null),'[]') as permissions
+ from workforce.resource r left join workforce.assignment a on a.resource=r.id and a.staff=${actor}
+ left join workforce.role g on a.role=g.id left join lateral jsonb_array_elements_text(g.permissions) p on true
+ group by r.id having ${owner} or count(p.value)>0 order by r.label`),
+  );
+}
+async function authorize(
+  db: DB,
+  input: StaffChange,
+  actor: string,
+  owner: boolean,
+  revision: number,
+) {
+  const target = input.action === "save" ? input.role.id : input.resource;
+  const operation = input.operation;
+  const intent = JSON.stringify(input);
+  const [prior] = await db.execute(
+    sql`select intent=${intent}::jsonb as same,outcome from workforce.audit where actor=${actor} and operation=${operation}`,
+  );
+  if (prior) {
+    if (!prior.same) return refuse("conflict", 409);
+    // A receipt never conveys permission to repeat the operation.
+    return reply({ recorded: true, outcome: prior.outcome });
+  }
+  const [resource] =
+    input.action === "save"
+      ? []
+      : await db.execute(sql`select scope from workforce.resource where id=${input.resource}`);
+  const action = input.action === "exercise" ? input.permission : input.action;
+  let before: unknown = null;
+  async function record(outcome: "allowed" | "denied" | "conflict") {
+    const change = outcome === "allowed" && input.action !== "exercise";
+    const next = revision + (change ? 1 : 0);
+    if (change) await db.execute(sql`update workforce.policy set revision=${next}`);
+    await db.execute(sql`insert into workforce.audit(actor,operation,action,target,scope,reason,outcome,prior_revision,revision,intent,before_state)
+   values(${actor},${operation},${action},${target},${outcome === "denied" ? null : (resource?.scope ?? null)},${input.reason},${outcome},${revision},${next},${intent}::jsonb,${JSON.stringify(before)}::jsonb)`);
+    if (outcome === "allowed") return reply({ outcome, revision: next });
+    return refuse(outcome, outcome === "conflict" ? 409 : 403);
+  }
+  if (input.actor !== actor || (!owner && input.action !== "exercise")) return record("denied");
+  if (input.revision !== revision) return record("conflict");
+  if (input.action === "exercise") {
+    if (!resource) return record("denied");
+    if (!owner) {
+      const [grant] =
+        await db.execute(sql`select 1 from workforce.assignment a join workforce.role r on r.id=a.role
+    where a.resource=${input.resource} and a.staff=${actor} and r.permissions ? ${input.permission} limit 1`);
+      if (!grant) return record("denied");
+    }
+  } else if (input.action === "save") {
+    const role = input.role;
+    const [duplicate] = await db.execute(
+      sql`select id from workforce.role where lower(label)=lower(${role.label}) and id<>${role.id}`,
+    );
+    if (duplicate) return record("conflict");
+    before =
+      (
+        await db.execute(sql`select label,permissions from workforce.role where id=${role.id}`)
+      )[0] ?? null;
+    await db.execute(sql`insert into workforce.role values(${role.id},${role.label},${JSON.stringify(role.permissions)}::jsonb)
+   on conflict(id) do update set label=excluded.label,permissions=excluded.permissions`);
+  } else {
+    if (
+      !resource ||
+      !(
+        await db.execute(
+          sql`select id from workforce.principal where id=${input.staff} and not owner and active`,
+        )
+      ).length ||
+      !(await db.execute(sql`select id from workforce.role where id=${input.role}`)).length
+    )
+      return record("denied");
+    const result = await db.execute(
+      input.enabled
+        ? sql`insert into workforce.assignment values(${input.role},${input.staff},${input.resource}) on conflict do nothing`
+        : sql`delete from workforce.assignment where staff=${input.staff} and role=${input.role} and resource=${input.resource}`,
+    );
+    if (!result.count) return record("conflict");
+    before = { enabled: !input.enabled };
+  }
+  return record("allowed");
+}
+export async function staff(
+  db: DB,
+  auth: Auth,
+  headers: Headers,
+  body: unknown,
+  services: LocalServices,
+) {
+  const parsed = staffAction.safeParse(body);
+  if (!parsed.success) return refuse("invalid", 400);
+  const input = parsed.data;
+  if (input.action === "signout") {
+    const result = await auth.api.signOut({ headers, asResponse: true });
+    if (!result.ok) throw new Error("unavailable");
+    return reply({ signedOut: true }, 200, result);
+  }
+  const login = await auth.api.getSession({ headers });
+  if (!login)
+    return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
+  const actor = login.user.id;
+  const [policy] = await db.execute(
+    sql`select revision from workforce.policy ${input.action === "view" ? sql`for share` : sql`for update`}`,
+  );
+  const revision = z.int().parse(policy?.revision);
+  const [person] =
+    await db.execute(sql`select p.owner from workforce.principal p join workforce.session s on s."userId"=p.id
+ where p.id=${actor} and s.id=${login.session.id} and p.active and s."expiresAt">clock_timestamp() for share of s`);
+  if (!person) return refuse("session", 401);
+  const owner = person.owner === true;
+  if (input.action === "view") {
+    const list = await resources(db, actor, owner);
+    return reply(
+      staffView.parse({
+        actor,
+        owner,
+        revision,
+        expires: login.session.expiresAt.getTime(),
+        resources: owner
+          ? list.map((item) => ({ ...item, permissions: capability.options }))
+          : list,
+        roles: owner
+          ? Array.from(await db.execute(sql`select * from workforce.role order by label`))
+          : [],
+        staff: owner
+          ? (
+              await db.execute(
+                sql`select id from workforce.principal where active and not owner order by id`,
+              )
+            ).map((row) => row.id)
+          : [],
+        assignments: owner
+          ? Array.from(
+              await db.execute(
+                sql`select * from workforce.assignment order by staff,resource,role`,
+              ),
+            )
+          : [],
+      }),
+    );
+  }
+  if (input.action === "signin") return refuse("conflict", 409);
+  return authorize(db, input, actor, owner, revision);
+}

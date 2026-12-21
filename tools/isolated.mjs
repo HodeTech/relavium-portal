@@ -128,7 +128,7 @@ function browser(file, ...args) {
       },
       stdio: "inherit",
     },
-    30000,
+    file === "--experimental-transform-types" ? 90000 : 30000,
   );
 }
 try {

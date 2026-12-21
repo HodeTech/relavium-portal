@@ -2,15 +2,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { accountView } from "../packages/contracts/src/access.ts";
+import { deviceSuite } from "./devices.ts";
 import { environment } from "./environment.ts";
 import { admin, lab, portal } from "./fixtures/identity.ts";
 import { verifyOwners } from "./fixtures/owners.ts";
+import { staffSuite } from "./staff.ts";
 
 const config = environment();
 const connect = (username: string) =>
   postgres({ host: config.socket, username, database: "postgres", max: 8, onnotice() {} });
 const root = connect("pilot"),
-  db = connect("p_identity");
+  db = connect("p_identity"),
+  signals = connect("p_signal"),
+  staff = connect("p_staff");
 const { request, offer, messages } = lab(db);
 const a = "alice@example.invalid",
   b = "bob@example.invalid";
@@ -142,7 +146,12 @@ try {
     for (const file of ["001-scope", "002-expand", "003-audit"]) await migration(file);
     await assert.rejects(migration("004-identity", true), /interrupted/);
     await migration("004-identity");
+    await assert.rejects(migration("005-devices", true), /interrupted/);
+    await migration("005-devices");
+    await migration("006-staff");
     await identity();
+    await staffSuite(root, db, staff);
+    await deviceSuite(db, root, signals);
     await verifyOwners(root, true);
     await send("pending@example.invalid");
     assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
@@ -205,6 +214,8 @@ try {
   assert.equal((await root`select count(*)::int as n from pilot.postings`)[0]?.n, 0);
   console.log("Private account, owner and session checks passed", process.argv[2]);
 } finally {
+  await staff.end();
+  await signals.end();
   await db.end();
   await root.end();
 }

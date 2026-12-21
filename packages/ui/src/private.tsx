@@ -19,6 +19,14 @@ export function renderWorkspace(view: ReactNode) {
   }).render(view);
 }
 const errors = {
+  device: [
+    "This request is unavailable. Check the account or start again in the CLI.",
+    "İstek kullanılamıyor. Hesabı kontrol edin veya CLI üzerinden yeniden başlatın.",
+  ],
+  throttled: [
+    "Too many checks. Wait a minute before trying again.",
+    "Çok fazla deneme yaptınız. Bir dakika bekleyin.",
+  ],
   delivery: [
     "Delivery is unconfirmed. Enter the code if received, or request a new one in 30 seconds.",
     "Gönderim doğrulanamadı. Kod geldiyse girin veya 30 saniye sonra yenisini isteyin.",

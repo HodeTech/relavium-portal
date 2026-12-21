@@ -8,6 +8,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./staff": "./src/staff.ts",
     "./access": "./src/access.ts",
     "./revision": "./src/revision.ts"
   }
