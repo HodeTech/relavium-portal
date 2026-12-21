@@ -7,7 +7,7 @@ description: Review or plan a change to Portal APIs, streams, event delivery, pe
 
 Start with the [contract inventory](../../../docs/reference/README.md) and names of existing readers. Identify the authoritative field or behavior, trust source, owner, unit, version, migration boundary and outcome on unsupported input.
 
-Compare an old reader to the candidate for successful, stale, missing, duplicated, withdrawn and interrupted input. For paired examples compare the underlying counts, source presence and scope as well as the visible result. Use pinned inputs without implicit network fetches. Check whether an apparently optional field changes authorization or price. If it does, define explicit version negotiation and safe refusal.
+Compare an old reader to the candidate for successful, stale, missing, duplicated, withdrawn and interrupted input. For versioned readers try a conflicting body at the same revision. Replay a withdrawn release after an intervening release and a restore. For paired examples compare the underlying counts, source presence and scope as well as the visible result. Use pinned inputs without implicit network fetches. Check whether an apparently optional field changes authorization or price. If it does, define explicit version negotiation and safe refusal.
 
 For [spending permissions](../../../docs/reference/service-contracts.md#spending-permissions) trace read, authorization, update, revocation, notification and enforcement separately. Check an older client, duplicate mutation and out-of-order revision. Verify a funding event cannot grant consent or reset a cap.
 

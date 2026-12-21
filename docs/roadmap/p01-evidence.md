@@ -364,3 +364,13 @@ e7971faa0382aec8d19d63bc8b21ae086d9c9af270f5f84943ab11c1b9e1195b portal/index.ht
 | --- | --- | --- |
 | Clean build at `41867ef` | Frozen offline install, lint, types, stack, five applications, 60 examples, isolated tests, PostgreSQL restore, offline Chromium preview, 45 operator tests, actionlint and ShellCheck on Darwin arm64 | PASS |
 | Round one corrections | Targeted contract and worker checks, lint, types, actionlint and 45 operator tests | PASS |
+
+**Round two · `dfc88ed` reviewed, `b3e752a` verified · 2026-12-21.** Three new reviewers traced contract consumers, build and observation behavior, and the operator recovery path. A returned release ID could outlive a withdrawal after an intervening publication. A confirmed subscription fixture could enter the prepaid writer. The [contract](../../.agents/skills/portal-contract-change/SKILL.md) and [financial](../../.agents/skills/portal-review-money/SKILL.md) review instructions now check both regressions. The [post-MVP handoff](handoffs.md#resume-after-the-relavium-mvp) repeats them with the accepted client and storage pair. No product decision or deployment authority changed.
+
+| Check | Scope | Verdict |
+| --- | --- | --- |
+| Contract, writer and recovery | Reject retired releases after restore, backdated first decisions and subscription funding. Allow historical decision reads and independent prepaid confirmations. Replay, concurrency and cold restore passed. | PASS |
+| Worker | A delivery tick prevents closing across a clock rollback. An identical replay of a buffered sample adds no rejection before a skipped interval is discarded. Four pinned offline UptimeFinch readers passed. | PASS |
+| Operator | Recovery from a broken web pair clears the unusable target and permits a fresh probe. All 45 tests passed with both 077 and 002 caller masks. | PASS |
+| Clean Darwin arm64 checkout | Frozen offline install, `pnpm run ci`, `pnpm run check:preview`, 45 operator tests, actionlint and ShellCheck passed. Verified local directory exchange and Finder metadata handling. All six SHA-256 values and the complete normalized archive match the [second digest block](#offline-candidate-digests). | PASS |
+| Procedure and scope | Private synthetic replay is permitted by P00-08. Real payment or reader integration still requires P00-07. Both implementation names use a single procedure. | PASS |
