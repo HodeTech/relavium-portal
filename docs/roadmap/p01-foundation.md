@@ -34,7 +34,7 @@ Define independently testable builds for portal, admin, API, gateway and backgro
 
 **Depends on** [P01-01](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices), [R5-01](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts).
 
-**Schedule · 2026-12-21.** Resume the remaining Relavium work [after the MVP release](handoffs.md#resume-after-the-relavium-mvp). Preserve the isolated examples and the acceptance criteria below.
+**Schedule amendment · 2026-12-21.** The owner brought the isolated Relavium work forward during MVP review. The [client source check](p01-evidence.md#relavium-account-reader) passed. Repeat the [release checks](handoffs.md#resume-after-the-relavium-mvp) on the shipped tag before final acceptance.
 
 Own the service contracts for accounts, device approval, offer views, admission, streaming, errors, withdrawal, usage and payment events. Include a bounded customer charge or verified plan basis for local budget checks, opaque route and price references, and an authenticated status lookup for uncertain attempts. Agree on which requests can be repeated, version negotiation, expiry, monetary precision, request identity, redaction and unsupported features.
 
