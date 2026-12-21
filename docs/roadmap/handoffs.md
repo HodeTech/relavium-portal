@@ -16,6 +16,8 @@ Use the following split for isolated R5-01 and P01-03 comparisons. Relavium owns
 | Account, limits, device approval, dispatch, usage and order status | Portal owns the [versioned contracts](../reference/service-contracts.md#isolated-pilot-1), service authority and durable outcomes. | Relavium must consume account and window examples offline, reject incompatible revisions and preserve an uncertain attempt for status lookup. |
 | Signed technical seed and publication | Catalog authors technical candidates. Relavium owns the official reader. Portal selects approved Managed offers. | Repeat the version and withdrawal checks when either reader or source changes. |
 
+For [Relavium Access](../product-scope.md#relavium-access), [R5-08](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-08-add-managedgatewayprovider) owns one `ManagedGatewayProvider` behind the client provider interface. Keep the Relavium provider entry separate from direct adapters. Require explicit selection, approved device credentials and a compatible Portal contract. Route an uncertain result to [R5-09 status lookup](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-09-handle-interruption-and-replay) before considering another attempt. Leave provider keys and upstream dispatch inside the gateway. Preserve account-free personal connections.
+
 Keep legacy login commands, domain references and disputed commercial ownership with [P00-05](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) and R5-00. Desktop and VS Code qualification follow their separate host tasks.
 
 ## Resume after the Relavium MVP

@@ -1,0 +1,76 @@
+import { Readiness } from "@portal/operations";
+import type { worker } from "./main.ts";
+
+type Monitor = ReturnType<ReturnType<typeof worker>["observations"]>;
+type Probe = Parameters<Readiness["refresh"]>[0];
+type Every = (ms: number, task: () => void) => () => void;
+export type Schedule = {
+  signal: AbortSignal;
+  accounts: Probe;
+  admission: Probe;
+  gauges: () => unknown;
+  every?: Every;
+};
+
+const interval: Every = (ms, task) => {
+  const timer = setInterval(task, ms);
+  return () => clearInterval(timer);
+};
+
+function snapshot(read: Schedule["gauges"]) {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
+// One monitor per isolated host. Never await probes or delivery on the ingestion path.
+export function schedule(monitor: Monitor, options: Schedule) {
+  const { signal, every = interval } = options;
+  signal.throwIfAborted();
+  const accounts = new Readiness();
+  const admission = new Readiness();
+  const done = Promise.withResolvers<boolean>();
+  let latest: ReturnType<Monitor["finishIfDue"]>;
+  let sending: Promise<void> | undefined;
+  function pulse() {
+    if (signal.aborted) return;
+    void accounts.refresh(options.accounts);
+    void admission.refresh(options.admission);
+    const gauges = snapshot(options.gauges);
+    if (!signal.aborted) latest = monitor.finishIfDue(gauges) ?? latest;
+  }
+  function tick() {
+    if (signal.aborted || sending) return;
+    sending = monitor.tick().finally(() => {
+      sending = undefined;
+    });
+  }
+  const cancelPulse = every(5000, pulse);
+  const cancelTick = every(500, tick);
+  async function stop() {
+    cancelPulse();
+    cancelTick();
+    accounts.stop();
+    admission.stop();
+    // Tick has its own 200 ms limit. A timed-out receiver may still be running.
+    const deadline = AbortSignal.timeout(500);
+    await sending;
+    done.resolve(monitor.drain(deadline));
+  }
+  signal.addEventListener("abort", stop, { once: true });
+  pulse();
+  return {
+    accounts: { response: () => accounts.response() },
+    admission: { response: () => admission.response() },
+    terminal: (value: unknown) => !signal.aborted && monitor.terminal(value),
+    terminalFor: (series: unknown, value: unknown) =>
+      !signal.aborted && monitor.terminalFor(series, value),
+    capacityRefusal: (ended: number, delay: number) =>
+      !signal.aborted && monitor.capacityRefusal(ended, delay),
+    resume: (reason: Parameters<Monitor["resume"]>[0]) => !signal.aborted && monitor.resume(reason),
+    status: () => ({ ...monitor.status(), unclosed: monitor.unclosed(), latest }),
+    stopped: done.promise,
+  };
+}

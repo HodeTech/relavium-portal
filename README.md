@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Isolated development authorized**
 
-Relavium Portal will manage customer accounts, subscriptions and metered model calls for locally running agents and workflows. A customer can use a personal provider key without an account. Managed access starts with an approved device, an explicit model choice and a request. Portal coordinates the three Managed repositories. HodeTech develops [UptimeFinch for public service health](docs/reference/uptimefinch.md) in parallel.
+Relavium Portal will manage customer accounts, subscriptions and metered model calls for locally running agents and workflows. A customer can use a personal provider key without an account. [Relavium Access](docs/product-scope.md#relavium-access) starts with an approved device, an explicit model choice and a request. Portal coordinates the three Managed repositories. HodeTech develops [UptimeFinch for public service health](docs/reference/uptimefinch.md) in parallel.
 
 | If you need to… | Start here |
 | --- | --- |

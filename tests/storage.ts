@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import postgres from "postgres";
 import { z } from "zod";
 
@@ -808,13 +810,76 @@ async function verifyConstraints() {
       error,
     );
 }
+// Compare the original rows, including generated IDs and timestamps, outside the
+// restored cluster. Only the digest lives in the private rehearsal directory.
+const manifest = join(config.socket, "history.sha256");
+async function historyDigest() {
+  const digest = createHash("sha256");
+  for (const table of [
+    "owners",
+    "devices",
+    "authority",
+    "access_history",
+    "purchases",
+    "receipts",
+    "invoices",
+    "outbox",
+    "delivered",
+    "postings",
+  ]) {
+    const rows =
+      await root`select to_jsonb(t)::text as body from pilot.${root(table)} t order by body`;
+    digest.update(JSON.stringify([table, rows.map((row) => row.body)]));
+  }
+  return digest.digest("hex");
+}
+
+async function reconcileFunding(deliveredB: boolean) {
+  const rows = await root`select owner_ref, d.event is not null as delivered,
+      f.operation=p.operation and f.micro_usd=p.micro_usd as funded,
+      u.micro_usd as debit, c.micro_usd as credit
+    from pilot.owners join pilot.purchases p using(scope)
+    join pilot.outbox o using(scope,purchase)
+    left join pilot.delivered d using(scope,event)
+    left join pilot.postings f on f.scope=p.scope and f.purchase=p.purchase and f.purpose='fund'
+    left join pilot.postings u on u.scope=p.scope and u.purchase=p.purchase and u.purpose='usage'
+    left join pilot.postings c on c.scope=p.scope and c.purchase=p.purchase and c.original=u.posting
+      and c.original_micro_usd=u.micro_usd and c.purpose='correction'
+    order by owner_ref`;
+  assert.deepEqual(
+    rows.map((r) => [r.owner_ref, r.delivered, r.funded, r.debit, r.credit]),
+    [
+      ["owner-a", true, true, "-1000000", "125000"],
+      ["owner-b", deliveredB, deliveredB ? true : null, null, null],
+    ],
+  );
+  assert.equal(await count(root, "postings"), deliveredB ? 4 : 3);
+}
+
 async function check() {
+  const original = readFileSync(manifest, "utf8");
+  assert.equal(await historyDigest(), original);
   await verifyDefiners(root);
-  await verifyPrivileges();
   await verifyStoredInputs();
   await verifyConstraints();
   await verifyHistory();
   assert.equal(await count(root, "correction_audit"), 1);
+  const purchase = uuid.parse((await account`select purchase from pilot.purchases`)[0]?.purchase);
+  assert.equal(
+    await receiveConfirmed(input, "owner-a", receipt(payment), authorized, clock),
+    purchase,
+  );
+  const changed = { ...payment, amountUSD: "2.000000" };
+  await assert.rejects(
+    receiveConfirmed(
+      input,
+      "owner-a",
+      receipt(changed),
+      { ...authorized, amountUSD: changed.amountUSD },
+      clock,
+    ),
+    conflict,
+  );
   const job = (await legacy(worker)).event;
   assert.equal(await deliver(worker, job), false);
   assert.equal(await count(account, "postings"), 3);
@@ -827,12 +892,18 @@ async function check() {
     )[0]?.debit,
     "-1000000",
   );
+  await reconcileFunding(false);
+  assert.equal(await historyDigest(), original);
+  // Privilege checks intentionally add an audit record for each grant change.
+  await verifyPrivileges();
   const pending = connect("worker_b");
   assert.equal(await count(pending, "delivered"), 0);
-  assert.equal(
-    await deliver(pending, uuid.parse((await pending`select event from pilot.outbox`)[0]?.event)),
-    true,
-  );
+  const event = uuid.parse((await pending`select event from pilot.outbox`)[0]?.event);
+  assert.equal(await deliver(pending, event), true);
+  const settled = await historyDigest();
+  assert.equal(await deliver(pending, event), false);
+  assert.equal(await historyDigest(), settled);
+  await reconcileFunding(true);
   // Reusing a local attempt reference in a different tenant is valid.
   const attempt = z
     .string()
@@ -851,8 +922,11 @@ async function check() {
   assert.equal(await balance(account), "125000");
 }
 try {
-  if (process.argv[2] === "seed") await setup();
-  else if (process.argv[2] === "restore") {
+  if (process.argv[2] === "seed") {
+    await setup();
+    await reconcileFunding(false);
+    writeFileSync(manifest, await historyDigest(), { flag: "wx", mode: 0o600 });
+  } else if (process.argv[2] === "restore") {
     await check();
     await stressCorrections();
   } else assert.fail();

@@ -4,6 +4,12 @@
 
 The [product record](analysis/private/product-decisions.md) sets commercial scope. [Delivery checkpoints](roadmap/README.md#release-boundaries) identify when each audience may use the product. These journeys identify the observable result and the team that proves it.
 
+## Relavium Access
+
+**Owner decision · 2026-12-21.** Use **Relavium Access** in English and Turkish for the service that lets customers choose a model and send selected calls through Relavium. Keep **Relavium** as the official provider name and **Managed inference** as the engineering term. Portal and Admin remain distinct workspaces. The name grants no access, changes no identifier or price and implies no automatic switch from a personal key. Workflows and history remain local. See the [CLI handoff](roadmap/handoffs.md#cli-contract-ownership).
+
+## Journeys
+
 | Journey | Starting condition | Outcome and recovery | Verification |
 | --- | --- | --- | --- |
 | Check service health | A visitor cannot sign in or a Managed call is slow | Open `status.relavium.ai` independently. Check affected components, freshness and updates. A public notice cannot confirm the outcome of a personal request. | [UptimeFinch checks](roadmap/verification.md#uptimefinch-acceptance) |

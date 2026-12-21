@@ -1,6 +1,8 @@
 import { scope } from "@portal/config";
 import { notice, type Traffic } from "@portal/contracts";
-import { Exporter, Minute, terminalTime } from "@portal/operations";
+import { Exporter, Minute, primarySeries, terminalTime } from "@portal/operations";
+
+import { type Schedule, schedule } from "./schedule.ts";
 
 // Supplied by the private harness. A serialized service setting cannot install a sink.
 type Receiver = {
@@ -111,18 +113,21 @@ export function worker(input: unknown) {
         following = undefined;
         return { internal, missed, queued };
       }
+      function terminalFor(series: unknown, value: unknown) {
+        const slot = select(terminalTime(value));
+        const outcome = slot?.recordFor(series, value, slot === current ? following : current);
+        if (outcome === "rejected") rejected++;
+        return outcome === "collected";
+      }
       return {
-        terminal(value: unknown) {
-          const slot = select(terminalTime(value));
-          const outcome = slot?.record(value, slot === current ? following : current);
-          if (outcome === "rejected") rejected++;
-          return outcome === "collected";
-        },
+        terminal: (value: unknown) => terminalFor(primarySeries, value),
+        terminalFor,
         capacityRefusal(ended: number, delay: number) {
           const accepted = select(ended)?.capacityRefusal(delay);
           if (accepted === false) rejected++;
           return accepted ?? false;
         },
+        unclosed: () => (current?.collected ?? 0) + (following?.collected ?? 0),
         nextBoundary: () => (current ? current.start + 60000 : undefined),
         finishIfDue,
         finish(gauges: unknown) {
@@ -137,4 +142,14 @@ export function worker(input: unknown) {
       };
     },
   };
+}
+
+// Explicit private host entry. Importing the worker never starts timers or transport.
+export function scheduleObservations(
+  input: unknown,
+  clock: () => number,
+  sink: Receiver,
+  options: Schedule,
+) {
+  return schedule(worker(input).observations(clock, sink), options);
 }

@@ -1,6 +1,6 @@
 # P01 evidence
 
-Each result describes its named revision and environment. Earlier reader coverage, UI states, ports and test totals are historical. Start with the [offline client comparison](#relavium-account-reader), the [Master merge verification](#pr-1-merge-verification), the [review disposition](#review-disposition) and the [remaining acceptance criteria](#remaining-p01-acceptance).
+Each result describes its named revision and environment. Earlier reader coverage, UI states, ports and test totals are historical. Start with the [latest isolated checks](#isolated-foundation-follow-up), the [Helsinki probe](#helsinki-receiver-and-owner-probe), the [offline client comparison](#relavium-account-reader), the [Master merge verification](#pr-1-merge-verification), the [review disposition](#review-disposition) and the [remaining acceptance criteria](#remaining-p01-acceptance).
 
 **Initial isolated checks · 2026-12-19 · Codex · development · P00-08.** Clean documentation baseline `0346274`. Darwin arm64, Node 22.23.1. These checks used synthetic inputs without deployment or external integrations. Later [Helsinki operations](#cx33-retirement-and-test-approval) used separate owner authority. Recheck changed inputs at their consumers.
 
@@ -286,9 +286,9 @@ The [register](tracking.md#p01) accepts P01-01 and then P01-02 for isolated use.
 
 - **P01-03** has a [verified offline client](#relavium-account-reader). Relavium still needs the [released MVP comparison](handoffs.md#resume-after-the-relavium-mvp), a supported version range and host approval. Check the selected version before any real exchange.
 - **P01-04** requires [review and fresh storage checks](handoffs.md#resume-after-the-relavium-mvp) immediately after P01-03 acceptance.
-- **P01-05 · Helsinki.** [Master validation](#pr-1-merge-verification) passed. The [last operator record](#cx33-retirement-and-test-approval) identifies the legacy receiver at `3a64211`. Verify the installed version, pause dispatch and [upgrade the dedicated receiver](../../infra/hetzner/test-deploy/README.md#portal-private-transport) before the first [owner Actions probe](../runbooks/helsinki-preview.md#publish-to-helsinki-test). Check both private origins and both release pointers. Leave a matching release selected. A changed pair needs a fresh owner dispatch and evidence of the served files and rollback path.
+- **P01-05 · Helsinki.** The [upgrade and owner probe](#helsinki-receiver-and-owner-probe) passed. A changed Portal and Admin pair needs separate [owner approval](../runbooks/helsinki-preview.md#publish-to-helsinki-test), evidence of the served files and a verified rollback path.
 - **P01-05 · environment qualification.** [Option B](../decisions/0010-pilot-production.md) remains approved for design only. The infrastructure owner still needs an exact quote, approved access matrix and evidence of staging isolation and reversal. Keep paid allocation and installation deferred until deployment readiness and separate owner approval. Apply the [production readiness plan](../runbooks/production-readiness.md) and the [integration prerequisites](entry-review.md#real-integration) before any connected work.
-- **P01-06** has reviewed local incident and delivery results. After P01-04 and P01-05 acceptance, Portal must recheck those results against the accepted storage and environment boundaries. Qualify scheduling, shutdown and separate route and operation totals beyond the [single-series fixture](../reference/operations.md#isolated-observation-profile). Keep independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#uptimefinch-acceptance).
+- **P01-06** has [isolated scheduler and traffic tests](#isolated-foundation-follow-up). Recheck the safeguards against the accepted P01-04 and P01-05 boundaries. Keep process supervision, independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#uptimefinch-acceptance).
 
 **Review prompt.** Review the changes since `e19d62c`. Check the actual workspace identity after a script swap and the source totals after repeated receipts. Confirm that stored history cannot reinstate a retired public family. Retain historical late-event results separately from the corrected reader.
 
@@ -490,3 +490,30 @@ Use the [register](tracking.md#p01) for full acceptance and the [remaining check
 **Independent review.** Round one identified catalog-specific number spelling and an invalid error lifetime classified as stale. Two new regression tests failed before correction. The reader now validates integer values under the account schema and rejects impossible validity ranges before checking the clock. Fresh reviewers checked the corrected reader and isolation. The final 232 tests and sample were repeated after the second review flagged the earlier evidence date.
 
 Only this exact pair supplies the isolated input. Follow the [release handoff](handoffs.md#resume-after-the-relavium-mvp) before closing R5-01 and P01-03. Repeat the P01-04 review immediately after P01-03 acceptance. No external integration follows from these results.
+
+## Helsinki receiver and owner probe
+
+**2026-12-21 · P01-05 · Codex · operator-authorized CX33 maintenance and one owner-approved probe.** [PR 1](https://github.com/HodeTech/relavium-portal/pull/1) merged into Master at `116c7c03b2562d3fe423a853c2713788f63de11f`. The [operator procedure](../../infra/hetzner/test-deploy/README.md#portal-private-transport) applies to the dedicated Portal listener only.
+
+| Check and environment | Observed result | Verdict |
+| --- | --- | --- |
+| Clean Master · Darwin arm64 | Frozen offline install, CI, preview and 53 of 55 Python checks passed. Caddy and systemd checks skipped locally. The workstation comparison found the expected Portal index difference from the selected release. | PASS |
+| CX33 · maintenance | With dispatch disabled, no running delivery and a separate recovery session, saved the `3a64211` files under root-only custody. Installed only the receiver, dedicated SSH policy and listener unit from the reviewed merge. Verified all three hashes, policy, service limits and unit. Restarted only that listener. Kept the operator backup and disarmed timed recovery after verification. | PASS |
+| CX33 · private access | Two local probes returned `portal ready ../1143552 previous=none`. Both private UI origins passed. Shared service processes, release links, keys and firewall were unchanged. After maintenance the preview slice reported 223,653,888 bytes and 35 tasks within 3 GiB and 192 tasks. | PASS |
+| [Owner probe](https://github.com/HodeTech/relavium-portal/actions/runs/50833653426) · GitHub Actions | Both jobs passed on the exact Master commit. Python ran 55 tests with one skip. Runner and workstation agreed on the [six candidate hashes and test.tar digest](#verified-implementation-and-digests). The runner verified the dedicated connection, new response format and HTTPS challenges. Readiness remained `probe`. | PASS |
+| Helsinki · served content | All six authenticated files still matched [1143552](../../tests/fixtures/preview-1143552.json) after the run. Portal and Admin returned 200 after the challenge. API and gateway remained reserved at 503 after authentication. Website, Catalog and the three UptimeFinch test hosts passed their expected checks. | PASS |
+| Application publication, production and external business integrations | Outside this approval. Keep the current pair selected. Do not replay the run. A new operation requires separate approval under [ADR-0011](../decisions/0011-portal-test-delivery.md). | NOT RUN |
+
+For receiver recovery, locate the operator's root-only 2026-12-21 backup, verify the saved set and restore all three files together under a separately authorized maintenance window. Validate the policy and unit and recheck the private listener without moving either application pointer. Keep readiness disabled if the legacy response returns.
+
+## Isolated foundation follow-up
+
+**2026-12-21 · Codex · development after `946190c` · P00-08 · Darwin arm64, Node 22.23.1 and Bun 1.5.0.** The [product naming decision](../product-scope.md#relavium-access) applies to the local UI. The [client adapter](handoffs.md#cli-contract-ownership) remains with Relavium.
+
+| Check and environment | Observed result | Verdict |
+| --- | --- | --- |
+| P01-04 · disposable PostgreSQL | [Storage rehearsal](../../tests/storage.ts) matched a private digest of all ten scoped tables before and after cold restore. Both owners reused the same external identifiers. The delivered purchase retained its invoice, funding, signed debit, linked correction and 125,000 micro-USD balance. Replaying the same receipt or outbox job changed no history. A conflicting amount failed. The pending owner received exactly one 1,000,000 micro-USD credit after restore. | PASS |
+| P01-05 · isolated staging rehearsal | The five builds passed CI. Built services refused live configuration and external callbacks. Checkout, callback and inference paths stayed unavailable. Portal and Admin retained their separate workspace identities with the new name in English and Turkish at 320 CSS pixels. | PASS |
+| P01-06 · isolated worker | [Controlled timers](../../tests/observation-runtime.ts) kept readiness responsive with a stuck account probe, rejected late readiness after stop and bounded a stalled delivery. The built host started and stopped the default timers. Three 20-attempt groups independently reported operational, down and degraded. Only the primary counts entered the local receiver. | PASS |
+| P01-06 · offline readers | `pnpm run test:status` reproduced the [four pinned results](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader), including three historical 202 responses and the corrected 422 for a new event one millisecond late. | PASS |
+| Full P01 acceptance | See [remaining dependencies](#remaining-p01-acceptance) for the released client, subsequent storage review, infrastructure approval and integrated qualification. | BLOCKED |

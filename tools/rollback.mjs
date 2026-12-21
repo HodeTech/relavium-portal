@@ -65,7 +65,8 @@ for (const app of ["api", "gateway", "worker"]) {
 await assert.rejects(loadServers(work), assert.AssertionError);
 assert.equal(globalThis.rollbackProbe, undefined);
 
-const [{ api, projectAccount }, { gateway, lookup }, { worker }] = await loadServers();
+const [{ api, projectAccount }, { gateway, lookup }, { worker, scheduleObservations }] =
+  await loadServers();
 
 for (const factory of [api, gateway, worker]) {
   for (const extra of [
@@ -229,6 +230,27 @@ try {
       assert.equal((await app.request(path, { method: "POST" })).status, 404);
   }
   assert.notEqual(worker(rehearsal).config.namespace, task.config.namespace);
+  const host = new AbortController();
+  const runtime = scheduleObservations(
+    rehearsal,
+    Date.now,
+    {
+      environment: rehearsal.environment,
+      accept: async () => assert.fail("unexpected delivery"),
+    },
+    {
+      signal: host.signal,
+      accounts: async () => true,
+      admission: async () => true,
+      gauges: () => ({ paymentLagMs: 0, reservationAgeMs: 0, releaseDrift: false }),
+    },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const services = [api(rehearsal, runtime.accounts), gateway(rehearsal, runtime.admission)];
+  for (const app of services) assert.equal((await app.request("/health/ready")).status, 200);
+  host.abort();
+  assert.ok(await runtime.stopped);
+  for (const app of services) assert.equal((await app.request("/health/ready")).status, 503);
   assert.equal(external, 0);
 } finally {
   globalThis.fetch = fetchOutside;
