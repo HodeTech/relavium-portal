@@ -1,0 +1,233 @@
+import type { Language } from "@portal/contracts";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "./private.css";
+
+export function renderWorkspace(view: ReactNode) {
+  const root = document.getElementById("root");
+  if (!root) return;
+  root.classList.add("workspace");
+  createRoot(root, {
+    onUncaughtError: () => {
+      root.replaceChildren();
+      const p = document.createElement("p");
+      p.role = "alert";
+      p.textContent =
+        document.documentElement.lang === "tr" ? "Sayfayı yenileyin." : "Reload this page.";
+      root.append(p);
+    },
+  }).render(view);
+}
+const errors = {
+  unavailable: [
+    "We couldn’t confirm the result. Refresh to check before trying again.",
+    "Sonucu doğrulayamadık. Tekrar denemeden önce sayfayı yenileyin.",
+  ],
+  denied: [
+    "Access denied. Check the account and try again.",
+    "Erişim reddedildi. Hesabı kontrol edip yeniden deneyin.",
+  ],
+  recent: [
+    "Sign out and back in to link a provider.",
+    "Hesap bağlamak için çıkış yapıp tekrar giriş yapın.",
+  ],
+  conflict: [
+    "Something changed. Review the latest details before continuing.",
+    "Bilgiler değişti. Devam etmeden önce güncel durumu inceleyin.",
+  ],
+  code: [
+    "That code is invalid or expired. Check your email or request another code.",
+    "Kod geçersiz veya süresi dolmuş. E-postanızı kontrol edin ya da yeni kod isteyin.",
+  ],
+  session: ["Your session ended. Sign in again.", "Oturumunuz sona erdi. Yeniden giriş yapın."],
+  wait: [
+    "Wait 30 seconds before requesting another code.",
+    "Yeni bir kod istemeden önce 30 saniye bekleyin.",
+  ],
+  link: [
+    "Sign in by email first. Then link this method in Account.",
+    "Önce e-posta ile giriş yapın. Ardından Hesap bölümünden bu yöntemi bağlayın.",
+  ],
+  invalid: ["Check your entries and try again.", "Bilgileri kontrol edip yeniden deneyin."],
+};
+export function notice(reason: string, lang: Language) {
+  const pair = Object.entries(errors).find(([key]) => key === reason)?.[1] ?? errors.unavailable;
+  return pair[lang === "tr" ? 1 : 0];
+}
+async function send(path: string, body: unknown) {
+  const response = await fetch(`/private/v1/${path}`, {
+    method: "POST",
+    cache: "no-store",
+    redirect: "error",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
+  const data: unknown = await response.json();
+  if (!response.ok)
+    throw new Error(
+      data && typeof data === "object" && "error" in data && typeof data.error === "string"
+        ? data.error
+        : "unavailable",
+    );
+  return data;
+}
+export function useWorkspace<T extends { language?: Language }>(
+  path: "account" | "staff",
+  decode: (value: unknown) => T,
+) {
+  const [lang, setLang] = useState<Language>(() =>
+    new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
+  );
+  const [user, setUser] = useState<T | null>();
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const generation = useRef(0);
+  const refresh = useCallback(
+    async (body?: unknown, success = "", read = true) => {
+      const run = ++generation.current;
+      setBusy(true);
+      setError("");
+      setDone("");
+      const current = () => generation.current === run;
+      try {
+        const result = body ? await send(path, body) : undefined;
+        if (!current()) return;
+        if (read) {
+          const value = decode(await send(path, { action: "view" }));
+          if (!current()) return;
+          setUser(value);
+          if (value.language) setLang(value.language);
+        }
+        setDone(success);
+        return result;
+      } catch (e) {
+        if (!current()) return;
+        const reason = e instanceof Error ? e.message : "unavailable";
+        if (reason === "session" || !body) {
+          setUser(null);
+          if (!body && reason === "session") return;
+        }
+        if (reason === "conflict" || reason === "denied") {
+          try {
+            const value = decode(await send(path, { action: "view" }));
+            if (current()) setUser(value);
+          } catch {
+            if (current()) setUser(null);
+          }
+        }
+        if (current()) setError(reason);
+      } finally {
+        if (current()) setBusy(false);
+      }
+    },
+    [path, decode],
+  );
+  useEffect(() => {
+    const update = () => {
+      void refresh();
+    };
+    const clear = () => {
+      generation.current++;
+      setUser(undefined);
+      setDone("");
+      setError("");
+      setBusy(true);
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) update();
+    };
+    update();
+    window.addEventListener("pagehide", clear);
+    window.addEventListener("pageshow", restore);
+    const channel = new BroadcastChannel(path);
+    channel.onmessage = () => {
+      clear();
+      update();
+    };
+    return () => {
+      channel.close();
+      window.removeEventListener("pagehide", clear);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, [refresh, path]);
+  function signout() {
+    setUser(undefined);
+    void refresh({ action: "signout" }, "", false).then((result) => {
+      setUser(null);
+      if (result) {
+        const channel = new BroadcastChannel(path);
+        channel.postMessage("reset");
+        channel.close();
+      }
+    });
+  }
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title = `Relavium Access · ${path === "account" ? "Portal" : lang === "en" ? "Admin" : "Yönetim"}`;
+  }, [lang, path]);
+  return { user, busy, lang, setLang, error, setError, done, setDone, refresh, signout };
+}
+export function Frame({
+  lang,
+  staff = false,
+  busy,
+  error,
+  done,
+  toggle,
+  signout,
+  children,
+}: Readonly<{
+  lang: Language;
+  staff?: boolean;
+  busy: boolean;
+  error: string;
+  done: string;
+  toggle: () => void;
+  signout: (() => void) | undefined;
+  children: ReactNode;
+}>) {
+  const tr = lang === "tr";
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <svg width="26" height="26" aria-hidden="true" viewBox="0 0 28 28">
+            <path
+              fill="currentColor"
+              d="M2 3h14a9 9 0 0 1 2 17l7 6h-9L4 15h12a3 3 0 0 0 0-6H2zM2 20l7 6H2z"
+            />
+          </svg>
+          Relavium Access
+        </div>
+        <div className="actions">
+          <button type="button" disabled={busy} lang={tr ? "en" : "tr"} onClick={toggle}>
+            {tr ? "English" : "Türkçe"}
+          </button>
+          {signout && (
+            <button type="button" disabled={busy} onClick={signout}>
+              {tr ? "Çıkış yap" : "Sign out"}
+            </button>
+          )}
+        </div>
+      </header>
+      <main>
+        <div className="bar">
+          {staff ? (tr ? "Yönetim" : "Admin") : "Portal"} ·{" "}
+          {tr ? "Yerel deneme" : "Local rehearsal"}
+        </div>
+        <div className="message" role="status">
+          {busy ? (tr ? "Kontrol ediliyor…" : "Checking…") : done}
+        </div>
+        {error && (
+          <p className="error" role="alert">
+            {notice(error, lang)}
+          </p>
+        )}
+        <div aria-busy={busy}>{children}</div>
+      </main>
+    </>
+  );
+}

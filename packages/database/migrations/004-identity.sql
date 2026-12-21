@@ -1,0 +1,76 @@
+-- Atomic expansion of the disposable writer. No permission on existing money tables.
+DO $migration$
+BEGIN
+SET LOCAL lock_timeout='2s';
+SET LOCAL search_path=pg_catalog,pg_temp;
+CREATE ROLE p_identity LOGIN;
+CREATE SCHEMA identity;
+GRANT USAGE ON SCHEMA identity TO p_identity;
+SET LOCAL search_path=identity,pg_catalog,pg_temp;
+
+CREATE TABLE principal (
+  id text PRIMARY KEY, email text NOT NULL UNIQUE CHECK(email=lower(email)),
+  name text NOT NULL, image text, "emailVerified" boolean NOT NULL CHECK ("emailVerified"),
+  "createdAt" timestamptz NOT NULL, "updatedAt" timestamptz NOT NULL
+);
+CREATE TABLE session (
+  id text PRIMARY KEY, "userId" text NOT NULL REFERENCES principal, token text UNIQUE NOT NULL,
+  "expiresAt" timestamptz NOT NULL, "createdAt" timestamptz NOT NULL, "updatedAt" timestamptz NOT NULL,
+  "userAgent" text, "ipAddress" text
+);
+CREATE INDEX session_owner ON session("userId");
+CREATE TABLE verification (
+  id text PRIMARY KEY, identifier text NOT NULL UNIQUE, value text NOT NULL,
+  "expiresAt" timestamptz NOT NULL, "createdAt" timestamptz NOT NULL, "updatedAt" timestamptz NOT NULL
+);
+CREATE TABLE account (
+  id text PRIMARY KEY, "userId" text NOT NULL REFERENCES principal,
+  "providerId" text NOT NULL CHECK ("providerId" IN ('github','google')), "accountId" text NOT NULL,
+  "accessToken" text, "refreshToken" text, "idToken" text, "accessTokenExpiresAt" timestamptz,
+  "refreshTokenExpiresAt" timestamptz, scope text, password text,
+  CHECK (num_nonnulls("accessToken","refreshToken","idToken","accessTokenExpiresAt","refreshTokenExpiresAt",scope,password)=0),
+  "createdAt" timestamptz NOT NULL DEFAULT now(), "updatedAt" timestamptz NOT NULL DEFAULT now(),
+  UNIQUE("providerId","accountId"), UNIQUE("userId","providerId")
+);
+CREATE TABLE claims (event uuid PRIMARY KEY, accepted_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE challenge (email text PRIMARY KEY, recovery boolean NOT NULL, sent timestamptz NOT NULL);
+GRANT DELETE ON account TO p_identity;
+GRANT INSERT ON claims TO p_identity;
+GRANT SELECT,INSERT,UPDATE ON challenge TO p_identity;
+CREATE TABLE member (
+  principal text PRIMARY KEY REFERENCES principal, scope uuid NOT NULL UNIQUE REFERENCES pilot.owners,
+  plan text NOT NULL DEFAULT 'Free' CHECK(plan='Free'),
+  language text NOT NULL CHECK(language IN ('en','tr')),
+  currency text NOT NULL DEFAULT 'USD' CHECK(currency IN ('USD','TRY','EUR','GBP')),
+  revision integer NOT NULL DEFAULT 1, first_success timestamptz,
+  active boolean NOT NULL DEFAULT true
+);
+-- A trusted local completion source is the only writer of first success.
+CREATE ROLE p_completion LOGIN;
+GRANT USAGE ON SCHEMA identity TO p_completion;
+CREATE FUNCTION confirm_success(target uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+  UPDATE identity.member SET first_success=clock_timestamp(), revision=revision+1
+    WHERE scope=target AND first_success IS NULL;
+  RETURN FOUND;
+END
+$$;
+REVOKE ALL ON FUNCTION confirm_success(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION confirm_success(uuid) TO p_completion;
+CREATE FUNCTION enroll() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+  INSERT INTO pilot.owners(owner_ref,tenant,account,billing_owner)
+    VALUES('owner-'||gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid())
+    RETURNING scope INTO NEW.scope;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION enroll() FROM PUBLIC;
+CREATE TRIGGER enroll BEFORE INSERT ON member FOR EACH ROW EXECUTE FUNCTION enroll();
+GRANT SELECT,INSERT ON principal,account TO p_identity;
+GRANT SELECT,INSERT,UPDATE,DELETE ON session,verification TO p_identity;
+GRANT SELECT,INSERT(principal,language),UPDATE(language,currency,revision) ON member TO p_identity;
+END
+$migration$;

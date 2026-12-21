@@ -30,3 +30,17 @@ Resolve principal, authenticated session, tenant, billing owner, action, target,
 5. Account linking and recovery must establish control of the affected identity. A matching display name or unverified email alone cannot merge accounts. Do not duplicate a Free allowance. Device count or IP alone cannot justify a sharing warning.
 
 Use [decisions 83–85](../analysis/private/product-decisions.md#83-pilot-sign-in-methods), [staff permissions](../analysis/private/product-decisions.md#93-internal-admin-roles) and [device policy](../analysis/private/product-decisions.md#106-connected-cli-devices). For every allowed case test a second account, a revoked grant and direct API access.
+
+## Private authority profile
+
+[ADR-0012](../decisions/0012-isolated-accounts.md) covers this P02-only profile. The API owns the writer and checks current authority inside the transaction. Portal and Admin on separate reserved origins consume only their own projections. Use synthetic verified addresses under example.invalid. Reject mismatched origin, unrecognized intent, stale scope, unverified identity and missing proofs. Never send provider assertions, polling proof or browser session values to the UI projection or an observation sink.
+
+- A new verified identity creates one individual scope and Free membership. Require an existing account holder to sign in and explicitly link a second provider with the same verified address. Uniqueness covers issuer and subject and one link per issuer per account. Reject conflicts. Email recovery uses a fresh one-time sign-in proof and ends previous access. Refuse recovery without mailbox control.
+- Keep device review separate from sign-in. Follow [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5) for pending and slowdown. A host holds the private code. The browser sees only the public code, account and device. On uncertain consumption start a new approval after checking connected devices. A receipt cannot restore a credential.
+- Recheck the current role and scope before any privileged decision. Staff authentication and platform ownership come from separate trusted inputs. Keep an append-only audit. A permitted rehearsal never executes a refund, sends a request or publishes an offer.
+
+### Private account calls
+
+Only the in-process private app accepts a same-origin JSON POST to `/private/v1/account` from `https://portal.invalid`. See [v1 actions and view](../../packages/contracts/src/access.ts). The browser never selects an issuer subject. A local adapter receives an audience-bound request nonce and consumes one synthetic event. The session cookie expires after one hour without sliding. A link requires a session less than five minutes old. Require exact verified email and reject a conflicting issuer binding. A verified recovery ends the other sessions and removes linked providers. A user can link again after a fresh sign-in. Rate limit code delivery to one per address per 30 seconds, expire after five minutes and allow three guesses.
+
+The identity writer inserts membership once under an email lock. The [migration](../../packages/database/migrations/004-identity.sql) creates the P01 tenant, account and payer with the Free entitlement in the same transaction. Only the completion role may confirm first success. This is a trusted fixture input until P05. No browser operation starts usage or grants funds. Re-read after a conflict or lost response. The static preview has no private routes. Keep existing pilot-1 and pilot-2 contracts separate from this private exercise.

@@ -2,6 +2,9 @@ import { scope } from "@portal/config";
 import { decodeObject, envelope, read, revision } from "@portal/contracts";
 import { Readiness } from "@portal/operations";
 import { Hono } from "hono";
+import { customer } from "./access/accounts.ts";
+import { portal } from "./access/auth.ts";
+import { endpoint, type LocalServices } from "./access/common.ts";
 
 export function api(input: unknown, health: Pick<Readiness, "response"> = new Readiness()) {
   scope(input, "api");
@@ -33,4 +36,10 @@ export function projectAccount(
   const projection = envelope.safeParse({ ...value, version: target });
   if (!projection.success) throw new Error("unavailable");
   return projection.data;
+}
+
+export function privateAccounts(input: unknown, services: LocalServices) {
+  const app = api(input);
+  app.route("/private/v1/account", endpoint(services, portal, customer));
+  return app;
 }

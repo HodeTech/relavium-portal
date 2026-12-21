@@ -13,9 +13,10 @@
     "test:stack": "node tools/isolated.mjs stack",
     "build": "node tools/releases.mjs",
     "test": "node tools/isolated.mjs test",
-    "ci": "pnpm lint && pnpm typecheck && pnpm test:stack && pnpm build && pnpm test && pnpm test:storage",
+    "ci": "pnpm lint && pnpm typecheck && pnpm test:stack && pnpm build && pnpm test && pnpm test:storage && pnpm test:accounts",
     "check:preview": "node tools/isolated.mjs preview",
     "test:status": "node tools/isolated.mjs status",
+    "test:accounts": "node tools/isolated.mjs accounts",
     "test:storage": "node tools/isolated.mjs storage"
   },
   "devDependencies": {

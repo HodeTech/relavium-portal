@@ -1,3 +1,4 @@
+export * from "./access.ts";
 export * from "./permissions.ts";
 export * from "./revision.ts";
 export * from "./service.ts";

@@ -1,0 +1,19 @@
+# P02 isolated evidence
+
+**2026-12-21 · Codex · development · Darwin arm64 · disposable PostgreSQL and offline Chromium.** [Isolation scope](entry-review.md#isolated-development) and [tasks](p02-accounts.md). English and Turkish, synthetic identities and local message capture only.
+
+## Inputs
+
+| Check | Observed | Verdict |
+| --- | --- | --- |
+| P01-03/04/05/06 at 36261b3 · pnpm run ci | Repeated [reviewed inputs](p01-evidence.md#isolated-foundation-follow-up) before P02. 61 examples, configuration isolation, builds, offline reversal, scoped grants, concurrent corrections, cold restore and private readiness passed. Consume only these local behaviors. | PASS |
+| Real integration | P00-07 and full direct inputs pending. Owners must repeat with qualified providers, mail, CLI, staff authentication and integrated services before acceptance. | NOT RUN |
+| Better Auth 1.7.31 · throwaway Bun candidate on 36261b3 | Initial adapter read needed optional credential columns. | FAIL |
+| Candidate retest · private PostgreSQL 16.16 | Applied 001–004, allowed only null credential fields, exercised email sign-in, unique issuer link, separate signed Admin cookie context, invalid origin 403 and sign-out invalidation. Use the committed suite for continuing qualification. | PASS |
+
+## Account and onboarding
+
+| Check | Observed | Verdict |
+| --- | --- | --- |
+| P02-01 local candidate · pnpm test:accounts | Applied 004 after interrupted expansion. Concurrent sign-in gave one success, one refusal. Verified issuer binding, recovery, expiry, revocation and three unique tenants and payers after restore with no posting. | PASS |
+| P02-02 local candidate · pnpm build and pnpm test:accounts | Initial keyboard navigation lost focus to a late animation frame. Moved focus at layout commit. Both offline journeys passed at 1180 and 320 CSS pixels with restored service data, keyboard and touch. Only an independent completion changed the default on reload. | PASS |

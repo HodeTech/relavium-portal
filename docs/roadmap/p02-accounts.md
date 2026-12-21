@@ -12,6 +12,8 @@ Give an individual immediate Free access. Keep identity, device approval, provid
 
 **[Isolated development](entry-review.md#isolated-development).** Use disposable individuals, a local identity service and captured messages. Run device approval against a private client. Disable external sign-in, real mail delivery and public registration.
 
+Use [ADR-0012](../decisions/0012-isolated-accounts.md) and the [private authority profile](../reference/access-control.md#private-authority-profile) for the isolated implementation. [Evidence](p02-evidence.md) separates local checks from integration.
+
 ## Work and acceptance
 
 ### P02-01 Create and recover an account

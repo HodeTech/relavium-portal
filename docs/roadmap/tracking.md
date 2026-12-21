@@ -65,11 +65,11 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P02-01 Create and recover an account](p02-accounts.md#p02-01-create-and-recover-an-account) | P01-04, P01-05 | Planned | — |
-| [P02-02 Build localized onboarding](p02-accounts.md#p02-02-build-localized-onboarding) | P02-01 | Planned | — |
-| [P02-03 Provide device approval](p02-accounts.md#p02-03-provide-device-approval) | P02-01, P01-03 | Planned | — |
-| [P02-04 Manage sessions and sharing signals](p02-accounts.md#p02-04-manage-sessions-and-sharing-signals) | P02-03, P02-02 | Planned | — |
-| [P02-05 Separate staff privileges](p02-accounts.md#p02-05-separate-staff-privileges) | P02-01, P01-06 | Planned | — |
+| [P02-01 Create and recover an account](p02-accounts.md#p02-01-create-and-recover-an-account) | P01-04, P01-05 | In progress | Codex · 2026-12-21 · [Local inputs](p02-evidence.md) |
+| [P02-02 Build localized onboarding](p02-accounts.md#p02-02-build-localized-onboarding) | P02-01 | In progress | Codex · 2026-12-21 · [Local inputs](p02-evidence.md) |
+| [P02-03 Provide device approval](p02-accounts.md#p02-03-provide-device-approval) | P02-01, P01-03 | In progress | Codex · 2026-12-21 · [Local inputs](p02-evidence.md) |
+| [P02-04 Manage sessions and sharing signals](p02-accounts.md#p02-04-manage-sessions-and-sharing-signals) | P02-03, P02-02 | In progress | Codex · 2026-12-21 · [Local inputs](p02-evidence.md) |
+| [P02-05 Separate staff privileges](p02-accounts.md#p02-05-separate-staff-privileges) | P02-01, P01-06 | In progress | Codex · 2026-12-21 · [Local inputs](p02-evidence.md) |
 
 ## P03
 
