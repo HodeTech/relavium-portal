@@ -1,4 +1,11 @@
-import { type CustomerAction, hostAction, review } from "@portal/contracts";
+import {
+  type CustomerAction,
+  devicePage,
+  devicePageSize,
+  hostAction,
+  reference,
+  review,
+} from "@portal/contracts";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { portal } from "./auth.ts";
@@ -8,12 +15,23 @@ type Host = z.infer<typeof hostAction>;
 type Decision = Extract<CustomerAction, { action: "review" | "decide" | "revoke" | "acknowledge" }>;
 const stamp = (col: "activity" | "expiresAt") =>
   sql`floor(extract(epoch from ${sql.identifier(col)})*1000)::float8`;
-export async function connected(db: DB, id: string) {
-  return Array.from(
+// The caller holds the member lock. Session removal also retires the pilot device.
+export async function expireDevices(db: DB, id: string) {
+  return (
+    await db.execute(sql`delete from identity.session s using identity.connection c
+    where s.id=c.session_id and s."userId"=${id} and c.principal=${id} and s."expiresAt"<=clock_timestamp()`)
+  ).count;
+}
+export async function connected(db: DB, id: string, after?: string) {
+  const devices = Array.from(
     await db.execute(sql`select device,label,${stamp("activity")} as activity
  from identity.connection c join identity.session s on s.id=c.session_id and s."userId"=c.principal
- where principal=${id} and "expiresAt">clock_timestamp() order by device`),
+ where principal=${id} and "expiresAt">clock_timestamp()
+ ${after ? sql`and device>${after}` : sql``} order by device limit ${devicePageSize + 1}`),
   );
+  const more = devices.length > devicePageSize;
+  if (more) devices.pop();
+  return devicePage.parse({ devices, next: more ? devices.at(-1)?.device : null });
 }
 export async function decide(db: DB, auth: Auth, headers: Headers, id: string, input: Decision) {
   if (input.action === "acknowledge") {
@@ -112,7 +130,9 @@ async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | 
 async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) {
   const [owner] = await db.execute(sql`select principal,scope,sharing from identity.member
  where active and principal=(select "userId" from identity.session where token=${input.token}) for update`);
-  if (!owner || owner.sharing === "verify") return refuse();
+  if (!owner) return refuse();
+  await expireDevices(db, z.string().parse(owner.principal));
+  if (owner.sharing === "verify") return refuse();
   const [link] =
     await db.execute(sql`update identity.connection c set activity=clock_timestamp() from identity.session s
  where c.principal=${owner.principal} and s.id=c.session_id and s."userId"=c.principal and s.token=${input.token}
@@ -161,8 +181,20 @@ export async function host(db: DB, auth: Auth, _headers: Headers, body: unknown)
 // Local outbox. The private sink deduplicates by notice ID across retries.
 export async function deliverNotices(services: LocalServices) {
   await services.database.begin(async (db) => {
+    // Retire idle connections even if neither the terminal nor the browser returns.
+    await db`with owners as materialized (
+      select principal from identity.member m where exists (
+        select from identity.connection c join identity.session s on c.session_id=s.id
+        where c.principal=m.principal and s."expiresAt"<=now()
+      ) order by principal limit 100 for update skip locked
+    ) delete from identity.session s using identity.connection c, owners o
+      where c.principal=o.principal and c.session_id=s.id and s."expiresAt"<=now()`;
+    await db`delete from identity."deviceCode" where id in (
+      select id from identity."deviceCode" where "expiresAt"<now()-interval '10 minutes'
+      order by "expiresAt" limit 100 for update skip locked
+    )`;
     const events =
-      await db`select n.id,n.connected,c.label,m.language,p.email from identity.notice n
+      await db`select n.id,n.connected,c.device,c.label,m.language,p.email from identity.notice n
  join identity.connection c on n.device=c.device join identity.member m using(principal) join identity.principal p on p.id=m.principal
  where not delivered order by n.connected desc,n.id limit 100 for update of n`;
     for (const row of events) {
@@ -179,7 +211,7 @@ export async function deliverNotices(services: LocalServices) {
         to: row.email,
         subject,
         language: row.language,
-        body: `${subject} · ${row.label}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`,
+        body: `${subject} · ${row.label} · ${reference(row.device)}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`,
       });
       await db`update identity.notice set delivered=true where id=${row.id}`;
     }

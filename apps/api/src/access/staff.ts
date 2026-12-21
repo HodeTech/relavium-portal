@@ -28,6 +28,7 @@ async function signIn(db: DB, auth: Auth, services: LocalServices) {
       .count
   )
     return refuse();
+  await db.execute(sql`select revision from workforce.policy for share`);
   const [person] = await db.execute(
     sql`select id from workforce.principal where id=${a.subject} and active`,
   );
@@ -60,7 +61,8 @@ async function authorize(
   if (prior) {
     if (!prior.same) return refuse("conflict", 409);
     // A receipt never conveys permission to repeat the operation.
-    return reply({ recorded: true, outcome: prior.outcome });
+    if (prior.outcome === "allowed") return reply({ recorded: true, outcome: prior.outcome });
+    return prior.outcome === "conflict" ? refuse("conflict", 409) : refuse();
   }
   const [resource] =
     input.action === "save"
@@ -73,7 +75,7 @@ async function authorize(
     const next = revision + (change ? 1 : 0);
     if (change) await db.execute(sql`update workforce.policy set revision=${next}`);
     await db.execute(sql`insert into workforce.audit(actor,operation,action,target,scope,reason,outcome,prior_revision,revision,intent,before_state)
-   values(${actor},${operation},${action},${target},${outcome === "denied" ? null : (resource?.scope ?? null)},${input.reason},${outcome},${revision},${next},${intent}::jsonb,${JSON.stringify(before)}::jsonb)`);
+   values(${actor},${operation},${action},${target},${outcome === "allowed" ? (resource?.scope ?? null) : null},${input.reason},${outcome},${revision},${next},${intent}::jsonb,${JSON.stringify(before)}::jsonb)`);
     if (outcome === "allowed") return reply({ outcome, revision: next });
     return refuse(outcome, outcome === "conflict" ? 409 : 403);
   }
@@ -104,7 +106,7 @@ async function authorize(
       !resource ||
       !(
         await db.execute(
-          sql`select id from workforce.principal where id=${input.staff} and not owner and active`,
+          sql`select id from workforce.principal where id=${input.staff} and not owner and (active or not ${input.enabled})`,
         )
       ).length ||
       !(await db.execute(sql`select id from workforce.role where id=${input.role}`)).length
@@ -163,11 +165,12 @@ export async function staff(
           ? Array.from(await db.execute(sql`select * from workforce.role order by label`))
           : [],
         staff: owner
-          ? (
+          ? Array.from(
               await db.execute(
-                sql`select id from workforce.principal where active and not owner order by id`,
-              )
-            ).map((row) => row.id)
+                sql`select id,active from workforce.principal where not owner and (active or exists
+                    (select from workforce.assignment where staff=id)) order by active desc,id`,
+              ),
+            )
           : [],
         assignments: owner
           ? Array.from(

@@ -148,6 +148,7 @@ try {
     await migration("004-identity");
     await assert.rejects(migration("005-devices", true), /interrupted/);
     await migration("005-devices");
+    await assert.rejects(migration("006-staff", true), /interrupted/);
     await migration("006-staff");
     await identity();
     await staffSuite(root, db, staff);
@@ -157,7 +158,17 @@ try {
     assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
   } else {
     assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
+    assert.ok((await staff`select from workforce.session`).length);
+    const journal = await staff`select * from workforce.audit order by sequence`;
+    assert.ok(journal.length > 0);
+    assert.equal((await root`select from pilot.devices where active`).length, 1);
+    assert.equal((await db`select from identity."deviceCode" where status='approved'`).length, 1);
     await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
+    assert.equal((await db`select from identity."deviceCode"`).length, 0);
+    assert.equal((await root`select from pilot.devices where active`).length, 0);
+    assert.equal((await staff`select from workforce.session`).length, 0);
+    assert.equal((await staff`select from workforce.assignment`).length, 1);
+    assert.deepEqual(await staff`select * from workforce.audit order by sequence`, journal);
     await verifyOwners(root);
     assert.equal(
       (
@@ -201,7 +212,7 @@ try {
       await root`select reason from identity.history join identity.principal on actor=id where email=${a} order by revision`;
     assert.deepEqual(
       audit.map((row) => row.reason),
-      ["enroll", "link", "link", "recover", "unlink", "unlink", "relink"],
+      ["enroll", "link", "link", "recover", "unlink", "unlink", "recover", "relink"],
     );
   }
   await verifyOwners(root);

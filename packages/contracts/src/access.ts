@@ -13,7 +13,16 @@ const label = z
   .trim()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,47}$/);
 export const review = z.strictObject({ challenge: z.uuid(), label, expires: z.int() });
-export const devices = z.array(z.strictObject({ device: z.uuid(), label, activity: z.int() }));
+export const devicePageSize = 20;
+export function reference(device: string) {
+  return device.slice(0, 13).toUpperCase();
+}
+export const devicePage = z.strictObject({
+  devices: z
+    .array(z.strictObject({ device: z.uuid(), label, activity: z.int() }))
+    .max(devicePageSize),
+  next: z.uuid().nullable(),
+});
 export const accountView = z.strictObject({
   email: mailbox,
   scope: z.uuid(),
@@ -23,7 +32,7 @@ export const accountView = z.strictObject({
   revision: z.int().positive(),
   linked: z.array(issuer),
   sharing: z.enum(["clear", "warn", "verify"]),
-  devices,
+  ...devicePage.shape,
   success: z.boolean(),
   expires: z.int().positive(),
 });
@@ -61,6 +70,7 @@ export const customerAction = z.discriminatedUnion("action", [
     device: z.union([z.uuid(), z.literal("all")]),
     ...owned,
   }),
+  z.strictObject({ action: z.literal("devices"), after: z.uuid(), ...owned }),
   z.strictObject({ action: z.literal("acknowledge"), ...owned }),
   z.strictObject({ action: z.literal("signout") }),
 ]);

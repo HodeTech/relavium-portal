@@ -9,7 +9,12 @@ export async function verifyOwners(db: postgres.Sql, seed = false) {
   const rows =
     await db`select principal,email,scope,tenant,account,billing_owner,plan from identity.member
   join identity.principal on id=principal join pilot.owners using(scope) order by principal`;
-  const digest = createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+  const grants = await db`select * from workforce.assignment order by staff,resource,role`;
+  const roles = await db`select * from workforce.role order by id`;
+  const audit = await db`select * from workforce.audit order by sequence`;
+  const digest = createHash("sha256")
+    .update(JSON.stringify([rows, grants, roles, audit]))
+    .digest("hex");
   if (seed) writeFileSync(file, digest, { mode: 0o600, flag: "wx" });
   else assert.equal(readFileSync(file, "utf8"), digest);
 }

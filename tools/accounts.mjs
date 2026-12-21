@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { deliverNotices } from "../apps/api/src/main.ts";
+import { reference } from "../packages/contracts/src/access.ts";
+import { Readiness } from "../packages/operations/src/health.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
@@ -11,7 +13,8 @@ const connect = (username) =>
   postgres({ host: process.env.HOME, username, database: "postgres", max: 3, onnotice() {} });
 const db = connect("p_identity"),
   completion = connect("p_completion");
-const staff = connect("p_staff");
+const staff = connect("p_staff"),
+  signals = connect("p_signal");
 const office = directory(staff);
 const { api, offer, messages, request, services } = lab(db);
 async function workspace(browser, name, width) {
@@ -31,6 +34,8 @@ async function workspace(browser, name, width) {
     if (url.origin === origin) {
       if (url.pathname.startsWith("/private/v1/") && req.method() === "POST") {
         const action = req.postDataJSON().action;
+        if (action === "review" && delivery.unavailable)
+          return route.fulfill({ status: 503, json: { error: "unavailable" } });
         if (action === "send" && delivery.pause) await delivery.pause;
         if (action === "signout" && delivery.signout === "before") return route.abort();
         const res = await (name === "admin" ? office.api : api).request(req.url(), {
@@ -104,12 +109,15 @@ async function customer(browser, tr, width) {
     "portal",
     width,
   );
+  const login = new Readiness();
   const key = `${tr ? "tr" : "en"}${width}`;
   const email = `${key}@example.invalid`;
   const setup = tr ? "Başlangıç" : "Get started";
   const usage = tr ? "Kullanım" : "Usage";
   await page.goto(`${portal}/account${tr ? "?lang=tr" : ""}`);
   await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
+  assert.ok(await login.refresh(() => page.getByRole("heading", { level: 1 }).isVisible()));
+  const loginStatus = login.response().status;
   await fits();
   const input = page.getByLabel(tr ? "E-posta" : "Email", { exact: true });
   await input.fill(email);
@@ -202,49 +210,151 @@ async function customer(browser, tr, width) {
   await peer.getByRole("button", { name: /Google/ }).click();
   await peer.getByRole("heading", { name: setup, level: 1 }).waitFor();
   await heading(setup);
-  if (width === 320) await deviceBrowser(page, button, heading, fits, tr);
+  await deviceBrowser(page, button, heading, fits, tr, `new${email}`, delivery, loginStatus);
   await page.context().clearCookies();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
   assert.ok(!(await page.locator("body").innerText()).includes(email));
   await close();
 }
-async function deviceBrowser(page, button, heading, fits, tr) {
+async function deviceBrowser(page, button, heading, fits, tr, email, delivery, loginStatus) {
+  delivery.drop = false;
   const cli = (input) => request(input, "", portal, "cli");
   const client_id = "relavium-cli";
   const label = "Mobile workstation";
-  const start = await cli({ action: "start", client_id, label, version: "pilot-2" });
-  assert.equal(start.status, 200);
-  const { user_code, device_code, challenge, verification_uri } = await start.json();
-  await page.goto(verification_uri);
-  await heading(tr ? "CLI cihazları" : "CLI devices");
+  const all = button(tr ? "Tüm bağlantıları kes" : "Disconnect all");
+  const confirm = button(tr ? "Bağlantıyı kesmeyi onayla" : "Confirm disconnect");
+  const cancel = button(tr ? "Vazgeç" : "Cancel");
+  const approve = button(tr ? "Bağlantıyı onayla" : "Approve connection");
+  const deny = button(tr ? "Reddet" : "Deny");
+  const refresh = button(tr ? "Yenile" : "Refresh");
   const code = page.getByLabel(tr ? "CLI cihaz kodu" : "CLI device code");
-  await fillProof(code, user_code);
-  await code.press("Enter");
-  await page.getByText(label, { exact: true }).waitFor();
+  const ready = tr ? "CLI cihazları" : "CLI devices";
+  const [{ scope }] =
+    await db`select scope from identity.member join identity.principal on id=principal where email=${email}`;
+  const report = () =>
+    signals`select identity.report(${scope},${crypto.randomUUID()},clock_timestamp(),true,true)`;
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+  const status = (pattern) => page.getByRole("status").filter({ hasText: pattern }).waitFor();
+  async function grant(fault = false, paused = false) {
+    const start = await cli({ action: "start", client_id, label, version: "pilot-2" });
+    assert.equal(start.status, 200);
+    const { user_code, device_code, challenge, verification_uri } = await start.json();
+    await page.goto(verification_uri);
+    await heading(ready);
+    if (fault) {
+      // The login UI is available even when the separate approval component fails.
+      const approval = new Readiness();
+      delivery.unavailable = true;
+      await fillProof(code, user_code);
+      await code.press("Enter");
+      await page.getByRole("alert").waitFor();
+      assert.ok(!(await approval.refresh(() => approve.isVisible())));
+      assert.equal(loginStatus, 200);
+      assert.deepEqual(await approval.response().json(), { ready: false });
+      delivery.unavailable = false;
+    }
+    await fillProof(code, user_code);
+    await code.press("Enter");
+    await page.getByText(label, { exact: true }).waitFor();
+    assert.ok(await focused(deny));
+    await fits();
+    if (paused) {
+      assert.ok(await approve.isDisabled());
+      await deny.tap();
+    } else {
+      await approve.tap();
+      await status(/Approved|Onaylandı/);
+    }
+    return async () => {
+      await db`update identity."deviceCode" set next_poll=now() where challenge=${challenge}`;
+      return cli({
+        action: "poll",
+        device_code,
+        client_id,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      });
+    };
+  }
+  async function disconnectAll() {
+    await all.click();
+    await fits();
+    await confirm.click();
+    await status(/Disconnected|Bağlantı kesildi/);
+    await page.getByText(tr ? "Bağlı cihaz yok." : "No connected devices.").waitFor();
+  }
+  const pending = await grant(true);
+  await disconnectAll();
+  assert.equal((await pending()).status, 400);
+  const sessions = new Map();
+  for (let i = 0; i < 2; i++) {
+    const poll = await grant();
+    const result = await poll();
+    assert.equal(result.status, 200);
+    const { access_token: token } = await result.json();
+    const check = await cli({ action: "check", token });
+    assert.equal(check.status, 200);
+    const { device } = await check.json();
+    sessions.set(reference(device), token);
+  }
+  await refresh.click();
+  const rows = page.locator("li").filter({ hasText: label });
+  await rows.nth(1).waitFor();
+  const first = rows.first();
+  const description = await first.locator("strong").innerText();
+  const selected = description.split(" · ").at(-1);
+  assert.ok(sessions.has(selected));
+  const cut = first.getByRole("button");
+  await cut.focus();
+  await page.keyboard.press("Enter");
+  await cancel.waitFor();
+  assert.ok(await focused(cancel));
+  await page.getByRole("group", { name: description }).waitFor();
   await fits();
-  await button(tr ? "Bağlantıyı onayla" : "Approve connection").tap();
-  await page
-    .getByRole("status")
-    .filter({ hasText: /Approved|Onaylandı/ })
-    .waitFor();
-  await db`update identity."deviceCode" set next_poll=now() where challenge=${challenge}`;
-  const poll = await cli({
-    action: "poll",
-    device_code,
-    client_id,
-    grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-  });
-  assert.equal(poll.status, 200);
-  const { access_token } = await poll.json();
-  await button(tr ? "Yenile" : "Refresh").tap();
-  await button(tr ? "Tüm bağlantıları kes" : "Disconnect all").click();
-  await fits();
-  await button(tr ? "Bağlantıyı kesmeyi onayla" : "Confirm disconnect").click();
-  await page.getByText(tr ? "Bağlı cihaz yok." : "No connected devices.").waitFor();
-  assert.equal((await cli({ action: "check", token: access_token })).status, 403);
+  await page.keyboard.press("Enter");
+  await cancel.waitFor({ state: "hidden" });
+  assert.ok(await focused(cut));
+  await page.keyboard.press("Enter");
+  await confirm.tap();
+  await status(/Disconnected|Bağlantı kesildi/);
+  assert.equal(await rows.count(), 1);
+  for (const [id, token] of sessions)
+    assert.equal((await cli({ action: "check", token })).status, id === selected ? 403 : 200);
+  await disconnectAll();
   await deliverNotices(services);
-  assert.ok(messages.some((m) => m.language === (tr ? "tr" : "en") && m.body.includes(label)));
+  const notices = messages.filter((m) => m.to === email && m.body.includes(label));
+  assert.equal(notices.length, 4);
+  for (const id of sessions.keys()) {
+    const pair = notices.filter((m) => m.body.includes(id) && m.language === (tr ? "tr" : "en"));
+    assert.deepEqual(
+      pair.map((m) => m.subject),
+      tr
+        ? ["CLI cihazı bağlandı", "CLI bağlantısı kesildi"]
+        : ["CLI device connected", "CLI device disconnected"],
+    );
+  }
+  await report();
+  await refresh.tap();
+  await button(tr ? "Anladım" : "I understand").tap();
+  await status(/Warning acknowledged|Uyarıyı gördüğünüz/);
+  await report();
+  await refresh.tap();
+  await page.getByText(tr ? "Hesabınızı doğrulayın" : "Verify your account").waitFor();
+  const paused = await grant(false, true);
+  assert.equal((await paused()).status, 400);
+  await button(tr ? "Çıkış yap" : "Sign out").tap();
+  await button(tr ? "Hesabı kurtar" : "Recover account").tap();
+  await page.getByLabel(tr ? "E-posta" : "Email", { exact: true }).fill(email);
+  await button(tr ? "Kod gönder" : "Send code").tap();
+  const input = page.getByLabel(tr ? "E-posta giriş kodu" : "Email sign-in code");
+  await input.waitFor();
+  const recovery = messages.at(-1);
+  assert.ok(recovery.code && recovery.to === email);
+  await fillProof(input, recovery.code);
+  await input.press("Enter");
+  await heading(ready);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await fits();
 }
 async function adminBrowser(browser) {
   const owner = await workspace(browser, "admin", 1180);
@@ -282,6 +392,13 @@ async function adminBrowser(browser) {
   await reason.selectOption("access-review");
   await role.selectOption({ label: "Reviewers" });
   await owner.page.getByLabel("Staff member").selectOption("staff");
+  await owner.page.setViewportSize({ width: 320, height: 850 });
+  await owner.page.getByLabel("Review catalog").uncheck();
+  assert.ok(await owner.button("Assign role").isDisabled());
+  await owner.page.getByText(/Saved permissions.*Review catalog/).waitFor();
+  await owner.fits();
+  await owner.button("Discard changes").tap();
+  assert.ok(await owner.page.getByLabel("Review catalog").isChecked());
   await owner.button("Assign role").click();
   await owner.page.getByText("Access updated.").waitFor();
   await worker.button("Yenile").click();
@@ -304,4 +421,5 @@ try {
   await db.end();
   await completion.end();
   await staff.end();
+  await signals.end();
 }

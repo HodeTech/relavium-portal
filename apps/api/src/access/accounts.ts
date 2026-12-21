@@ -10,7 +10,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { portal } from "./auth.ts";
 import { type Auth, claim, type DB, type LocalServices, refuse, reply } from "./common.ts";
-import { connected, decide } from "./devices.ts";
+import { connected, decide, expireDevices } from "./devices.ts";
 
 const assertion = z.strictObject({
   issuer,
@@ -175,9 +175,11 @@ export async function customer(
     return refuse("session", 401);
   }
   const id = login.user.id;
-  const [member] =
-    await db.execute(sql`select scope,plan,language,currency,revision,sharing,first_success is not null as success
+  const readMember = () =>
+    db.execute(sql`select scope,plan,language,currency,revision,sharing,first_success is not null as success
    from identity.member where principal=${id} and active for update`);
+  let [member] = await readMember();
+  if (member && (await expireDevices(db, id))) [member] = await readMember();
   if (
     !member ||
     !(
@@ -194,7 +196,7 @@ export async function customer(
     return reply(
       accountView.parse({
         ...member,
-        devices: await connected(db, id),
+        ...(await connected(db, id)),
         expires: login.session.expiresAt.getTime(),
         email: login.user.email,
         linked: links.map((row) => row.providerId),
@@ -203,6 +205,8 @@ export async function customer(
   }
   if (!("scope" in input) || input.scope !== member.scope || input.revision !== member.revision)
     return refuse("conflict", 409);
+  if (input.action === "devices") return reply(await connected(db, id, input.after));
+  if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
   if (input.action === "link") {
     if (login.session.createdAt.getTime() + 300000 <= Date.now()) return refuse("recent", 403);
     return social(db, auth, input, services, id);

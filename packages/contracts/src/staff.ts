@@ -48,7 +48,7 @@ export const staffView = z.strictObject({
   owner: z.boolean(),
   revision: z.int().positive(),
   expires: z.int().positive(),
-  staff: z.array(principal),
+  staff: z.array(z.strictObject({ id: principal, active: z.boolean() })),
   roles: z.array(role),
   assignments: z.array(z.strictObject(assignment)),
   resources: z.array(

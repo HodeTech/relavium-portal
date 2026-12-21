@@ -126,7 +126,7 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
     200,
   );
   const audits =
-    await root`select actor,target,action,reason,prior_revision,revision,outcome,changed_at from workforce.audit order by sequence`;
+    await root`select actor,target,action,reason,scope,operation,prior_revision,revision,outcome,changed_at from workforce.audit order by sequence`;
   assert.equal(audits.length, capability.options.length + 8);
   assert.ok(
     audits.every(
@@ -143,6 +143,66 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
       (row) => row.actor === "staff" && row.action === "refund" && row.outcome === "denied",
     ),
   );
+  assert.equal(audits.find((r) => r.operation === stale.operation)?.scope, null);
+  assert.ok(audits.find((r) => r.actor === "staff" && r.outcome === "allowed")?.scope);
+  assert.ok(audits.every((r) => r.outcome === "allowed" || r.scope === null));
+  assert.equal((await request(stale, worker)).status, 409);
+  assert.equal((await request(save, worker)).status, 403);
+
+  const rev = (await read()).revision;
+  const edit = { ...save, revision: rev, role: { ...save.role, permissions: ["support"] } };
+  const edits = await Promise.all(
+    [1, 2].map(() => request({ ...edit, operation: crypto.randomUUID() }, owner)),
+  );
+  assert.deepEqual(edits.map((r) => r.status).sort(), [200, 409]);
+  assert.deepEqual((await read(worker)).resources[0]?.permissions, ["support"]);
+  const expiredPayment = { ...stale, revision: rev + 1, operation: crypto.randomUUID() };
+  assert.equal((await request(expiredPayment, worker)).status, 403);
+  assert.equal(
+    (await request({ ...save, revision: rev + 1, operation: crypto.randomUUID() }, owner)).status,
+    200,
+  );
+  assert.equal((await request(expiredPayment, worker)).status, 403);
+
+  const reviewer = await login("reviewer");
+  const assign = { ...grant, staff: "reviewer", revision: rev + 2, operation: crypto.randomUUID() };
+  assert.equal((await request(assign, owner)).status, 200);
+  const remove = { ...assign, enabled: false, revision: rev + 3, operation: crypto.randomUUID() };
+  const exercise = {
+    ...stale,
+    actor: "reviewer",
+    revision: rev + 3,
+    operation: crypto.randomUUID(),
+  };
+  const [decision, withdrawal] = await Promise.all([
+    request(exercise, reviewer),
+    request(remove, owner),
+  ]);
+  assert.equal(withdrawal.status, 200);
+  const order =
+    await root`select operation from workforce.audit where operation in (${remove.operation},${exercise.operation}) order by sequence`;
+  assert.equal(order.length, 2);
+  assert.equal(decision.status, order[0]?.operation === remove.operation ? 409 : 200);
+  assert.deepEqual((await read(reviewer)).resources, []);
+  assert.equal(
+    (await request({ ...assign, revision: rev + 4, operation: crypto.randomUUID() }, owner)).status,
+    200,
+  );
+  await root`update workforce.principal set active=false where id='reviewer'`;
+  assert.equal((await request(view, reviewer)).status, 401);
+  await assert.rejects(root`update workforce.principal set active=true where id='reviewer'`, {
+    code: "55000",
+  });
+  const roster = await read();
+  assert.ok(roster.staff.some((p) => p.id === "reviewer" && !p.active));
+  assert.equal(
+    (await request({ ...remove, revision: roster.revision, operation: crypto.randomUUID() }, owner))
+      .status,
+    200,
+  );
+  await root`update workforce.principal set active=true where id='reviewer'`;
+  assert.equal((await request(view, reviewer)).status, 401);
+  assert.deepEqual((await read(await login("reviewer"))).resources, []);
   await assert.rejects(db`delete from workforce.audit`, { code: "42501" });
   await assert.rejects(root`truncate workforce.audit`, { code: "55000" });
   console.log("Independent staff grants, audit, cross-origin refusals and live revocation passed");

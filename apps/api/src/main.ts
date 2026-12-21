@@ -1,8 +1,3 @@
-import { host } from "./access/devices.ts";
-import { staff } from "./access/staff.ts";
-
-export { deliverNotices } from "./access/devices.ts";
-
 import { scope } from "@portal/config";
 import { decodeObject, envelope, read, revision } from "@portal/contracts";
 import { Readiness } from "@portal/operations";
@@ -10,6 +5,11 @@ import { Hono } from "hono";
 import { customer } from "./access/accounts.ts";
 import { admin, portal } from "./access/auth.ts";
 import { endpoint, type LocalServices } from "./access/common.ts";
+
+import { host } from "./access/devices.ts";
+import { staff } from "./access/staff.ts";
+
+export { deliverNotices } from "./access/devices.ts";
 
 export function api(input: unknown, health: Pick<Readiness, "response"> = new Readiness()) {
   scope(input, "api");

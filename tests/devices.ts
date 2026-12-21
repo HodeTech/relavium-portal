@@ -2,8 +2,13 @@ import assert from "node:assert/strict";
 import type postgres from "postgres";
 import { z } from "zod";
 import { deliverNotices } from "../apps/api/src/main.ts";
-import { accountView, review } from "../packages/contracts/src/access.ts";
-import { Readiness } from "../packages/operations/src/health.ts";
+import {
+  accountView,
+  devicePage,
+  devicePageSize,
+  reference,
+  review,
+} from "../packages/contracts/src/access.ts";
 import { lab, portal } from "./fixtures/identity.ts";
 
 const grant_type = "urn:ietf:params:oauth:grant-type:device_code";
@@ -13,9 +18,37 @@ const issued = z.object({
   user_code: z.string(),
   challenge: z.uuid(),
   interval: z.literal(5),
+  expires_in: z.literal(600),
   verification_uri: z.literal("https://portal.invalid/device"),
 });
 const credential = z.object({ access_token: z.string() });
+// Test host. The terminal never receives a browser session.
+async function waitForDecision(
+  poll: () => Promise<Response> | Response,
+  wait: (seconds: number) => Promise<void>,
+  interval: number,
+  lifetime: number,
+) {
+  let delay = interval;
+  for (let elapsed = delay; elapsed < lifetime; elapsed += delay) {
+    if (delay > 60) break;
+    await wait(delay);
+    let response: Response;
+    try {
+      response = await poll();
+    } catch (err) {
+      if (!(err instanceof Error && err.name === "TimeoutError")) throw err;
+      delay *= 2;
+      continue;
+    }
+    if (response.ok) return credential.parse(await response.json()).access_token;
+    const result = z
+      .object({ error: z.string(), interval: z.int().optional() })
+      .parse(await response.json());
+    if (result.error !== "slow_down" && result.error !== "authorization_pending") return;
+    delay = Math.max(delay + (result.error === "slow_down" ? 5 : 0), result.interval ?? 0);
+  }
+}
 export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals: postgres.Sql) {
   const { services, request, messages, offer } = lab(db);
   const host = (input: unknown) => request(input, "", portal, "cli");
@@ -49,10 +82,12 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
     client_id,
   };
   assert.equal((await host({ ...start, version: "pilot-1" })).status, 400);
-  async function begin() {
-    const result = await host(start);
+  async function begin(target = scope) {
+    const result = await host({ ...start, target });
     assert.equal(result.status, 200);
-    const { challenge, device_code, user_code } = issued.parse(await result.json());
+    const { challenge, device_code, user_code, interval, expires_in } = issued.parse(
+      await result.json(),
+    );
     const poll = () => host({ action: "poll", device_code, client_id, grant_type });
     const due = () =>
       root`update identity."deviceCode" set next_poll=now() where challenge=${challenge}`;
@@ -61,6 +96,8 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
       browser({ action: "decide", approve, challenge }, cookie);
     return {
       challenge,
+      interval,
+      expires_in,
       poll,
       due,
       inspect,
@@ -91,15 +128,48 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   const cancelled = await begin();
   assert.equal((await cancelled.cancel()).status, 200);
   assert.equal((await cancelled.poll()).status, 400);
-  const loginHealth = new Readiness(),
-    approvalHealth = new Readiness();
-  assert.ok(await loginHealth.refresh(async () => true));
-  assert.ok(!(await approvalHealth.refresh(async () => (await expired.inspect()).ok)));
-  assert.equal(loginHealth.response().status, 200);
-  assert.deepEqual(await approvalHealth.response().json(), { ready: false });
+  const blocked = await begin();
+  for (let interval = 10; interval <= 60; interval += 5)
+    assert.deepEqual(await (await blocked.poll()).json(), { error: "slow_down", interval });
+  assert.deepEqual(await (await blocked.poll()).json(), { error: "access_denied" });
   assert.equal((await view()).devices.length, 0);
   const tokens: string[] = [];
-  for (let i = 0; i < 6; i++) {
+  const terminal = await begin();
+  const waits: number[] = [];
+  const access = await waitForDecision(
+    async () => {
+      if (waits.length === 3) throw new DOMException("timeout", "TimeoutError");
+      return terminal.poll();
+    },
+    async (seconds) => {
+      waits.push(seconds);
+      // Advance a private polling deadline except once, when the server asks us to slow down.
+      if (waits.length !== 2) await terminal.due();
+      if (waits.length === 4) {
+        assert.equal((await terminal.inspect()).status, 200);
+        assert.equal((await terminal.decide()).status, 200);
+      }
+    },
+    terminal.interval,
+    terminal.expires_in,
+  );
+  assert.ok(access);
+  assert.deepEqual(waits, [5, 5, 10, 20]);
+  tokens.push(access);
+  let failures = 0;
+  assert.equal(
+    await waitForDecision(
+      cancelled.poll,
+      async () => {
+        failures++;
+      },
+      5,
+      600,
+    ),
+    undefined,
+  );
+  assert.equal(failures, 1);
+  for (let i = 1; i < 6; i++) {
     const connection = await begin();
     assert.equal((await connection.inspect()).status, 200);
     assert.equal((await connection.decide()).status, 200);
@@ -131,6 +201,13 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
       (m) => m.body.includes("https://portal.invalid/device") && m.to === six.email && !m.code,
     ),
   );
+  for (const item of six.devices)
+    assert.equal(
+      messages.filter(
+        (m) => m.body.includes(reference(item.device)) && m.subject === "CLI device connected",
+      ).length,
+      1,
+    );
   const check = (token: string | undefined) => host({ action: "check", token });
   const old = tokens[0];
   const rotate = await host({ action: "rotate", token: old });
@@ -146,11 +223,19 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal(attempts.filter((r) => r.status === 409).length, 5);
   const active = await check(tokens[0]);
   const { device } = z.object({ device: z.uuid() }).parse(await active.json());
+  const activity = (await view()).devices.find((d) => d.device === device)?.activity;
+  const original = six.devices.find((d) => d.device === device)?.activity;
+  assert.ok(original && activity && activity > original);
   assert.equal((await browser({ action: "revoke", device }, other)).status, 403);
   assert.equal((await browser({ action: "revoke", device })).status, 200);
   assert.equal((await check(tokens[0])).status, 403);
   assert.equal((await check(tokens[1])).status, 200);
   assert.equal((await view()).devices.length, 5);
+  await root`update identity.session set "expiresAt"=now() where token=${tokens[2] ?? ""}`;
+  await deliverNotices(services);
+  assert.equal((await root`select from pilot.devices where active`).length, 4);
+  assert.equal((await host({ action: "rotate", token: tokens[2] })).status, 403);
+  assert.equal(messages.length, 8);
   const report = (event: string, confirmed = true) =>
     signals`select identity.report(${scope},${event},clock_timestamp(),true,${confirmed})`;
   await report(crypto.randomUUID(), false);
@@ -165,11 +250,63 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   await report(crypto.randomUUID());
   assert.equal((await view()).sharing, "verify");
   assert.equal((await check(tokens[1])).status, 403);
+  const paused = await begin();
+  assert.equal((await paused.inspect()).status, 200);
+  assert.equal((await paused.decide()).status, 403);
   assert.equal((await browser({ action: "revoke", device: "all" })).status, 200);
   assert.equal((await view()).devices.length, 0);
   assert.equal((await root`select from pilot.devices where active`).length, 0);
   await deliverNotices(services);
   assert.equal(messages.length, 12);
+  for (const item of six.devices)
+    assert.equal(
+      messages.filter(
+        (m) => m.body.includes(reference(item.device)) && m.subject === "CLI device disconnected",
+      ).length,
+      1,
+    );
+  const target = (await view(other)).scope;
+  async function approve(cookie: string) {
+    const grant = await begin(target);
+    assert.ok((await grant.inspect(cookie)).ok);
+    assert.ok((await grant.decide(true, cookie)).ok);
+    await grant.due();
+    return grant;
+  }
+  async function pair(cookie: string) {
+    const linked = await approve(cookie);
+    const active = credential.parse(await (await linked.poll()).json());
+    assert.ok((await check(active.access_token)).ok);
+    return { active, pending: await approve(cookie) };
+  }
+  const previous = await pair(other);
+  await root`update identity.challenge set sent=sent-interval '1 minute'`;
+  const recovery = { ...send, recovery: true };
+  assert.ok((await request(recovery)).ok);
+  const fresh =
+    (await request({ ...recovery, action: "verify", otp: messages.pop()?.code })).headers
+      .get("set-cookie")
+      ?.split(";")[0] ?? "";
+  assert.equal((await check(previous.active.access_token)).status, 403);
+  assert.equal((await previous.pending.poll()).status, 400);
+  assert.equal((await view(fresh)).devices.length, 0);
+  // A page boundary never limits the number of personal terminals.
+  await root`with sessions as (insert into identity.session(id,"userId",token,"createdAt","updatedAt","expiresAt")
+    select gen_random_uuid(),principal,gen_random_uuid(),now(),now(),now()+interval '1 hour'
+    from identity.member,generate_series(1,${devicePageSize + 1}) where scope=${target} returning id,"userId")
+    insert into identity.connection(principal,session_id,label,challenge,proof)
+    select "userId",id,'Portable',gen_random_uuid(),sha256(convert_to(id,'UTF8')) from sessions`;
+  const page = await view(fresh);
+  assert.equal(page.devices.length, devicePageSize);
+  assert.ok(page.next);
+  const last = devicePage.parse(
+    await (await browser({ action: "devices", after: page.next }, fresh)).json(),
+  );
+  assert.equal(last.devices.length, 1);
+  assert.equal(last.next, null);
+  assert.ok(last.devices.every((item) => item.device > (page.next ?? "")));
+  assert.equal((await browser({ action: "revoke", device: "all" }, fresh)).status, 200);
+  await pair(fresh); // Leave one active connection and one unconsumed approval for cold restore.
   console.log(
     "Device approval, private probes, six shared clients, revocation and notification replay passed",
   );

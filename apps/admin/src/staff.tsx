@@ -39,9 +39,12 @@ type Props = Readonly<{
 }>;
 function Editor({ user, busy, tr, send }: Props) {
   const [role, setRole] = useState("");
-  const [person, setPerson] = useState(user.staff[0] ?? "");
+  const [dirty, setDirty] = useState(false);
+  const [person, setPerson] = useState(user.staff[0]?.id ?? "");
   const [resource, setResource] = useState(user.resources[0]?.id ?? "");
   const current = user.roles.find((item) => item.id === role);
+  const assignees = user.assignments.filter((item) => item.role === role);
+  const active = user.staff.find((item) => item.id === person)?.active;
   const assigned = user.assignments.some(
     (item) => item.role === role && item.staff === person && item.resource === resource,
   );
@@ -50,7 +53,14 @@ function Editor({ user, busy, tr, send }: Props) {
       <h2>{tr ? "Roller ve izinler" : "Roles and permissions"}</h2>
       <label>
         {tr ? "Rol" : "Role"}
-        <select disabled={busy} value={role} onChange={(e) => setRole(e.target.value)}>
+        <select
+          disabled={busy}
+          value={role}
+          onChange={(e) => {
+            setRole(e.target.value);
+            setDirty(false);
+          }}
+        >
           <option value="">{tr ? "Yeni rol" : "New role"}</option>
           {user.roles.map((row) => (
             <option key={row.id} value={row.id}>
@@ -61,6 +71,8 @@ function Editor({ user, busy, tr, send }: Props) {
       </label>
       <form
         key={role}
+        onChange={() => setDirty(true)}
+        onReset={() => setDirty(false)}
         onSubmit={(e) => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
@@ -103,18 +115,47 @@ function Editor({ user, busy, tr, send }: Props) {
             ? "Değişiklikler bu rolü taşıyan herkes için hemen uygulanır."
             : "Changes immediately affect every assignee of this role."}
         </p>
-        <button type="submit" disabled={busy}>
+        {assignees.length > 0 && (
+          <ul>
+            {assignees.map((item) => (
+              <li key={item.staff + item.resource}>
+                {item.staff} · {user.resources.find((row) => row.id === item.resource)?.label}
+              </li>
+            ))}
+          </ul>
+        )}
+        <button type="submit" disabled={busy || !dirty}>
           {tr ? "Rolü kaydet" : "Save role"}
         </button>
+        {dirty && (
+          <button type="reset" disabled={busy}>
+            {tr ? "Düzenlemeleri geri al" : "Discard changes"}
+          </button>
+        )}
       </form>
       {current && (
         <fieldset>
           <legend>{tr ? "Rol ataması" : "Role assignment"}</legend>
+          <p>
+            {tr ? "Kayıtlı izinler" : "Saved permissions"} ·{" "}
+            {current.permissions.map((key) => labels[key][tr ? 1 : 0]).join(", ") ||
+              (tr ? "Yok" : "None")}
+          </p>
+          {dirty && (
+            <p role="status">
+              {tr
+                ? "Önce rolü kaydedin veya düzenlemeleri geri alın."
+                : "Save the role or discard changes before assigning."}
+            </p>
+          )}
           <label>
             {tr ? "Personel" : "Staff member"}
             <select value={person} disabled={busy} onChange={(e) => setPerson(e.target.value)}>
               {user.staff.map((item) => (
-                <option key={item}>{item}</option>
+                <option key={item.id} value={item.id}>
+                  {item.id}
+                  {item.active ? "" : tr ? " (devre dışı)" : " (inactive)"}
+                </option>
               ))}
             </select>
           </label>
@@ -130,7 +171,7 @@ function Editor({ user, busy, tr, send }: Props) {
           </label>
           <button
             type="button"
-            disabled={busy || !person || !resource}
+            disabled={busy || dirty || !person || !resource || (!active && !assigned)}
             onClick={() =>
               send({ action: "assign", staff: person, role, resource, enabled: !assigned })
             }

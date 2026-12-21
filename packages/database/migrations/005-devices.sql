@@ -10,6 +10,9 @@ CREATE TABLE "deviceCode" (
  challenge uuid UNIQUE NOT NULL DEFAULT gen_random_uuid(), target uuid, label text,
  next_poll timestamptz NOT NULL DEFAULT clock_timestamp()+interval '5 seconds'
 );
+CREATE INDEX code_expiry ON "deviceCode"("expiresAt");
+CREATE INDEX pending_target ON "deviceCode"(target);
+CREATE INDEX session_expiry ON session("expiresAt");
 CREATE INDEX pending_owner ON "deviceCode"("userId");
 CREATE TABLE connection (
  device uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -17,12 +20,14 @@ CREATE TABLE connection (
  proof bytea NOT NULL UNIQUE, session_id text UNIQUE REFERENCES session ON DELETE SET NULL,
  activity timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+CREATE UNIQUE INDEX device_reference ON connection(principal,left(device::text,13));
 CREATE INDEX devices_by_owner ON connection(principal,device) WHERE session_id IS NOT NULL;
 CREATE TABLE notice (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), device uuid NOT NULL REFERENCES connection,
  connected boolean NOT NULL, delivered boolean NOT NULL DEFAULT false,
  UNIQUE(device,connected)
 );
+CREATE INDEX pending_notice ON notice(connected DESC,id) WHERE NOT delivered;
 CREATE TABLE allowance (
  principal text PRIMARY KEY REFERENCES member, operation uuid NOT NULL, device uuid REFERENCES connection
 );

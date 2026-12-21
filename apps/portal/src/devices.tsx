@@ -1,5 +1,5 @@
-import { type AccountView, review } from "@portal/contracts/access";
-import { useState } from "react";
+import { type AccountView, devicePage, reference, review } from "@portal/contracts/access";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type Props = Readonly<{
   user: AccountView;
@@ -49,7 +49,22 @@ export function Warning({ user, busy, refresh }: Props) {
 }
 export function Devices({ user, busy, refresh }: Props) {
   const [pending, setPending] = useState<ReturnType<typeof review.parse>>();
-  const [revoke, setRevoke] = useState<string>();
+  const [expired, setExpired] = useState(false);
+  const deny = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (pending) deny.current?.focus();
+  }, [pending]);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(
+      () => {
+        setPending(undefined);
+        setExpired(true);
+      },
+      Math.max(0, pending.expires - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [pending]);
   const tr = user.language === "tr";
   const owned = { scope: user.scope, revision: user.revision };
   const format = new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "long" });
@@ -62,7 +77,10 @@ export function Devices({ user, busy, refresh }: Props) {
         false,
       ),
     );
-    if (result.success) setPending(result.data);
+    if (result.success) {
+      setExpired(false);
+      setPending(result.data);
+    }
   }
   async function decide(approve: boolean) {
     if (!pending) return;
@@ -76,14 +94,15 @@ export function Devices({ user, busy, refresh }: Props) {
     await refresh({ action: "decide", ...owned, challenge: pending.challenge, approve }, message);
     setPending(undefined);
   }
-  const target =
-    revoke === "all"
-      ? tr
-        ? "Tüm CLI cihazları"
-        : "All CLI devices"
-      : user.devices.find((item) => item.device === revoke)?.label;
   return (
     <>
+      {expired && (
+        <p role="alert">
+          {tr
+            ? "İsteğin süresi doldu. CLI üzerinden yeniden başlatın."
+            : "Request expired. Start again in the CLI."}
+        </p>
+      )}
       {pending ? (
         <fieldset>
           <legend>{tr ? "Bağlantı isteği" : "Connection request"}</legend>
@@ -100,13 +119,13 @@ export function Devices({ user, busy, refresh }: Props) {
               : "Approve only a request you started. Connecting does not select a model or enable paid usage."}
           </p>
           <div className="actions">
-            <button type="button" disabled={busy} onClick={() => void decide(false)}>
+            <button ref={deny} type="button" disabled={busy} onClick={() => void decide(false)}>
               {tr ? "Reddet" : "Deny"}
             </button>
             <button
               className="primary"
               type="button"
-              disabled={busy}
+              disabled={busy || user.sharing === "verify"}
               onClick={() => void decide(true)}
             >
               {tr ? "Bağlantıyı onayla" : "Approve connection"}
@@ -144,9 +163,73 @@ export function Devices({ user, busy, refresh }: Props) {
         </form>
       )}
       <hr />
+      <Connections user={user} busy={busy} refresh={refresh} clear={() => setPending(undefined)} />
+    </>
+  );
+}
+function Connections({ user, busy, refresh, clear }: Props & { clear: () => void }) {
+  const tr = user.language === "tr";
+  const [revoke, setRevoke] = useState<string>();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const [page, setPage] = useState<{
+    source: AccountView;
+    data: ReturnType<typeof devicePage.parse>;
+    cursors: string[];
+  }>();
+  const current = page?.source === user ? page : undefined;
+  const { devices, next } = current?.data ?? user;
+  const owned = { scope: user.scope, revision: user.revision };
+  const format = new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "long" });
+  const describe = (item: AccountView["devices"][number]) =>
+    `${item.label} · ${reference(item.device)}`;
+  const last = (item: AccountView["devices"][number]) =>
+    `${tr ? "Son etkinlik" : "Last active"} · ${format.format(item.activity)}`;
+  const selected = devices.find((item) => item.device === revoke);
+  const all = revoke === "all";
+  useLayoutEffect(() => {
+    if (revoke) cancel.current?.focus();
+  }, [revoke]);
+  function ask(id: string, button: HTMLButtonElement) {
+    trigger.current = button;
+    setRevoke(id);
+  }
+  async function navigate(cursors: string[]) {
+    setRevoke(undefined);
+    const after = cursors.at(-1);
+    if (!after) setPage(undefined);
+    else {
+      const result = devicePage.safeParse(
+        await refresh({ action: "devices", ...owned, after }, "", false),
+      );
+      if (result.success) setPage({ source: user, data: result.data, cursors });
+    }
+    title.current?.focus();
+  }
+  async function disconnect() {
+    const ok = await refresh(
+      { action: "revoke", device: revoke, ...owned },
+      tr ? "Bağlantı kesildi." : "Disconnected.",
+    );
+    if (ok && all) clear();
+    setRevoke(undefined);
+    title.current?.focus();
+  }
+  return (
+    <>
       <div className="actions">
-        <h2>{tr ? "Bağlı cihazlar" : "Connected devices"}</h2>
-        <button type="button" disabled={busy} onClick={() => void refresh()}>
+        <h2 tabIndex={-1} ref={title}>
+          {tr ? "Bağlı cihazlar" : "Connected devices"}
+        </h2>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setRevoke(undefined);
+            void refresh();
+          }}
+        >
           {tr ? "Yenile" : "Refresh"}
         </button>
       </div>
@@ -155,51 +238,83 @@ export function Devices({ user, busy, refresh }: Props) {
           ? "Tüm cihazlar aynı kullanım limitini paylaşır."
           : "All devices share one account allowance."}
       </p>
-      {user.devices.length === 0 ? (
+      {devices.length === 0 ? (
         <p>{tr ? "Bağlı cihaz yok." : "No connected devices."}</p>
       ) : (
-        <>
-          <ul>
-            {user.devices.map((item) => (
-              <li key={item.device}>
-                <strong>{item.label}</strong>
-                <p>
-                  {tr ? "Son etkinlik" : "Last active"} · {format.format(item.activity)}
-                </p>
-                <button type="button" disabled={busy} onClick={() => setRevoke(item.device)}>
-                  {tr ? "Bağlantıyı kes" : "Disconnect"} · {item.label}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <button type="button" disabled={busy} onClick={() => setRevoke("all")}>
-            {tr ? "Tüm bağlantıları kes" : "Disconnect all"}
-          </button>
-        </>
+        <ul>
+          {devices.map((item) => (
+            <li key={item.device}>
+              <strong>{describe(item)}</strong>
+              <p>{last(item)}</p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={(e) => ask(item.device, e.currentTarget)}
+              >
+                {tr ? "Bağlantıyı kes" : "Disconnect"} · {describe(item)}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
-      {target && (
+      <div className="actions">
+        {current && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void navigate(current.cursors.slice(0, -1))}
+          >
+            {tr ? "Önceki" : "Previous"}
+          </button>
+        )}
+        {next && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void navigate([...(current?.cursors ?? []), next])}
+          >
+            {tr ? "Sonraki" : "Next"}
+          </button>
+        )}
+        <button type="button" disabled={busy} onClick={(e) => ask("all", e.currentTarget)}>
+          {tr ? "Tüm bağlantıları kes" : "Disconnect all"}
+        </button>
+      </div>
+      {(all || selected) && (
         <fieldset>
-          <legend>{target}</legend>
+          <legend>
+            {selected ? describe(selected) : tr ? "Tüm CLI cihazları" : "All CLI devices"}
+          </legend>
+          {selected && <p>{last(selected)}</p>}
+          {all && (
+            <p>
+              {tr
+                ? "Bu hesaba bağlı bekleyen onaylar da iptal edilir."
+                : "Pending approvals for this account will also be cancelled."}
+            </p>
+          )}
           <p>
             {tr
-              ? "Hesap erişimi sona erer. Yerel dosyalar ve kişisel anahtarlar korunur."
-              : "This ends account access. Local files and personal keys stay on the device."}
+              ? "CLI üzerinden hesap erişimi sona erer. Yerel dosyalar ve kişisel anahtarlar korunur."
+              : "This ends CLI access. Local files and personal keys stay on the device."}
           </p>
           <div className="actions">
-            <button type="button" disabled={busy} onClick={() => setRevoke(undefined)}>
+            <button
+              ref={cancel}
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setRevoke(undefined);
+                trigger.current?.focus();
+              }}
+            >
               {tr ? "Vazgeç" : "Cancel"}
             </button>
             <button
               type="button"
               className="warn"
               disabled={busy}
-              onClick={() => {
-                void refresh(
-                  { action: "revoke", device: revoke, ...owned },
-                  tr ? "Bağlantı kesildi." : "Disconnected.",
-                );
-                setRevoke(undefined);
-              }}
+              onClick={() => void disconnect()}
             >
               {tr ? "Bağlantıyı kesmeyi onayla" : "Confirm disconnect"}
             </button>

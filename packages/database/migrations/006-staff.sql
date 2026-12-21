@@ -24,6 +24,28 @@ CREATE TABLE assignment (
  role uuid REFERENCES role, staff text REFERENCES principal, resource uuid REFERENCES resource,
  PRIMARY KEY(staff,resource,role)
 );
+-- Directory updates and staff requests take the same policy lock first.
+CREATE FUNCTION directory_revision() RETURNS trigger LANGUAGE plpgsql
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ UPDATE workforce.policy SET revision=revision+1;
+ RETURN NULL;
+END
+$$;
+CREATE TRIGGER change_directory BEFORE UPDATE OF active,owner ON principal FOR EACH STATEMENT EXECUTE FUNCTION directory_revision();
+CREATE FUNCTION end_staff_access() RETURNS trigger LANGUAGE plpgsql
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF NEW.active AND EXISTS (SELECT FROM workforce.assignment WHERE staff=NEW.id) THEN
+   RAISE EXCEPTION 'Remove assignments before reactivation' USING ERRCODE='55000';
+ END IF;
+ DELETE FROM workforce.session WHERE "userId"=NEW.id;
+ RETURN NEW;
+END
+$$;
+CREATE TRIGGER end_staff_access AFTER UPDATE OF active,owner ON principal FOR EACH ROW
+ WHEN (NEW.active IS DISTINCT FROM OLD.active OR NEW.owner IS DISTINCT FROM OLD.owner)
+ EXECUTE FUNCTION end_staff_access();
 CREATE TABLE audit (
  sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, actor text REFERENCES principal NOT NULL,
  operation uuid NOT NULL, action text NOT NULL, target uuid NOT NULL, scope uuid REFERENCES pilot.owners,
