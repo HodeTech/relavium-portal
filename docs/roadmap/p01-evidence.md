@@ -391,3 +391,65 @@ e7971faa0382aec8d19d63bc8b21ae086d9c9af270f5f84943ab11c1b9e1195b portal/index.ht
 | [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156688041546) | Successful check with zero annotations. | PASS |
 | Historical compatibility | The old `pilot-1` example file from `34d82de` and browser reader from `3302d7b` had both changed by `f53de87`. The later seven-state test did not demonstrate compatibility with that original reader. | FAIL |
 | Integrated client, production and live publication in this review | Keep P00-07, post-MVP handoff, host upgrade and owner dispatch separate. | NOT RUN |
+
+### Two independent rounds
+
+**2026-12-21 · Codex · development · P00-08.** Each round used three fresh reviewers. No live deployment or host changes occurred during these two rounds. The earlier [operator actions](#cx33-retirement-and-test-approval) remain part of PR 1.
+
+| Reviewed input | Evidence | Verdict |
+| --- | --- | --- |
+| Round one · `6b3b714` | Contracts, data and clocks, release operations, and tools and UI. Review reproduced contradictory permission reads, missed coverage at rollover, ambiguous PR identity, duplicate credential entries and clipped enlarged text. The old browser decoder requires its own isolated fixture origin. | FAIL |
+| [Ubuntu validation](https://github.com/HodeTech/relavium-portal/actions/runs/50793335155) · `6b3b714` | The unit loader selected the original Caddy path over the staged copy. Changed verification to load one temporary unit directory. | FAIL |
+| [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156749299320) · `6b3b714` | Reviewed the 30 annotations including SQL literals, branch complexity, accessible semantics and tool paths. | FAIL |
+| Darwin arm64 · `5817b25` | Fresh install, suite, preview, operator checks and comparison against all four pinned readers passed. Reproduced reversal across both web origins under the actual preview policy. | PASS |
+| [Ubuntu validation](https://github.com/HodeTech/relavium-portal/actions/runs/50794288488) · `5817b25` | Operator checks, builds, tests and packaging passed. Six hashes matched Darwin. | PASS |
+| [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156752550463) · `5817b25` | Gate passed with five annotations. Removed embedded newlines from SQL literals and checked the listener against the independent runner routes. | PASS |
+| Round two · `5817b25` | Client and permissions, storage and worker, delivery and builds. Confirmed incorrect UTC resets, a lost outcome one millisecond across a minute boundary, an explicitly linked newer failure hidden by a missing title and punctuation handling in synthetic netrc entries. | FAIL |
+
+### Review disposition
+
+- **H1, CON-01–06, TEST-01 and M4.** Restore [pilot-1](../reference/pilot-1.json) and the [historical reader](../../tests/prior/main.ts) byte for byte. Ship incompatible account and lookup examples in [pilot-2](../reference/pilot-2.json). A legacy uncertain result cannot authorize redispatch. All 64 device state pairs, non-owner calls, F14 alternatives, F17 windows, exact admission policy, exposure replay and UTC resets have isolated tests. Verify release withdrawal across restore independently of the example generator.
+- **ST-01–06 and M1–3.** The writer now binds attempts across operations within a billing scope, journals changes and exposes verifiable paired debit and correction amounts to the scoped auditor. Changed retry intent differs from an ineligible target. Keep the shared function owner confined to the [disposable login model](../reference/data-ownership.md#isolated-storage-profile). Real request authentication, verified context creation, production role separation and retention need their owning integrations.
+- **OPS-01–04 and M5–6.** An explicit expired observation no longer pauses unrelated work. Preserve incomplete coverage through clock faults. A shared synthetic clock gives no allowance for a future terminal. Use the [clock recovery procedure](../reference/operations.md#isolated-observation-profile) after a large correction. The local series covers one route and operation class. Multi-series scheduling and measured external readiness remain open.
+- **WF-01–05 and VER-01–04.** A PR run is identified by its event, repository, branch, source and event-derived title. The latest explicitly linked failure blocks approval even with incomplete metadata. Missing links alone do not identify a PR. Test pagination, ambiguous results, timeouts and checks after attempted transfer. No actual dispatch qualified the runner yet.
+- **INFRA-01–05, REC-05–08, HOST-04–05 and DOC-01–05.** Check file types, root ownership, effective listeners, peer separation and readable release paths. Require an explicit operator repair for a dangling previous pointer, separate edge installation and the [receiver upgrade](../runbooks/helsinki-preview.md#publish-to-helsinki-test). Reserve listener headroom outside the slice. No additional journey unit is assumed to fit.
+- **TOOL-01–17 and UI-01–04.** Test isolated source capture, store, cache, application boundaries, writer exit, socket settings, pointer reversal and the served policy. Stream backpressure still uses bounded real socket sampling. Database contention observes blocked backends. Both measure actual runtime behavior. The six-file static shell has an English document default and marked bilingual loading text before script execution. React sets the requested language and title on mount. Keep inline scripts disabled.
+- **M7–9 and EVID-01–05.** [Option B](../architecture/production.md#network-and-access-policy) uses direct Operations interfaces, redundant proof verification on coordination hosts and a separately priced managed broker. The [provider catalog](https://www.hetzner.com/cloud/load-balancer/) listed FSN1 and NBG1 when checked. Retain the placement assumptions and verify stock and pricing before any order. No new allocation or price approval. Historical test counts and the allocation decision remain separate from current qualification.
+
+The [contract workflow](../../.agents/skills/portal-contract-change/SKILL.md) now requires independent historical reader and wire pins. Both implementation entries resolve to one procedure. The walkthrough allows isolated replay under P00-08 and holds a real provider connection for P00-07. The [post-MVP handoff](handoffs.md#resume-after-the-relavium-mvp) preserves the P01-03 then P01-04 order before reconsidering P01-06.
+
+### Verified implementation and digests
+
+**2026-12-21 · Codex · development · `69243d853ce768e68ab25b5a13a7ecc6bcdba6f4`.** This is the reviewed implementation after round two. The [PR](https://github.com/HodeTech/relavium-portal/pull/1) records the separate head containing this evidence. Record the exact resulting Master commit and checks before dispatch. Never reuse this PR build as an approved Master release.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| Clean Darwin arm64 · frozen offline installation and `pnpm run ci` | Lint, both TypeScript graphs, input checks, socket-only PostgreSQL 16.16, actual loopback backpressure and drain, five builds, 61 service examples and ten EN/TR UI states passed. | PASS |
+| Darwin arm64 · worker and storage | Reproduced the lost adjacent observation before the correction. Invalid and early clock samples now retain unknown coverage. Confirmed forced row policies, 800 calls converging on 100 results, refusal of 100 second corrections and 99 mismatched retries, seed and cold restore. | PASS |
+| Darwin arm64 · `pnpm run check:preview` and packaging | The two roots below passed offline checks. Verified localized dates in Los Angeles and Istanbul, summer and winter, enlarged text at 320 CSS pixels, keyboard, forced colors and failure states. | PASS |
+| Darwin arm64 · independent reversal rehearsal | Switched the same pair of simulated origins from this revision to `579091a` and back under the private Caddy policy. Reloaded both pages in one offline Chromium context and compared all six file hashes at each selection. The separate decoder rehearsal projected an unopened pilot-2 account to the frozen pilot-1 reader. The gateway stream completed across pointer replacement and fresh process reads. | PASS |
+| Darwin arm64 · operator checks | `python3 -B -m unittest` under 077 and 002 each ran 55 tests with 53 passing and two native skips. Both SSH configurations passed native checks. ShellCheck and actionlint passed. | PASS |
+| Darwin arm64 · native Caddy and systemd | Tools unavailable on this workstation. See the independent Ubuntu checks. | NOT RUN |
+| Darwin arm64 · `pnpm run test:status` | All four pinned offline readers passed their expected behaviors. At 24 hours plus one millisecond the first three returned 202 and `9a32958` returned 422. Only the last demonstrates the corrected cutoff. | PASS |
+| Darwin arm64 · Relavium source checks | Both [host comparisons](../runbooks/development-environment.md#reproduce-locally) passed on the committed client archives. Each had 43 estimator and catalog, 11 provider, 175 host and 3 focused cases. These checks do not exercise a new Managed client decoder. | PASS |
+| [Ubuntu x64 · validate and package](https://github.com/HodeTech/relavium-portal/actions/runs/50794942116) | Native actionlint, Caddy, sshd and systemd unit checks passed. Python ran 55 tests with one installed-unit skip. The separate unit check used temporary executable paths. CI, preview and packaging passed. All six file hashes matched Darwin. No upload or deployment. | PASS |
+| [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156754809101) | Gate passed with zero annotations. No rule or exclusion change. | PASS |
+| GitHub environment · read only | Sole branch policy `Master` and Actions variable `HELSINKI_TEST_READY=probe`. This checks configuration only. | PASS |
+| Production, live CX33 upgrade, GitHub dispatch, real client acceptance, manual assistive technology and other browser engines | See [remaining acceptance](#remaining-p01-acceptance). Only existing synthetic previews are in scope for future test publication. | NOT RUN |
+
+**SHA-256 · handoff inputs and normalized preview archive**
+
+```text
+2bda6627c9bf1aac7165767e38e0f95eb571409e6af5c677544128cbfac96d7e  docs/reference/pilot-1.json
+efd3ebc12cefac97680e321de69b3d3131c13c8fa7e39396caff5cfa85594032  docs/reference/pilot-2.json
+e0bdf2c482f1ad5781742037cf8b25e72b014622de580a47cd54736eeeff9758  tests/prior/main.ts
+68d7abbac931650f405c29aadb14788b305ffed90ef2c11ffecb234cefb2e48e admin/assets/index-Bx7DIu5E.css
+e9fb4f485dc16b616724324ddd356d10b3d526b9b5aa1e4e0397d30ba3939bfa admin/assets/index-BxO1lhLm.js
+2d6567d4e14149cedf662b0c5ff7682d7b767c12bb49c600ea8998d135857e60 admin/index.html
+5f2579d2f458de72a1040ac20d8b6d0a23ef7c025b5e9d56904643b077123968 portal/assets/index-B4FhWbZx.js
+68d7abbac931650f405c29aadb14788b305ffed90ef2c11ffecb234cefb2e48e portal/assets/index-Bx7DIu5E.css
+d260896e0dfa4a42675247d747e2cff58a52c5db063b8b9e028ca8ad53b87a2c portal/index.html
+0fce17382c2279a17f2252d9f186e064a973801ad5f553bc7068c780cb462d48 test.tar
+```
+
+**Review prompt.** Compare [the corrections](https://github.com/HodeTech/relavium-portal/compare/579091a...69243d8) with the original reader, the scoped correction audit and the tests around the minute boundary. Check how a missing PR title, an older successful run and a newer failed run affect eligibility. Require an operator-verified receiver and a separate owner probe before any publication.
