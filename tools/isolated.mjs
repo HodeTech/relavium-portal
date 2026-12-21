@@ -86,10 +86,10 @@ async function withWriter(bin, dir, test, ...args) {
     ]);
     if (interrupted()) throw new Error("Interrupted at startup");
     await execute(test, ...args);
-    if (test === "tests/accounts.ts" && args[0] === "restore")
+    if (test === "tests/accounts.ts" && args[0] === "restore") {
       await execute("tools/account-service.mjs");
-    if (test === "tests/accounts.ts" && args[0] === "restore")
-      await browser("--experimental-transform-types", "tools/accounts.mjs");
+      await browser("tools/accounts.mjs");
+    }
   } catch (error) {
     failure = error;
   } finally {
@@ -106,6 +106,8 @@ async function withWriter(bin, dir, test, ...args) {
   if (failure) throw failure;
 }
 function browser(file, ...args) {
+  // The account suite runs staff and four customer journeys sequentially on one restored writer.
+  const accounts = file === "tools/accounts.mjs";
   const browsers =
     process.env.PLAYWRIGHT_BROWSERS_PATH ||
     resolve(
@@ -119,7 +121,7 @@ function browser(file, ...args) {
     );
   return run(
     process.execPath,
-    [file, ...args],
+    accounts ? ["--experimental-transform-types", file] : [file, ...args],
     {
       env: {
         ...env,
@@ -128,7 +130,7 @@ function browser(file, ...args) {
       },
       stdio: "inherit",
     },
-    file === "--experimental-transform-types" ? 90000 : 30000,
+    accounts ? 240000 : 30000,
   );
 }
 try {

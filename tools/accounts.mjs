@@ -501,8 +501,13 @@ async function adminBrowser(browser) {
 try {
   await withChromium(async (browser) => {
     await adminBrowser(browser);
-    for (const width of [320, 1180])
-      for (const tr of [true, false]) await customer(browser, tr, width);
+    console.log("Staff access and live role changes passed");
+    for (const width of [320, 1180]) {
+      for (const tr of [true, false]) {
+        await customer(browser, tr, width);
+        console.log("Account and device journey passed", tr ? "tr" : "en", width);
+      }
+    }
   });
   console.log("Private Portal account and home transitions passed in English and Turkish");
 } finally {
