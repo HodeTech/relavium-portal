@@ -27,9 +27,11 @@ assert.deepEqual(JSON.parse(readFileSync("docs/reference/pilot-2.json", "utf8"))
 const versions = ["pilot-1", "pilot-2"];
 const clock = Date.parse(now);
 const bodies = fixtures.examples.map((x) => x.body);
-const publication = fixtures.examples.find(
-  (x) => x.body.kind === "public" && x.body.state === "available",
-);
+const publication = {
+  offer: "offer-a",
+  retired: [],
+  current: fixtures.examples.find((x) => x.body.kind === "public" && x.body.state === "available"),
+};
 const refunds = bodies.filter((b) => b.kind === "refund");
 const pending = refunds.find((b) => b.state === "pending");
 const decisions = refunds.filter((b) => b.state !== "pending");
@@ -153,12 +155,28 @@ function checkReplay() {
   assert.deepEqual(read(withdrawn, clock, null, versions, withdrawn.body), withdrawn.body);
   for (const revision of [1, 2, 3]) {
     const replay = { ...available, body: { ...available.body, revision } };
-    assert.equal(read(replay, clock, null, versions, withdrawn.body), "stale");
+    assert.equal(read(replay, clock, null, versions, withdrawn.body, publication), "stale");
   }
   const fresh = { ...available, body: { ...available.body, release: "release-b", revision: 3 } };
-  assert.deepEqual(read(fresh, clock, null, versions, withdrawn.body), fresh.body);
+  const history = { offer: "offer-a", retired: ["release-a"] };
+  assert.deepEqual(read(fresh, clock, null, versions, withdrawn.body, history), fresh.body);
+  const replay = { ...available, body: { ...available.body, revision: 4 } };
+  const saved = JSON.parse(JSON.stringify({ ...history, current: replay }));
+  assert.equal(read(replay, clock, null, versions, fresh.body, saved), "stale");
+  assert.equal(read(replay, clock, null, versions, null, saved), "stale");
+  assert.equal(read(fresh, clock, null, versions, withdrawn.body), "stale");
+  assert.equal(
+    read(fresh, clock, null, versions, withdrawn.body, { ...history, offer: "other" }),
+    "stale",
+  );
+  const oldQuote = sample("offer");
+  const requoted = { ...oldQuote, body: { ...oldQuote.body, revision: 4, releaseRevision: 4 } };
+  assert.equal(read(requoted, clock, owner, versions, oldQuote.body, saved), "stale");
   for (const proof of [undefined, withdrawn, fresh, { ...available, expires: now }])
-    assert.equal(read(sample("offer"), clock, owner, versions, null, proof), "stale");
+    assert.equal(
+      read(oldQuote, clock, owner, versions, null, { ...publication, current: proof }),
+      "stale",
+    );
   for (const [kind, first, next] of [
     ["device", "approved", "slowdown"],
     ["device", "denied", "consumed"],
@@ -192,20 +210,16 @@ function checkReplay() {
   const refreshed = { ...quote.body, revision: 2, expires: later.expires };
   const currentPublic = { ...available, ...later };
   assert.deepEqual(
-    read(
-      { ...quote, ...later, body: refreshed },
-      replayAt,
-      owner,
-      versions,
-      quote.body,
-      currentPublic,
-    ),
+    read({ ...quote, ...later, body: refreshed }, replayAt, owner, versions, quote.body, {
+      ...publication,
+      current: currentPublic,
+    }),
     refreshed,
   );
   assert.equal(
     read({ ...quote, ...later, body: refreshed }, replayAt, owner, versions, quote.body, {
-      ...withdrawn,
-      ...later,
+      ...publication,
+      current: { ...withdrawn, ...later },
     }),
     "stale",
   );
@@ -231,6 +245,12 @@ function checkWithdrawal(command: (typeof bodies)[number]) {
   for (const decision of decisions) {
     assert.equal(matchesWithdrawal(command, decision, owner), false);
     assert.equal(followsPending(pending, decision, supplement.suspension, clock - 1), false);
+    assert.ok(followsPending(pending, decision, supplement.suspension, clock + 999));
+    for (const elapsed of [1000, 18000000])
+      assert.equal(
+        followsPending(pending, decision, supplement.suspension, clock + elapsed),
+        false,
+      );
     assert.equal(followsPending(pending, decision, supplement.suspension, Number.NaN), false);
   }
   const withdrawn = decisions.find((d) => d.state === "withdrawn");

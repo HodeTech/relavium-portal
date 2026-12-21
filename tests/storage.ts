@@ -38,8 +38,16 @@ const order = fixtures.examples.find(
   (x) => x.body.kind === "order" && x.body.order === "order-a",
 )?.body;
 if (example?.body.kind !== "payment" || order?.kind !== "order") assert.fail();
-const payment = { ...example.body, amountUSD: "1.000000" };
-const authorized = { ...order, amountUSD: "1.000000" };
+const subscription = example.body;
+const funding = {
+  owner: "owner-a",
+  operation: "prepay-a",
+  order: "funding-a",
+  quote: "funding-quote-a",
+  amountUSD: "1.000000",
+};
+const authorized = { ...funding, kind: "prepaid", consent: "pay-only" };
+const payment = { ...example.body, ...funding, payment: "funds-a", event: "funds-confirmed" };
 const clock = Date.parse(example.asOf);
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 const receipt = (body: unknown) => encode({ ...example, body });
@@ -334,7 +342,20 @@ async function setup() {
     { occurred: "2026-12-19T14:00:01Z" },
   ])
     await assert.rejects(receive({ ...payment, ...change }), /Unconfirmed payment/);
+  // A confirmed subscription order must never fund a spendable lot.
+  await assert.rejects(
+    receiveConfirmed(input, "owner-a", receipt(subscription), order, clock),
+    /Unconfirmed payment/,
+  );
   const valid = receipt(payment);
+  for (const invalid of [
+    { ...authorized, consent: "withdraw-only" },
+    { ...order, ...funding },
+  ])
+    await assert.rejects(
+      receiveConfirmed(input, "owner-a", valid, invalid, clock),
+      /Unconfirmed payment/,
+    );
   for (const invalid of [
     new Uint8Array(8193),
     new Uint8Array([255]),
@@ -355,7 +376,7 @@ async function setup() {
     input.begin(
       "isolation level repeatable read",
       (tx) =>
-        tx`select pilot.receive('owner-a','order-a','event','payment-b','buy-a',1000000,now())`,
+        tx`select pilot.receive('owner-a','funding-a','event','funds-a','prepay-a',1000000,now())`,
     ),
     denied,
   );
@@ -377,11 +398,11 @@ async function setup() {
   await assert.rejects(receive({ ...payment, occurred: "2026-12-19T13:58:00Z" }), conflict);
   // Also exercise durable deduplication independently of adapter-level order verification.
   await assert.rejects(
-    input`select pilot.receive('owner-a','other','event-c','payment-b','buy-a',1000000,now())`,
+    input`select pilot.receive('owner-a','other','event-c','funds-a','prepay-a',1000000,now())`,
     missing,
   );
   await assert.rejects(
-    input`select pilot.receive('owner-a','order-a','event-c','payment-b','buy-a',2000000,now())`,
+    input`select pilot.receive('owner-a','funding-a','event-c','funds-a','prepay-a',2000000,now())`,
     missing,
   );
   await assert.rejects(

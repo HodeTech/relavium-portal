@@ -319,7 +319,11 @@ function advances(prior: Versioned, next: Versioned) {
           prior.release !== next.release)
       );
     case "offer":
-      return next.kind === "offer" && next.releaseRevision >= prior.releaseRevision;
+      return (
+        next.kind === "offer" &&
+        (next.releaseRevision > prior.releaseRevision ||
+          (next.releaseRevision === prior.releaseRevision && next.release === prior.release))
+      );
     case "device":
       return next.kind === "device" && deviceTransition(prior.state, next.state);
     case "status":
@@ -396,15 +400,35 @@ export function read(
     return "stale";
   if ("owner" in body && (!owner || body.owner !== owner)) return "denied";
   if (!current(body, previous)) return "stale";
-  if (body.kind === "offer" && !published(body, publication, now)) return "stale";
+  if (
+    (body.kind === "offer" || (body.kind === "public" && body.state === "available")) &&
+    !published(body, publication, now)
+  )
+    return "stale";
   return body;
 }
 
-// The current authoritative public envelope is supplied by the adapter, never by the offer.
-function published(offer: Extract<Body, { kind: "offer" }>, publication: unknown, now: number) {
-  const parsed = envelope.safeParse(publication);
-  if (!parsed.success) return false;
-  const { body, asOf, expires } = parsed.data;
+// The adapter supplies durable retirement history independently of the incoming wire data.
+const publicationEvidence = obj({
+  offer: ref,
+  retired: z.array(ref),
+  current: envelope.optional(),
+});
+function published(
+  offer: Extract<Body, { kind: "offer" | "public" }>,
+  publication: unknown,
+  now: number,
+) {
+  const parsed = publicationEvidence.safeParse(publication);
+  if (
+    !parsed.success ||
+    parsed.data.offer !== offer.offer ||
+    parsed.data.retired.includes(offer.release)
+  )
+    return false;
+  if (offer.kind === "public") return true;
+  if (!parsed.data.current) return false;
+  const { body, asOf, expires } = parsed.data.current;
   return (
     body.kind === "public" &&
     body.state === "available" &&
@@ -512,7 +536,7 @@ export function followsPending(
     f.revision !== p.revision ||
     d.revision !== p.revision + 1 ||
     d.decidedAt < f.pausedAt ||
-    Date.parse(d.decidedAt) > clock
+    Date.parse(d.decidedAt) !== Math.floor(clock / 1000) * 1000
   )
     return false;
   return d.state === "approved" ? d.payout.state === "pending" : restored(f, d);
@@ -537,15 +561,33 @@ export function matchesWithdrawal(input: unknown, current: unknown, billingOwner
   );
 }
 
-export function matchesPayment(input: unknown, authorizedOrder: unknown) {
+// A trusted prepaid authorization is a separate internal record. A subscription
+// order never justifies a spendable balance, even for the same amount.
+const prepayment = obj({
+  kind: z.literal("prepaid"),
+  ...customer,
+  order: ref,
+  quote: ref,
+  amountUSD: positive,
+  consent: z.literal("pay-only"),
+});
+
+export function matchesPayment(
+  input: unknown,
+  authorizedOrder: unknown,
+  purpose: "subscription" | "prepaid" = "subscription",
+) {
   const event = message.safeParse(input);
-  const accepted = message.safeParse(authorizedOrder);
+  const accepted =
+    purpose === "prepaid"
+      ? prepayment.safeParse(authorizedOrder)
+      : message.safeParse(authorizedOrder);
   if (!event.success || !accepted.success) return false;
   const p = event.data,
     o = accepted.data;
   return (
     p.kind === "payment" &&
-    o.kind === "order" &&
+    (o.kind === "order" || o.kind === "prepaid") &&
     p.owner === o.owner &&
     p.order === o.order &&
     p.operation === o.operation &&

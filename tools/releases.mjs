@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -12,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, dirname, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pnpm, root, runtime, turboBinary } from "./runtime.mjs";
 import { scratch } from "./scratch.mjs";
@@ -126,27 +127,24 @@ function manifest(stage, name, metadata) {
 
 export function promote(source, app) {
   const destination = join(app, "dist");
-  const previous = join(app, ".portal-build-previous");
-  const exists = (path) => {
-    const item = lstatSync(path, { throwIfNoEntry: false });
-    assert.ok(!item || item.isDirectory(), "Invalid build destination");
-    return !!item;
-  };
-  if (exists(previous)) {
-    if (!exists(destination)) renameSync(previous, destination);
-    else rmSync(previous, { recursive: true });
-  }
+  const prior = lstatSync(destination, { throwIfNoEntry: false });
+  assert.ok(!prior || prior.isDirectory(), "Invalid build destination");
   const stage = mkdtempSync(join(app, ".portal-build-"));
   try {
     cpSync(source, stage, { recursive: true });
-    if (exists(destination)) renameSync(destination, previous);
-    try {
-      renameSync(stage, destination);
-    } catch (error) {
-      if (exists(previous)) renameSync(previous, destination);
-      throw error;
+    if (!prior) renameSync(stage, destination);
+    else {
+      // Node cannot exchange nonempty directories. Keep dist selected on failure.
+      execFileSync(
+        "/usr/bin/python3",
+        ["-I", "-S", join(root, "tools/exchange.py"), basename(stage)],
+        {
+          cwd: app,
+          env: { PATH: "/usr/bin:/bin" },
+          timeout: 10000,
+        },
+      );
     }
-    rmSync(previous, { recursive: true, force: true });
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

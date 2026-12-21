@@ -55,11 +55,16 @@ export function imports(base, path, source, dependencies) {
     }
   }
 }
-const apps = readdirSync("apps").map(
+function workspaces(parent) {
+  return readdirSync(parent, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+}
+const apps = workspaces("apps").map(
   (name) => JSON.parse(readFileSync(join("apps", name, "package.json"), "utf8")).name,
 );
 for (const parent of ["apps", "packages"]) {
-  for (const name of readdirSync(parent)) {
+  for (const name of workspaces(parent)) {
     const base = resolve(parent, name);
     const { dependencies } = JSON.parse(readFileSync(join(base, "package.json"), "utf8"));
     if (parent === "packages") {
@@ -71,7 +76,7 @@ for (const parent of ["apps", "packages"]) {
       imports(base, entry, readFileSync(entry, "utf8"), dependencies);
     }
     for (const file of readdirSync(join(base, "src"), { recursive: true, withFileTypes: true })) {
-      if (file.isDirectory()) continue;
+      if (file.isDirectory() || (file.isFile() && file.name === ".DS_Store")) continue;
       const path = join(file.parentPath, file.name);
       imports(base, path, readFileSync(path, "utf8"), dependencies);
     }

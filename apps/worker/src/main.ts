@@ -1,6 +1,6 @@
 import { scope } from "@portal/config";
 import { notice, type Traffic } from "@portal/contracts";
-import { Exporter, Minute, readUtc, terminalTime } from "@portal/operations";
+import { Exporter, Minute, terminalTime } from "@portal/operations";
 
 // Supplied by the private harness. A serialized service setting cannot install a sink.
 type Receiver = {
@@ -16,7 +16,7 @@ export function worker(input: unknown) {
     observations(clock: () => number, sink: Receiver) {
       if (sink.environment !== config.environment) throw new Error("Wrong observation audience");
       const exporter = new Exporter(clock, (value, signal) => sink.accept(value, signal));
-      const created = readUtc(clock);
+      const created = exporter.sample();
       let current = new Minute(Math.floor(created / 60000) * 60000);
       // A new process cannot prove uninterrupted coverage of volatile observations.
       current.invalidate();
@@ -28,7 +28,7 @@ export function worker(input: unknown) {
         return new Minute(slot);
       }
       function select(ended: number | undefined) {
-        const now = readUtc(clock);
+        const now = exporter.sample();
         if (
           !Number.isSafeInteger(now) ||
           ended === undefined ||
@@ -46,6 +46,7 @@ export function worker(input: unknown) {
         }
         const slot = Math.floor(ended / 60000) * 60000;
         if (slot === current.start) return current;
+        if (slot === following?.start) return following;
         // Only an open minute may change. Never attribute a late callback to its arrival minute.
         if (
           slot < (following?.start ?? current.start) ||
@@ -71,7 +72,7 @@ export function worker(input: unknown) {
         },
         nextBoundary: () => current.start + 60000,
         finish(gauges: unknown) {
-          const now = readUtc(clock);
+          const now = exporter.sample();
           let next = Math.floor(now / 60000) * 60000;
           if (
             !Number.isSafeInteger(now) ||
@@ -80,8 +81,8 @@ export function worker(input: unknown) {
           )
             throw new Error("Minute unavailable");
           const { internal, observation } = current.close(now, gauges);
-          const queued = exporter.enqueue(observation);
-          const after = readUtc(clock);
+          const queued = exporter.enqueue(observation, now);
+          const after = exporter.sample();
           if (Number.isSafeInteger(after)) next = Math.max(next, Math.floor(after / 60000) * 60000);
           const missed = (next - current.start) / 60000 - 1;
           current = advance(next);

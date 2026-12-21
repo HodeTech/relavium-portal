@@ -373,7 +373,14 @@ def activate(app, root, name, *, rollback=False):
     new_release = resolve_release(root, name)
     if app == "portal":
         proposed = web_files(new_release)
-        if not rollback and proposed == web_files(old_release):
+        if rollback and old_release is not None:
+            try:
+                web_files(old_release)
+            except (ValueError, OSError):
+                # A broken pair cannot serve as a reverse target. Preserve its
+                # files and change previous only after recovery has succeeded.
+                old_release = None
+        elif not rollback and proposed == web_files(old_release):
             with verification_deadline():
                 check(app, root, old_release)
                 verify_edge(app)

@@ -896,6 +896,35 @@ for (const buffered of [false, true]) {
 }
 
 now = start;
+const replayClock = worker(rehearsal).observations(clock, sink);
+now += 60000;
+const openAttempt = { ...terminal, ended: now };
+assert.ok(replayClock.terminal(openAttempt));
+now += 60000;
+assert.ok(!replayClock.terminal(openAttempt));
+assert.equal(replayClock.status().rejected, 0);
+assert.equal(replayClock.finish(healthy).missed, 1);
+assert.equal(replayClock.status().rejected, 1);
+
+now = start;
+const tickClock = worker(rehearsal).observations(clock, {
+  environment: rehearsal.environment,
+  accept: async (event) => ({ id: event.id, state: "stored" }),
+});
+now += 60000;
+tickClock.finish(healthy);
+await tickClock.tick();
+now += 120000;
+await tickClock.tick();
+now -= 60000;
+assert.throws(() => tickClock.finish(healthy), /Minute unavailable/);
+assert.equal(tickClock.nextBoundary(), now);
+assert.equal(tickClock.status().lost, 0);
+now += 60000;
+assert.equal(tickClock.finish(healthy).missed, 1);
+assert.equal(tickClock.status().lost, 0);
+
+now = start;
 const rollbackClock = worker(rehearsal).observations(clock, sink);
 now += 120000;
 assert.ok(rollbackClock.terminal({ ...terminal, ended: now }));

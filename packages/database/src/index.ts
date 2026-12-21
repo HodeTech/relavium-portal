@@ -18,7 +18,7 @@ export async function receiveConfirmed(
     typeof payment === "string" ||
     payment.kind !== "payment" ||
     payment.state !== "confirmed" ||
-    !matchesPayment(payment, authorizedOrder)
+    !matchesPayment(payment, authorizedOrder, "prepaid")
   )
     throw new Error("Unconfirmed payment");
   const amount = BigInt(payment.amountUSD.replace(".", ""));

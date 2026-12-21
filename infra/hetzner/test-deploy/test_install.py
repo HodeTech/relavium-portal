@@ -20,6 +20,7 @@ PRIVATE = "/etc/relavium-portal-preview"
 
 class Setup(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()

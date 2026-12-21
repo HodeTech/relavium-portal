@@ -35,14 +35,18 @@ export class Exporter {
     return true;
   }
   // A wall-clock correction cannot establish either elapsed time or delivery eligibility.
-  private sample() {
+  sample() {
     const now = readUtc(this.clock);
     if (!Number.isSafeInteger(now) || now < this.lastUtc) return Number.NaN;
     this.lastUtc = now;
     return now;
   }
-  enqueue(value: unknown) {
-    const now = this.sample();
+  // A synchronous minute close and its enqueue share one validated clock sample.
+  enqueue(value: unknown, now = this.sample()) {
+    if (now !== this.lastUtc) {
+      this.loss++;
+      return false;
+    }
     this.prune(now);
     const item = traffic.safeParse(value);
     if (

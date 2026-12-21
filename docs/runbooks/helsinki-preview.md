@@ -84,7 +84,7 @@ readlink ci/previous
 sudo -u test-portal env -i /usr/bin/python3 -I /usr/local/libexec/test-deploy/portal/receive.py rollback
 ```
 
-Recheck the test URL and both live sites. Keep `current -> ci/active` and the root-owned `baseline` link intact. Before the first successful test publication, `ci/previous` is absent. A rollback requires an intact distinct previous target. If only the active directory disappeared, recovery still works and removes the dangling previous pointer. Otherwise it swaps the two releases. If neither is usable, stop dispatch and have the operator verify the root-owned baseline and the six UI files, restore that pair under the original link layout, recheck the private origins and HTTPS, then reconcile both pointers. Ordinary publication still requires an intact active pair.
+Recheck the test URL and both live sites. Keep `current -> ci/active` and the root-owned `baseline` link intact. Before the first successful test publication, `ci/previous` is absent. A rollback requires an intact distinct previous target. If the active directory disappeared or its six files fail structural validation, successful recovery clears the unusable reverse target. Inspect any damaged files before the next publication. Verify that a fresh probe reports the restored pair and `previous=none`. When both releases are intact the operation swaps them. If neither is usable, stop dispatch and have the operator verify the root-owned baseline and the six UI files, restore that pair under the original link layout, recheck the private origins and HTTPS, then reconcile both pointers. Ordinary publication still requires an intact active pair.
 
 ## Initial evidence
 

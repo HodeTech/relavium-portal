@@ -59,6 +59,7 @@ def reader(generation=1):
 
 class Receipt(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -278,11 +279,27 @@ class Receipt(unittest.TestCase):
         self.publish()
         self.assertFalse((self.root / "current/Caddyfile").exists())
         self.assertEqual(os.readlink(self.ci / "previous"), "../original")
+        damaged = (self.ci / "active").resolve()
         (self.root / "current/admin/assets/index-1.js").unlink()
         receive.activate("portal", self.root, os.readlink(self.ci / "previous"), rollback=True)
         self.assertTrue((self.root / "current").samefile(self.root / "original"))
+        self.assertTrue(damaged.is_dir())
+        self.assertFalse(os.path.lexists(self.ci / "previous"))
         self.assertEqual(check.call_count, 2)
         self.assertEqual(edge.call_count, 2)
+        with (patch.object(receive, "BASE") as base,
+              patch.object(receive.pwd, "getpwuid") as lookup,
+              patch.object(receive.signal, "signal"),
+              patch.object(receive.os, "umask"),
+              patch.object(receive, "check_portal") as origins,
+              patch.object(receive.sys, "argv", ["receive"]),
+              patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "probe"}),
+              redirect_stdout(io.StringIO()) as output):
+            base.__truediv__.return_value = self.root
+            lookup.return_value.pw_name = "test-portal"
+            receive.main()
+        origins.assert_called_once_with(self.root / "original")
+        self.assertEqual(output.getvalue(), "portal ready ../original previous=none\n")
 
     @patch.object(receive, "verify_edge", side_effect=ValueError("no test login"))
     @patch.object(receive, "check")

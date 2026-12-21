@@ -121,13 +121,14 @@ await scratch("portal-inputs-", async (fixture, run) => {
   sourceState(fixture, stage);
   assert.ok(!existsSync(join(stage, "node_modules")));
   assert.equal(readFileSync(join(stage, "pnpm-lock.yaml"), "utf8"), "lock");
-  const previous = join(app, ".portal-build-previous");
+  const previous = join(fixture, "previous");
   mkdirSync(previous);
   writeFileSync(join(previous, "prior"), "stable");
+  promote(previous, app);
   assert.throws(() => promote(join(fixture, "absent"), app), { code: "ENOENT" });
   assert.equal(readFileSync(join(app, "dist/prior"), "utf8"), "stable");
   promote(join(stage, "tests/prior"), app);
-  assert.ok(existsSync(join(app, "dist/main.ts")) && !existsSync(previous));
+  assert.ok(existsSync(join(app, "dist/main.ts")) && !existsSync(join(app, "dist/prior")));
   symlinkSync(join(fixture, "pnpm-lock.yaml"), path);
   assert.throws(() => sourceState(fixture), /Unexpected build input type/);
   const nested = join(app, "node_modules/react");
