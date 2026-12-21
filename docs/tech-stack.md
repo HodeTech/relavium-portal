@@ -21,3 +21,5 @@ Use the [original proposal](analysis/private/product-decisions.md#deployment-and
 For changes to the [P01-01](roadmap/p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) selection, record version, support window, license, runtime and platform constraints, owner, alternatives, evidence and fallback in an ADR. Check installed tool documentation before changing build behavior. Validate release economics again at [P10](roadmap/p10-pilot-release.md).
 
 [ADR-0008](decisions/0008-isolated-toolchain.md) records the isolated subset and remaining evaluations. [Workspace pins](../package.json) and the [lockfile](../pnpm-lock.yaml) govern private builds. See [P01 evidence](roadmap/p01-evidence.md) before expanding that scope.
+
+[ADR-0012](decisions/0012-isolated-accounts.md) adds Better Auth 1.7.31 for [isolated individual accounts](roadmap/p02-evidence.md) only. The API owns the adapter. External identity, actual staff authenticators and organization lifecycle remain separate evaluations.

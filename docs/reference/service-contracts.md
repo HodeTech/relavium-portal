@@ -43,6 +43,8 @@ Serialize policy changes with admission and purchase authorization. Recheck at d
 
 ## Shared behavior
 
+The [P02 private actions](access-control.md#private-authority-profile) belong to the isolated Portal harness. The host fixture names the pilot-2 profile for local device approval. Keep its JSON requests separate from the published examples and qualify the actual client before any wire compatibility claim.
+
 - Read authority from the session and current resource membership. Treat an owner in a request as a proposed context. Revalidate independently. Require opaque correlation references. Avoid identity-bearing URLs.
 - For a repeatable mutation require a stable operation identity within owner and action scope. Compare normalized intent on repeat. Same intent returns the existing outcome. Different intent conflicts. Never treat a reused key as permission to see another owner's state.
 - For lists use stable ordering and a scoped continuation tied to filters and a revision or snapshot. Reapply access on every page. Show an explicit refresh when the previous context no longer applies.

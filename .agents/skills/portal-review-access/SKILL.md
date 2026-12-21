@@ -9,6 +9,8 @@ Identify actor, selected owner, resource, action, processing location and intend
 
 Compare the permitted journey with a second tenant, removed membership and revoked staff grant using authorized synthetic examples. Inspect read, mutation, queued continuation, download, email and cache projections. Check that support notes and private rates cannot enter customer views.
 
+For [account changes](../../../docs/reference/access-control.md#private-authority-profile), test a pending approval and a live session through revocation, recovery and restore. Match duplicate device labels by reference. Verify that an unsaved role edit cannot grant a different set of permissions and that a changed revision invalidates an open confirmation. Follow the [local runbook](../../../docs/runbooks/development-environment.md#reproduce-locally) for the isolated suite.
+
 For [spending permissions](../../../docs/reference/service-contracts.md#spending-permissions), revoke authority after queueing or reserving and verify that a stale view cannot permit new spending. For Enterprise compare an authorized payer with a technical contact, administrator without the funding grant and a payer from another organization.
 
 For [F14](../../../docs/reference/commerce.md#subscription-refund-review), exercise the personal billing owner's pending withdrawal. Refuse a support agent acting as the owner, a second tenant, a stale case revision and a customer attempting payout approval. Check that withdrawal cannot restore revoked spending authority or grant payment consent.

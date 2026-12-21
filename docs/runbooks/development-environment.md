@@ -1,6 +1,6 @@
 # Private development environment
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · P00-08**
+**Product Phase 2 · Build Phase 5 · 2026-12-21 · P00-08**
 
 Read the [current position](../roadmap/current.md), [task inputs](../roadmap/tracking.md) and [workspace map](../project-structure.md). Keep actual environments, external sandboxes and publication outside these checks. No production credentials, Docker daemon or sibling checkout are needed for the Portal suite.
 
@@ -26,12 +26,15 @@ This local CI entry point runs the checks below in order. The lock and applicati
 | `pnpm build` | Rebuild all five contract consumers into independent `apps/*/dist` directories with local artifact manifests. For a single target use `pnpm build portal`, substituting admin, api, gateway or worker as needed. |
 | `pnpm test` | Check [versioned examples](../reference/service-contracts.md#isolated-pilot-1), permission races, simulator and local telemetry. Exercise prior and current readers during a portal-only reversal with an active gateway stream. Check EN/TR previews in offline Chromium. |
 | `pnpm test:storage` | Apply [transactional migrations](../../packages/database/migrations) inside a disposable writer. Test role scope, concurrency and replay. Restart from an encrypted cold copy and recheck balances, privileged corrections and pending work. |
+| `pnpm test:accounts` | Exercise [P02](../roadmap/p02-evidence.md) after the full build. Check interrupted migrations, sign-in and recovery, device and staff access, a cold restore, the built API and both offline UIs in English and Turkish. |
+
+The [account suite](../../tests/accounts.ts) uses a private socket, in-process issuers, captured mail and separate customer and staff sessions. It starts no HTTP listener. The [browser harness](../../tools/accounts.mjs) intercepts the reserved origins offline and uses Node's experimental type transform to load the TypeScript fixtures. It may report a transform warning. Keep the temporary directory private and never copy its data into evidence. The [restore step](../../packages/database/restore-access.sql) invalidates short-lived proofs and sessions before new sign-ins. Compare the retained owners, assignments, policy and audit with their pre-restore digest. Never use this rehearsal against a shared writer.
 
 Both the full build and direct package commands such as `pnpm --filter @portal/api build` check the installed pnpm lock against the checkout. They copy the captured source to a private directory and run a fresh frozen offline install there with store integrity checks enabled and lifecycle scripts disabled. Only that private graph supplies the compiler and application dependencies. Keep the pinned pnpm store available and trusted. The launcher checks the installed store location against the pinned manager outside this checkout. Use a consistent trusted home, PNPM_HOME and XDG data directory for install and build. Isolated test entry points also require the installed lock. A missing cache entry or stale installed lock stops the build. Workspace checks also run for single targets.
 
 Builds verify the source again before replacing local outputs. The [local exchange helper](../../tools/exchange.py) requires system Python 3 with ctypes and a filesystem supporting `RENAME_SWAP` on Darwin or [`RENAME_EXCHANGE` on Linux](https://man7.org/linux/man-pages/man2/rename.2.html). Each application stages a complete directory beside `dist`. The first build renames it into place. Later builds exchange the two directories atomically and stop if the host cannot perform the exchange. A failed exchange leaves the old directory selected. Keep builds and artifact checks sequential because the five applications change independently. Reject mixed artifacts and rebuild the complete set after an interruption.
 
-Rebuild all five consumers before `pnpm test` when the commit, clean or dirty state, inputs or lock changes. A mismatched artifact is a failed check. Inspect the manifest before rebuilding. Preserve the prior release and follow the [reversal procedure](production-readiness.md#future-build-and-reversal-order) for any incompatible deployable change.
+Rebuild all five consumers before `pnpm test` or `pnpm test:accounts` when the commit, clean or dirty state, inputs or lock changes. A mismatched artifact is a failed check. Inspect the manifest before rebuilding. Preserve the prior release and follow the [reversal procedure](production-readiness.md#future-build-and-reversal-order) for any incompatible deployable change.
 
 For the separate R5-01 input use `sh tools/client-baseline.sh` with the [pinned Relavium source](../roadmap/p01-evidence.md#stack-and-client-input), cached pnpm 9.12.3 and its offline store. The script uses a supervised child process group and Python 3 to extract only regular files from relative paths in the pinned Git archive. It stages that source in a temporary directory and rebuilds its library dependencies there. A missing cache or source leaves this check unverified.
 
@@ -59,4 +62,4 @@ For status changes run `pnpm run test:status` separately with the UptimeFinch ch
 
 ## Further checks
 
-Use the [evidence record](../roadmap/p01-evidence.md) for tested boundaries. Account linking, real host recovery, deployed routes, remote delivery, real spending and full site recovery require the applicable task and [integration prerequisites](../roadmap/entry-review.md#real-integration). Preserve separate simulated, staged and live verdicts.
+Use the [evidence record](../roadmap/p01-evidence.md) for tested boundaries. External account linking, real host recovery, deployed routes, remote delivery, real spending and full site recovery require the applicable task and [integration prerequisites](../roadmap/entry-review.md#real-integration). Preserve separate simulated, staged and live verdicts.
