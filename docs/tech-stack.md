@@ -12,7 +12,7 @@ Use the [original proposal](analysis/private/product-decisions.md#deployment-and
 | Storage | PostgreSQL, Drizzle, row-level controls and Redis for short-lived coordination | Isolation under pooling, transaction retries, migration compatibility, failover and rebuild without extra spend |
 | Identity | Better Auth, device approval and later SAML or OIDC | Account linking, revocation, staff separation and organization lifecycle |
 | Operations | Docker Compose, Caddy, GitHub Actions, OpenTelemetry, Prometheus and Grafana | Separate release and rollback paths, redaction, isolated credentials, usable alerts |
-| Hosting | [Two-site Hetzner proposal](pilot-launch-review.md#4-mimari-yayın-ve-işletme), off-site encrypted copies and managed secret custody | Current quotes, permitted locations, real capacity and recovery measurements. Separate infrastructure from provider spending. |
+| Hosting | [Approved Hetzner Option B](decisions/0010-pilot-production.md) with FSN1 and HEL1, NBG1 in reserve, off-site encrypted copies and managed secret custody | Current quotes, permitted locations, real capacity and recovery measurements. Separate infrastructure from provider spending. |
 | Public service status | [UptimeFinch is selected](decisions/0006-uptimefinch.md). Its stack and host are evaluated in the separate HodeTech project. | [Joint evidence](roadmap/verification.md#uptimefinch-acceptance) for independence, scope, privacy, coverage, delivery and cost. |
 | External contracts | A single approved MoR, authorized models, mail and exchange rate sources | Dated capability records for each integration and a safe result on dependency failure |
 

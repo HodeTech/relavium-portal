@@ -20,4 +20,4 @@ The contracts describe required behavior. The isolated [pilot-1 examples](pilot-
 
 Business amounts and the approved formula live in [product decisions](../analysis/private/product-decisions.md). The [architecture index](../architecture/README.md) explains how these contracts fit together. Every future machine-readable contract should have one named owner, version, compatibility fixtures and a link here.
 
-For P01 isolated consumers use the [version rules](service-contracts.md#isolated-pilot-1), [original examples](pilot-1.json), [pilot-2 supplement](pilot-2.json) and [private contracts package](../../packages/contracts/src/index.ts). The supplement replaces device state, receipt, refund and order examples only. No endpoint is provisioned.
+For P01 isolated consumers use the [version rules](service-contracts.md#isolated-pilot-1), [original examples](pilot-1.json), [pilot-2 supplement](pilot-2.json) and [private contracts package](../../packages/contracts/src/index.ts). Negotiate each message kind independently. The original account projection remains valid for rollback. No endpoint is provisioned.

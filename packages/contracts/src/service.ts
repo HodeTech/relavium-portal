@@ -113,9 +113,15 @@ export const message = z.union([
       "slowdown",
     ]),
   }),
-  obj({ kind: z.literal("public"), ...offer, state: z.enum(["available", "withdrawn"]) }),
+  obj({
+    kind: z.literal("public"),
+    ...offer,
+    revision: seq,
+    state: z.enum(["available", "withdrawn"]),
+  }),
   obj({
     kind: z.literal("offer"),
+    revision: seq,
     ...offer,
     owner: ref,
     route: ref,
@@ -140,12 +146,14 @@ export const message = z.union([
   obj({ kind: z.literal("lookup"), ...dispatch }),
   obj({
     kind: z.literal("status"),
+    revision: seq,
     ...dispatch,
     state: z.enum(["active", "unknown"]),
     action: z.literal("lookup"),
   }),
   obj({
     kind: z.literal("status"),
+    revision: seq,
     ...dispatch,
     state: z.enum(["settled", "failed", "cancelled"]),
     action: z.literal("none"),
@@ -216,10 +224,11 @@ export const message = z.union([
     kind: z.literal("payment"),
     ...customer,
     order: ref,
+    quote: ref,
     event: ref,
     payment: ref,
     amountUSD: positive,
-    state: z.enum(["pending", "confirmed", "failed"]),
+    state: z.enum(["pending", "confirmed", "failed", "reversed"]),
     occurred: instant,
   }),
   obj({
@@ -238,7 +247,19 @@ export const message = z.union([
   }),
 ]);
 export function serviceVersion(kind: string) {
-  return ["device", "receipt", "refund", "order"].includes(kind) ? "pilot-2" : "pilot-1";
+  return [
+    "device",
+    "receipt",
+    "refund",
+    "withdraw",
+    "order",
+    "payment",
+    "public",
+    "offer",
+    "status",
+  ].includes(kind)
+    ? "pilot-2"
+    : "pilot-1";
 }
 export const envelope = obj({
   version: z.enum(["pilot-1", "pilot-2"]),
@@ -249,29 +270,140 @@ export const envelope = obj({
   const b = x.body;
   if (x.version !== serviceVersion(b.kind) || ("decidedAt" in b && b.decidedAt > x.asOf))
     return false;
+  if (b.kind === "payment" && b.occurred > x.asOf) return false;
   if (x.expires <= x.asOf || ("expires" in b && b.expires < x.expires)) return false;
   if (!("short" in b)) return true;
   const w = b.short;
   if (w.state === "uncertain") return w.candidate <= x.asOf;
   return !("start" in w) || (w.start <= x.asOf && x.expires <= w.reset);
 });
+type Body = z.infer<typeof message>;
+type Versioned = Extract<Body, { revision: number }>;
+
+function scopeKey(body: Versioned) {
+  switch (body.kind) {
+    case "account":
+      return body.owner;
+    case "device":
+      return [body.owner, body.device, body.challenge].join("/");
+    case "status":
+      return [body.owner, body.operation, body.attempt].join("/");
+    case "refund":
+      return [body.owner, body.case].join("/");
+    case "offer":
+      return [body.owner, body.offer].join("/");
+    case "public":
+      return body.offer;
+  }
+}
+
+function advances(prior: Versioned, next: Versioned) {
+  if (prior.kind !== next.kind || scopeKey(prior) !== scopeKey(next)) return false;
+  if (next.revision < prior.revision) return false;
+  // Both bodies were normalized by the same strict schema, including nested fields.
+  if (next.revision === prior.revision) return JSON.stringify(next) === JSON.stringify(prior);
+  switch (prior.kind) {
+    case "public":
+      return (
+        next.kind === "public" &&
+        (prior.state !== "withdrawn" ||
+          next.state === "withdrawn" ||
+          prior.release !== next.release)
+      );
+    case "device":
+      return next.kind === "device" && deviceTransition(prior.state, next.state);
+    case "status":
+      return prior.action === "lookup";
+    case "refund":
+      return next.kind === "refund" && refundTransition(prior, next);
+    default:
+      return true;
+  }
+}
+
+type DeviceState = Extract<Body, { kind: "device" }>["state"];
+function deviceTransition(before: DeviceState, after: DeviceState) {
+  if (before === "consumed") return after === "revoked";
+  if (before === "approved") return ["consumed", "cancelled", "expired", "revoked"].includes(after);
+  return before === "pending" || before === "slowdown";
+}
+
+type Refund = Extract<Body, { kind: "refund" }>;
+function refundTransition(before: Refund, after: Refund) {
+  if (!sameCase(before, after)) return false;
+  if (before.state === "pending") return after.state !== "pending";
+  return (
+    before.state === "approved" &&
+    after.state === "approved" &&
+    before.decidedAt === after.decidedAt &&
+    before.payout.id === after.payout.id &&
+    before.payout.state === "pending" &&
+    after.payout.state !== "pending"
+  );
+}
+
+function sameCase(
+  a: Refund,
+  b: Pick<Refund, "owner" | "case" | "term" | "payment" | "originalPlan" | "frozenUSD">,
+) {
+  return (
+    a.owner === b.owner &&
+    a.case === b.case &&
+    a.term === b.term &&
+    a.payment === b.payment &&
+    a.originalPlan === b.originalPlan &&
+    a.frozenUSD === b.frozenUSD
+  );
+}
+
+// The consumer supplies its trusted last body, or null on initial load. A numeric
+// floor alone can check policy freshness but cannot prove a same-revision replay.
+function current(body: Body, previous: unknown) {
+  if (body.kind === "admission")
+    return (
+      Number.isSafeInteger(previous) &&
+      typeof previous === "number" &&
+      previous > 0 &&
+      body.policyRevision >= previous
+    );
+  if (!("revision" in body) || previous === null) return true;
+  const prior = message.safeParse(previous);
+  return prior.success && "revision" in prior.data && advances(prior.data, body);
+}
+
 export function read(
   input: unknown,
   now: number,
   owner: string | null,
   versions: readonly string[],
-  minimumRevision = 1,
+  previous: unknown,
+  publication?: unknown,
 ) {
   const parsed = envelope.safeParse(input instanceof Uint8Array ? decodeObject(input) : input);
   if (!parsed.success || !versions.includes(parsed.data.version)) return "unsupported";
   const { body, expires, asOf } = parsed.data;
-  if (!Number.isFinite(now) || now < Date.parse(asOf) || now >= Date.parse(expires)) return "stale";
+  if (!Number.isSafeInteger(now) || now < Date.parse(asOf) || now >= Date.parse(expires))
+    return "stale";
   if ("owner" in body && (!owner || body.owner !== owner)) return "denied";
-  if ("revision" in body || "policyRevision" in body) {
-    const revision = "revision" in body ? body.revision : body.policyRevision;
-    if (!Number.isSafeInteger(minimumRevision) || revision < minimumRevision) return "stale";
-  }
+  if (!current(body, previous)) return "stale";
+  if (body.kind === "offer" && !published(body, publication, now)) return "stale";
   return body;
+}
+
+// The current authoritative public envelope is supplied by the adapter, never by the offer.
+function published(offer: Extract<Body, { kind: "offer" }>, publication: unknown, now: number) {
+  const parsed = envelope.safeParse(publication);
+  if (!parsed.success) return false;
+  const { body, asOf, expires } = parsed.data;
+  return (
+    body.kind === "public" &&
+    body.state === "available" &&
+    body.offer === offer.offer &&
+    body.release === offer.release &&
+    body.revision === offer.revision &&
+    Date.parse(asOf) <= now &&
+    now < Date.parse(expires)
+  );
 }
 export function ordered(frames: unknown[]) {
   let previous = "";
@@ -302,26 +434,113 @@ export const orderQuote = obj({
   expires: instant,
 }).refine((q) => q.notBefore < q.expires);
 
-// Compare a proposed decision against the authoritative row at the point of
-// transition. Authorization and atomic serialization belong to the writer.
-export function followsPending(current: unknown, decision: unknown) {
+// Issued at suspension and retained by the writer independently of the proposed decision.
+export const suspension = obj({
+  ...refund,
+  pausedAt: instant,
+  short: windowState,
+  monthlyRemainingBps: percent,
+  remainingDays: seq,
+  originalDays: seq,
+}).refine(
+  (x) =>
+    x.remainingDays <= x.originalDays &&
+    applicableWindow({ plan: x.originalPlan, short: x.short }) &&
+    x.short.state !== "uncertain" &&
+    (!("start" in x.short) || (x.short.start <= x.pausedAt && x.pausedAt < x.short.reset)),
+);
+
+function restored(
+  snapshot: z.infer<typeof suspension>,
+  decision: Extract<Refund, { state: "denied" | "withdrawn" }>,
+) {
+  const window = snapshot.short;
+  const pause = Date.parse(decision.decidedAt) - Date.parse(snapshot.pausedAt);
+  const after = decision.short;
+  if (
+    snapshot.originalDays !== decision.originalDays ||
+    snapshot.remainingDays !== decision.remainingDays ||
+    snapshot.monthlyRemainingBps !== decision.monthlyRemainingBps
+  )
+    return false;
+  if (!("start" in window)) return JSON.stringify(window) === JSON.stringify(after);
+  return (
+    "start" in after &&
+    after.state === window.state &&
+    after.usedBps === window.usedBps &&
+    after.interval === window.interval &&
+    after.start === window.start &&
+    Date.parse(after.reset) === Date.parse(window.reset) + pause
+  );
+}
+
+export function followsPending(
+  current: unknown,
+  decision: unknown,
+  frozen: unknown,
+  clock: number,
+) {
   const before = message.safeParse(current);
   const after = message.safeParse(decision);
-  if (!before.success || !after.success) return false;
-  const p = before.data;
-  const d = after.data;
+  const snapshot = suspension.safeParse(frozen);
+  if (
+    !before.success ||
+    !after.success ||
+    !snapshot.success ||
+    !Number.isSafeInteger(clock) ||
+    clock <= 0
+  )
+    return false;
+  const p = before.data,
+    d = after.data,
+    f = snapshot.data;
+  if (p.kind !== "refund" || p.state !== "pending" || d.kind !== "refund" || d.state === "pending")
+    return false;
+  if (
+    !sameCase(p, d) ||
+    !sameCase(p, f) ||
+    f.revision !== p.revision ||
+    d.revision !== p.revision + 1 ||
+    d.decidedAt < f.pausedAt ||
+    Date.parse(d.decidedAt) > clock
+  )
+    return false;
+  return d.state === "approved" ? d.payout.state === "pending" : restored(f, d);
+}
+
+// Run inside the same serialized transition as followsPending, after checking for
+// a stored operation receipt. A repeated command never authorizes a second effect.
+export function matchesWithdrawal(input: unknown, current: unknown, billingOwner: string) {
+  const command = message.safeParse(input);
+  const before = message.safeParse(current);
+  if (!command.success || !before.success) return false;
+  const w = command.data,
+    p = before.data;
   return (
+    w.kind === "withdraw" &&
     p.kind === "refund" &&
     p.state === "pending" &&
-    d.kind === "refund" &&
-    d.state !== "pending" &&
-    d.owner === p.owner &&
-    d.case === p.case &&
-    d.revision === p.revision + 1 &&
-    d.term === p.term &&
-    d.payment === p.payment &&
-    d.originalPlan === p.originalPlan &&
-    d.frozenUSD === p.frozenUSD
+    w.owner === billingOwner &&
+    p.owner === billingOwner &&
+    w.case === p.case &&
+    w.expected === p.revision
+  );
+}
+
+export function matchesPayment(input: unknown, authorizedOrder: unknown) {
+  const event = message.safeParse(input);
+  const accepted = message.safeParse(authorizedOrder);
+  if (!event.success || !accepted.success) return false;
+  const p = event.data,
+    o = accepted.data;
+  return (
+    p.kind === "payment" &&
+    o.kind === "order" &&
+    p.owner === o.owner &&
+    p.order === o.order &&
+    p.operation === o.operation &&
+    p.quote === o.quote &&
+    p.amountUSD === o.amountUSD
   );
 }
 

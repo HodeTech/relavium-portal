@@ -1,11 +1,19 @@
+import { z } from "zod";
 import { type Traffic, traffic } from "../../packages/contracts/src/index.ts";
+import { readUtc } from "../../packages/operations/src/index.ts";
 
 // Test double for validated JSON objects only. No HTTP, identity, storage or publication.
 export const authority = Object.freeze({
   environment: "staging-rehearsal",
   audience: "test-ingest",
   producer: "aggregate",
-  active: true as boolean,
+  active: true,
+});
+const authorized = z.strictObject({
+  environment: z.literal(authority.environment),
+  audience: z.literal(authority.audience),
+  producer: z.literal(authority.producer),
+  active: z.literal(true),
 });
 type RecordEntry = { value: Traffic; received: number };
 export class Receiver {
@@ -15,19 +23,9 @@ export class Receiver {
     this.activeMap = false;
   }
   constructor(private readonly clock: () => number) {}
-  receive(
-    grant: { environment: string; audience: string; producer: string; active: boolean },
-    key: string,
-    input: unknown,
-  ) {
-    const now = this.clock();
-    if (
-      grant.active !== true ||
-      grant.environment !== authority.environment ||
-      grant.audience !== authority.audience ||
-      grant.producer !== authority.producer
-    )
-      return { status: 403 };
+  receive(grant: unknown, key: string, input: unknown) {
+    if (!authorized.safeParse(grant).success) return { status: 403 };
+    const now = readUtc(this.clock);
     if (!Number.isSafeInteger(now)) return { status: 503 };
     if (new TextEncoder().encode(JSON.stringify(input)).length > 8192) return { status: 413 };
     const parsed = traffic.safeParse(input);
@@ -51,7 +49,8 @@ export class Receiver {
   }
   // Read exactly the most recently finalized slot, never substitute older evidence for a gap.
   current() {
-    const now = this.clock();
+    const now = readUtc(this.clock);
+    if (!Number.isSafeInteger(now)) return null;
     const start = Math.floor(now / 60000) * 60000 - 120000;
     const row = this.rows.get(`evt-${start}`);
     return this.activeMap && row && row.received <= start + 120000 && row.value.complete

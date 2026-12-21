@@ -1,5 +1,6 @@
 """Run with python3 -B -m unittest in the receiver directory. No network or SSH."""
 import hashlib
+from contextlib import redirect_stdout
 import io
 import json
 import os
@@ -7,10 +8,10 @@ import signal
 from pathlib import Path
 import tarfile
 import tempfile
-import time
 import unittest
 from unittest.mock import Mock, patch
 
+import package_preview
 import receive
 
 
@@ -78,7 +79,7 @@ class Receipt(unittest.TestCase):
         receive.publish("portal", self.root, data, "a" * 40, hashlib.sha256(data).hexdigest())
 
     def test_reject_invalid_payloads(self):
-        for extra in (("../other", b"x"), ("portal/config", b"x"), ("portal/assets/index-2.js", None),
+        for extra in (("../other", b"x"), ("/absolute", b"x"), ("portal/config", b"x"), ("portal/assets/index-2.js", None),
                       ("portal/index.html", b"duplicate"), ("Caddyfile", b"not allowed")):
             with self.subTest(name=extra[0]), tempfile.TemporaryDirectory() as path:
                 data, dest = archive([*ui(), extra]), Path(path)
@@ -90,6 +91,49 @@ class Receipt(unittest.TestCase):
         data = archive(ui())
         with self.assertRaisesRegex(ValueError, "Transport digest"):
             receive.publish("portal", self.root, data, "a" * 40, "0" * 64)
+        with self.assertRaisesRegex(ValueError, "Invalid upload size"):
+            receive.unpack("portal", bytes(receive.MAX + 1), self.root)
+
+    def test_tar_metadata_and_non_regular_members(self):
+        for kind in (tarfile.DIRTYPE, tarfile.LNKTYPE, tarfile.REGTYPE):
+            with self.subTest(kind=kind):
+                out = io.BytesIO()
+                with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tar:
+                    entry = tarfile.TarInfo("portal/index.html")
+                    entry.type = kind
+                    if kind == tarfile.REGTYPE:
+                        entry.pax_headers = {"comment": "extra"}
+                        entry.size = 1
+                    tar.addfile(entry, io.BytesIO(b"x"))
+                with self.assertRaisesRegex(ValueError, "Invalid test bundle entry"):
+                    receive.unpack("portal", out.getvalue(), self.root)
+
+    def test_repeatable_archive_matches_six_file_evidence(self):
+        apps = self.root / "apps"
+        for name, data in ui():
+            app, relative = name.split("/", 1)
+            dest = apps / app / "dist" / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        (apps / "admin/dist/artifact.json").write_bytes(b"excluded")
+        first = self.root / "test.tar"
+        second = self.root / "other.tar"
+        with redirect_stdout(io.StringIO()) as summary:
+            package_preview.package(apps, first)
+        self.assertEqual(set(summary.getvalue().splitlines()),
+                         {hashlib.sha256(data).hexdigest() + " " + name
+                          for name, data in [*ui(), (first.name, first.read_bytes())]})
+        os.utime(dest, (100, 100))
+        dest.chmod(0o600)
+        with redirect_stdout(io.StringIO()):
+            package_preview.package(apps, second)
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        with tarfile.open(first) as tar:
+            self.assertCountEqual(tar.getnames(), dict(ui()))
+        dest.unlink()
+        with self.assertRaisesRegex(ValueError, "Incomplete UI"):
+            package_preview.package(apps, self.root / "failed.tar")
+        self.assertFalse((self.root / "failed.tar").exists())
 
     def test_operator_only_switch(self):
         self.assertIsNone(receive.COMMAND.fullmatch("rollback"))
@@ -113,21 +157,30 @@ class Receipt(unittest.TestCase):
                 data, dest = archive(files), Path(tmp)
                 with self.assertRaises((ValueError, FileNotFoundError)):
                     receive.unpack("uptimefinch", data, dest)
+        for index, field, content in [(1, "", b"0"), (2, "hostname", "wrong"), (4, "revision", False)]:
+            files = reader()
+            name, raw = files[index]
+            files[index] = name, (json.dumps({**json.loads(raw), field: content}).encode() if field else content)
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+                receive.unpack("uptimefinch", archive(files), Path(tmp))
 
     @patch.object(receive, "verify_edge")
     @patch.object(receive, "get", side_effect=[
-        b"TEST ", b'{"page":"example","revision":1,"components":[]}', b"History", b"Bulletin", b""])
+        ValueError("Stale reader binding"), b"old", b"TEST ", b'{"page":"example","revision":1,"components":[]}',
+        b"History", b"Bulletin", b""])
     @patch.object(receive.subprocess, "run")
     def test_uptimefinch_reader(self, run, get, edge):
         receive.unpack("uptimefinch", archive(reader()), self.root / "original")
         data = archive(reader(2))
-        receive.publish("uptimefinch", self.root, data, "a" * 40, hashlib.sha256(data).hexdigest())
+        with patch.object(receive.time, "sleep") as delay:
+            receive.publish("uptimefinch", self.root, data, "a" * 40, hashlib.sha256(data).hexdigest())
+        self.assertEqual(delay.call_count, 2)
         edge.assert_called_once_with("uptimefinch")
         run.assert_called_once_with(
             ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "uptimefinch-preview.service"],
             check=True, timeout=25,
         )
-        self.assertEqual([c.args[0] for c in get.call_args_list], [18792] * 5)
+        self.assertEqual([c.args[0] for c in get.call_args_list], [18792] * 7)
         self.assertEqual(get.call_args_list[0].kwargs,
                          {"binding": receive.reader_identity(self.root / "current")[0]})
         get.assert_any_call(18792, "relavium-review.localhost", "/bulletin", reader=True)
@@ -145,13 +198,13 @@ class Receipt(unittest.TestCase):
         }.get
         response.read.side_effect = [b"TEST ", b'{"page":"example","revision":1,"components":[]}',
                                      b"History", b"Bulletin", b""]
-        # First response is the old binding. Only the restored release may serve it.
+        # All readiness attempts see the old binding. Only the restored release may serve it.
         connection.return_value.getresponse.side_effect = [
-            response, response, response, response, response, Mock(status=404, read=Mock(return_value=b""))]
+            *([response] * 34), Mock(status=404, read=Mock(return_value=b""))]
         response.status = 200
         data = archive(reader(2))
         digest = hashlib.sha256(data).hexdigest()
-        with self.assertRaisesRegex(ValueError, "Stale reader binding"):
+        with patch.object(receive.time, "sleep"), self.assertRaisesRegex(ValueError, "Stale reader binding"):
             receive.publish("uptimefinch", self.root, data, "b" * 40, digest)
         self.assertEqual(run.call_count, 2)
         self.assertEqual(os.readlink(self.ci / "active"), "../original")
@@ -371,7 +424,6 @@ class Receipt(unittest.TestCase):
             receive.get(18788, "portal.localhost", "/")
         response.close.assert_called_once()
 
-    @patch.object(receive, "VERIFY_SECONDS", 0.05)
     @patch.object(receive.http.client, "HTTPConnection")
     @patch.object(receive, "verify_edge")
     def test_slow_response_has_total_deadline_and_restores_both_links(self, edge, connect):
@@ -383,9 +435,8 @@ class Receipt(unittest.TestCase):
         response.status = 200
 
         def trickle(_size):
-            for _ in range(100):
-                time.sleep(0.005)
-            return b"slow"
+            self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+            signal.raise_signal(signal.SIGALRM)
 
         response.read.side_effect = trickle
         probe = receive.check
@@ -413,24 +464,111 @@ class Receipt(unittest.TestCase):
                 release = Path(stage)
                 receive.point(self.ci / "active", release.name)
                 (release / "assets").mkdir()
+                release.chmod(0o755)
+                (release / "assets").chmod(0o755)
                 with self.assertRaisesRegex(ValueError, "Missing static entry"):
                     receive.check(app, self.root, release)
 
+    @patch.object(receive, "verify_edge")
+    def test_static_unpack_and_baseline_rollback(self, _edge):
+        for app in ("website", "catalog"):
+            with self.subTest(app=app):
+                script = self.root / f"{app}-deploy.py"
+                function = "inspect_archive" if app == "website" else "unpack"
+                script.write_text(f"def {function}(data, dest):\n    (dest / 'index.html').write_bytes(data)\n")
+                entry = Path("catalog/index.html" if app == "catalog" else "index.html")
+                baseline = self.root / "original" / entry
+                baseline.parent.mkdir(exist_ok=True)
+                baseline.write_bytes(b"static")
+                data = b"updated"
+                receive.publish(app, self.root, data, "e" * 40, hashlib.sha256(data).hexdigest())
+                active = os.readlink(self.ci / "active")
+                live = self.root / "current" / entry
+                self.assertEqual(live.read_bytes(), data)
+                self.assertEqual(live.stat().st_mode & 0o777, 0o644)
+                live.chmod(0o600)
+                with self.assertRaisesRegex(ValueError, "Unreadable asset"):
+                    receive.check_static(app, self.root, self.ci / active)
+                live.chmod(0o644)
+                baseline.write_bytes(b"")
+                with self.assertRaisesRegex(ValueError, "Unreadable asset"):
+                    receive.activate(app, self.root, "../original", rollback=True)
+                self.assertEqual(os.readlink(self.ci / "active"), active)
+                baseline.write_bytes(b"valid")
+                baseline.chmod(0o640)
+                receive.activate(app, self.root, "../original", rollback=True)
+                self.assertEqual(live.read_bytes(), b"valid")
+
+    @patch.object(receive, "check")
+    @patch.object(receive, "verify_edge")
+    def test_retention_preserves_pointers_and_skips_links(self, _edge, _check):
+        self.publish(b"oldest")
+        first = os.readlink(self.ci / "active")
+        os.utime(self.ci / first, (1, 1))
+        extra = []
+        for i in range(4):
+            path = self.ci / ("release-" + "c" * 40 + f"-extra{i}")
+            path.mkdir()
+            os.utime(path, (2 + i, 2 + i))
+            extra.append(path)
+        link = self.ci / ("release-" + "d" * 40 + "-symlink")
+        link.symlink_to("../original")
+        self.publish(b"newest")
+        self.assertTrue((self.ci / first).is_dir())
+        self.assertEqual(os.readlink(self.ci / "previous"), first)
+        self.assertEqual([p.exists() for p in extra], [False, False, True, True])
+        self.assertTrue(link.is_symlink())
+        with self.assertRaisesRegex(ValueError, "Release missing"):
+            receive.resolve_release(self.root, link.name)
+
+    @patch.object(receive.http.client, "HTTPConnection")
+    def test_wrong_asset_or_exposed_configuration(self, connect):
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b"mismatch"
+        release = self.root / "original"
+        with self.assertRaisesRegex(ValueError, "Wrong web content"):
+            receive.check_portal(release)
+        response.read.side_effect = list(receive.web_files(release).values())[:3]
+        with self.assertRaisesRegex(ValueError, "Unexpected origin response"):
+            receive.check_portal(release)
+
+    @patch.object(receive, "check_portal")
     @patch.object(receive, "verify_edge")
     @patch.object(receive, "BASE")
     @patch.object(receive.pwd, "getpwuid")
     @patch.object(receive.signal, "signal")
     @patch.object(receive.os, "umask")
-    def test_command_gates(self, _umask, _signal, lookup, base, verify):
+    def test_command_gates(self, _umask, _signal, lookup, base, verify, check):
         base.__truediv__.return_value = self.root
         entry = lookup.return_value
         with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "probe"}), patch.object(receive.sys, "argv", ["receive"]):
             entry.pw_name = "other"
             with self.assertRaisesRegex(ValueError, "Unknown receiver"):
                 receive.main()
+            entry.pw_name = "test-uptimefinch"
+            with self.assertRaisesRegex(ValueError, "Retired publishing"):
+                receive.main()
             entry.pw_name = "test-portal"
-            receive.main()
+            with redirect_stdout(io.StringIO()) as probe:
+                receive.main()
+            self.assertEqual(probe.getvalue(), "portal ready ../original previous=none\n")
+            check.assert_called_once_with(self.root / "original")
             _umask.assert_called_with(0o077)
+            verify.assert_called_once_with("portal")
+            check.side_effect = ValueError("wrong content")
+            with self.assertRaisesRegex(ValueError, "wrong content"):
+                receive.main()
+            check.side_effect = None
+            for invalid in ("../original", "../other", "release-" + "d" * 40 + "-missing"):
+                receive.point(self.ci / "previous", invalid)
+                with self.assertRaises(ValueError):
+                    receive.main()
+            (self.ci / "previous").unlink()
+            receive.point(self.root / "current", "original")
+            with self.assertRaisesRegex(ValueError, "operator override"):
+                receive.main()
+            receive.point(self.root / "current", "ci/active")
             verify.assert_called_once_with("portal")
             with (self.ci / ".lock").open("a") as held:
                 receive.fcntl.flock(held, receive.fcntl.LOCK_EX)
@@ -447,6 +585,15 @@ class Receipt(unittest.TestCase):
             with patch.object(receive.sys, "stdin", Mock(buffer=io.BytesIO(b"fixture"))):
                 with self.assertRaisesRegex(ValueError, "Transport digest"):
                     receive.main()
+            entry.pw_name = "test-uptimefinch"
+            with self.assertRaisesRegex(ValueError, "Retired publishing"):
+                receive.main()
+            entry.pw_name = "test-portal"
+            os.environ.pop("SSH_ORIGINAL_COMMAND")
+            receive.sys.argv.append("rollback")
+            self.publish()
+            receive.main()
+            self.assertEqual(os.readlink(self.ci / "active"), "../original")
 
     @patch.object(receive, "verify_edge")
     @patch.object(receive, "check")

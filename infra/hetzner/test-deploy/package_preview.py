@@ -1,0 +1,41 @@
+"""Package the six checked files after a successful pnpm run check:preview."""
+import hashlib
+import io
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+
+import receive
+
+
+def package(apps, output):
+    # Normalize metadata and member order on both the operator workstation and CI.
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        for ui in ("portal", "admin"):
+            root = apps / ui / "dist"
+            for path in [root / "index.html", *sorted((root / "assets").iterdir())]:
+                name = ui + "/" + path.relative_to(root).as_posix()
+                receive.require(receive.WEB.fullmatch(name) and not path.is_symlink()
+                                and path.is_file() and 0 < path.stat().st_size <= receive.MAX,
+                                "Invalid preview asset")
+                data = path.read_bytes()
+                entry = tarfile.TarInfo(name)
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+    payload = buffer.getvalue()
+    with tempfile.TemporaryDirectory() as scratch:
+        receive.unpack("portal", payload, Path(scratch))
+        files = receive.web_files(Path(scratch))
+    with output.open("xb") as target:
+        target.write(payload)
+    for name, data in sorted(files.items()):
+        print(hashlib.sha256(data).hexdigest(), name)
+    print(hashlib.sha256(payload).hexdigest(), output.name)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Expected a new output archive path")
+    package(Path("apps"), Path(sys.argv[1]))

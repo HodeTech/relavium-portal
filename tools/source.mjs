@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { root, runtime } from "./runtime.mjs";
 
@@ -12,6 +12,8 @@ const inputs = [
   "tests",
   "tools",
   "*.json",
+  ".gitignore",
+  ".gitattributes",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   ":!docs/analysis/private",
@@ -26,7 +28,7 @@ function stamp(path) {
 }
 
 // ctime and inode are local build guards, never part of reproducible content hashes.
-export function sourceState(cwd = root) {
+export function sourceState(cwd = root, copy) {
   const source = git(cwd, "rev-parse", "HEAD").trim();
   const list = (...flags) =>
     git(cwd, "ls-files", "-z", ...flags, "--", ...inputs)
@@ -38,18 +40,23 @@ export function sourceState(cwd = root) {
     .sort();
   const hash = createHash("sha256");
   const changes = createHash("sha256");
-  // An added then removed input also changes its parent. Sibling output directories
-  // may change concurrently under Turbo, so only guard the compiling application root.
+  // Compile in a separate workspace so even transient additions under app roots
+  // can be detected without concurrent builds mutating those same directories.
   const directories = new Set([resolve(cwd)]);
   for (const path of files) {
+    assert.ok(!path.split("/").includes("node_modules"), "Dependency tree in source inputs");
     for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) {
-      if (!/^(apps\/[^/]+|tests\/prior)$/.test(parent) || resolve(cwd, parent) === process.cwd())
-        directories.add(resolve(cwd, parent));
+      directories.add(resolve(cwd, parent));
     }
     const file = resolve(cwd, path);
     const before = stamp(file);
     const content = readFileSync(file);
     assert.equal(stamp(file), before, "Build input changed while reading");
+    if (copy) {
+      const target = resolve(copy, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content, { flag: "wx" });
+    }
     hash.update(path).update("\0").update(createHash("sha256").update(content).digest());
     changes.update(before).update("\0");
   }

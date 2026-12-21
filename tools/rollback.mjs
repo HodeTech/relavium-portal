@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { api, projectAccount } from "../apps/api/dist/main.js";
-import { gateway, lookup } from "../apps/gateway/dist/main.js";
-import { worker } from "../apps/worker/dist/main.js";
 import { scope } from "../packages/config/src/index.ts";
 import { environment } from "../tests/environment.ts";
-import { inspect, provenance, validate } from "./artifacts.mjs";
+import { inspect, loadServers, provenance, validate } from "./artifacts.mjs";
 
 const work = environment().socket;
 const config = {
@@ -50,7 +48,24 @@ console.log("Static preview roots rejected extra files, changed bytes and symbol
 for (const field of ["source", "inputs", "contract", "lock", "name", "dirty"])
   assert.throws(() => provenance({ ...admin, [field]: "mixed" }, "admin"));
 
-for (const app of ["api", "gateway", "worker"]) assert.equal(validate(app).lock, current.lock);
+// Even a valid earlier module must stay unevaluated if the final bundle is stale.
+for (const app of ["api", "gateway", "worker"]) {
+  const dir = work + "/" + app + "/dist/";
+  cpSync("apps/" + app + "/dist", dir, { recursive: true });
+  const source = "globalThis.rollbackProbe = true;";
+  writeFileSync(dir + "main.js", source);
+  if (app !== "worker") {
+    const release = validate(app);
+    release.files["main.js"] = createHash("sha256").update(source).digest("hex");
+    writeFileSync(dir + "artifact.json", JSON.stringify(release));
+    inspect(dir, app);
+  }
+}
+await assert.rejects(loadServers(work), assert.AssertionError);
+assert.equal(globalThis.rollbackProbe, undefined);
+
+const [{ api, projectAccount }, { gateway, lookup }, { worker }] = await loadServers();
+
 for (const factory of [api, gateway, worker]) {
   for (const extra of [
     { provider: undefined },
@@ -88,15 +103,34 @@ symlinkSync(`${process.cwd()}/tests/prior/dist`, `${live}-prior`);
 const { renameSync } = await import("node:fs");
 renameSync(`${live}-prior`, live);
 const prior = validate("current", "prior");
+const extra = work + "/prior-copy/";
+cpSync("tests/prior/dist", extra, { recursive: true });
+assert.deepEqual(inspect(extra, "prior"), prior);
+writeFileSync(extra + "assets/artifact.json", "{}");
+assert.throws(() => inspect(extra, "prior"), assert.AssertionError);
 const input = fixtures.examples[1];
 const clock = Date.parse(input.asOf);
-assert.throws(() => projectAccount(input, "other", clock));
+const wire = (value) => new TextEncoder().encode(JSON.stringify(value));
+const invalidWire = (item) => [
+  item,
+  new Uint8Array([255]),
+  new Uint8Array(8193),
+  new TextEncoder().encode(JSON.stringify(item).replace("{", '{"asOf":null,')),
+  wire({ ...item, version: "unknown" }),
+  wire({ ...item, expires: item.asOf }),
+];
+assert.throws(() => projectAccount(wire(input), "other", clock, null));
+for (const invalid of invalidWire(input))
+  assert.throws(() => projectAccount(invalid, "owner-a", clock, null));
+for (const previous of [{ ...input.body, revision: 2 }, fixtures.examples[0].body]) {
+  assert.throws(() => projectAccount(wire(input), "owner-a", clock, previous));
+}
 writeFileSync(
   `${work}/snapshot`,
   JSON.stringify([
     ...fixtures.examples
       .filter((x) => x.body.kind === "account")
-      .map((x) => projectAccount(x, "owner-a", clock)),
+      .map((x) => projectAccount(wire(x), "owner-a", clock, null)),
     { ...input, version: "future" },
     { ...input, body: { ...input.body, owner: "other" } },
     { ...input, expires: "2026-12-19T14:00:00Z" },
@@ -115,18 +149,27 @@ assert.equal((await reader.read()).done, true);
 console.log("Rollback compatible across five artifacts");
 
 const session = { owner: "owner-a", device: "device-a", active: true, capability: "status" };
-const messages = fixtures.examples.map((item) => item.body);
-const status = messages.find((m) => m.kind === "status");
-const request = messages.find((m) => m.kind === "lookup");
-assert.equal(lookup(session, request, status).action, "lookup");
-assert.equal(lookup({ ...session, active: false }, request, status), "unauthenticated");
-assert.equal(lookup({ ...session, owner: "owner-b" }, request, status), "denied");
-assert.equal(lookup(session, { ...request, operation: "other" }, status), "denied");
-
-assert.equal(
-  lookup(session, request, { ...status, attempt: "old", state: "settled", action: "none" }),
-  "denied",
-);
+const supplement = JSON.parse(readFileSync("docs/reference/pilot-2.json", "utf8"));
+const [status, settled] = supplement.examples.filter((x) => x.body.kind === "status");
+const request = fixtures.examples.find((x) => x.body.kind === "lookup");
+const query = wire(request),
+  result = wire(status);
+assert.equal(lookup(session, query, result, clock, null).action, "lookup");
+assert.equal(lookup(session, query, wire(settled), clock, status.body).action, "none");
+assert.equal(lookup(session, query, result, clock, settled.body), "denied");
+assert.equal(lookup({ ...session, active: false }, query, result, clock, null), "unauthenticated");
+assert.equal(lookup({ ...session, owner: "owner-b" }, query, result, clock, null), "denied");
+for (const invalid of invalidWire(request))
+  assert.equal(lookup(session, invalid, result, clock, null), "denied");
+for (const invalid of invalidWire(status))
+  assert.equal(lookup(session, query, invalid, clock, null), "denied");
+for (const change of [{ operation: "other" }, { attempt: "old" }, { owner: "owner-b" }]) {
+  assert.equal(
+    lookup(session, query, wire({ ...status, body: { ...status.body, ...change } }), clock, null),
+    "denied",
+  );
+}
+assert.equal(lookup(session, query, result, Date.parse(status.expires), null), "denied");
 
 const rehearsal = { ...config, environment: "staging-rehearsal" };
 const fetchOutside = globalThis.fetch;

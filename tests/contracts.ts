@@ -7,11 +7,16 @@ import {
   empty,
   followsPending,
   matchesOrder,
+  matchesPayment,
+  matchesWithdrawal,
   message,
+  mutation,
+  notice,
   ordered,
   permissions,
   read,
   readPermissions,
+  serviceVersion,
   traffic,
 } from "../packages/contracts/src/index.ts";
 import { fixtures, supplement } from "./fixtures/examples.ts";
@@ -22,6 +27,9 @@ assert.deepEqual(JSON.parse(readFileSync("docs/reference/pilot-2.json", "utf8"))
 const versions = ["pilot-1", "pilot-2"];
 const clock = Date.parse(now);
 const bodies = fixtures.examples.map((x) => x.body);
+const publication = fixtures.examples.find(
+  (x) => x.body.kind === "public" && x.body.state === "available",
+);
 const refunds = bodies.filter((b) => b.kind === "refund");
 const pending = refunds.find((b) => b.state === "pending");
 const decisions = refunds.filter((b) => b.state !== "pending");
@@ -30,9 +38,14 @@ const bytes = (value: string) => new TextEncoder().encode(value);
 function checkVersions() {
   const retained = [];
   for (const old of suite.examples) {
-    if (["device", "receipt", "refund", "order"].includes(old.body.kind)) {
-      assert.equal(read(old, clock, owner, versions), "unsupported");
-      assert.equal(read({ ...old, version: "pilot-2" }, clock, owner, versions), "unsupported");
+    if (serviceVersion(old.body.kind) === "pilot-2") {
+      assert.equal(read(old, clock, owner, versions, null), "unsupported");
+      // Only the withdrawal command changed negotiation without changing its body.
+      if (old.body.kind !== "withdraw")
+        assert.equal(
+          read({ ...old, version: "pilot-2" }, clock, owner, versions, null),
+          "unsupported",
+        );
     } else retained.push(old);
   }
   assert.deepEqual(
@@ -43,21 +56,28 @@ function checkVersions() {
     },
   );
   for (const item of fixtures.examples) {
-    assert.deepEqual(read(item, clock, owner, versions), item.body);
-    assert.deepEqual(read(bytes(JSON.stringify(item)), clock, owner, versions), item.body);
+    const previous = item.body.kind === "admission" ? 1 : null;
+    assert.deepEqual(read(item, clock, owner, versions, previous, publication), item.body);
+    assert.deepEqual(
+      read(bytes(JSON.stringify(item)), clock, owner, versions, previous, publication),
+      item.body,
+    );
     if (item.version === "pilot-2") {
-      assert.equal(read(item, clock, owner, ["pilot-1"]), "unsupported");
-      assert.equal(read({ ...item, version: "pilot-1" }, clock, owner, versions), "unsupported");
+      assert.equal(read(item, clock, owner, ["pilot-1"], null), "unsupported");
+      assert.equal(
+        read({ ...item, version: "pilot-1" }, clock, owner, versions, null),
+        "unsupported",
+      );
     }
-    assert.equal(read(item, clock, owner, []), "unsupported");
-    assert.equal(read(item, Date.parse(item.expires), owner, versions), "stale");
-    assert.equal(read({ ...item, version: "next" }, clock, owner, versions), "unsupported");
+    assert.equal(read(item, clock, owner, [], null), "unsupported");
+    assert.equal(read(item, Date.parse(item.expires), owner, versions, null), "stale");
+    assert.equal(read({ ...item, version: "next" }, clock, owner, versions, null), "unsupported");
     if ("owner" in item.body) {
-      assert.equal(read(item, clock, null, versions), "denied");
-      assert.equal(read(item, clock, "owner-b", versions), "denied");
+      assert.equal(read(item, clock, null, versions, null), "denied");
+      assert.equal(read(item, clock, "owner-b", versions, null), "denied");
     }
     assert.equal(
-      read({ ...item, body: { ...item.body, private: "x" } }, clock, owner, versions),
+      read({ ...item, body: { ...item.body, private: "x" } }, clock, owner, versions, null),
       "unsupported",
     );
   }
@@ -66,14 +86,15 @@ function checkWire() {
   const first = fixtures.examples[0];
   assert.ok(first);
   const padded = JSON.stringify(first).padEnd(8192);
-  assert.deepEqual(read(bytes(padded), clock, owner, versions), first.body);
-  assert.equal(read(bytes(`${padded} `), clock, owner, versions), "unsupported");
+  assert.deepEqual(read(bytes(padded), clock, owner, versions, null), first.body);
+  assert.equal(read(bytes(`${padded} `), clock, owner, versions, null), "unsupported");
   assert.equal(
     read(
       bytes(JSON.stringify(first).replace('"owner":', String.raw`"owner":"owner-b","own\u0065r":`)),
       clock,
       owner,
       versions,
+      null,
     ),
     "unsupported",
   );
@@ -108,14 +129,144 @@ function checkRevisions() {
       (x) => x.body.kind === "device" && x.body.state === state,
     );
     assert.ok(latest?.body.kind === "device");
-    const revision = latest.body.revision;
-    assert.deepEqual(read(latest, clock, owner, versions, revision), latest.body);
+    const priorBody = latest.body;
+    assert.deepEqual(read(latest, clock, owner, versions, priorBody), latest.body);
     for (const prior of ["pending", "approved"]) {
       const late = fixtures.examples.find(
         (x) => x.body.kind === "device" && x.body.state === prior,
       );
-      assert.equal(read(late, clock, owner, versions, revision), "stale");
+      assert.equal(read(late, clock, owner, versions, priorBody), "stale");
     }
+  }
+}
+function checkReplay() {
+  const sample = (kind: string, state?: string) => {
+    const entry = fixtures.examples.find(
+      (x) => x.body.kind === kind && (!state || ("state" in x.body && x.body.state === state)),
+    );
+    assert.ok(entry);
+    return entry;
+  };
+  const withdrawn = sample("public", "withdrawn"),
+    available = sample("public", "available");
+  assert.deepEqual(read(withdrawn, clock, null, versions, available.body), withdrawn.body);
+  assert.deepEqual(read(withdrawn, clock, null, versions, withdrawn.body), withdrawn.body);
+  for (const revision of [1, 2, 3]) {
+    const replay = { ...available, body: { ...available.body, revision } };
+    assert.equal(read(replay, clock, null, versions, withdrawn.body), "stale");
+  }
+  const fresh = { ...available, body: { ...available.body, release: "release-b", revision: 3 } };
+  assert.deepEqual(read(fresh, clock, null, versions, withdrawn.body), fresh.body);
+  for (const proof of [undefined, withdrawn, fresh, { ...available, expires: now }])
+    assert.equal(read(sample("offer"), clock, owner, versions, null, proof), "stale");
+  for (const [kind, first, next] of [
+    ["device", "approved", "slowdown"],
+    ["device", "denied", "consumed"],
+    ["refund", "withdrawn", "approved"],
+    ["refund", "approved", "denied"],
+    ["status", "settled", "unknown"],
+  ] as const) {
+    const prior = sample(kind, first),
+      conflict = sample(kind, next);
+    assert.deepEqual(read(prior, clock, owner, versions, prior.body), prior.body);
+    assert.equal(read(conflict, clock, owner, versions, prior.body), "stale");
+    assert.equal(
+      read(
+        { ...conflict, body: { ...conflict.body, revision: 4 } },
+        clock,
+        owner,
+        versions,
+        prior.body,
+      ),
+      "stale",
+    );
+  }
+  const approved = sample("device", "approved"),
+    consumed = sample("device", "consumed");
+  for (const change of [{ challenge: "other" }, { device: "other" }, { owner: "other" }])
+    assert.equal(read(consumed, clock, owner, versions, { ...approved.body, ...change }), "stale");
+  assert.deepEqual(read(consumed, clock, owner, versions, approved.body), consumed.body);
+  checkWithdrawal(sample("withdraw").body);
+  checkPayments(sample("order").body);
+}
+function checkWithdrawal(command: (typeof bodies)[number]) {
+  assert.ok(command.kind === "withdraw");
+  assert.ok(matchesWithdrawal(command, pending, owner));
+  assert.equal(matchesWithdrawal(command, pending, "staff"), false);
+  for (const change of [
+    { expected: 2 },
+    { case: "other" },
+    { owner: "other" },
+    { consent: "pay-only" },
+  ])
+    assert.equal(matchesWithdrawal({ ...command, ...change }, pending, owner), false);
+  for (const decision of decisions) {
+    assert.equal(matchesWithdrawal(command, decision, owner), false);
+    assert.equal(followsPending(pending, decision, supplement.suspension, clock - 1), false);
+    assert.equal(followsPending(pending, decision, supplement.suspension, Number.NaN), false);
+  }
+  const withdrawn = decisions.find((d) => d.state === "withdrawn");
+  assert.ok(withdrawn && pending);
+  // Serialized fixture: return the stored decision for the identical operation only.
+  let current: (typeof refunds)[number] = pending;
+  let applied = 0;
+  const submit = (request: typeof command) => {
+    if (applied && request.operation === command.operation) {
+      return JSON.stringify(request) === JSON.stringify(command) ? current : "conflict";
+    }
+    if (
+      !matchesWithdrawal(request, current, owner) ||
+      !followsPending(current, withdrawn, supplement.suspension, clock)
+    )
+      return "stale";
+    applied++;
+    current = withdrawn;
+    return current;
+  };
+  assert.deepEqual(submit(command), withdrawn);
+  assert.deepEqual(submit(command), withdrawn);
+  assert.equal(submit({ ...command, case: "other" }), "conflict");
+  assert.equal(submit({ ...command, operation: "another" }), "stale");
+  assert.equal(applied, 1);
+}
+function checkPayments(order: (typeof bodies)[number]) {
+  for (const state of ["pending", "confirmed", "failed", "reversed"]) {
+    const payment = fixtures.examples.find(
+      (x) => x.body.kind === "payment" && x.body.state === state,
+    );
+    assert.ok(payment);
+    assert.ok(matchesPayment(payment.body, order));
+    for (const change of [
+      { quote: "other" },
+      { operation: "other" },
+      { order: "other" },
+      { owner: "other" },
+      { amountUSD: "1.000000" },
+    ])
+      assert.equal(matchesPayment({ ...payment.body, ...change }, order), false);
+    for (const change of [
+      { occurred: "2026-12-19T14:00:01Z" },
+      { amountUSD: "0.000000" },
+      { amountUSD: "0.0000001" },
+    ])
+      assert.equal(
+        read({ ...payment, body: { ...payment.body, ...change } }, clock, owner, versions, null),
+        "unsupported",
+      );
+  }
+}
+function checkControls() {
+  for (const [schema, value] of [
+    [mutation, fixtures.controls.changes[0]],
+    [notice, fixtures.controls.notifications[0]],
+  ] as const) {
+    for (const change of [
+      { version: "next" },
+      { owner: "" },
+      { extra: true },
+      { consent: "pay-only" },
+    ])
+      assert.equal(schema.safeParse({ ...value, ...change }).success, false);
   }
 }
 function checkFrames() {
@@ -275,6 +426,7 @@ function checkEffective(current: ReturnType<Policy["read"]>, settled: ReturnType
   monthly.monthly.pending = 8000000n;
   monthly.automatic.committed = 20000000n;
   const monthlyFull = monthly.read(owner);
+  assert.equal(monthly.reserveFallback(owner, "over-monthly", 1n), false);
   assert.equal(monthlyFull.effective.extra.reason, "allowed");
   assert.equal(monthlyFull.effective.fallback.reason, "blocked");
   assert.equal(monthlyFull.effective.recharge.reason, "blocked");
@@ -374,8 +526,9 @@ function checkRefunds() {
 }
 function checkDecision(decision: (typeof decisions)[number]) {
   // Every ordering has one winner. A redelivery or competing transition cannot apply twice.
-  assert.ok(followsPending(pending, decision));
-  for (const competing of decisions) assert.equal(followsPending(decision, competing), false);
+  assert.ok(followsPending(pending, decision, supplement.suspension, clock));
+  for (const competing of decisions)
+    assert.equal(followsPending(decision, competing, supplement.suspension, clock), false);
   for (const change of [
     { payment: "other" },
     { originalPlan: "pro" },
@@ -384,13 +537,16 @@ function checkDecision(decision: (typeof decisions)[number]) {
     { revision: 2 },
     { frozenUSD: "1.000000" },
   ])
-    assert.equal(followsPending({ ...pending, ...change }, decision), false);
+    assert.equal(
+      followsPending({ ...pending, ...change }, decision, supplement.suspension, clock),
+      false,
+    );
   if (decision.state === "approved") {
     assert.equal(decision.plan, "free");
     ["paid", "failed"].forEach((state) => {
       const result = { ...decision, revision: 3, payout: { ...decision.payout, state } };
       assert.ok(message.safeParse(result).success);
-      assert.equal(followsPending(pending, result), false);
+      assert.equal(followsPending(pending, result, supplement.suspension, clock), false);
     });
   } else {
     assert.equal(decision.plan, "plus");
@@ -401,7 +557,26 @@ function checkDecision(decision: (typeof decisions)[number]) {
     assert.equal(Date.parse(w.reset) - clock, 295 * 60000);
     assert.equal(decision.remainingDays / decision.originalDays, 0.8);
     assert.equal(decision.monthlyRemainingBps, 9000);
-    assert.ok(followsPending(pending, { ...decision, short: unopened }));
+    for (const change of [
+      { short: unopened },
+      { remainingDays: 23 },
+      { originalDays: 31 },
+      { monthlyRemainingBps: 8999 },
+      { short: { ...w, usedBps: 3801 } },
+      { short: { ...w, interval: "other" } },
+    ])
+      assert.equal(
+        followsPending(pending, { ...decision, ...change }, supplement.suspension, clock),
+        false,
+      );
+    assert.ok(
+      followsPending(
+        pending,
+        { ...decision, short: unopened },
+        { ...supplement.suspension, short: unopened },
+        clock,
+      ),
+    );
     for (const change of [
       { plan: undefined },
       { plan: "pro" },
@@ -503,18 +678,27 @@ function checkIntervals() {
   const active = bodies.find((b) => b.kind === "account" && b.short.state === "active");
   assert.ok(active?.kind === "account" && active.short.state === "active");
   const interval = active.short;
+  for (const change of [{ pausedSeconds: -1 }, { usedBps: 10000 }, { usedBps: -1 }])
+    assert.ok(!message.safeParse({ ...active, short: { ...interval, ...change } }).success);
+  assert.ok(message.safeParse({ ...active, plan: "max", short: { state: "absent" } }).success);
+  const uncertain = bodies.find((x) => x.kind === "account" && x.short.state === "uncertain");
+  const query = bodies.find((x) => x.kind === "lookup");
+  assert.ok(uncertain?.kind === "account" && uncertain.short.state === "uncertain" && query);
+  assert.equal(query.owner, uncertain.owner);
+  assert.equal(query.operation, uncertain.short.operation);
+  assert.equal(query.attempt, uncertain.short.attempt);
   const reset = Date.parse(interval.reset);
   const view = { version: "pilot-1", asOf: interval.start, expires: interval.reset, body: active };
-  assert.deepEqual(read(view, reset - 1, owner, versions), active);
-  assert.equal(read(view, reset, owner, versions), "stale");
+  assert.deepEqual(read(view, reset - 1, owner, versions, null), active);
+  assert.equal(read(view, reset, owner, versions, null), "stale");
   assert.equal(
-    read({ ...view, expires: "2026-12-19T18:55:01Z" }, reset, owner, versions),
+    read({ ...view, expires: "2026-12-19T18:55:01Z" }, reset, owner, versions, null),
     "unsupported",
   );
   const idle = { ...active, revision: 2, short: { ...unopened, next: "next" } };
   const later = { ...view, asOf: interval.reset, expires: "2026-12-19T21:10:00Z", body: idle };
-  assert.deepEqual(read(later, reset, owner, versions), idle);
-  assert.equal(read(later, Date.parse(later.expires), owner, versions), "stale");
+  assert.deepEqual(read(later, reset, owner, versions, active), idle);
+  assert.equal(read(later, Date.parse(later.expires), owner, versions, null), "stale");
   const starts = [
     [interval.reset, "2026-12-19T23:55:00Z"],
     [later.expires, "2026-12-20T02:10:00Z"],
@@ -526,12 +710,14 @@ function checkIntervals() {
       short: { ...interval, interval: "next", start, reset: end },
     };
     const next = { ...view, body, asOf: start, expires: end };
-    assert.deepEqual(read(next, Date.parse(start), owner, versions, 3), body);
+    assert.deepEqual(read(next, Date.parse(start), owner, versions, idle), body);
   });
 }
 checkVersions();
 checkWire();
 checkRevisions();
+checkReplay();
+checkControls();
 checkFrames();
 checkReceipts();
 checkPolicy();

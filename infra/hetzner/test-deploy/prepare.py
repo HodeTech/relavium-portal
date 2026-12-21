@@ -7,7 +7,9 @@ from pathlib import Path
 import pwd
 import re
 import runpy
+import stat
 import subprocess
+import sys
 import tempfile
 
 HOME = "/var/empty/test-deploy"
@@ -16,12 +18,32 @@ ROOT_UID = 0
 ACTIVE = "ci/active"
 
 
+def check_destination(path, *, directory=False):
+    """All existing components must be operator-controlled, including dangling links."""
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            return
+        expected = stat.S_ISDIR if directory or part != path else stat.S_ISREG
+        if not expected(info.st_mode) or info.st_uid != ROOT_UID or info.st_mode & 0o022:
+            raise ValueError(f"Unexpected installation path {part}")
+
+
+def check_home(home):
+    check_destination(home, directory=True)
+    if home.exists() and any(home.iterdir()):
+        raise ValueError("Expected an empty receiver home")
+
+
 def check_account(name, account):
     group = grp.getgrgid(account.pw_gid)
     status = subprocess.check_output(["passwd", "-S", name], text=True).split()
     if not (account.pw_name == group.gr_name == name and not group.gr_mem
             and 0 < account.pw_uid < 1000 and 0 < account.pw_gid < 1000
             and account.pw_dir == HOME and account.pw_shell == "/bin/sh"
+            and all(p.pw_name == name or (p.pw_uid != account.pw_uid and p.pw_gid != account.pw_gid)
+                    for p in pwd.getpwall())
             and os.getgrouplist(name, account.pw_gid) == [account.pw_gid]
             and status[:2] == [name, "L"]):
         raise ValueError(f"Unexpected identity or unlocked password for {name}")
@@ -53,16 +75,22 @@ def check_baseline(app, release, receiver):
 
 
 def inspect_root(root, account, receiver):
-    if root.is_symlink() or root.stat().st_uid != ROOT_UID or root.stat().st_mode & 0o022:
-        raise ValueError("Expected an operator-owned preview root")
+    for parent in (root.parent, root):
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != ROOT_UID or info.st_mode & 0o022:
+            raise ValueError("Expected an operator-owned preview root")
     current, ci, baseline = root / "current", root / "ci", root / "baseline"
+    if current.lstat().st_uid != ROOT_UID:
+        raise ValueError("Unexpected current link owner")
     target = os.readlink(current)
     if target == ACTIVE:
-        if (not account or ci.is_symlink() or ci.stat().st_uid != account.pw_uid
+        if (not account or not stat.S_ISDIR(ci.lstat().st_mode) or ci.stat().st_uid != account.pw_uid
                 or ci.stat().st_gid != account.pw_gid or ci.stat().st_mode & 0o022):
             raise ValueError("Unexpected receiver directory")
+        if baseline.lstat().st_uid != ROOT_UID:
+            raise ValueError("Unexpected baseline link owner")
         original = os.readlink(baseline)
-        receiver["resolve_release"](root, os.readlink(ci / "active"))
+        receiver["inspect_pointers"](root)
     else:
         if os.path.lexists(ci) or os.path.lexists(baseline):
             raise ValueError("Inspect partial preview setup before retry")
@@ -132,4 +160,8 @@ def prepare(base):
 
 
 if __name__ == "__main__":
+    for destination in sys.argv[1:]:
+        check_destination(Path(destination))
+    check_home(Path(HOME))
+    check_destination(Path("/opt/relavium-previews"), directory=True)
     prepare(Path("/opt/relavium-previews"))

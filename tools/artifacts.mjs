@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { sourceState } from "./source.mjs";
 export const expected = sourceState().metadata;
 export function provenance(release, app) {
@@ -18,6 +19,16 @@ export function validate(app, expectedName = app) {
   }
   return inspect(`apps/${app}/dist/`, expectedName);
 }
+// Validate the entire set before evaluating even the first module.
+export async function loadServers(root = "apps") {
+  const paths = ["api", "gateway", "worker"].map((name) => {
+    const base = resolve(root, name, "dist");
+    inspect(base + "/", name);
+    return pathToFileURL(resolve(base, "main.js")).href;
+  });
+  return Promise.all(paths.map((url) => import(url)));
+}
+
 export function inspect(base, expectedName) {
   assert.ok(lstatSync(resolve(base)).isDirectory(), "Invalid release root");
   const preview = expectedName === "portal" || expectedName === "admin";
@@ -27,7 +38,13 @@ export function inspect(base, expectedName) {
     "Unexpected link or special file",
   );
   if (preview) previewFiles(entries, base, expectedName);
-  else if (expectedName !== "prior") {
+  else if (expectedName === "prior") {
+    const paths = entries.map((entry) => relative(base, resolve(entry.parentPath, entry.name)));
+    assert.equal(paths.length, 4);
+    for (const path of ["artifact.json", "index.html", "assets"]) assert.ok(paths.includes(path));
+    assert.ok(paths.some((path) => /^assets\/index-[a-zA-Z0-9_-]+\.js$/.test(path)));
+    assert.ok(lstatSync(base + "index.html").isFile());
+  } else {
     assert.deepEqual(
       new Set(entries.map((item) => item.name)),
       new Set(["artifact.json", "main.js"]),
@@ -40,7 +57,7 @@ export function inspect(base, expectedName) {
   const release = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
   provenance(release, expectedName);
   const actual = entries
-    .filter((x) => x.isFile() && x.name !== "artifact.json")
+    .filter((x) => x.isFile() && resolve(x.parentPath, x.name) !== resolve(base, "artifact.json"))
     .map((x) => `${x.parentPath.replace(/\/$/, "")}/${x.name}`);
   assert.deepEqual(new Set(actual), new Set(Object.keys(release.files).map((x) => base + x)));
   for (const [file, digest] of Object.entries(release.files)) {
@@ -88,6 +105,7 @@ function previewFiles(entries, base, name) {
   </head>
   <body>
     <div id="root"></div>
+    <p id="fallback" role="alert">If the preview does not load, enable JavaScript and reload. <span lang="tr">Önizleme açılmazsa JavaScript’i etkinleştirip sayfayı yenileyin.</span></p>
   </body>
 </html>
 `;

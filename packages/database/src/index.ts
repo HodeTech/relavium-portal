@@ -1,16 +1,24 @@
-import { message, ref } from "@portal/contracts";
+import { matchesPayment, read } from "@portal/contracts";
 import type { Sql } from "postgres";
 import { z } from "zod";
 
 const id = z.uuid();
 // A provider verification adapter must establish authority before this transaction.
 // The isolated test uses its own owner-bound service login.
-export async function receiveConfirmed(db: Sql, owner: string, value: unknown) {
-  const payment = message.parse(value);
+export async function receiveConfirmed(
+  db: Sql,
+  owner: string,
+  value: Uint8Array,
+  authorizedOrder: unknown,
+  clock: number,
+) {
+  if (!(value instanceof Uint8Array)) throw new Error("Unconfirmed payment");
+  const payment = read(value, clock, owner, ["pilot-2"], null);
   if (
+    typeof payment === "string" ||
     payment.kind !== "payment" ||
-    payment.owner !== ref.parse(owner) ||
-    payment.state !== "confirmed"
+    payment.state !== "confirmed" ||
+    !matchesPayment(payment, authorizedOrder)
   )
     throw new Error("Unconfirmed payment");
   const amount = BigInt(payment.amountUSD.replace(".", ""));

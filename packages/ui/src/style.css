@@ -55,7 +55,7 @@ body:has(> .usage-preview) {
 }
 .usage-preview main {
   width: min(90%, 720px);
-  margin: clamp(36px, 10vh, 120px) auto;
+  margin: clamp(36px, 10vh, 120px) auto 0;
   overflow-wrap: anywhere;
 }
 .usage-preview .overline,
@@ -118,5 +118,19 @@ body:has(> .usage-preview) {
   background: #087661;
 }
 .usage-preview footer {
-  margin: 24px 0;
+  margin: 18px auto 36px;
+  width: min(90%, 720px);
+}
+
+.usage-preview .timestamp {
+  font-size: 0.9rem;
+  color: #495f60;
+}
+.usage-preview .warning {
+  border-inline-start: 3px solid #9a5100;
+  padding-inline-start: 12px;
+  font-weight: 600;
+}
+#root:not(:empty) + #fallback {
+  display: none;
 }

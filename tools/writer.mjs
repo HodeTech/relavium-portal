@@ -4,7 +4,13 @@ import assert from "node:assert/strict";
 export async function stopWriter(writer, exit, grace = 10000) {
   if (!writer.pid) return;
   writer.kill("SIGINT");
-  const fast = setTimeout(() => writer.kill("SIGQUIT"), grace);
+  let immediate = false;
+  const fast = setTimeout(() => {
+    // PostgreSQL can return zero and remove its PID after immediate shutdown.
+    // The cluster still requires crash recovery and cannot seed a cold copy.
+    immediate = true;
+    writer.kill("SIGQUIT");
+  }, grace);
   let deadline;
   try {
     const [code] = await Promise.race([
@@ -18,7 +24,7 @@ export async function stopWriter(writer, exit, grace = 10000) {
         }, grace * 2);
       }),
     ]);
-    assert.equal(code, 0, "Unclean database stop");
+    assert.ok(!immediate && code === 0, "Unclean database stop");
   } finally {
     clearTimeout(fast);
     clearTimeout(deadline);

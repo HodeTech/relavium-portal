@@ -9,6 +9,15 @@ ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/portal-test/sshd.conf
 ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/portal-test/sshd.conf
 Restart=on-failure
 RestartSec=5
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_RAWIO CAP_SYS_BOOT CAP_SYS_TIME CAP_NET_ADMIN
+LimitCORE=0
+TasksMax=64
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

@@ -31,9 +31,18 @@ const account = connect("account_a"),
   input = connect("receipts_a", 2);
 const worker = connect("worker_a", 2),
   gateway = connect("gateway_a", 2);
-const event = fixtures.examples.find((x) => x.body.kind === "payment")?.body;
-if (event?.kind !== "payment") assert.fail();
-const payment = { ...event, state: "confirmed", amountUSD: "1.000000" };
+const example = fixtures.examples.find(
+  (x) => x.body.kind === "payment" && x.body.state === "confirmed",
+);
+const order = fixtures.examples.find(
+  (x) => x.body.kind === "order" && x.body.order === "order-a",
+)?.body;
+if (example?.body.kind !== "payment" || order?.kind !== "order") assert.fail();
+const payment = { ...example.body, amountUSD: "1.000000" };
+const authorized = { ...order, amountUSD: "1.000000" };
+const clock = Date.parse(example.asOf);
+const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+const receipt = (body: unknown) => encode({ ...example, body });
 const uuid = z.uuid();
 const denied = { code: "42501" };
 const missing = { code: "P0002" };
@@ -86,9 +95,22 @@ async function bootstrap() {
     )[0]?.clean,
     true,
   );
+  const fresh = { code: "55000", message: "fresh disposable cluster required" };
+  for (const ddl of [
+    "create table public.occupied(id int)",
+    "create type public.occupied as enum ('demo')",
+    "create function public.occupied() returns integer language sql as 'select 1'",
+  ]) {
+    await assert.rejects(
+      root.begin(async (tx) => {
+        await tx.unsafe(ddl);
+        await tx.unsafe(file).simple();
+      }),
+      fresh,
+    );
+  }
   await assert.rejects(migrate("001-scope", true), /simulated interruption/);
   await migrate("001-scope");
-  const fresh = { code: "55000", message: "fresh disposable cluster required" };
   await assert.rejects(migrate("001-scope"), fresh);
   await root`create database second`;
   const second = connect("pilot", 1, "second");
@@ -97,6 +119,8 @@ async function bootstrap() {
 }
 
 async function verifyDefiners(db: postgres.Sql | postgres.TransactionSql) {
+  const memberships = await db`select from pg_auth_members where roleid='p_effect'::regrole`;
+  assert.equal(memberships.length, 0, "effect owner must have no members");
   const functions = await db`select proname, pg_get_userbyid(proowner) as owner,
     proconfig @> array['search_path=pg_catalog, pilot, pg_temp'] as pinned
     from pg_proc where pronamespace='pilot'::regnamespace and prosecdef order by proname`;
@@ -116,7 +140,10 @@ async function verifyBinding(purchase: string) {
   await root`grant p_account to worker_a`;
   assert.equal(await count(worker, "invoices"), 0);
   await root`revoke p_account from worker_a`;
+  await assert.rejects(worker`set role p_effect`, denied);
+  await assert.rejects(worker`alter function pilot.deliver reset all`, denied);
   await root`grant p_effect to worker_a,receipts_a`;
+  await assert.rejects(verifyDefiners(root), /effect owner must have no members/);
   await assert.rejects(
     worker`insert into pilot.postings(scope,purchase,purpose,operation,micro_usd,reason)
       values(${scope},${purchase},'fund','direct',1,'confirmed')`,
@@ -205,14 +232,37 @@ async function revokeDuring(principal: string, action: () => Promise<unknown>) {
   await root`update pilot.authority set active=true where principal=${principal}`;
 }
 
+// Hold the first batch at the authority row until all eight sessions have arrived.
+async function overlapCorrections<T>(batch: () => Promise<T>) {
+  let pending: Promise<T> | undefined;
+  await root.begin(async (tx) => {
+    await tx`select from pilot.authority where principal='correct_stress' for update`;
+    pending = batch();
+    const limit = AbortSignal.timeout(5000);
+    while (!limit.aborted) {
+      const blocked = await tx`select pid from pg_stat_activity
+        where usename='correct_stress' and cardinality(pg_blocking_pids(pid))>0`;
+      if (blocked.length === 8) return;
+      await Bun.sleep(10);
+      await tx`select pg_stat_clear_snapshot()`;
+    }
+    assert.fail("corrections did not overlap");
+  });
+  assert.ok(pending);
+  return pending;
+}
+
 async function stressCorrections() {
   await seed("stress");
   const reader = connect("account_stress");
-  const lot = await receiveConfirmed(connect("receipts_stress"), "owner-stress", {
-    ...payment,
-    owner: "owner-stress",
-    amountUSD: "0.000100",
-  });
+  const stress = { owner: "owner-stress", amountUSD: "0.000100" };
+  const lot = await receiveConfirmed(
+    connect("receipts_stress"),
+    stress.owner,
+    receipt({ ...payment, ...stress }),
+    { ...authorized, ...stress },
+    clock,
+  );
   const delivery = connect("worker_stress");
   assert.ok(await deliver(delivery, (await legacy(delivery)).event));
   const device = uuid.parse((await reader`select device from pilot.devices`)[0]?.device);
@@ -227,7 +277,8 @@ async function stressCorrections() {
     const target = uuid.parse(usage[0]?.id);
     const fix = (key: string) =>
       writers`select pilot.correct(${target},${key},1,'wrong-rate') as id`;
-    const replies = await Promise.all(Array.from({ length: 8 }, () => fix(`fix-${i}`)));
+    const batch = () => Promise.all(Array.from({ length: 8 }, () => fix(`fix-${i}`)));
+    const replies = await (i === 0 ? overlapCorrections(batch) : batch());
     const id = uuid.parse(replies[0]?.[0]?.id);
     assert.ok(replies.every((rows) => rows[0]?.id === id));
     ids.add(id);
@@ -250,27 +301,91 @@ async function setup() {
   await bootstrap();
   await seed("a");
   await seed("b");
-
-  const receive = (payload: unknown) => receiveConfirmed(input, "owner-a", payload);
-  await assert.rejects(receive(event), /Unconfirmed payment/);
-  await assert.rejects(receive({ ...payment, owner: "owner-b" }), /Unconfirmed payment/);
   await assert.rejects(
-    receiveConfirmed(input, "owner-b", { ...payment, owner: "owner-b" }),
+    root`insert into pilot.owners(owner_ref,tenant,account,billing_owner)
+    select 'other-owner',tenant,account,gen_random_uuid() from pilot.owners limit 1`,
+    { code: "23505" },
+  );
+  await assert.rejects(
+    root`insert into pilot.authority(principal,purpose,scope)
+    select 'account_a','p_account',scope from pilot.owners where owner_ref='owner-b'`,
+    { code: "23505" },
+  );
+
+  const receive = (payload: unknown) =>
+    receiveConfirmed(input, "owner-a", receipt(payload), authorized, clock);
+  const receiveB = (db: postgres.Sql) =>
+    receiveConfirmed(
+      db,
+      "owner-b",
+      receipt({ ...payment, owner: "owner-b" }),
+      { ...authorized, owner: "owner-b" },
+      clock,
+    );
+  for (const change of [
+    { owner: "owner-b" },
+    { state: "failed" },
+    { state: "pending" },
+    { state: "reversed" },
+    { quote: "other" },
+    { order: "order-other" },
+    { amountUSD: "2.000000" },
+    { operation: "buy-c" },
+    { occurred: "2026-12-19T14:00:01Z" },
+  ])
+    await assert.rejects(receive({ ...payment, ...change }), /Unconfirmed payment/);
+  const valid = receipt(payment);
+  for (const invalid of [
+    new Uint8Array(8193),
+    new Uint8Array([255]),
+    new TextEncoder().encode(new TextDecoder().decode(valid).replace("{", '{"asOf":null,')),
+  ])
+    await assert.rejects(
+      receiveConfirmed(input, "owner-a", invalid, authorized, clock),
+      /Unconfirmed payment/,
+    );
+  for (const time of [Number.NaN, clock - 1, Date.parse("2026-12-19T14:05:00Z")])
+    await assert.rejects(
+      receiveConfirmed(input, "owner-a", valid, authorized, time),
+      /Unconfirmed payment/,
+    );
+  await assert.rejects(receiveB(input), denied);
+  await revokeDuring("receipts_a", () => receive(payment));
+  await assert.rejects(
+    input.begin(
+      "isolation level repeatable read",
+      (tx) =>
+        tx`select pilot.receive('owner-a','order-a','event','payment-b','buy-a',1000000,now())`,
+    ),
     denied,
   );
+  assert.equal(await count(root, "receipts"), 0);
   const [a, replay, b] = await Promise.all([
     receive(payment),
-    receive({ ...payment, event: "event-b" }),
-    receiveConfirmed(connect("receipts_b"), "owner-b", { ...payment, owner: "owner-b" }),
+    receiveConfirmed(
+      input,
+      "owner-a",
+      encode({ ...example, asOf: "2026-12-19T14:01:00Z", body: { ...payment, event: "event-b" } }),
+      authorized,
+      clock + 60000,
+    ),
+    receiveB(connect("receipts_b")),
   ]);
   assert.equal(a, replay);
   assert.notEqual(a, b);
   assert.equal(await receive(payment), a);
-  await assert.rejects(receive({ ...payment, occurred: "2026-12-19T14:02:00Z" }), conflict);
-  await assert.rejects(receive({ ...payment, event: "event-c", order: "order-other" }), missing);
-  await assert.rejects(receive({ ...payment, amountUSD: "2.000000" }), missing);
+  await assert.rejects(receive({ ...payment, occurred: "2026-12-19T13:58:00Z" }), conflict);
+  // Also exercise durable deduplication independently of adapter-level order verification.
   await assert.rejects(
-    receive({ ...payment, payment: "payment-c", order: "order-c", operation: "buy-c" }),
+    input`select pilot.receive('owner-a','other','event-c','payment-b','buy-a',1000000,now())`,
+    missing,
+  );
+  await assert.rejects(
+    input`select pilot.receive('owner-a','order-a','event-c','payment-b','buy-a',2000000,now())`,
+    missing,
+  );
+  await assert.rejects(
+    input`select pilot.receive('owner-a','order-c',${payment.event},'payment-c','buy-c',1000000,now())`,
     conflict,
   );
   assert.equal(await count(root, "receipts"), 3);
@@ -311,6 +426,10 @@ async function setup() {
   );
   await verifyBinding(a);
   const job = (await legacy(worker)).event;
+  await assert.rejects(
+    worker.begin("isolation level repeatable read", (tx) => tx`select pilot.deliver(${job})`),
+    denied,
+  );
   await assert.rejects(deliver(account, job), denied);
   await assert.rejects(deliver(connect("worker_b"), job), missing);
   await revokeDuring("worker_a", () => deliver(worker, job));
@@ -388,6 +507,13 @@ async function setup() {
   assert.equal(await balance(account), "0");
   const correct = (db: postgres.Sql, n: number) =>
     db`select pilot.correct(${posting},'fix-a',${n},'wrong-rate') as id`;
+  await assert.rejects(
+    staff.begin(
+      "isolation level repeatable read",
+      (tx) => tx`select pilot.correct(${posting},'fix-a',1,'wrong-rate')`,
+    ),
+    denied,
+  );
   await assert.rejects(correct(account, 1), denied);
   await assert.rejects(correct(connect("correct_b"), 1), missing);
   await assert.rejects(correct(staff, 1000001), missing);
@@ -407,6 +533,10 @@ async function setup() {
   ]);
   await assert.rejects(migrate("003-audit", true), /simulated interruption/);
   await assert.rejects(root`select * from pilot.correction_audit`, { code: "42P01" });
+  await account.begin(async (tx) => {
+    await tx`select from pilot.postings limit 1`;
+    await assert.rejects(migrate("003-audit"), { code: "55P03" });
+  });
   await migrate("003-audit");
   assert.equal(await count(root, "correction_audit"), 1);
   const correction = corrections[0][0]?.id;
@@ -422,9 +552,11 @@ async function setup() {
   await assert.rejects(staff`delete from pilot.postings`, denied);
   await assert.rejects(account`update pilot.postings set micro_usd=0`, denied);
   const protectedHistory = { code: "55000", message: "append-only history" };
-  await assert.rejects(root`update pilot.postings set micro_usd=2`, protectedHistory);
-  await assert.rejects(root`delete from pilot.postings`, protectedHistory);
-  await assert.rejects(root`truncate pilot.postings`, protectedHistory);
+  for (const table of ["postings", "invoices", "purchases", "receipts", "outbox", "delivered"]) {
+    await assert.rejects(root`update pilot.${root(table)} set scope=scope`, protectedHistory);
+    await assert.rejects(root`delete from pilot.${root(table)}`, protectedHistory);
+    await assert.rejects(root`truncate pilot.${root(table)} cascade`, protectedHistory);
+  }
   await root`update pilot.devices set active=false where scope=(select scope from pilot.devices where device=${device})`;
   await assert.rejects(use(device, a, "op-c", 1), denied);
   await assert.rejects(

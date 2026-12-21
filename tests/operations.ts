@@ -255,6 +255,18 @@ now += 2000;
 await exporter.tick();
 assert.equal(attempts, 2);
 assert.deepEqual(exporter.status(), { buffered: 0, lost: 0, quarantined: null });
+for (const grant of [null, undefined, {}, { ...authority, active: "true" }])
+  assert.deepEqual(receiver.receive(grant, id, observation), { status: 403 });
+for (const clock of [
+  () => Number.NaN,
+  () => {
+    throw new Error("synthetic");
+  },
+]) {
+  const invalid = new Receiver(clock);
+  assert.deepEqual(invalid.receive(authority, id, observation), { status: 503 });
+  assert.equal(invalid.current(), null);
+}
 for (const changed of [
   { active: false },
   { audience: "other" },
@@ -265,19 +277,24 @@ for (const changed of [
     status: 403,
   });
 assert.deepEqual(receiver.receive(authority, "other", observation), { status: 422 });
-for (const changed of [
+const malformed = [
   { schema: "2.0" },
   { map: "future" },
   { revision: 2 },
   { series: "other" },
   { unsafe: "synthetic" },
-]) {
+];
+for (const changed of malformed) {
   assert.deepEqual(receiver.receive(authority, id, { ...observation, ...changed }), {
     status: 422,
   });
   assert.ok(!exporter.enqueue({ ...observation, ...changed }));
 }
-assert.deepEqual(receiver.receive(authority, id, { unsafe: "x".repeat(8193) }), { status: 413 });
+assert.deepEqual(exporter.status(), { buffered: 0, lost: malformed.length, quarantined: null });
+// Two JSON quotes and a two-byte code point. Exactly 8192 bytes reaches schema validation.
+const boundaryInput = "ü".repeat(4095);
+assert.deepEqual(receiver.receive(authority, id, boundaryInput), { status: 422 });
+assert.deepEqual(receiver.receive(authority, id, `${boundaryInput}x`), { status: 413 });
 assert.deepEqual(receive(bucket(start, empty())), { status: 409 });
 const zero = bucket(start + 60000, empty());
 assert.deepEqual(receive(zero), { status: 422 });
@@ -325,20 +342,28 @@ const full = new Exporter(
 );
 for (let i = 0; i < 60; i++) assert.ok(full.enqueue(bucket(start - i * 60000, empty())));
 assert.ok(!full.enqueue(observation));
-await Promise.all([full.tick(), full.tick()]);
+const stalled = full.tick();
+assert.ok(!full.resume("scope"));
+await Promise.all([stalled, full.tick()]);
 assert.ok(aborted);
+assert.ok(!full.resume("scope"));
 now += 5000;
 await full.tick();
 assert.equal(sends, 1);
 now += 55000;
 await full.tick();
 assert.deepEqual(full.status(), { buffered: 0, lost: 61, quarantined: null });
-const wrong = new Exporter(clock, async () => ({ id: "other", state: "stored" }));
+let wrongAttempts = 0;
+const wrong = new Exporter(clock, async () => {
+  wrongAttempts++;
+  return { id: "other", state: "stored" };
+});
 assert.ok(wrong.enqueue(observation));
-for (const elapsed of [0, 2000, 5000]) {
+for (const elapsed of [0, 2000, 5000, 5000]) {
   now += elapsed;
   await wrong.tick();
 }
+assert.equal(wrongAttempts, 3);
 assert.deepEqual(wrong.status(), { buffered: 0, lost: 1, quarantined: null });
 const conflict = new Exporter(clock, async () => ({ status: 409 }));
 assert.ok(conflict.enqueue(observation));
@@ -347,6 +372,63 @@ assert.equal(conflict.status().lost, 1);
 console.log(
   "Aggregate-only export, lost acknowledgement, expired map, replay, backlog and silent gaps passed",
 );
+
+now = start + 120000;
+const queuedAt = now;
+const delivered: string[] = [];
+const rollback = new Exporter(clock, async (event) => {
+  delivered.push(event.id);
+  return { id: event.id, state: "stored" };
+});
+assert.ok(rollback.enqueue(observation));
+now++;
+assert.ok(rollback.enqueue(zero));
+for (now of [queuedAt - 1, Number.NaN, queuedAt]) {
+  await rollback.tick();
+  assert.deepEqual(delivered, []);
+  assert.deepEqual(rollback.status(), { buffered: 2, lost: 0, quarantined: null });
+}
+now = queuedAt + 1;
+await rollback.tick();
+now += 500;
+await rollback.tick();
+assert.deepEqual(delivered, [id, zero.id]);
+assert.deepEqual(rollback.status(), { buffered: 0, lost: 0, quarantined: null });
+assert.ok(rollback.enqueue(zero));
+const beforeRollback = now;
+now--;
+assert.ok(!rollback.enqueue(observation));
+assert.deepEqual(rollback.status(), { buffered: 1, lost: 1, quarantined: null });
+now = beforeRollback + 60000;
+await rollback.tick();
+assert.deepEqual(rollback.status(), { buffered: 0, lost: 2, quarantined: null });
+assert.deepEqual(delivered, [id, zero.id]);
+
+for (const broken of [queuedAt - 1, Number.NaN]) {
+  now = queuedAt;
+  const local = new Receiver(clock);
+  const replies: unknown[] = [];
+  const interrupted = new Exporter(clock, async (event) => {
+    const reply = local.receive(authority, event.id, event);
+    replies.push(reply);
+    if (replies.length === 1) now = broken;
+    return reply;
+  });
+  assert.ok(interrupted.enqueue(observation));
+  await interrupted.tick();
+  await interrupted.tick();
+  assert.deepEqual(interrupted.status(), { buffered: 1, lost: 0, quarantined: null });
+  now = queuedAt + 1999;
+  await interrupted.tick();
+  assert.deepEqual(replies, [{ id, state: "stored" }]);
+  now++;
+  await interrupted.tick();
+  assert.deepEqual(replies, [
+    { id, state: "stored" },
+    { id, state: "duplicate" },
+  ]);
+  assert.deepEqual(interrupted.status(), { buffered: 0, lost: 0, quarantined: null });
+}
 
 const sparse = availability(1, new Set(), new Set(), new Set(), new Set([0]));
 assert.equal(sparse.gatewayAvailability, 1);
@@ -421,6 +503,24 @@ now += 2000;
 await rateLimited.tick();
 assert.equal(limited, 1);
 for (const status of [429, 503]) {
+  now = start + 120000;
+  const sent: string[] = [];
+  const missingDelay = new Exporter(clock, async (event) => {
+    sent.push(event.id);
+    return { status };
+  });
+  assert.ok(missingDelay.enqueue(observation));
+  now += 59000;
+  assert.ok(missingDelay.enqueue(zero));
+  await missingDelay.tick();
+  now += 1999;
+  await missingDelay.tick();
+  assert.deepEqual(missingDelay.status(), { buffered: 1, lost: 1, quarantined: null });
+  assert.deepEqual(sent, [id]);
+  now++;
+  await missingDelay.tick();
+  assert.deepEqual(sent, [id, zero.id]);
+
   let calls = 0;
   const retry = new Exporter(clock, async () => {
     calls++;
@@ -644,7 +744,17 @@ for (const [status, reason] of [
   assert.equal(paused.status().buffered, 0);
 }
 for (const status of [429, 503]) {
-  for (const retryAfterSeconds of [86401, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1]) {
+  for (const retryAfterSeconds of [
+    null,
+    "1",
+    false,
+    -1,
+    1.5,
+    Number.NaN,
+    86401,
+    Number.MAX_SAFE_INTEGER,
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
     now = start + 60000;
     let count = 0;
     const excessive = new Exporter(clock, async (event) => {
@@ -711,14 +821,55 @@ for (const replace of [false, true]) {
   now += 60000;
   assert.ok(lagged.terminal({ ...terminal, ended: now }));
   assert.ok(lagged.capacityRefusal(now, 10));
+  assert.ok(!lagged.capacityRefusal(now, -1));
+  assert.equal(lagged.status().rejected, 1);
   now += 60000;
   if (replace) assert.ok(lagged.terminal({ ...terminal, ended: now }));
   assert.equal(lagged.finish(healthy).missed, 1);
-  assert.equal(lagged.status().rejected, 2);
+  assert.equal(lagged.status().rejected, 3);
   now += 60000;
   const latest = lagged.finish(healthy);
   assert.equal(latest.internal.complete, false);
   assert.equal(latest.internal.eligible, Number(replace));
+}
+
+now = start;
+const rejected = worker(rehearsal).observations(clock, sink);
+now += 10;
+assert.ok(rejected.terminal(terminal));
+assert.ok(!rejected.terminal(terminal));
+assert.equal(rejected.status().rejected, 0);
+assert.ok(!rejected.terminal({ ...terminal, result: "timeout" }));
+assert.equal(rejected.status().rejected, 1);
+assert.ok(!rejected.terminal({ ...terminal, result: "malformed" }));
+assert.equal(rejected.status().rejected, 2);
+assert.ok(!rejected.capacityRefusal(now, -1));
+assert.equal(rejected.status().rejected, 3);
+now += 60000;
+assert.equal(rejected.finish(healthy).internal.refusalLoss, 1);
+assert.equal(rejected.status().rejected, 3);
+
+for (const buffered of [false, true]) {
+  now = start;
+  const local = new Receiver(clock);
+  const skipped = worker(rehearsal).observations(clock, {
+    environment: rehearsal.environment,
+    accept: async (event) => local.receive(authority, event.id, event),
+  });
+  now += 120000;
+  if (buffered) assert.ok(skipped.terminal({ ...terminal, ended: now }));
+  assert.equal(skipped.finish(healthy).missed, 1);
+  await skipped.tick();
+  now += 60000;
+  const latest = skipped.finish(healthy);
+  assert.equal(latest.internal.eligible, Number(buffered));
+  assert.equal(latest.internal.complete, false);
+  assert.ok(latest.queued);
+  await skipped.tick();
+  now += 60000;
+  assert.equal(local.current(), null);
+  assert.deepEqual(skipped.status(), { buffered: 0, lost: 0, quarantined: null, rejected: 0 });
+  assert.ok(skipped.finish(healthy).internal.complete);
 }
 
 now = start;

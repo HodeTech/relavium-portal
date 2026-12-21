@@ -2,19 +2,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createConfig } from "./src/config.ts";
-import { validateObservationV1, validatePublicStatusV1 } from "./src/domain/contracts.ts";
-import { syntheticRelavium, withdrawRelaviumFamilyB } from "./src/integrations/relavium.ts";
-import { randomToken } from "./src/lib/crypto.ts";
-import { createRuntime } from "./src/runtime.ts";
-import { PublishedBindings } from "./src/services/bindings.ts";
-import { LocalRunner } from "./src/services/local-runner.ts";
-import { createIngestApp } from "./src/web/ingest.ts";
-import { createPublicApp } from "./src/web/public.ts";
 
 globalThis.fetch = () => {
   throw new Error("External transport disabled");
 };
+const { createConfig } = await import("./src/config.ts");
+const { validateObservationV1, validatePublicStatusV1 } = await import("./src/domain/contracts.ts");
+const { syntheticRelavium, withdrawRelaviumFamilyB } = await import(
+  "./src/integrations/relavium.ts"
+);
+const { randomToken } = await import("./src/lib/crypto.ts");
+const { createRuntime } = await import("./src/runtime.ts");
+const { PublishedBindings } = await import("./src/services/bindings.ts");
+const { LocalRunner } = await import("./src/services/local-runner.ts");
+const { createIngestApp } = await import("./src/web/ingest.ts");
+const { createPublicApp } = await import("./src/web/public.ts");
 const lateStatus = Number(process.argv[2]);
 assert.ok([202, 422].includes(lateStatus));
 const { events, legacy } = JSON.parse(readFileSync("../vectors.json", "utf8"));

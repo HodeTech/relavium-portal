@@ -69,34 +69,38 @@ export class Minute {
     return true;
   }
   observe(input: unknown, adjacent?: Minute) {
-    if (this.closed) return false;
+    return this.record(input, adjacent) === "collected";
+  }
+  record(input: unknown, adjacent?: Minute) {
+    if (this.closed) return "rejected";
     const parsed = sample.safeParse(input);
     if (!parsed.success) {
       this.complete = false;
-      return false;
+      return "rejected";
     }
     const event = parsed.data;
     if (event.ended < this.start || event.ended >= this.start + 60000) {
       this.complete = false;
-      return false;
+      return "rejected";
     }
     const key = `${event.scope}/${event.operation}/${event.attempt}`;
     if (adjacent?.samples.has(key)) {
       adjacent.invalidate();
       this.invalidate();
-      return false;
+      return "rejected";
     }
     const previous = this.samples.get(key);
     if (previous) {
-      if (JSON.stringify(previous) !== JSON.stringify(event)) this.complete = false;
-      return false;
+      if (JSON.stringify(previous) === JSON.stringify(event)) return "duplicate";
+      this.invalidate();
+      return "rejected";
     }
     if (this.samples.size >= 10000) {
       this.complete = false;
-      return false;
+      return "rejected";
     }
     this.samples.set(key, event);
-    return true;
+    return "collected";
   }
   close(at: number, values: unknown) {
     if (this.closed || !Number.isSafeInteger(at) || at < this.start + 60000)

@@ -1,0 +1,21 @@
+"""Extract pinned comparison sources into a new private directory."""
+
+import pathlib
+import shutil
+import sys
+import tarfile
+
+tree = pathlib.Path(sys.argv[2])
+tree.mkdir(mode=0o700)
+with tarfile.open(sys.argv[1], "r:") as archive:
+    for entry in archive:
+        path = pathlib.PurePosixPath(entry.name)
+        if path.is_absolute() or ".." in path.parts or not (entry.isdir() or entry.isfile()):
+            raise ValueError("Expected only relative files and directories")
+        if entry.isfile():
+            target = tree / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(entry) as source, target.open("xb") as out:
+                shutil.copyfileobj(source, out)
+            if entry.mode & 0o111:
+                target.chmod(0o700)

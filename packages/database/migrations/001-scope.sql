@@ -7,7 +7,9 @@ IF EXISTS (SELECT FROM pg_roles WHERE rolname IN
    OR EXISTS (SELECT FROM pg_database WHERE NOT datistemplate AND datname <> current_database())
    OR current_database() <> 'postgres' OR current_user <> 'pilot'
    OR EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname !~ '^pg_')
-   OR EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace)
+   OR EXISTS (SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass
+              AND refobjid='public'::regnamespace)
+   OR EXISTS (SELECT FROM pg_extension WHERE extnamespace='public'::regnamespace)
   THEN RAISE EXCEPTION 'fresh disposable cluster required' USING ERRCODE='55000'; END IF;
 CREATE ROLE p_account NOLOGIN;
 CREATE ROLE p_receipts NOLOGIN;

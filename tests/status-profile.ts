@@ -72,6 +72,7 @@ for (let i = 0; i <= 8; i++) {
 assert.ok(legacy);
 assert.equal(events.length, 16);
 assert.equal(new Set(events.map((e) => e.id)).size, 16);
+assert.deepEqual([...new Set(events.map((e) => e.series))], ["family-a-stream", "family-b-stream"]);
 for (const family of series) {
   const seriesEvents = events.filter((event) => event.series === family);
   assert.deepEqual(
@@ -79,6 +80,12 @@ for (const family of series) {
     [0, 1, 2, 3, 4, 5, 6, 8],
   );
   for (const [index, event] of seriesEvents.entries()) {
+    assert.equal(event.id, `review-${family}-${Date.parse(event.start)}`);
+    assert.equal(event.producer, "portal-review-export");
+    assert.equal(event.map, "review-map-one");
+    assert.equal(event.release, "review-portal-one");
+    for (const label of ["producer", "map", "release", "series"] as const)
+      assert.ok(!traffic.safeParse({ ...legacy, [label]: event[label] }).success);
     const totals = empty();
     if (index < 5) totals[family === "family-a-stream" && index < 2 ? "supplier" : "ok"] = 20;
     if (index === 5) Object.assign(totals, { ok: 19, uncertain: 1, limit: 2, balance: 1 });
@@ -90,6 +97,25 @@ for (const event of events) {
   assert.ok(!traffic.safeParse(event).success);
   assert.ok(!/owner-a|call-|firstMs|queueMs|paymentLag|releaseDrift/.test(JSON.stringify(event)));
 }
+// The admission window includes its final millisecond and never extends on retry.
+now = start + 86400000;
+let attempts = 0;
+const late = new Exporter(
+  () => now,
+  async () => {
+    attempts++;
+    return { status: 503 };
+  },
+);
+assert.ok(late.enqueue(legacy));
+await late.tick();
+assert.equal(attempts, 1);
+now++;
+await late.tick();
+assert.deepEqual(late.status(), { buffered: 0, lost: 1, quarantined: null });
+assert.equal(late.enqueue(legacy), false);
+assert.deepEqual(late.status(), { buffered: 0, lost: 2, quarantined: null });
+assert.equal(attempts, 1);
 writeFileSync(join(socket, "vectors.json"), JSON.stringify({ legacy, events }), {
   flag: "wx",
   mode: 0o600,
@@ -97,13 +123,3 @@ writeFileSync(join(socket, "vectors.json"), JSON.stringify({ legacy, events }), 
 console.log(
   "Portal review profile passed: two distinct families, 16 closed buckets, gap and replay",
 );
-
-// Portal will never offer a 24-hour-old slot after the admission window.
-const late = new Exporter(
-  () => start + 86400001,
-  async () => {
-    throw new Error("unexpected delivery");
-  },
-);
-assert.equal(late.enqueue(legacy), false);
-assert.deepEqual(late.status(), { buffered: 0, lost: 1, quarantined: null });

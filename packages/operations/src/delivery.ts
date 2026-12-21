@@ -18,6 +18,7 @@ export class Exporter {
   private busy = false;
   private sending = false;
   private loss = 0;
+  private lastUtc = 0;
   private allowed = 0;
   private quarantined: Quarantine | null = null;
   constructor(
@@ -33,8 +34,15 @@ export class Exporter {
     this.quarantined = null;
     return true;
   }
-  enqueue(value: unknown) {
+  // A wall-clock correction cannot establish either elapsed time or delivery eligibility.
+  private sample() {
     const now = readUtc(this.clock);
+    if (!Number.isSafeInteger(now) || now < this.lastUtc) return Number.NaN;
+    this.lastUtc = now;
+    return now;
+  }
+  enqueue(value: unknown) {
+    const now = this.sample();
     this.prune(now);
     const item = traffic.safeParse(value);
     if (
@@ -51,12 +59,7 @@ export class Exporter {
     return true;
   }
   private expired(entry: Entry, now: number) {
-    return (
-      !Number.isSafeInteger(now) ||
-      now < entry.queued ||
-      now - entry.queued >= 60000 ||
-      now - Date.parse(entry.event.start) > 86400000
-    );
+    return now - entry.queued >= 60000 || now - Date.parse(entry.event.start) > 86400000;
   }
   private drop() {
     this.queue.shift();
@@ -87,13 +90,12 @@ export class Exporter {
     const wait = Math.max(tries === 1 ? 2000 : 5000, (delay.data ?? 0) * 1000);
     const next = (Number.isSafeInteger(end) ? Math.max(end, now) : now) + wait;
     if (!Number.isSafeInteger(next)) this.quarantined = "retry-after";
-    if (!this.quarantined && (status === 429 || (transient && delay.data !== undefined)))
-      this.allowed = Math.max(this.allowed, next);
+    if (!this.quarantined && transient) this.allowed = Math.max(this.allowed, next);
     return { permanent: status !== undefined && !transient && !this.quarantined, next };
   }
   async tick() {
     if (this.busy) return;
-    const now = readUtc(this.clock);
+    const now = this.sample();
     if (!Number.isSafeInteger(now)) return;
     this.prune(now);
     const entry = this.queue[0];
@@ -113,24 +115,24 @@ export class Exporter {
     });
     try {
       // A late reply can still pause the entire series, but cannot settle an expired send.
-      let outcome = { permanent: false, next: now };
       const sent = Promise.resolve()
         .then(() => this.send(structuredClone(entry.event), controller.signal))
         .catch(() => null)
         .then((result) => {
-          outcome = this.responsePolicy(result, entry.tries, now, readUtc(this.clock));
+          const end = this.sample();
+          const outcome = this.responsePolicy(result, entry.tries, now, end);
           if (controller.signal.aborted && outcome.permanent && this.queue[0] === entry)
             this.drop();
-          return result;
+          return { result, end, outcome };
         })
         .finally(() => {
           this.sending = false;
         });
-      const result = await Promise.race([sent, deadline]);
-      const end = readUtc(this.clock);
-      const ack = receipt.safeParse(result);
+      const reply = await Promise.race([sent, deadline]);
+      if (this.queue[0] !== entry) return;
+      const end = reply?.end ?? this.sample();
+      const ack = receipt.safeParse(reply?.result);
       if (
-        this.queue[0] === entry &&
         ack.success &&
         ack.data.id === entry.event.id &&
         end >= now &&
@@ -140,11 +142,9 @@ export class Exporter {
         this.queue.shift();
         return;
       }
-      if (controller.signal.aborted && this.sending)
-        outcome = this.responsePolicy(null, entry.tries, now, end);
-      if (this.queue[0] !== entry) return;
-      const { permanent, next } = outcome;
-      if (permanent || entry.tries >= 3 || end < now || this.expired(entry, end)) this.drop();
+      const { permanent, next } =
+        reply?.outcome ?? this.responsePolicy(null, entry.tries, now, end);
+      if (permanent || entry.tries >= 3 || this.expired(entry, end)) this.drop();
       else if (!this.quarantined) entry.next = next;
     } finally {
       clearTimeout(timer);

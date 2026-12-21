@@ -42,7 +42,7 @@ function binary(parent, name, version, file) {
 export function bunBinary() {
   return binary(resolve(root, "node_modules"), bunName, runtime.bun, "bun");
 }
-export function turboBinary() {
-  const base = dirname(realpathSync(resolve(root, "node_modules/turbo")));
+export function turboBinary(workspace = root) {
+  const base = dirname(realpathSync(resolve(workspace, "node_modules/turbo")));
   return binary(base, `@turbo/${target.turbo}`, runtime.turbo, "turbo");
 }

@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -19,16 +19,19 @@ export async function compare(work, env, execute, checkout = "../UptimeFinch") {
 }
 async function runReader(work, env, execute, checkout, revision, lateStatus) {
   const cwd = join(work, "consumer");
-  mkdirSync(cwd);
+
   const options = {
     cwd,
     env: {
       ...env,
+      HOME: work,
+      TMPDIR: work,
       GIT_ALLOW_PROTOCOL: "",
       GIT_NO_LAZY_FETCH: "1",
       PATH: "/usr/bin:/bin",
     },
   };
+  const unpack = { ...options, cwd: work };
   const archive = join(work, "reader.tar");
   await execute(
     "/usr/bin/git",
@@ -42,9 +45,15 @@ async function runReader(work, env, execute, checkout, revision, lateStatus) {
       archive,
       revision,
     ],
-    options,
+    unpack,
   );
-  await execute("/usr/bin/tar", ["-xf", archive], options);
+  await execute(
+    "/usr/bin/python3",
+    ["-I", resolve("tools/unpack-source.py"), archive, cwd],
+    unpack,
+  );
+  const cache = join(work, "npm");
+  stageCache(join(cwd, "package-lock.json"), join(homedir(), ".npm"), cache);
   await execute(
     process.execPath,
     [
@@ -56,7 +65,7 @@ async function runReader(work, env, execute, checkout, revision, lateStatus) {
       "--no-fund",
       "--logs-max=0",
       "--cache",
-      join(homedir(), ".npm"),
+      cache,
     ],
     options,
   );
@@ -73,4 +82,21 @@ async function runReader(work, env, execute, checkout, revision, lateStatus) {
     options,
   );
   console.log("Offline UptimeFinch consumer passed", revision);
+}
+
+// npm ci reads by integrity for a locked tarball. Copy only the referenced cache
+// objects, never a user config, index, log or writable link to the shared cache.
+export function stageCache(lock, source, cache) {
+  const { packages } = JSON.parse(readFileSync(lock, "utf8"));
+  for (const { integrity } of Object.values(packages)) {
+    const entry = /^sha512-([A-Za-z0-9+/]+==)$/.exec(integrity);
+    if (!entry) continue;
+    const hex = Buffer.from(entry[1], "base64").toString("hex");
+    if (hex.length !== 128) continue;
+    const file = join("_cacache/content-v2/sha512", hex.slice(0, 2), hex.slice(2, 4), hex.slice(4));
+    const target = join(cache, file);
+    if (!existsSync(join(source, file))) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(source, file), target);
+  }
 }

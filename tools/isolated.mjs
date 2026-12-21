@@ -5,16 +5,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { restore, verifyRecoveryGuards } from "./restore.mjs";
-
+import { bunBinary, runtime } from "./runtime.mjs";
+import { children } from "./scratch.mjs";
 import { stopWriter } from "./writer.mjs";
 
-const platform = `${process.platform}-${process.arch}`;
-const binary = new Map([
-  ["darwin-arm64", "darwin-aarch64"],
-  ["linux-x64", "linux-x64"],
-]).get(platform);
-if (!binary) throw new Error("Unsupported test host");
-const bun = resolve(`node_modules/@oven/bun-${binary}/bin/bun`);
+assert.equal(process.versions.node, runtime.node);
+const { platform } = runtime;
+const bun = bunBinary();
 const work = mkdtempSync(join(tmpdir(), "portal-"));
 const env = {
   PORTAL_TEST: JSON.stringify({
@@ -29,47 +26,8 @@ const env = {
   DO_NOT_TRACK: "1",
   TZ: "UTC",
 };
-let interrupted = false;
 let safeToRemove = true;
-let cancel;
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  process.on(signal, () => {
-    interrupted = true;
-    process.exitCode = 1;
-    cancel?.();
-  });
-}
-
-async function run(program, args, options = {}, timeout = 60000) {
-  if (interrupted) throw new Error("Interrupted before child startup");
-  const child = spawn(program, args, { env, stdio: "inherit", detached: true, ...options });
-  let force;
-  function stopGroup(signal) {
-    if (!child.pid) return;
-    try {
-      process.kill(-child.pid, signal);
-    } catch (error) {
-      if (error.code !== "ESRCH") throw error;
-    }
-  }
-  cancel = () => {
-    if (force) return;
-    stopGroup("SIGTERM");
-    force = setTimeout(() => stopGroup("SIGKILL"), 3000);
-  };
-  const deadline = setTimeout(cancel, timeout);
-  try {
-    const [code] = await once(child, "exit");
-    if (force || interrupted || code !== 0) throw new Error("Isolated child stopped or failed");
-  } finally {
-    clearTimeout(deadline);
-    if (force) {
-      clearTimeout(force);
-      stopGroup("SIGKILL");
-    }
-    cancel = undefined;
-  }
-}
+const { run, interrupted, dispose } = children(env);
 function execute(file, ...args) {
   return run(bun, ["--no-env-file", "--no-install", file, ...args]);
 }
@@ -91,7 +49,7 @@ async function database(test) {
   ]);
   if (test === "tests/storage.ts") {
     await withWriter(bin, dir, test, "seed");
-    if (interrupted) throw new Error("Interrupted before recovery");
+    if (interrupted()) throw new Error("Interrupted before recovery");
     verifyRecoveryGuards(work, env);
     const restored = restore(work, env);
     await withWriter(bin, restored, test, "restore");
@@ -99,7 +57,7 @@ async function database(test) {
 }
 
 async function withWriter(bin, dir, test, ...args) {
-  if (interrupted) throw new Error("Interrupted before startup");
+  if (interrupted()) throw new Error("Interrupted before startup");
   const writer = spawn(resolve(bin, "postgres"), ["-D", dir, "-h", "", "-k", work], {
     env: { ...env, LC_ALL: "C" },
     stdio: ["ignore", "ignore", "pipe"],
@@ -123,7 +81,7 @@ async function withWriter(bin, dir, test, ...args) {
         throw new Error("Local database stopped");
       }),
     ]);
-    if (interrupted) throw new Error("Interrupted at startup");
+    if (interrupted()) throw new Error("Interrupted at startup");
     await execute(test, ...args);
   } finally {
     clearTimeout(timeout);
@@ -132,7 +90,6 @@ async function withWriter(bin, dir, test, ...args) {
   }
 }
 try {
-  assert.equal(process.versions.node, "22.23.1");
   await execute("tests/isolation.ts");
   function browser(file, ...args) {
     const browsers =
@@ -162,7 +119,7 @@ try {
   }
   if (process.argv[2] === "stack") {
     await database("tests/stack.ts");
-    if (interrupted) throw new Error("Interrupted during test");
+    if (interrupted()) throw new Error("Interrupted during test");
     await browser("tools/web-probe.mjs");
   } else if (process.argv[2] === "storage") {
     await database("tests/storage.ts");
@@ -182,13 +139,14 @@ try {
     await execute("tests/status-profile.ts");
     await run(process.execPath, [resolve("tools/build.mjs")], {
       cwd: "tests/prior",
-      env,
+      env: { ...env, npm_execpath: process.env.npm_execpath },
       stdio: "inherit",
     });
     await execute("tools/rollback.mjs");
     await browser("tools/browser.mjs");
   } else throw new Error("Unknown isolated check");
 } finally {
+  dispose();
   if (safeToRemove) rmSync(work, { recursive: true, force: true });
   else console.error("Retained isolated database for operator review", work);
 }

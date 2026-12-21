@@ -9,6 +9,23 @@ case "$#:${1:-}" in
   *) echo "Usage: sh infra/hetzner/check-preview.sh [--compare]" >&2; exit 2 ;;
 esac
 creds=${RELAVIUM_PREVIEW_CREDENTIALS:-"$HOME/.config/relavium-test"}
+# Validate every credential before the first network request. lstat rejects links.
+python3 -I -B - "$creds" <<'PY' || exit 2
+import os
+from pathlib import Path
+import stat
+import sys
+
+root = Path(sys.argv[1])
+for path in [root, *(root / f"{app}.netrc" for app in ("portal", "admin", "api", "gateway"))]:
+    try:
+        info = path.lstat()
+    except OSError:
+        sys.exit("Missing preview credentials")
+    required = (stat.S_IFDIR | 0o700) if path == root else (stat.S_IFREG | 0o600)
+    if info.st_uid != os.getuid() or info.st_mode != required:
+        sys.exit("Require owner-only preview directory (0700) and netrc files (0600)")
+PY
 tmp=$(mktemp -d) || exit 2
 trap 'rm -f "$tmp/body" "$tmp/headers"; rmdir "$tmp"' EXIT
 
@@ -43,7 +60,6 @@ check() {
 
 for app in portal admin; do
   login="$creds/$app.netrc"
-  test -r "$login" || { echo "Missing $app test credentials" >&2; exit 2; }
   check 401 /
   check 200 / --netrc-file "$login"
   grep -iq "^content-security-policy: .*connect-src 'none'" "$tmp/headers" || exit 2

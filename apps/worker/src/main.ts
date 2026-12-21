@@ -24,12 +24,8 @@ export function worker(input: unknown) {
       let rejected = 0;
       function advance(slot: number) {
         if (following?.start === slot) return following;
-        const next = new Minute(slot);
-        if (following) {
-          rejected += following.collected;
-          next.invalidate();
-        }
-        return next;
+        if (following) rejected += following.collected;
+        return new Minute(slot);
       }
       function select(ended: number | undefined) {
         const now = readUtc(clock);
@@ -64,10 +60,14 @@ export function worker(input: unknown) {
       return {
         terminal(value: unknown) {
           const slot = select(terminalTime(value));
-          return slot?.observe(value, slot === current ? following : current) ?? false;
+          const outcome = slot?.record(value, slot === current ? following : current);
+          if (outcome === "rejected") rejected++;
+          return outcome === "collected";
         },
         capacityRefusal(ended: number, delay: number) {
-          return select(ended)?.capacityRefusal(delay) ?? false;
+          const accepted = select(ended)?.capacityRefusal(delay);
+          if (accepted === false) rejected++;
+          return accepted ?? false;
         },
         nextBoundary: () => current.start + 60000,
         finish(gauges: unknown) {
@@ -85,6 +85,7 @@ export function worker(input: unknown) {
           if (Number.isSafeInteger(after)) next = Math.max(next, Math.floor(after / 60000) * 60000);
           const missed = (next - current.start) / 60000 - 1;
           current = advance(next);
+          if (missed > 0) current.invalidate();
           following = undefined;
           return { internal, missed, queued };
         },

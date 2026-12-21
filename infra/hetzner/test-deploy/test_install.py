@@ -85,6 +85,7 @@ class Setup(unittest.TestCase):
         user = dict(pw_name=name, pw_uid=800, pw_gid=801, pw_dir=prepare.HOME, pw_shell="/bin/sh")
         group = SimpleNamespace(gr_name=name, gr_mem=[])
         with patch.object(prepare.grp, "getgrgid", return_value=group), \
+                patch.object(prepare.pwd, "getpwall", return_value=[]) as accounts, \
                 patch.object(prepare.os, "getgrouplist", return_value=[801]) as groups, \
                 patch.object(prepare.subprocess, "check_output", return_value=name+" L") as status:
             prepare.check_account(name, SimpleNamespace(**user))
@@ -94,6 +95,10 @@ class Setup(unittest.TestCase):
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     prepare.check_account(name, account)
             account = SimpleNamespace(**user)
+            accounts.return_value = [SimpleNamespace(pw_name="other", pw_uid=802, pw_gid=801)]
+            with self.assertRaises(ValueError):
+                prepare.check_account(name, account)
+            accounts.return_value = []
             groups.return_value = [801, 20]
             with self.assertRaises(ValueError):
                 prepare.check_account(name, account)
@@ -105,6 +110,34 @@ class Setup(unittest.TestCase):
             group.gr_name = "caddy"
             with self.assertRaises(ValueError):
                 prepare.check_account(name, account)
+
+    def test_private_destinations_and_empty_home(self):
+        previous = Path.cwd()
+        os.chdir(self.base)
+        self.addCleanup(os.chdir, previous)
+        home = Path("empty")
+        prepare.check_home(home)
+        home.mkdir()
+        prepare.check_home(home)
+        file = home / "file"
+        file.touch()
+        prepare.check_destination(file)
+        with self.assertRaises(ValueError):
+            prepare.check_home(home)
+        file.unlink()
+        file.symlink_to("absent")
+        with self.assertRaises(ValueError):
+            prepare.check_destination(file)
+        alias = Path("alias")
+        alias.symlink_to(home)
+        with self.assertRaises(ValueError):
+            prepare.check_destination(alias / "config")
+        home.chmod(0o777)
+        with self.assertRaises(ValueError):
+            prepare.check_destination(home / "config")
+        self.base.chmod(0o777)
+        with self.assertRaises(ValueError):
+            self.inspect("portal")
 
 
 class Service(unittest.TestCase):
@@ -140,28 +173,66 @@ class Service(unittest.TestCase):
         self.assertIn("ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/portal-test/sshd.conf\n", unit)
         self.assertIn("ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/portal-test/sshd.conf\n", unit)
         for listener in (config, private):
-            self.assertIn("PidFile none", listener.splitlines())
+            for directive in ("PidFile none", "DisableForwarding yes", "PermitTTY no", "PermitUserRC no",
+                              "PermitUserEnvironment no", "AuthenticationMethods publickey",
+                              "PasswordAuthentication no", "KbdInteractiveAuthentication no", "MaxSessions 1",
+                              "StrictModes yes", "PermitRootLogin no", "MaxStartups 5:30:12"):
+                self.assertEqual([line for line in listener.splitlines()
+                                  if line.startswith(directive.split()[0] + " ")], [directive])
         receiver = "/usr/bin/python3 -I /usr/local/libexec/test-deploy/portal/receive.py"
-        self.assertIn("ForceCommand exec /usr/bin/timeout 150s " + receiver, private.splitlines())
+        force = "ForceCommand exec /usr/bin/timeout --kill-after=135s 150s "
+        self.assertIn(force + receiver, private.splitlines())
+        self.assertIn(force + receiver.replace("/portal/", "/"), config.splitlines())
         runbook = HETZNER.parents[1] / "docs/runbooks/helsinki-preview.md"
         self.assertIn("sudo -u test-portal env -i " + receiver + " rollback", runbook.read_text())
         self.assertIn("ListenAddress 127.0.0.1", config)
-        self.assertIn("StrictModes yes", config)
-        self.assertIn("MaxStartups 5:30:12", config)
-        self.assertIn("RestartSec=5", (HERE / "test-deploy-sshd.service").read_text())
+        for service in (unit, (HERE / "test-deploy-sshd.service").read_text()):
+            for setting in ("RestartSec=5", "ProtectSystem=full", "ProtectHome=yes", "PrivateTmp=yes",
+                            "NoNewPrivileges=yes", "TasksMax=64", "MemoryMax=512M",
+                            "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"):
+                self.assertIn(setting, service.splitlines())
         portal = (HETZNER / "relavium-portal-preview.service").read_text()
         self.assertIn("WorkingDirectory="+PRIVATE, portal)
         self.assertIn("--config "+PRIVATE+"/Caddyfile ", portal)
         self.assertNotIn("/portal/current", portal)
-        for unit in (portal, (HERE / "uptimefinch-sandbox.conf").read_text()):
+        sandbox = (HERE / "uptimefinch-sandbox.conf").read_text()
+        self.assertIn("SystemCallFilter=~connect", sandbox.splitlines())
+        for unit in (portal, sandbox):
             paths = " ".join(line.split("=", 1)[1] for line in unit.splitlines()
                              if line.startswith("InaccessiblePaths=")).split()
-            for path in ("website", "catalog", "uptimefinch-commercial"):
+            for path in ("website", "catalog", "uptimefinch-commercial", "statustide"):
                 self.assertIn("-/opt/relavium-previews/"+path, paths)
             for path in ("uptimefinch-helsinki", "uptimefinch-helsinki-workforce"):
                 self.assertIn("-/var/lib/"+path, paths)
             self.assertIn("-/usr/local/libexec/test-deploy", paths)
+        self.assertIn("-/opt/relavium-previews/portal", sandbox)
+        self.assertIn("-/opt/relavium-previews/uptimefinch ", portal)
+        self.assertIn("-/etc/caddy", portal)
+        self.assertIn("-"+PRIVATE, sandbox)
         self.assertNotIn("-"+PRIVATE, portal)
+
+    def test_private_and_edge_routes(self):
+        private = (HETZNER / "Caddyfile").read_text()
+        for rule in ("admin off", "bind 127.0.0.1", "@wrong not host {args[0]}.localhost",
+                     "respond @wrong 404", "root * /opt/relavium-previews/portal/current/{args[0]}",
+                     "connect-src 'none'", "frame-ancestors 'none'"):
+            self.assertIn(rule, private)
+        edge = (HETZNER / "portal-test.caddy").read_text()
+        self.assertEqual(edge.count("reverse_proxy "), 2)
+        for app in ("portal", "admin", "api", "gateway"):
+            block = edge.split(f"test-{app}.relavium.ai {{", 1)[1].split("\n}", 1)[0]
+            for rule in ("no-store", "noindex", "basic_auth bcrypt",
+                         f"import /etc/caddy/private/{app}-test.users"):
+                self.assertIn(rule, block)
+            if app in ("api", "gateway"):
+                self.assertIn(" 503", block)
+                self.assertNotIn("reverse_proxy", block)
+                continue
+            port = 18788 if app == "portal" else 18789
+            self.assertIn(f"http://:{port} {{\n\timport preview {app}\n}}", private)
+            for rule in (f"reverse_proxy 127.0.0.1:{port}", f"header_up Host {app}.localhost:{port}",
+                         "header_up -Authorization", "header_up -Cookie"):
+                self.assertIn(rule, block)
 
     def test_install_blocks_active_listener_and_applies_private_config_only(self):
         # Isolate every host command. Only read-only text utilities use the real binaries.
@@ -173,16 +244,29 @@ class Service(unittest.TestCase):
         self.stub("stat", 'echo "${CONFIG_MODE:-0:0:644}"')
         self.stub("systemctl", """
 case "$1" in
- is-active) if [ "$2" = portal-test-sshd.service ]; then echo "$PRIVATE_STATE"; else echo "$ACTIVE"; fi ;;
- list-unit-files) echo test-deploy-sshd.service ;;
- is-enabled) echo "$ENABLED" ;;
+ list-unit-files) exit 1 ;;
+ show)
+   case "$4" in
+     LoadState) echo "$LOAD" ;;
+     ActiveState) if [ "$2" = portal-test-sshd.service ]; then echo "$PRIVATE_STATE"; else echo "$ACTIVE"; fi ;;
+     UnitFileState) echo "$ENABLED" ;;
+     FragmentPath)
+       echo "FragmentPath=/etc/systemd/system/previews.slice
+CPUQuotaPerSecUSec=2s
+MemoryHigh=2621440000
+MemoryMax=$LIMIT
+MemorySwapMax=0
+TasksMax=192" ;;
+     *) exit 1 ;;
+   esac ;;
 esac""")
         script = self.root / "install.sh"
         source = (HERE / "install.sh").read_text()
         for prefix in ("/usr/bin/", "/usr/sbin/"):
             source = source.replace(prefix, "")
         script.write_text(source.replace(PRIVATE, str(self.root / "private")))
-        for name in ("receive.py", "website-deploy.py", "catalog-deploy.py",
+        for name in ("receive.py", "prepare.py", "website-deploy.py", "catalog-deploy.py",
+                     "previews.slice", "sshd.conf", "Caddyfile",
                      "relavium-portal-preview.service",
                      "test-deploy-sshd.service"):
             (self.root / name).write_text("fixture")
@@ -190,11 +274,11 @@ esac""")
         for i, app in enumerate(prepare.APPS):
             (self.root / f"keys/test-{app}.keys").write_text(f"restrict ssh-ed25519 dummy{i} local\n")
 
-        def invoke(state, enabled, mode="0:0:644", private="inactive"):
+        def invoke(state, enabled, mode="0:0:644", private="inactive", load="loaded", limit="3221225472"):
             self.logs.write_text("")
             return subprocess.run(["/bin/bash", str(script)], cwd=self.root, timeout=5,
                                   capture_output=True, text=True, env=dict(self.env, ACTIVE=state,
-                                  ENABLED=enabled, PRIVATE_STATE=private, CONFIG_MODE=mode))
+                                  ENABLED=enabled, PRIVATE_STATE=private, CONFIG_MODE=mode, LOAD=load, LIMIT=limit))
         for state, enabled in [("active", "enabled"), ("inactive", "enabled"), ("activating", "disabled")]:
             self.assertNotEqual(invoke(state, enabled).returncode, 0)
             self.assertNotIn("install -", self.logs.read_text())
@@ -202,17 +286,29 @@ esac""")
         self.assertNotIn("install -", self.logs.read_text())
         self.assertNotEqual(invoke("inactive", "disabled", "800:0:644").returncode, 0)
         self.assertNotIn("try-restart", self.logs.read_text())
+        self.assertNotEqual(invoke("inactive", "", load="error").returncode, 0)
+        self.assertNotIn("install -", self.logs.read_text())
+        self.assertNotEqual(invoke("inactive", "disabled", limit="infinity").returncode, 0)
+        self.assertNotIn("try-restart", self.logs.read_text())
+        fresh = invoke("inactive", "", load="not-found")
+        self.assertEqual(fresh.returncode, 0, fresh.stderr)
         result = invoke("inactive", "disabled")
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.logs.read_text()
         self.assertIn("install -o root -g root -m 0644 Caddyfile "+str(self.root / "private"), log)
         self.assertLess(log.index("caddy validate"), log.index("install -"))
+        self.assertIn("install -o root -g root -m 0644 test-deploy-sshd.service "
+                      "relavium-portal-preview.service previews.slice /etc/systemd/system/", log)
+        self.assertLess(log.index("systemctl daemon-reload"), log.index("systemctl show previews.slice"))
         self.assertLess(log.index("systemctl daemon-reload"), log.index("systemctl try-restart"))
         self.assertIn("systemctl try-restart relavium-portal-preview.service", log)
         self.assertNotIn("systemctl enable", log)
         self.assertNotIn("systemctl start", log)
         self.assertNotIn("uptimefinch", log)
         self.assertIn("sshd.conf keys/test-website.keys keys/test-catalog.keys /etc/ssh/test-deploy/", log)
+        (self.root / "previews.slice").unlink()
+        self.assertNotEqual(invoke("inactive", "", load="not-found").returncode, 0)
+        self.assertNotIn("install -", self.logs.read_text())
 
     def test_operator_tunnel_requires_private_pins(self):
         (self.root / "python3").symlink_to(sys.executable)

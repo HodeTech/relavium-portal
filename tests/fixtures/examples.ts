@@ -5,6 +5,7 @@ import {
   mutation,
   orderQuote,
   serviceVersion,
+  suspension,
 } from "../../packages/contracts/src/index.ts";
 import { now, owner, Policy } from "./policy.ts";
 
@@ -116,10 +117,16 @@ const bodies = [
     revision,
     state,
   })),
-  ...["available", "withdrawn"].map((state) => ({ kind: "public", ...offer, state })),
-  { kind: "offer", ...quote, expires },
+  ...["available", "withdrawn"].map((state, i) => ({
+    kind: "public",
+    ...offer,
+    state,
+    revision: i + 1,
+  })),
+  { kind: "offer", revision: 1, ...quote, expires },
   {
     kind: "offer",
+    revision: 1,
     ...quote,
     basis: { kind: "included", term: "term-a", proof: "basis-a" },
     expires,
@@ -128,8 +135,8 @@ const bodies = [
   ...stream,
   ...interrupted,
   { kind: "lookup", ...attempt },
-  { kind: "status", ...attempt, state: "unknown", action: "lookup" },
-  { kind: "status", ...attempt, state: "settled", action: "none" },
+  { kind: "status", ...attempt, revision: 1, state: "unknown", action: "lookup" },
+  { kind: "status", ...attempt, revision: 2, state: "settled", action: "none" },
   {
     kind: "usage",
     ...attempt,
@@ -214,17 +221,18 @@ const bodies = [
     order: "order-c",
     amountUSD: "34.000000",
   },
-  {
+  ...["pending", "confirmed", "failed", "reversed"].map((state) => ({
     kind: "payment",
+    quote: "quote-a",
     owner,
     operation: "buy-a",
     order: "order-a",
-    event: "event-a",
+    event: `event-${state}`,
     payment: "payment-b",
     amountUSD: "34.000000",
     occurred: now,
-    state: "pending",
-  },
+    state,
+  })),
   ...[
     "unauthenticated",
     "denied",
@@ -240,6 +248,21 @@ const examples = bodies.map((body) =>
   envelope.parse({ version: serviceVersion(body.kind), asOf: now, expires, body }),
 );
 export const supplement = {
+  suspension: suspension.parse({
+    ...refund,
+    revision: 1,
+    pausedAt: "2026-12-17T14:00:00Z",
+    short: {
+      state: "active",
+      interval: "interval-a",
+      start: "2026-12-17T13:55:00Z",
+      reset: "2026-12-17T18:55:00Z",
+      usedBps: 3800,
+    },
+    monthlyRemainingBps: 9000,
+    remainingDays: 24,
+    originalDays: 30,
+  }),
   examples: examples.filter((x) => x.version === "pilot-2"),
   quotes: examples
     .map((x) => x.body)

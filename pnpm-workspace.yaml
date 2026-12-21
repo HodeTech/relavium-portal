@@ -7,3 +7,4 @@ ignoredBuiltDependencies:
   - "@embedded-postgres/darwin-arm64"
 saveExact: true
 strictPeerDependencies: true
+engineStrict: true
