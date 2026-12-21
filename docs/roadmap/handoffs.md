@@ -6,6 +6,28 @@
 
 Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md) for host behavior, [Catalog](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md) for publication and the Portal phase plans for the services. This page identifies the evidence one owner needs from another. Keep payloads and wire formats in their designated reference documents.
 
+## CLI contract ownership
+
+Use the following split for isolated R5-01 and P01-03 comparisons. Relavium owns client behavior and approval of compatible hosts. Record each supported release and the negotiated revision before claiming Managed interoperability.
+
+| Surface | Producer and responsibility | Consumer check |
+| --- | --- | --- |
+| Home, chat, workflows, direct providers and local credentials | Relavium controls the CLI, device custody, offline resume and local budget decisions. | Keep an account-free direct run available. Portal receives no workflow history or local credentials. |
+| Account, limits, device approval, dispatch, usage and order status | Portal owns the [versioned contracts](../reference/service-contracts.md#isolated-pilot-1), service authority and durable outcomes. | Relavium must consume account and window examples offline, reject incompatible revisions and preserve an uncertain attempt for status lookup. |
+| Signed technical seed and publication | Catalog authors technical candidates. Relavium owns the official reader. Portal selects approved Managed offers. | Repeat the version and withdrawal checks when either reader or source changes. |
+
+Keep legacy login commands, domain references and disputed commercial ownership with [P00-05](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) and R5-00. Desktop and VS Code qualification follow their separate host tasks.
+
+## Resume after the Relavium MVP
+
+**2026-12-21 · Product owner scheduling decision · Relavium R5-01 and Portal P01-03/04.** Preserve the active MVP release work. Wait for the Relavium owner to identify the shipped MVP tag and exact commit before changing the client. This holds Managed reader compatibility, full P01-03 and the final P01-04 review. It does not hold private preview maintenance or isolated work with [verified matching inputs](entry-review.md#isolated-development). P00-07 still applies to real integration.
+
+1. **Relavium · establish R5-01.** Start from a clean copy of the released commit. Record the CLI package and lock, OS and architecture, supported hosts, proposed minimum and last compatible versions and any exclusions. Use the [two earlier source comparisons](p01-evidence.md#cli-baseline-comparison) as regression references. The [comparison tool](../../tools/client-baseline.sh) has fixed historical pins. Qualify the actual shipped revision separately. Capture Home, scripted text and JSON, one-turn chat, local workflow, direct provider setup, signed seed, offline resume and keychain adapter behavior with synthetic data. Preserve an account-free run before and after the change. Confirm the [ownership table](#cli-contract-ownership) with both repositories and refer disputed login, domain or ADR changes to R5-00. Record R5-01 acceptance only against [its own criteria](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts).
+2. **Relavium and Portal · finish P01-03.** Record the Portal source, both example file digests and the candidate client revision. Exercise the actual client decoder offline against [pilot-1](../reference/pilot-1.json) and [pilot-2](../reference/pilot-2.json) without importing the Portal decoder. Apply [per-kind version rules](../reference/service-contracts.md#isolated-pilot-1). Verify account scope, limits, absent, unopened, active, exhausted and uncertain windows, denial, stale and incompatible replies. Reject cross-owner input. Require pilot-2 for attempt-specific lookup. A pilot-1 uncertain result lacks an attempt ID. Preserve the pending state and refuse lookup and redispatch until an authorized current snapshot supplies that identity. Verify prior-reader refusal per kind, explicit spending permissions and the separate F14 withdrawal and order decisions on the owning side. Replay an old offer after withdrawal, conflicting equal revisions, late payment receipts and a stale lookup after settlement. Preserve the last accepted state and withdrawn release IDs across rollback. Repeat the old offer after an intervening release and a restore. Run the [Portal checks](../runbooks/development-environment.md#reproduce-locally) and repeat the account-free run. Attach the two revisions, commands, case results, supported range, changes and reviewers to the [register](tracking.md#p01). Leave P01-03 open on disagreement.
+3. **Portal · immediately reopen the remaining P01-04 review after P01-03 acceptance.** Compare the accepted contracts to the stored tenant, payer, device, grant, purchase, usage, invoice, receipt and correction identities. Rerun `pnpm run ci` including `pnpm run test:storage` on clean matching sources with disposable PostgreSQL. Check identical external IDs across tenants, wrong-role refusal, worker retries, concurrent debit and correction, migration reversal, cold restore and replay. Prove that a subscription charge cannot fund prepaid usage. Reconcile one business effect per receipt and explain each historical posting. Review and fix any gap before accepting P01-04. Record the reviewer, revisions and evidence, then reassess P01-06 against both P01-04 and P01-05.
+
+If product scope changes before the MVP ships, revisit only the affected dependency. A simulator or a passing historical archive cannot certify the shipped client.
+
 ## Exchange and review
 
 1. Identify producer and consumer revisions, example set, supported versions and the last compatible release. Use the producing task as the handoff reference in the [register](tracking.md).
@@ -14,6 +36,8 @@ Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.m
 4. If evidence diverges, suspend the unsafe offer or operation, preserve prior settlements and open a blocker against the producing task. Review affected consumers before resuming. A rollback cannot restore a withdrawn permission.
 
 ## Direct dependencies across repositories
+
+For the initial isolated exchange use the [pinned R5-01 input](p01-evidence.md#stack-and-client-input) and [unchanged P01-03 examples](../reference/pilot-1.json) and the [versioned supplement](../reference/pilot-2.json) under the [reader rules](../reference/service-contracts.md#isolated-pilot-1). The [CLI baseline comparison](p01-evidence.md#cli-baseline-comparison) covers two pinned client source revisions. Relavium still owns real reader and host compatibility. No supported Managed client range is inferred.
 
 | Producer | Consumers | Evidence to exchange |
 | --- | --- | --- |
@@ -44,14 +68,14 @@ Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.m
 | [P11-01](p11-teams.md#p11-01-separate-workspaces-and-billing-owners) | [R5-17](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-17-support-organization-contexts) | Individual, Team and Enterprise examples with explicit billing ownership, context switches and removal of access. |
 | [R5-17](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-17-support-organization-contexts) | [P11-05](p11-teams.md#p11-05-accept-the-team-workflow), [P12-07](p12-enterprise.md#p12-07-accept-the-first-commercial-release) | Separate host results for organization switching and refusal to spend personal funds on behalf of a workspace. |
 
-## StatusTide in parallel
+## UptimeFinch in parallel
 
-**Independent project.** [HodeTech/StatusTide](https://github.com/HodeTech/StatusTide) plans its own work. Its [Relavium brief](../../../StatusTide/docs/integrations/relavium.md) and the [Portal profile](../reference/statustide.md) define the two sides under review. Use the latest compatible revisions. The table maps evidence to existing tasks. It adds no dependency on a live status system for development and no StatusTide task IDs to the Managed register.
+**Independent project.** [HodeTech/UptimeFinch](https://github.com/HodeTech/UptimeFinch) plans its own work. Its [Relavium brief](../../../UptimeFinch/docs/integrations/relavium.md) and the [Portal profile](../reference/uptimefinch.md) define the two sides under review. Use the latest compatible revisions. The table maps evidence to existing tasks. It adds no dependency on a live status system for development and no UptimeFinch task IDs to the Managed register.
 
-| When | Portal owner delivers | StatusTide supplies or verifies |
+| When | Portal owner delivers | UptimeFinch supplies or verifies |
 | --- | --- | --- |
 | Planning and [P00](tracking.md#p00) | Product and privacy owners define public scope, prohibited fields and separate notice authority. | Identify the independent publication path, audience and data responsibilities. Exchange proposals without a deployment. |
-| [P01-03/05/06](tracking.md#p01) | Platform team supplies readiness criteria, sample aggregates, private test audience, host ownership and rollback plan. Use an offline receiver. | Review version, interval, mapping, freshness and error fixtures. Plan external observations, custom domain, independent access and fallback. |
+| [P01-03/05/06](tracking.md#p01) | Platform team supplies readiness criteria, sample aggregates, private test audience, host ownership and [ingress and rollback scenarios](../runbooks/production-readiness.md#incident-decisions). Use an offline receiver. | Review version, interval, mapping, freshness and error fixtures. Plan external observations, custom domain, independent access and fallback. |
 | [P02](tracking.md#p02) and [P03](tracking.md#p03) | Identity and Catalog owners distinguish reachability from device success or fresh publication. Review public family labels. | Check examples of stale inventory, inaccessible login and retired mappings without account data. |
 | [P05](tracking.md#p05) | Gateway owner supplies aggregate completion, delay and interruption examples including unknown outcomes. | Exercise the same version in an isolated reader. P05-07 can finish with a simulated recipient. |
 | [P06](tracking.md#p06) and [P07](tracking.md#p07) | Billing owners distinguish checkout, delayed notifications and renewal impact using controlled events. | Review the scoped manual notice flow without receiving transactions. |
@@ -59,9 +83,13 @@ Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.m
 | [P10-02/03](tracking.md#p10) | Compare source counts under load and rehearse combined site and identity loss. | Return candidate evaluation, cost attribution, outside reads, fallback and subscriber delivery evidence. |
 | [P10-04/06/07](tracking.md#p10) | Release owner verifies matched revisions before approval, rechecks production separately and reviews actual operation. | Supply release reference, active map, publication and delivery results, incident history and observed costs. |
 
-If either side is late, exchange redacted fixtures and proceed on independent work. Mark a missing joint check **BLOCKED** at its due milestone. Escalate to both owners and hold the affected release until mandatory evidence is available. Portal controls its launch. Preserve the [release sequence](verification.md#statustide-acceptance), including the separate live checkout decision.
+If either side is late, exchange redacted fixtures and proceed on independent work. Mark a missing joint check **BLOCKED** at its due milestone. Escalate to both owners and hold the affected release until mandatory evidence is available. Portal controls its launch. Preserve the [release sequence](verification.md#uptimefinch-acceptance), including the separate live checkout decision.
 
-**Planning snapshot · 2026-12-19.** The initial StatusTide brief cited the earlier Portal planning tree. Review both updated copies together before accepting any version. At review time the separate checkout was uncommitted. SHA-256 prefixes for the files read were `8b59b88baefe` (brief), `80512dec5298` (interfaces), `ca3be5bdc53c` (measurement) and `c52194e3163b` (examples). These identify planning inputs only. Use immutable candidate references for actual verification.
+**Paired local check · 2026-12-20.** [Review evidence](p01-evidence.md#helsinki-and-uptimefinch-follow-up) covers the two-family v0.2 fixture. The [separate offline comparison](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader) confirmed the 24-hour cutoff with UptimeFinch `9a32958cb1b280b9f017357f04ae3ba805757305`. Three earlier revisions accepted a new late receipt. Keep Portal’s existing ceiling and recheck the selected pair before integration. The shared Helsinki reader cannot establish independence during a host or DNS outage. Recheck separate hosting, outside observations, recovery access and the bulletin before public reliance.
+
+**Isolated exchange · 2026-12-19.** [P01-06 results](p01-evidence.md#safeguards-and-local-receiver) identify the draft revision used with the local receiver. No live credentials, paired delivery, public readback or production compatibility was exercised.
+
+**Planning snapshot · 2026-12-19.** The initial UptimeFinch brief cited the earlier Portal planning tree. Review both updated copies together before accepting any version. At review time the separate checkout was uncommitted. SHA-256 prefixes for the files read were `8b59b88baefe` (brief), `80512dec5298` (interfaces), `ca3be5bdc53c` (measurement) and `c52194e3163b` (examples). These identify planning inputs only. Use immutable candidate references for actual verification.
 
 ## Why the publication order matters
 

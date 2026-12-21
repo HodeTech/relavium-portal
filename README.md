@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Isolated development authorized**
 
-Relavium Portal will manage customer accounts, subscriptions and metered model calls for locally running agents and workflows. A customer can use a personal provider key without an account. Managed access starts with an approved device, an explicit model choice and a request. Portal coordinates the three Managed repositories. HodeTech develops [StatusTide for public service health](docs/reference/statustide.md) in parallel.
+Relavium Portal will manage customer accounts, subscriptions and metered model calls for locally running agents and workflows. A customer can use a personal provider key without an account. Managed access starts with an approved device, an explicit model choice and a request. Portal coordinates the three Managed repositories. HodeTech develops [UptimeFinch for public service health](docs/reference/uptimefinch.md) in parallel.
 
 | If you need to… | Start here |
 | --- | --- |
@@ -12,11 +12,15 @@ Relavium Portal will manage customer accounts, subscriptions and metered model c
 | Plan an integration | [Roadmap](docs/roadmap/README.md) and [handoffs](docs/roadmap/handoffs.md) |
 | Contribute or review | [Contributing](CONTRIBUTING.md), [agent guide](AGENTS.md), [Claude entry](CLAUDE.md) and [security reporting](SECURITY.md) |
 
+## Private test environment
+
+Open [test Portal](https://test-portal.relavium.ai/) or [test Admin](https://test-admin.relavium.ai/) with separate preview passwords. Both use synthetic data. See the [Helsinki test addresses and SSH fallback](docs/runbooks/helsinki-preview.md) for access, checks and service readiness. The API and gateway addresses return 503 after authentication until those services are deployed.
+
 ## Working locally
 
-The documentation is readable directly as Markdown. For cross-repository links place `Relavium`, `relavium-catalog`, `relavium-portal` and the private `StatusTide` checkout side by side. The [roadmap](docs/roadmap/README.md#repository-boundaries) identifies the upstream repositories. Use revision-specific evidence when accepting work.
+The documentation is readable directly as Markdown. For cross-repository links place `Relavium`, `relavium-catalog`, `relavium-portal` and the private `UptimeFinch` checkout side by side. The [roadmap](docs/roadmap/README.md#repository-boundaries) identifies the upstream repositories. Use revision-specific evidence when accepting work.
 
-There is no runnable workspace yet. No setup, test or deployment command is available. The [stack assessment](docs/tech-stack.md) lists choices awaiting validation. [P00-08](docs/decisions/0007-isolated-development.md) opens P01-01 with local substitutes. Check the [owner deadlines and real integration requirements](docs/roadmap/entry-review.md) before working with external services.
+The [local runbook](docs/runbooks/development-environment.md) covers prerequisites and isolation. Use `pnpm run ci` for the five private builds, browser previews, integration checks against local substitutes and disposable PostgreSQL recovery. See [P01 results](docs/roadmap/p01-evidence.md) and the [stack decision](docs/decisions/0008-isolated-toolchain.md). Check the [owner deadlines and real integration requirements](docs/roadmap/entry-review.md) before working with external services.
 
 ## Planning material
 

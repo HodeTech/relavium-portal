@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p01) · [Verification](verification.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p01) · [Verification](verification.md) · [Local results and review record](p01-evidence.md)
 
 Start with one portal workspace. Maintain separate deployable applications and a small set of shared packages. Treat the [stack and hosting review](../pilot-launch-review.md#4-mimari-yayın-ve-işletme) as a proposal until qualified.
 
@@ -12,7 +12,7 @@ Start with one portal workspace. Maintain separate deployable applications and a
 
 ## Work and acceptance
 
-Start P01-01 under [isolated development](entry-review.md#isolated-development). Exercise the workspace, CI, private builds, disposable storage, configuration checks and a local StatusTide receiver without deploying. For P01-05 and P01-06 rehearse environment separation and recovery locally. Leave actual infrastructure, remote delivery and external probes pending their own approvals.
+Start P01-01 under [isolated development](entry-review.md#isolated-development). Exercise the workspace, CI, private builds, disposable storage, configuration checks and a local UptimeFinch receiver without deploying. For P01-05 and P01-06 rehearse environment separation and recovery locally. Leave actual infrastructure, remote delivery and external probes pending their own approvals.
 
 ### P01-01 Test the stack and record the choices
 
@@ -34,15 +34,19 @@ Define independently testable builds for portal, admin, API, gateway and backgro
 
 **Depends on** [P01-01](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices), [R5-01](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts).
 
+**Schedule · 2026-12-21.** Resume the remaining Relavium work [after the MVP release](handoffs.md#resume-after-the-relavium-mvp). Preserve the isolated examples and the acceptance criteria below.
+
 Own the service contracts for accounts, device approval, offer views, admission, streaming, errors, withdrawal, usage and payment events. Include a bounded customer charge or verified plan basis for local budget checks, opaque route and price references, and an authenticated status lookup for uncertain attempts. Agree on which requests can be repeated, version negotiation, expiry, monetary precision, request identity, redaction and unsupported features.
 
 **Acceptance.** Issue versioned examples for successful, stale, unauthenticated, denied, interrupted and duplicate requests. Include the [spending permissions](../reference/service-contracts.md#spending-permissions) read and independent mutations, conflicting edits and revocation between reservation and dispatch. Include F14 pending and terminal case revisions with separate consent and F17 absent, unopened, active, exhausted and uncertain windows. Relavium can consume the account and window examples offline. Keep concrete formats in the designated reference home.
 
-**StatusTide check.** Prepare [delivery examples](../reference/statustide.md#asynchronous-delivery-proposal) for independent testing. Separate public health from authenticated request status. Include missing intervals, an unsupported revision and a withdrawn mapping.
+**UptimeFinch check.** Prepare [delivery examples](../reference/uptimefinch.md#asynchronous-delivery-proposal) for independent testing. Separate public health from authenticated request status. Include missing intervals, an unsupported revision and a withdrawn mapping.
 
 ### P01-04 Establish tenant and financial boundaries
 
 **Depends on** [P01-02](p01-foundation.md#p01-02-separate-application-releases), [P01-03](p01-foundation.md#p01-03-publish-consumer-agreements).
+
+After P01-03 acceptance, complete the [remaining storage review and retest](handoffs.md#resume-after-the-relavium-mvp) against the agreed contracts.
 
 Give accounts, billing owners, devices, grants, purchases, invoices, usage and corrections stable identities. Plan transactional migrations, row-level isolation, separate service roles, immutable financial history, event delivery and replay protection.
 
@@ -52,21 +56,21 @@ Give accounts, billing owners, devices, grants, purchases, invoices, usage and c
 
 **Depends on** [P01-02](p01-foundation.md#p01-02-separate-application-releases).
 
-Review the two-site Hetzner layout, certificates, private routes, access controls, secret custody, backup destinations and the independent StatusTide page. Separate portal, admin, API and streaming gateway hosts. Prepare synthetic test traffic and a provider simulator.
+Keep the [existing Helsinki test host](../architecture/helsinki-test.md) separate from production and connected staging. Use [ADR-0011](../decisions/0011-portal-test-delivery.md) for owner-approved test publications. Use [Option B approved in ADR-0010](../decisions/0010-pilot-production.md) as the [production architecture](../architecture/production.md). Defer paid allocation and installation until the application is ready and the owner approves an exact quote and scope. Use the [readiness and incident plan](../runbooks/production-readiness.md) for certificates, private routes, access controls, secret custody, backup destinations and independent UptimeFinch coverage. Portal, Admin and API may share an application VM with separate host names, listeners, processes, service identities and resource limits. Keep streaming gateways on separate VMs. Prepare synthetic test traffic and a provider simulator.
 
 **Acceptance.** Record the chosen sizes and quoted costs, approved access matrix, deployment order and reversal procedure. A staging environment cannot contact live checkout or spend production model funds.
 
-**StatusTide check.** Document ownership and reversal for `status.relavium.ai`, independent DNS and TLS checks, a separate test audience and fallback discovery. Map shared hosting, authentication and delivery risks without waiting for a live StatusTide deployment.
+**UptimeFinch check.** Document ownership and reversal for `status.relavium.ai`, independent DNS and TLS checks, a separate test audience and fallback discovery. Map shared hosting, authentication and delivery risks without waiting for a live UptimeFinch deployment.
 
 ### P01-06 Establish observability and safeguards
 
 **Depends on** [P01-04](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries), [P01-05](p01-foundation.md#p01-05-prepare-operating-environments).
 
-Instrument availability, queue delay, first-token latency, reservation age, release drift and payment lag. Define redaction, health categories, bounded probes, alert routing, StatusTide export boundaries and an audit trail for privileged operations.
+Instrument availability, queue delay, first-token latency, reservation age, release drift and payment lag. Define redaction, health categories, bounded probes, alert routing, UptimeFinch export boundaries and an audit trail for privileged operations.
 
 **Acceptance.** A synthetic incident is visible without prompts, completions, media bytes, credentials, personal payment data or raw upstream exceptions. One hung probe cannot block the health response.
 
-**StatusTide check.** With a local receiver, test minimal bounded readiness, asynchronous aggregate delivery, a full buffer and a missing acknowledgement. Account operations, gateway admission and settlement never wait for StatusTide. Use the [export limits](../reference/statustide.md#asynchronous-delivery-proposal).
+**UptimeFinch check.** With a local receiver, test minimal bounded readiness, asynchronous aggregate delivery, a full buffer and a missing acknowledgement. Account operations, gateway admission and settlement never wait for UptimeFinch. Use the [export limits](../reference/uptimefinch.md#asynchronous-delivery-proposal).
 
 ## Phase exit
 

@@ -7,7 +7,7 @@ description: Evaluate a Portal or admin journey for customer comprehension, Engl
 
 Start with the applicable [journey](../../../docs/product-scope.md) and [presentation rules](../../../docs/standards/frontend-and-localization.md). Identify the owner, current plan, available actions and state after a failed action.
 
-Review the same journey in both languages, with a narrow display and keyboard-only navigation. Check focus after dialogs, spoken errors, incomplete loading, delayed confirmation, stale sessions and a changed billing owner. For price screens compare a German billing country with Turkish language and a TRY override. Keep the USD charge unchanged.
+Review the same journey in both languages, with a narrow display and keyboard-only navigation. Verify the rendered workspace identity against the intended origin even when the two applications share components. Check focus after dialogs, spoken errors, incomplete loading, delayed confirmation, stale sessions and a changed billing owner. For price screens compare a German billing country with Turkish language and a TRY override. Keep the USD charge unchanged.
 
 Compare [spending preferences](../../../docs/reference/service-contracts.md#spending-permissions) before and after a change on another device. Inspect a disabled optional cap, zero headroom, revoked backup and stale response. For [F14](../../../docs/roadmap/verification.md#f14-refund-withdrawal) verify one case from both entry points, keep and withdraw actions, an explicit consequence preview and a separate payment confirmation. Race approval against withdrawal. Confirm the stale view refreshes and payment failure leaves the restored plan active.
 

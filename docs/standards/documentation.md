@@ -21,4 +21,4 @@ For a new decision include alternatives, trade-offs and status. Do not rewrite a
 
 ## Documentation check
 
-Resolve relative links and anchors with correct case across the three Managed checkouts and any referenced StatusTide handoff. Check changed indexes, task counts, prerequisite edges, cross-repository handoffs, reachability of release checkpoints and absence of cycles. Verify numbered scenarios against the authoritative walkthrough. Review rendered tables and diagram order where a renderer is available. Report the scope of checks, particularly unverified external references and diagrams.
+Resolve relative links and anchors with correct case across the three Managed checkouts and any referenced UptimeFinch handoff. Check changed indexes, task counts, prerequisite edges, cross-repository handoffs, reachability of release checkpoints and absence of cycles. Verify numbered scenarios against the authoritative walkthrough. Review rendered tables and diagram order where a renderer is available. Report the scope of checks, particularly unverified external references and diagrams.

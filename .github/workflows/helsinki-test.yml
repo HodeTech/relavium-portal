@@ -1,0 +1,332 @@
+name: Helsinki test · Portal and Admin
+
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('Portal PR {0} - {1}', github.event.number, github.event.pull_request.head.sha) || format('Portal {0} - {1}', github.event_name, github.sha) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: 'Reviewed development PR merge on Master (full 40-character SHA)'
+        type: string
+        required: true
+      operation:
+        description: 'Probe checks access only. Publish approves this revision for the test UI pair.'
+        type: choice
+        options: [probe, publish]
+        required: true
+        default: probe
+  pull_request:
+  push:
+    branches: [Master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Validate and package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # Ubuntu's AppArmor profile permits sandboxed Chrome at its installed path.
+      PORTAL_BROWSER: chrome
+    permissions:
+      contents: read
+    outputs:
+      name: ${{ steps.bundle.outputs.name }}
+      digest: ${{ steps.bundle.outputs.digest }}
+    steps:
+      - name: Require a new owner dispatch on the exact approved Master commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED: ${{ inputs.approved_sha }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == HodeTech/relavium-portal && "$GITHUB_REPOSITORY_ID" == 1501264610 ]] || exit 1
+          [[ "$GITHUB_ACTOR" == cemililik && "$GITHUB_ACTOR_ID" == 10156320 ]] || exit 1
+          [[ "$GITHUB_TRIGGERING_ACTOR" == cemililik && "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          [[ "$GITHUB_REF" == refs/heads/Master && "$APPROVED" =~ ^[0-9a-f]{40}$ && "$APPROVED" == "$GITHUB_SHA" ]] || exit 1
+          [[ "$OPERATION" == probe || "$OPERATION" == publish ]] || exit 1
+          jq -e '.repository.private == true' "$GITHUB_EVENT_PATH" >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate operator configuration without starting services
+        run: |
+          set -euo pipefail
+          shellcheck infra/hetzner/*.sh infra/hetzner/portal.command infra/hetzner/test-deploy/install.sh
+          # These checks run without deployment credentials or package installation.
+          tools="$RUNNER_TEMP/validation"
+          mkdir -m 700 "$tools"
+          fetch() {
+            local url="$1" output="$2" digest="$3"
+            curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 --retry 2 -o "$tools/$output" "$url"
+            printf '%s  %s\n' "$digest" "$tools/$output" | sha256sum --check -
+          }
+          fetch https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz actionlint.tar.gz \
+            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          fetch https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz caddy.tar.gz \
+            5c218bc34c9197369263da7e9317a83acdbd80ef45d94dca5eff76e727c67cdd
+          fetch https://archive.ubuntu.com/ubuntu/pool/main/w/wireguard/wireguard-tools_1.0.20210914-1ubuntu4_amd64.deb wg.deb \
+            19790a3203a12791bfaf622ea000780a7558de858766100d52f802079d44c400
+          tar -xzf "$tools/actionlint.tar.gz" -C "$tools" actionlint
+          tar -xzf "$tools/caddy.tar.gz" -C "$tools" caddy
+          dpkg-deb --extract "$tools/wg.deb" "$tools/wg"
+          "$tools/actionlint" .github/workflows/helsinki-test.yml
+          echo "$tools" >> "$GITHUB_PATH"
+          cd infra/hetzner
+          "$tools/caddy" validate --config Caddyfile --adapter caddyfile
+          key="$RUNNER_TEMP/disposable"
+          ssh-keygen -q -t ed25519 -N '' -f "$key"
+          for config in test-deploy/*sshd.conf; do
+            sed "s|^HostKey .*|HostKey $key|" "$config" > "$RUNNER_TEMP/check.conf"
+            /usr/sbin/sshd -t -f "$RUNNER_TEMP/check.conf"
+            /usr/sbin/sshd -T -f "$RUNNER_TEMP/check.conf" >/dev/null
+          done
+          # Resolve uninstalled executables in temporary copies only. Do not start units.
+          wg_unit=$(find "$tools/wg" -name 'wg-quick@.service' -type f)
+          sed "s|/usr/bin/wg-quick|$tools/wg/usr/bin/wg-quick|g" "$wg_unit" > "$tools/wg-quick@.service"
+          sed "s|/usr/bin/caddy|$tools/caddy|g" relavium-portal-preview.service > "$tools/relavium-portal-preview.service"
+          # verify prepends every input directory to its search path. Use one
+          # directory so the unmodified source unit cannot shadow the copy.
+          cp previews.slice test-deploy/*-sshd.service "$tools/"
+          cd "$tools"
+          SYSTEMD_UNIT_PATH="$tools:" systemd-analyze --man=no verify previews.slice ./*.service
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.1'
+          package-manager-cache: false
+      - name: Verify the five isolated applications and the receiver
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          test -x /opt/google/chrome/chrome
+          google-chrome --version
+          pnpm run ci
+          (cd infra/hetzner/test-deploy && python3 -B -m unittest)
+      - name: Package only the two verified web roots
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
+          pnpm run check:preview
+          (cd "$RUNNER_TEMP" && python3 -B "$GITHUB_WORKSPACE/infra/hetzner/test-deploy/package_preview.py") > "$RUNNER_TEMP/hashes"
+          {
+            echo "### Candidate SHA-256 · $GITHUB_SHA"
+            echo '```'
+            cat "$RUNNER_TEMP/hashes"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Record exact release bytes
+        id: bundle
+        run: |
+          set -euo pipefail
+          [[ -s "$RUNNER_TEMP/test.tar" ]] || exit 1
+          [[ "$(stat -c %s "$RUNNER_TEMP/test.tar")" -le 16777216 ]] || exit 1
+          echo "name=test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/test.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: ${{ runner.temp }}/test.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Approved Helsinki test operation
+    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'HodeTech/relavium-portal' &&
+      github.ref == 'refs/heads/Master' &&
+      github.run_attempt == 1 &&
+      inputs.approved_sha == github.sha &&
+      github.event.repository.private == true &&
+      github.actor == 'cemililik' &&
+      github.triggering_actor == 'cemililik'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      checks: read
+    environment:
+      name: helsinki-test
+      deployment: ${{ inputs.operation == 'publish' }}
+    concurrency:
+      group: helsinki-test
+      cancel-in-progress: false
+    steps:
+      # No repository checkout or package lifecycle scripts in the credentialed job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: ${{ runner.temp }}/release
+      - name: Require the merged PR, its quality gate, Master CI and the test environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.build.outputs.digest }}
+          READY: ${{ vars.HELSINKI_TEST_READY }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          [[ "$READY" == true || ( "$READY" == probe && "$OPERATION" == probe ) ]] || exit 1
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo" | jq -e '.private == true and (.id | tostring) == env.GITHUB_REPOSITORY_ID' >/dev/null
+          env_path="$repo/environments/helsinki-test"
+          gh api "$env_path" | jq -e '
+            .deployment_branch_policy == {custom_branch_policies:true, protected_branches:false}' >/dev/null
+          gh api "$env_path/deployment-branch-policies" | jq -e '
+            .total_count == 1 and .branch_policies[0].name == "Master" and
+            .branch_policies[0].type == "branch"' >/dev/null
+          merged=$(gh api "$repo/commits/$GITHUB_SHA/pulls" --paginate | jq -scer '
+            [.[][] | select(.merged_at and .merge_commit_sha == env.GITHUB_SHA and
+              .head.repo.full_name == env.GITHUB_REPOSITORY and .head.ref == "development" and
+              .base.repo.full_name == env.GITHUB_REPOSITORY and .base.ref == "Master")] |
+            select(length == 1) | .[0] | {number, source: .head.sha}')
+          source=$(jq -er '.source' <<< "$merged")
+          pr=$(jq -er '.number' <<< "$merged")
+          [[ "$source" =~ ^[0-9a-f]{40}$ && "$pr" =~ ^[1-9][0-9]*$ ]] || exit 1
+          gh api "$repo/commits/$source/check-runs?filter=latest&per_page=100" --paginate |
+            jq -se --arg url "https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&pullRequest=$pr" '
+              [.[].check_runs[] | select(.app.id == 12526 and .name == "SonarCloud Code Analysis" and
+                .details_url == $url)] | length == 1 and .[0].conclusion == "success"' >/dev/null
+          # The event-derived title persists even if GitHub omits closed PR links.
+          # Check that binding before selecting the newest attempt for this PR.
+          require_validation() {
+            local event="$1" branch="$2" sha="$3"
+            gh api "$repo/actions/workflows/helsinki-test.yml/runs?event=$event&branch=$branch&head_sha=$sha&per_page=100" --paginate |
+              jq -se --arg event "$event" --arg branch "$branch" --arg sha "$sha" --argjson pr "$pr" '
+                "Portal PR \($pr) - \($sha)" as $title |
+                [.[].workflow_runs[] | select(.head_sha == $sha and .event == $event and
+                  .head_branch == $branch and .head_repository.full_name == env.GITHUB_REPOSITORY and
+                  ($event != "pull_request" or .display_title == $title or
+                    any((.pull_requests // [])[]; .number == $pr)))] |
+                max_by(.run_number, .run_attempt, .id) |
+                .conclusion == "success" and .status == "completed" and
+                ($event != "pull_request" or (.display_title == $title and
+                  all((.pull_requests // [])[]; .number == $pr)))' >/dev/null
+          }
+          require_validation pull_request development "$source"
+          require_validation push Master "$GITHUB_SHA"
+          [[ "$(gh api "$repo/git/ref/heads/Master" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 1
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          cd "$RUNNER_TEMP/release"
+          printf '%s  test.tar\n' "$EXPECTED" | sha256sum --check -
+          echo "Reviewed development PR #$pr · $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare the private transport
+        run: |
+          set -euo pipefail
+          # Ubuntu Noble amd64. Verify before extraction. Never run package hooks.
+          cd "$RUNNER_TEMP"
+          package=wireguard-tools_1.0.20210914-1ubuntu4_amd64.deb
+          curl -q -fsS --proto '=https' --max-time 30 --retry 2 -o "$package" \
+            "https://archive.ubuntu.com/ubuntu/pool/main/w/wireguard/$package"
+          printf '%s  %s\n' 19790a3203a12791bfaf622ea000780a7558de858766100d52f802079d44c400 "$package" | sha256sum --check -
+          dpkg-deb --extract "$package" transport
+          test -x transport/usr/bin/wg
+      - name: Use only the approved operation and the dedicated test identity
+        id: transfer
+        env:
+          OPERATION: ${{ inputs.operation }}
+          DEPLOY_HOST: ${{ vars.TEST_DEPLOY_HOST }}
+          KNOWN_HOSTS: ${{ vars.TEST_KNOWN_HOSTS }}
+          GH_TOKEN: ${{ github.token }}
+          TEST_KEY: ${{ secrets.TEST_DEPLOY_KEY }}
+          TUNNEL_KEY: ${{ secrets.TEST_TUNNEL_KEY }}
+          SERVER_KEY: ${{ vars.TEST_TUNNEL_PUBLIC_KEY }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOST:?}" "${KNOWN_HOSTS:?}" "${TEST_KEY:?}" "${DIGEST:?}"
+          : "${TUNNEL_KEY:?}" "${SERVER_KEY:?}"
+          [[ "$DEPLOY_HOST" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || exit 1
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          trap 'exit 1' HUP INT TERM
+          printf '%s\n' "$TEST_KEY" > "$dir/key"
+          printf '%s\n' "$TUNNEL_KEY" > "$dir/tunnel"
+          unset TEST_KEY TUNNEL_KEY
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          [[ "$OPERATION" == probe || "$OPERATION" == publish ]] || exit 1
+          sudo ip link add wg-portal type wireguard
+          trap 'rm -rf "$dir"; sudo ip link del wg-portal' EXIT
+          sudo "$RUNNER_TEMP/transport/usr/bin/wg" set wg-portal private-key "$dir/tunnel" peer "$SERVER_KEY" \
+            endpoint "$DEPLOY_HOST:51820" allowed-ips 10.203.77.1/32
+          sudo ip address add 10.203.77.2/32 dev wg-portal
+          sudo ip link set dev wg-portal mtu 1380 up
+          sudo ip route add 10.203.77.1/32 dev wg-portal
+          cd "$RUNNER_TEMP/release"
+          verify_candidate() {
+            gh api "repos/$GITHUB_REPOSITORY" | jq -e '.private == true and (.id | tostring) == env.GITHUB_REPOSITORY_ID' >/dev/null
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/Master" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 1
+            [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || exit 1
+            printf '%s  test.tar\n' "$DIGEST" | sha256sum --check -
+          }
+          receiver() {
+            local deadline="$1" request="$2"
+            unset GH_TOKEN
+            timeout --kill-after=5s "$deadline" ssh -F /dev/null -T -p 2225 -i "$dir/key" \
+              -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
+              -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+              -- test-portal@10.203.77.1 "$request"
+          }
+          verify_candidate
+          if ! ready=$(receiver 90s probe </dev/null); then
+            echo "Receiver probe failed. No upload attempted." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          pointer='(\.\./[a-zA-Z0-9_-]+|release-[0-9a-f]{40}-[a-z0-9_]{6,12})'
+          if [[ ! "$ready" =~ ^portal\ ready\ $pointer\ previous=($pointer|none)$ ]]; then
+            echo "::error::Missing receiver readiness or pointer evidence. No upload attempted."
+            exit 1
+          fi
+          echo "Receiver probe · $ready" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$OPERATION" == publish ]]; then
+            active=${ready#portal ready }
+            active=${active%% *}
+            verify_candidate
+            if ! result=$(receiver 310s "publish $GITHUB_SHA $DIGEST" < test.tar) ||
+               [[ "$result" != "portal unchanged active=${ready#portal ready }" &&
+                  ( ! "$result" =~ ^portal\ active=release-$GITHUB_SHA-[a-z0-9_]{6,12}\ previous=$pointer$ ||
+                    "${result##* previous=}" != "$active" ) ]]; then
+              echo "Publication outcome unknown. Inspect both release pointers before any further action." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Receiver publication · $result" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Flag a concurrent update after the test operation
+        if: always() && (steps.transfer.outcome == 'success' || steps.transfer.outcome == 'failure')
+        env:
+          OPERATION: ${{ inputs.operation }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/Master" --jq .object.sha)
+          [[ "$GITHUB_SHA" == "$head_sha" ]] || {
+            if [[ "$OPERATION" == probe ]]; then
+              echo "::error::Master advanced during the access check. Review the new commit before another probe."
+            else
+              echo "::error::Master advanced during publication. Inspect active and previous releases before retrying."
+            fi
+            exit 1
+          }
+      - name: Check the public HTTPS challenges without credentials
+        if: always() && (steps.transfer.outcome == 'success' || steps.transfer.outcome == 'failure')
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          for host in test-portal.relavium.ai test-admin.relavium.ai test-api.relavium.ai test-gateway.relavium.ai; do
+            status=$(curl -q -sS --max-time 15 --retry 2 -o /dev/null -w '%{http_code}' "https://$host/")
+            [[ "$status" == 401 ]] || { echo "::error::Unexpected $host HTTP $status"; exit 1; }
+          done
+          echo "Helsinki test · $OPERATION · $GITHUB_SHA · archive SHA-256 $DIGEST" >> "$GITHUB_STEP_SUMMARY"

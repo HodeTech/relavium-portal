@@ -1,0 +1,12 @@
+{
+  "name": "@portal/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@portal/contracts": "workspace:*",
+    "postgres": "4.3.0",
+    "zod": "4.6.7"
+  }
+}

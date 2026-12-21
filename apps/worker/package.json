@@ -1,0 +1,14 @@
+{
+  "name": "@portal/worker",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@portal/contracts": "workspace:*",
+    "@portal/config": "workspace:*",
+    "@portal/operations": "workspace:*"
+  },
+  "scripts": {
+    "build": "node ../../tools/build.mjs"
+  }
+}

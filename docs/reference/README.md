@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
-These are pre-development semantic contracts. They describe what consumers must agree on. Wire paths, database schemas, dependencies and operating credentials have not been provisioned. Check the [decision queue](../decisions/README.md) before making proposals effective.
+The contracts describe required behavior. The isolated [service examples](service-contracts.md#isolated-pilot-1), [migrations](../../packages/database/migrations) and [operational checks](operations.md#isolated-observation-profile) cover a subset. See [P01 evidence](../roadmap/p01-evidence.md) for scope and the [decision queue](../decisions/README.md) for open choices. No integration credentials are provisioned.
 
 | Contract | Use it for |
 | --- | --- |
@@ -15,7 +15,9 @@ These are pre-development semantic contracts. They describe what consumers must 
 | [Data ownership](data-ownership.md) | Writers, scope, evidence, visibility and recovery |
 | [Events and errors](events-and-errors.md) | Repeatability and caller recovery actions |
 | [Operations](operations.md) | Monitoring, availability, capacity and recovery measurements |
-| [StatusTide](statustide.md) | Public impact, independent checks, proposed asynchronous delivery and compatibility |
+| [UptimeFinch](uptimefinch.md) | Public impact, independent checks, proposed asynchronous delivery and compatibility |
 | [Integration evidence](integration-evidence.md) | Per-route and per-vendor permission and compatibility checks |
 
 Business amounts and the approved formula live in [product decisions](../analysis/private/product-decisions.md). The [architecture index](../architecture/README.md) explains how these contracts fit together. Every future machine-readable contract should have one named owner, version, compatibility fixtures and a link here.
+
+For P01 isolated consumers use the [version rules](service-contracts.md#isolated-pilot-1), [original examples](pilot-1.json), [pilot-2 supplement](pilot-2.json) and [private contracts package](../../packages/contracts/src/index.ts). Negotiate each message kind independently. The rollback reader accepts the original unopened account sample. A paused window or an attempt-aware status query requires `pilot-2`. No endpoint is provisioned.

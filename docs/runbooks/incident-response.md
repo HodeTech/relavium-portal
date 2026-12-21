@@ -13,12 +13,12 @@
 
 ## Public status during an incident
 
-Use this procedure for P10 drills and, after authorization, confirmed customer impact. The [StatusTide profile](../reference/statustide.md) defines what may be disclosed.
+Use this procedure for P10 drills and, after authorization, confirmed customer impact. The [UptimeFinch profile](../reference/uptimefinch.md) defines what may be disclosed.
 
 1. Compare independent observations with local evidence. Distinguish unreachable services from missing exports and affected model families from gateway failure. Record UTC scope and uncertainty. Alert the responder even if the page still loads.
 2. The designated communications owner uses an independent identity. Confirm the affected audience and approve the EN/TR message, safe customer action and next update time. Keep automatic component observations separate from editorial updates. Publish maintenance windows and actual incident impact separately.
 3. Verify the page and public read interface from outside the affected infrastructure. Confirm delivery to the intended audience with an approved test subscriber during drills. Suppress withdrawn subscriptions and deduplicate retries. A visible update alone cannot prove delivery.
-4. If Portal and Hetzner fail, use the independent publisher. If the domain or StatusTide fails, use the preannounced, separately operated bulletin. Verify its accessibility and record the actual channel. Escalate an unavailable fallback immediately. Never mark an unobserved interval healthy.
+4. If Portal and Hetzner fail, use the independent publisher. If the domain or UptimeFinch fails, use the preannounced, separately operated bulletin. Verify its accessibility and record the actual channel. Escalate an unavailable fallback immediately. Never mark an unobserved interval healthy.
 5. Confirm recovery from independent checks and valid new aggregates. Publish a resolution or correction with its own timestamp, reconcile delivery gaps and preserve the original history. Follow operational and financial resumption controls separately.
 
 For a rehearsal include a second unaffected account, a pending payment and an active stream. Record actual timelines in [incident evidence](../templates/incident.md).

@@ -1,0 +1,9 @@
+{
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["HOME", "TMPDIR"],
+      "cache": false
+    }
+  }
+}

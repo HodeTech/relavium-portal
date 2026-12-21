@@ -70,7 +70,7 @@ Compare provider settlements, bank payouts, documents, transfers, refunds, charg
 
 **Acceptance.** Replay a period containing a failed renewal, delayed success, upgrade, denial, refund and duplicate webhook. Repeat all [F14 outcomes](verification.md#f14-refund-withdrawal) through each refund entry point with a simulated support link, an attempted new purchase and a pending external payment. Check the final term, windows, consent, schedules and net charge. After withdrawal or denial verify the original service-time denominator, remaining window durations, separate consent and failed upgrade recovery. Compare the resulting purchase history and issued documents against P06-07, including expiry. Prove each movement balances or has a recorded exception that blocks unsafe settlement.
 
-**StatusTide check.** Rehearse delayed renewals and restored access with a manual billing notice. Keep customer records private and preserve settlement and entitlement history when the notice changes.
+**UptimeFinch check.** Rehearse delayed renewals and restored access with a manual billing notice. Keep customer records private and preserve settlement and entitlement history when the notice changes.
 
 ## Phase exit
 

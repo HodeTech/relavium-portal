@@ -1,0 +1,71 @@
+test-portal.relavium.ai {
+	header {
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Cache-Control "private, no-store"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	basic_auth bcrypt "Relavium Portal Test" {
+		import /etc/caddy/private/portal-test.users
+	}
+	reverse_proxy 127.0.0.1:18788 {
+		header_up Host portal.localhost:18788
+		header_up -Authorization
+		header_up -Cookie
+		header_down -Cache-Control
+		header_down -Referrer-Policy
+		header_down -X-Content-Type-Options
+		header_down -X-Robots-Tag
+	}
+}
+
+test-admin.relavium.ai {
+	header {
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Cache-Control "private, no-store"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	basic_auth bcrypt "Relavium Admin Test" {
+		import /etc/caddy/private/admin-test.users
+	}
+	reverse_proxy 127.0.0.1:18789 {
+		header_up Host admin.localhost:18789
+		header_up -Authorization
+		header_up -Cookie
+		header_down -Cache-Control
+		header_down -Referrer-Policy
+		header_down -X-Content-Type-Options
+		header_down -X-Robots-Tag
+	}
+}
+
+test-api.relavium.ai {
+	header {
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Cache-Control "private, no-store"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	basic_auth bcrypt "Relavium API Test" {
+		import /etc/caddy/private/api-test.users
+	}
+	# Keep all paths unavailable until the service has its own reviewed deployment.
+	header Content-Type "text/plain; charset=utf-8"
+	respond "Relavium API · TEST · Servis henüz kurulmadı. / Service not deployed yet." 503
+}
+
+test-gateway.relavium.ai {
+	header {
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Cache-Control "private, no-store"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	basic_auth bcrypt "Relavium Gateway Test" {
+		import /etc/caddy/private/gateway-test.users
+	}
+	# Keep all paths unavailable until the service has its own reviewed deployment.
+	header Content-Type "text/plain; charset=utf-8"
+	respond "Relavium Gateway · TEST · Servis henüz kurulmadı. / Service not deployed yet." 503
+}

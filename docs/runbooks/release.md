@@ -2,11 +2,11 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
-Use the [joint release plan](../roadmap/p10-pilot-release.md). No infrastructure action is authorized by this checklist. Until applications exist, use it to identify required evidence.
+Use the [joint release plan](../roadmap/p10-pilot-release.md). No infrastructure action is authorized by this checklist. Until deployable production services exist, use it to identify required evidence.
 
 ## Establish the candidate
 
-Collect the three Managed repository revisions, [StatusTide evidence](../roadmap/verification.md#statustide-acceptance), every service artifact, migration level, supported CLI range, Catalog source and public revision, price and policy revisions, deployment scope and review owners. Verify the [P00-07 real integration decision](../roadmap/entry-review.md#real-integration) and any changed provider or merchant approval. Keep separate evidence for a simulated payment and a controlled live purchase.
+Collect the three Managed repository revisions, [UptimeFinch evidence](../roadmap/verification.md#uptimefinch-acceptance), every service artifact, migration level, supported CLI range, Catalog source and public revision, price and policy revisions, deployment scope and review owners. Verify the [P00-07 real integration decision](../roadmap/entry-review.md#real-integration) and any changed provider or merchant approval. Keep separate evidence for a simulated payment and a controlled live purchase.
 
 ## Commercial release only
 

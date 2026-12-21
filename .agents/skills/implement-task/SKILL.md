@@ -14,7 +14,7 @@ For a plan use [portal-plan-task](../portal-plan-task/SKILL.md). For a review us
 - Match the request to [current work](../../../docs/roadmap/current.md), the [register](../../../docs/roadmap/tracking.md) and the linked task's acceptance criteria. For a fix without an ID, trace the failing behavior to its owner. Avoid inventing an ID or taking an entire phase for a single fix.
 - Inspect the working tree, including untracked files, and the last evidence before resuming. Recheck the current manifests, package boundaries and CI against prior assumptions. Preserve unrelated changes. If there is no first commit, identify the starting files explicitly. Do not rely on a diff against a nonexistent revision.
 - Follow [decision coverage](../../../docs/roadmap/decisions.md) to the applicable product rule, [ADR](../../../docs/decisions/README.md) and [contract](../../../docs/reference/README.md). A fresh checkout may lack `docs/analysis/private/`. Use available authoritative records for independent work. If a needed ruling is missing, identify the exact question and hold the dependent behavior. Keep private files out of commits, reports and fixtures.
-- Portal owns P tasks. Relavium owns R5, Catalog owns C5 and StatusTide owns its product. Use [handoffs](../../../docs/roadmap/handoffs.md) to locate the producer, consumer, compatible revisions and evidence. Keep edits within the requested repositories. Respect each repository's instructions.
+- Portal owns P tasks. Relavium owns R5, Catalog owns C5 and UptimeFinch owns its product. Use [handoffs](../../../docs/roadmap/handoffs.md) to locate the producer, consumer, compatible revisions and evidence. Keep edits within the requested repositories. Respect each repository's instructions.
 
 ## 2. Check permissions and prerequisites
 
@@ -32,9 +32,9 @@ Require P00-03 for actual routes, P00-06 for binding financial rules and P00-02 
 
 State the outcome, invariant, affected files and consumers, first irreversible effect, failure case and verification plan. When taking a roadmap task, record its assignee and start date under [register rules](../../../docs/roadmap/tracking.md#maintaining-the-register). Proceed with authorized work after the plan.
 
-Inspect the nearest implementation, caller, downstream reader and test. Reproduce a defect before fixing it when possible. For new behavior define an observable example and a refusal or recovery case. Use the [workspace map](../../../docs/project-structure.md) as a proposal until the checkout confirms it.
+Inspect the nearest implementation, caller, downstream reader and test. Reproduce a defect before fixing it when possible. For new behavior define an observable example and a refusal or recovery case. Confirm [workspace ownership](../../../docs/project-structure.md) against the checkout.
 
-**When the workspace is still being established.** For [P01-01](../../../docs/roadmap/p01-foundation.md#p01-01-test-the-stack-and-record-the-choices), evaluate the requested [technology candidates](../../../docs/tech-stack.md) in isolation. Record compatibility, failure cases, alternatives and decisions before adoption. Avoid scaffolding unrelated applications. As the workspace becomes operational, use its verified scripts and [environment runbook](../../../docs/runbooks/development-environment.md).
+Use the [environment runbook](../../../docs/runbooks/development-environment.md#reproduce-locally) for verified commands. Rebuild consumers after changing inputs, commit or working tree state before relying on artifact tests. For a toolchain change, [evaluate candidates](../../../docs/tech-stack.md) in isolation and record compatibility, failure cases, alternatives and decisions before adoption.
 
 Follow the applicable [standards](../../../docs/standards/README.md). Keep domain logic deterministic, validate unknown inputs, isolate vendor types and enforce ownership on the server. Trace a state change from authorization through durable writes to the result the user sees. Test interruption at the point where a retry could duplicate an effect. Keep test substitutes out of production paths.
 

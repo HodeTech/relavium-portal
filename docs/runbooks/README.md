@@ -6,7 +6,10 @@ These procedures define rehearsals and future operator responsibilities. Live pr
 
 | Trigger | Procedure |
 | --- | --- |
+| Helsinki preview | [Test addresses, protected HTTPS and SSH fallback](helsinki-preview.md) · [Manual test publication](helsinki-preview.md#publish-to-helsinki-test) |
 | First authorized workspace | [Establish a development environment](development-environment.md) |
+| Production design review or fault rehearsal | [Deployment gates and incident decisions](production-readiness.md) |
+| Private rollout or simulation | [Access, sizing and environment reversal](private-environments.md) |
 | Suspected customer or service impact | [Contain and report an incident](incident-response.md) |
 | Technical update, approval, withdrawal or drift | [Publish or withdraw an offer](model-publication.md) |
 | Missing usage, late payment or refund conflict | [Reconcile transactions](reconciliation.md) |

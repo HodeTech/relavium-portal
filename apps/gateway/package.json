@@ -1,0 +1,16 @@
+{
+  "name": "@portal/gateway",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@portal/contracts": "workspace:*",
+    "@portal/config": "workspace:*",
+    "hono": "5.0.3",
+    "zod": "4.6.7",
+    "@portal/operations": "workspace:*"
+  },
+  "scripts": {
+    "build": "node ../../tools/build.mjs"
+  }
+}

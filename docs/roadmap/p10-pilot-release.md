@@ -4,7 +4,7 @@
 
 [Roadmap](README.md) · [Status and evidence](tracking.md#p10) · [Verification](verification.md)
 
-Coordinate the release in Portal. The three Managed repositories and the independent [StatusTide integration](handoffs.md#statustide-in-parallel) must supply compatible evidence for the same candidate. The internal Free demonstration in P05 never substitutes for an open, paid pilot.
+Coordinate the release in Portal. The three Managed repositories and the independent [UptimeFinch integration](handoffs.md#uptimefinch-in-parallel) must supply compatible evidence for the same candidate. The internal Free demonstration in P05 never substitutes for an open, paid pilot.
 
 **Product decisions** [1–6](../analysis/private/product-decisions.md#16-product-customers-and-revenue), [73](../analysis/private/product-decisions.md#73-managed-inference-gateway-availability-target), [74](../analysis/private/product-decisions.md#74-model-provider-outages), [78](../analysis/private/product-decisions.md#78-first-pilot-scope), [79](../analysis/private/product-decisions.md#79-first-pilot-access), [80](../analysis/private/product-decisions.md#80-pilot-inference-budget), [81](../analysis/private/product-decisions.md#81-paid-plans-in-the-public-pilot), [82](../analysis/private/product-decisions.md#82-monthly-free-budget-target), [88](../analysis/private/product-decisions.md#88-pilot-managed-model-catalog), [92](../analysis/private/product-decisions.md#92-pilot-admin-portal-scope), [111](../analysis/private/product-decisions.md#111-customer-portal-and-email-languages), [124](../analysis/private/product-decisions.md#124-pilot-promotions).
 
@@ -26,11 +26,11 @@ Run the proposed bilingual evaluation on permitted deployments. Compare first-to
 
 **Depends on** [P05-07](p05-inference-gateway.md#p05-07-prove-the-first-managed-run), [P08-03](p08-operations.md#p08-03-build-operational-views).
 
-Test concurrent streams at 50, 150 and 300 and repeat with one gateway unavailable. Compare provider token and request quotas, queues, latency, saturation, cost drift and failover. Reprice the nine-machine Hetzner proposal, both load balancers, backups and external services against current stock.
+Test concurrent streams at 50, 150 and 300 and repeat with one gateway unavailable. Compare provider token and request quotas, queues, latency, saturation, cost drift and failover. Reprice the approved topology against current stock, including every load balancer, backup and external service. Compare [ADR-0010 options](../architecture/production.md#monthly-model) with the original nine-machine estimate and repeat [reduced-capacity tests](../runbooks/production-readiness.md#qualification-thresholds).
 
 **Acceptance.** Record sustainable capacity and tested stop conditions. Compare both normal and peak plan mixes. Distinguish the €275 planning envelope from the $500 Free alert and from paid usage. A monthly 99.9% gateway objective remains internal. Record the approved measurement method and separate provider outages. Verify decision 74 with 10 gateway minutes, 40 provider minutes and a five-minute overlap. Count 10 against the gateway and 45 against that route.
 
-**StatusTide check.** Run [attribution checks](verification.md#statustide-acceptance) against the matching isolated consumer. Compare export overhead, sample coverage and current and delayed buckets. Reprice shared operations, independent checks and notifications once. Identify separately capped synthetic inference costs.
+**UptimeFinch check.** Run [attribution checks](verification.md#uptimefinch-acceptance) against the matching isolated consumer. Compare export overhead, sample coverage and current and delayed buckets. Reprice shared operations, independent checks and notifications once. Identify separately capped synthetic inference costs.
 
 ### P10-03 Prove recovery and operating readiness
 
@@ -40,7 +40,7 @@ Exercise backups and point-in-time restore from an independent encrypted copy, p
 
 **Acceptance.** Record recovery time, loss interval, last verified financial position, restore comparison and residual risks. Evaluate the proposed 15-minute single-host recovery, five-minute site-loss data window and two-hour full recovery in isolated drills. Compare monthly restore evidence against approved operating objectives. Document and review any variance before proceeding. These targets establish no customer SLA. Reconcile missing settlements before resuming charges.
 
-**StatusTide check.** Rehearse [independent publication](../runbooks/incident-response.md#public-status-during-an-incident) with Portal identity and Hetzner unavailable together. Prove detection, outside read, delivery, fallback and recovery separately. Reverse the fault and verify Portal with StatusTide offline.
+**UptimeFinch check.** Rehearse [independent publication](../runbooks/incident-response.md#public-status-during-an-incident) with Portal identity and Hetzner unavailable together. Prove detection, outside read, delivery, fallback and recovery separately. Reverse the fault and verify Portal with UptimeFinch offline.
 
 ### P10-04 Verify the full candidate
 
@@ -50,7 +50,7 @@ Freeze compatible client, publisher, service and rate versions. Run all 48 [pilo
 
 **Acceptance.** Approval requires traceable results, safe rollback and no unresolved release-blocking finding. Separate simulated payment evidence from the authorized production confirmation. Repeat invalidated checks after any material change.
 
-**StatusTide check.** Attach [supplement H](verification.md#statustide-acceptance) to the candidate with both teams' revisions. Recheck the final published families, access boundary and EN/TR experience against P08 fixtures. A simulator alone cannot pass.
+**UptimeFinch check.** Attach [supplement H](verification.md#uptimefinch-acceptance) to the candidate with both teams' revisions. Recheck the final published families, access boundary and EN/TR experience against P08 fixtures. A simulator alone cannot pass.
 
 Before closing P10-04, trace every open simulation to its required integrated result. Recheck seller, agreements, permitted routes, exact revisions and all mandatory verdicts. Hold the candidate on missing evidence.
 
@@ -70,7 +70,7 @@ Publish mutually compatible versions and read back the production release. Open 
 
 **Acceptance.** From a fresh public session repeat sign-in, device approval, Free stream, purchase and updated entitlement. Verify joint release IDs, unchanged BYOK and operator coverage. On mismatch stop the unsafe path and reconcile affected accounts before marking M6 shipped.
 
-**StatusTide check.** Verify an independent public read of `status.relavium.ai` and the published fallback, current component mapping and freshness against the approved release. No public test incident or real subscriber notification is implied.
+**UptimeFinch check.** Verify an independent public read of `status.relavium.ai` and the published fallback, current component mapping and freshness against the approved release. No public test incident or real subscriber notification is implied.
 
 ### P10-07 Review the first operating period
 
@@ -80,7 +80,7 @@ Reconcile the first provider export, merchant settlement and grant movements. Re
 
 **Acceptance.** Publish a dated review with variance owners, no private data and unresolved release risks. Compare against the [planning workbook](../analysis/private/relavium-karlilik.xlsx) without treating forecast inputs as observed results.
 
-**StatusTide check.** Compare StatusTide gaps, false alerts, delivery delays and actual cost allocation with P10-02 estimates. Review the need for public performance graphs or organization-specific channels separately.
+**UptimeFinch check.** Compare UptimeFinch gaps, false alerts, delivery delays and actual cost allocation with P10-02 estimates. Review the need for public performance graphs or organization-specific channels separately.
 
 ## Phase exit
 

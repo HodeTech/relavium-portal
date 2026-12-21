@@ -1,8 +1,16 @@
 # Restore and failover rehearsal
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-21 · Design baseline**
 
 Perform rehearsals on isolated destinations with synthetic or explicitly authorized protected data. Disable live delivery and merchant effects. Production recovery requires a designated operator and incident authority.
+
+## Disposable storage check
+
+Run [`pnpm test:storage`](development-environment.md#reproduce-locally) in isolation. The [launcher](../../tools/isolated.mjs) requires a clean writer exit before [cold recovery](../../tools/restore.mjs). A [forced immediate shutdown](https://www.postgresql.org/docs/16/server-shutdown.html) disqualifies the copy even if the process exits successfully and removes its PID file. An existing writer marker, unexpected owner, loose directory permissions or existing output path stops recovery. Verify the private archive (0600), rejection of a wrong key, damaged or truncated bytes, and a new restore directory (0700) without writer state before restart. The key and archive are disposable. This local check provides no evidence of production fencing or off-site recovery.
+
+The [storage suite](../../tests/storage.ts) checks transactional rollback and lock timeout, authority revocation during writes, scoped audit access, pending delivery and the prior reader. Compare receipts, invoices, outbox contracts, active bindings, [binding history and correction evidence](../reference/data-ownership.md#isolated-storage-profile) before and after restart. Repeat the constraint and append-only checks on the restored writer. After restart a third synthetic owner receives 100 micro-USD. For each of 100 single-unit debits the suite submits eight identical corrections in parallel. A lock barrier verifies all eight sessions overlap in the first batch. Require 100 distinct correction IDs, 100 micro-USD restored and 199 refusals with SQLSTATE `P0001` and reason `conflict`. These comprise 100 second corrections with a different key for an already corrected debit and 99 attempts to reuse the preceding debit’s key on another debit. Neither case matches the stored correction. A missing or ineligible original still returns `P0002`.
+
+The effect role owns the definer functions. Grant it to no login or group. The [membership checks](https://www.postgresql.org/docs/16/role-membership.html) matter even when RLS blocks direct writes. A login able to assume the owner role can change function definitions. Stop recovery on unexpected membership and review DDL against the approved migrations. Keep audit access limited to the scoped correction columns. Compare the signed original debit with the credit. Use the separate account login to cross-check the posting link.
 
 ## Baseline
 
@@ -14,7 +22,7 @@ Record the latest verified backup, log coverage, key custodian, last committed f
 2. Simulate writer or site loss. Isolate the previous writer. Until single-writer authority is established, pause financial changes. Restore the approved baseline and replay logs to a recorded point in isolation.
 3. Rebuild short-lived counters from authoritative postings, live windows, unexpired grants, pending orders, revocations and open reservations. Never assume missing cache entries mean unlimited capacity.
 4. Compare [financial evidence](reconciliation.md) with external outcomes after the restore point. Replay authorized pending effects without duplicate charging, notifications or grant issuance. Reapply current suspensions and withdrawals before new dispatch.
-5. Verify account and tenant isolation, historical entitlements, stale clients, device revocation, [StatusTide continuity](incident-response.md#public-status-during-an-incident), monitoring and last compatible application versions. Reopen incrementally under recorded authority.
+5. Verify account and tenant isolation, historical entitlements, stale clients, device revocation, [UptimeFinch continuity](incident-response.md#public-status-during-an-incident), monitoring and last compatible application versions. Reopen incrementally under recorded authority.
 
 ## Evidence and refusal
 

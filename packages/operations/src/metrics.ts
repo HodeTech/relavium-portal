@@ -1,0 +1,189 @@
+import { bucket, counts, eligible, empty, ref } from "@portal/contracts";
+import { z } from "zod";
+
+const ms = z.int().min(0).max(86400000);
+const sample = z
+  .strictObject({
+    scope: ref,
+    operation: ref,
+    attempt: ref,
+    ended: z.int().positive(),
+    result: counts.keyof(),
+    queueMs: ms,
+    firstMs: ms.optional(),
+    durationMs: ms.optional(),
+  })
+  .refine(
+    (x) => x.durationMs === undefined || x.firstMs === undefined || x.durationMs >= x.firstMs,
+  );
+const time = z.object({ ended: z.int().positive() });
+export function terminalTime(input: unknown) {
+  return time.safeParse(input).data?.ended;
+}
+const gauge = z.strictObject({
+  reservationAgeMs: z.int().nonnegative(),
+  paymentLagMs: z.int().nonnegative(),
+  releaseDrift: z.boolean(),
+});
+function distribution(values: number[]) {
+  const sorted = values.toSorted((a, b) => a - b);
+  return {
+    n: values.length,
+    p50: sorted[Math.ceil(values.length * 0.5) - 1] ?? null,
+    p95: sorted[Math.ceil(values.length * 0.95) - 1] ?? null,
+  };
+}
+
+function routeHealth(complete: boolean, n: number, failures: number) {
+  if (!complete || n < 20) return "unknown";
+  if (5 * failures >= 4 * n) return "down";
+  if (20 * failures >= n) return "degraded";
+  return "operational";
+}
+
+// One collector per registered series and UTC minute. Attempt keys never leave this object.
+export class Minute {
+  private readonly samples = new Map<string, z.infer<typeof sample>>();
+  private readonly refused: number[] = [];
+  private refusalLoss = 0;
+  private complete = true;
+  private closed = false;
+  constructor(readonly start: number) {
+    if (
+      !Number.isSafeInteger(start) ||
+      start < 1000000000 ||
+      start > 9999999999999 ||
+      start % 60000 !== 0
+    )
+      throw new Error("Expected UTC minute");
+  }
+  get collected() {
+    return this.samples.size + this.refused.length;
+  }
+  invalidate() {
+    this.complete = false;
+  }
+  capacityRefusal(delay: number) {
+    if (this.closed) return false;
+    if (!ms.safeParse(delay).success || this.refused.length >= 10000) {
+      this.refusalLoss++;
+      this.invalidate();
+      return false;
+    }
+    this.refused.push(delay);
+    return true;
+  }
+  observe(input: unknown, adjacent?: Minute) {
+    return this.record(input, adjacent) === "collected";
+  }
+  record(input: unknown, adjacent?: Minute) {
+    if (this.closed) return "rejected";
+    const parsed = sample.safeParse(input);
+    if (!parsed.success) {
+      this.complete = false;
+      return "rejected";
+    }
+    const event = parsed.data;
+    if (event.ended < this.start || event.ended >= this.start + 60000) {
+      this.complete = false;
+      return "rejected";
+    }
+    const key = `${event.scope}/${event.attempt}`;
+    if (adjacent?.samples.has(key)) {
+      adjacent.invalidate();
+      this.invalidate();
+      return "rejected";
+    }
+    const previous = this.samples.get(key);
+    if (previous) {
+      if (JSON.stringify(previous) === JSON.stringify(event)) return "duplicate";
+      this.invalidate();
+      return "rejected";
+    }
+    if (this.samples.size >= 10000) {
+      this.complete = false;
+      return "rejected";
+    }
+    this.samples.set(key, event);
+    return "collected";
+  }
+  close(at: number, values: unknown) {
+    if (this.closed || !Number.isSafeInteger(at) || at < this.start + 60000)
+      throw new Error("Minute unavailable");
+    const g = gauge.safeParse(values);
+
+    this.closed = true;
+    const totals = empty(),
+      queue: number[] = [],
+      first: number[] = [],
+      duration: number[] = [];
+    for (const event of this.samples.values()) {
+      totals[event.result]++;
+      queue.push(event.queueMs);
+      if (event.firstMs !== undefined) first.push(event.firstMs);
+      if (event.durationMs !== undefined) duration.push(event.durationMs);
+    }
+    this.samples.clear();
+    const n = eligible(totals);
+    const failures = n - totals.ok;
+    const health = routeHealth(this.complete, n, failures);
+    const capacityRefusalMs = distribution(this.refused);
+    this.refused.length = 0;
+    const alerts = [];
+    if (capacityRefusalMs.n > 0 || health !== "operational") alerts.push("gateway");
+    if (!g.success || g.data.paymentLagMs >= 300000 || g.data.reservationAgeMs >= 300000)
+      alerts.push("reconciliation");
+    if (!g.success || g.data.releaseDrift) alerts.push("publication");
+    return {
+      internal: {
+        ...(g.success
+          ? g.data
+          : { paymentLagMs: null, reservationAgeMs: null, releaseDrift: null }),
+        gaugesAvailable: g.success,
+        health,
+        alerts,
+        queueMs: distribution(queue),
+        capacityRefusalMs,
+        refusalLoss: this.refusalLoss,
+        firstMs: distribution(first),
+        durationMs: distribution(duration),
+        totals,
+        eligible: n,
+        complete: this.complete,
+      },
+      observation: bucket(this.start, this.complete ? totals : empty(), this.complete),
+    };
+  }
+}
+// Gateway and direct route observations can have different holes.
+// A confirmed failure of either required dependency takes priority over a gap.
+export function availability(
+  minutes: number,
+  gateway: ReadonlySet<number>,
+  route: ReadonlySet<number>,
+  gatewayMissing: ReadonlySet<number>,
+  routeMissing: ReadonlySet<number>,
+) {
+  if (!Number.isSafeInteger(minutes) || minutes < 1) throw new Error("Invalid interval");
+  const downtime = new Set([...gateway, ...route]);
+  const gaps = new Set([...gatewayMissing, ...routeMissing]);
+  for (const slot of [...downtime, ...gaps])
+    if (!Number.isInteger(slot) || slot < 0 || slot >= minutes) throw new Error("Invalid slot");
+  if (
+    [...gatewayMissing].some((slot) => gateway.has(slot)) ||
+    [...routeMissing].some((slot) => route.has(slot))
+  )
+    throw new Error("Ambiguous coverage");
+  const gatewayCovered = minutes - gatewayMissing.size;
+  const routeCovered = minutes - [...gaps].filter((slot) => !downtime.has(slot)).length;
+  return {
+    gatewayCovered,
+    routeCovered,
+    gatewayMissing: gatewayMissing.size,
+    routeMissing: routeMissing.size,
+    gatewayLost: gateway.size,
+    routeLost: downtime.size,
+    gatewayAvailability: gatewayCovered ? 1 - gateway.size / gatewayCovered : null,
+    routeAvailability: routeCovered ? 1 - downtime.size / routeCovered : null,
+  };
+}

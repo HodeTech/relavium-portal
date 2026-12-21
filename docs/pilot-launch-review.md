@@ -279,7 +279,7 @@ flowchart TB
 | api.relavium.ai | relavium-portal · apps/api | Kimlik, ödeme, haklar ve hesap görünümleri. Müşteri istekleri ile personel yetkileri sunucuda ayrı denetlenir. |
 | gateway.relavium.ai | relavium-portal · apps/gateway | Akış, kota, maliyet ölçümü, izinli rotalar ve sağlayıcı anahtarlarına sınırlı erişim. Kart işlemi yapmaz. |
 | Arka plan işleri | relavium-portal · bağımsız worker | Ödeme bildirimleri, mutabakat, katalog yenileme, e-posta ve raporlar. Müşterinin yerel iş akışını çalıştırmaz. |
-| status.relavium.ai | [HodeTech StatusTide](#statustide) | Relavium durum sayfası, dış gözlem ve kesinti iletişimi. Portal ve Hetzner kesintilerinde erişim ayrıca sınanacak. |
+| status.relavium.ai | [HodeTech UptimeFinch](#uptimefinch) | Relavium durum sayfası, dış gözlem ve kesinti iletişimi. Portal ve Hetzner kesintilerinde erişim ayrıca sınanacak. |
 | platform.relavium.ai veya chat.relavium.ai | Gelecek faz | Bulutta ajan ve iş akışı çalıştırma için ayrıca değerlendirilir. |
 
 **Teknoloji tercihleri**
@@ -328,7 +328,7 @@ Almanya'da Falkenstein ve Nürnberg arasında her servis çiftini dağıtmayı �
 | Model istekleri | `gateway-01` | `gateway-02` | İki kopya da akış taşır. Hesap limitleri ve rezervasyonlar ortaktır. |
 | PostgreSQL | `postgres-01` | `postgres-02` | Tek yazıcı ve hazır yedek. Finansal yazma işlemleri için eşzamanlı kopyalama önerilir. |
 | Redis | `redis-01` | `redis-02` | Birincil sayaçlar ve yedek kopya. Kalıcı hareketlerle düzenli karşılaştırma yapılır. |
-| İzleme | `monitoring-01` | — | İç izleme burada kalır. StatusTide sayfası, dış kontroller ve duyuru yetkisi ayrı altyapıda planlanır. |
+| İzleme | `monitoring-01` | — | İç izleme burada kalır. UptimeFinch sayfası, dış kontroller ve duyuru yetkisi ayrı altyapıda planlanır. |
 
 Aylık KDV hariç sunucu fiyatları için [Hetzner tarife değişikliği](https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment/) ile [10 Kasım tarihli CloudTally fiyat dökümünü](https://cloudtally.eu/hetzner-cloud-prices) karşılaştırdım. LB ve depolama tutarları ikinci kaynaktaki net fiyatlardır. Stok ve son fiyat sipariş ekranından henüz teyit edilmedi. Sunucu başına bir IPv4 dış bağlantı için ihtiyatlı bütçelendi. Yönetim ve veri portları internete açılmaz.
 
@@ -353,7 +353,7 @@ Aylık KDV hariç sunucu fiyatları için [Hetzner tarife değişikliği](https:
 | [Backblaze B2](https://www.backblaze.com/cloud-storage/pricing) dış yedek, ortalama 1 TB | 6,95 $ |
 | [AWS KMS](https://aws.amazon.com/kms/pricing/) iki temel anahtar için 2 $ ve istekler ile rotasyona ayrılan 3 $ pay | 5,00 $ |
 | [Amazon SES Essentials](https://aws.amazon.com/ses/pricing/) 10.000 giden ileti, veri ve ek ücretler hariç | 1,60 $ |
-| [StatusTide](#statustide) için dış izleme, sayfa ve bildirim payı | 15,00 $ |
+| [UptimeFinch](#uptimefinch) için dış izleme, sayfa ve bildirim payı | 15,00 $ |
 | Küçük veri ve ek işlem giderleri için pay | 1,45 $ |
 | **Toplam** | **30,00 $** |
 
@@ -367,9 +367,9 @@ Aylık KDV hariç sunucu fiyatları için [Hetzner tarife değişikliği](https:
 
 **En önemli bütçe riski stok.** CX serisi sınırlı. 275 € tavan garantisi vermem. Gereksiz kapasiteyi azaltmak için yük denemesinde önce gateway ve izleme makinelerini ölçerim. Yedek veritabanını çıkarmayı son seçenek olarak görürüm.
 
-### StatusTide
+### UptimeFinch
 
-**19 Aralık 2026 · Ürün sahibinin kararı.** “Relavium Status — Teknik ve ticari değerlendirme” çalışmasındaki D seçeneği, HodeTech’in ortak ürünü [StatusTide](https://github.com/HodeTech/StatusTide) olarak yürütülecek. İlk kullanım `status.relavium.ai`. Portal ve StatusTide paralel ilerleyecek. [Karar kaydı](decisions/0006-statustide.md) ve [teslim planı](roadmap/handoffs.md#statustide-in-parallel) bu seçimin kapsamını belirliyor. Aşağıdaki gözlemler çalışmanın o tarihteki bulguları ve önerileridir.
+**19 Aralık 2026 · Ürün sahibinin kararı.** “Relavium Status — Teknik ve ticari değerlendirme” çalışmasındaki D seçeneği, HodeTech’in ortak ürünü [UptimeFinch](https://github.com/HodeTech/UptimeFinch) olarak yürütülecek. İlk kullanım `status.relavium.ai`. Portal ve UptimeFinch paralel ilerleyecek. [Karar kaydı](decisions/0006-uptimefinch.md) ve [teslim planı](roadmap/handoffs.md#uptimefinch-in-parallel) bu seçimin kapsamını belirliyor. Aşağıdaki gözlemler çalışmanın o tarihteki bulguları ve önerileridir.
 
 | Araştırmada öne çıkan örnek | Relavium’a uygulaması |
 | --- | --- |
@@ -377,7 +377,7 @@ Aylık KDV hariç sunucu fiyatları için [Hetzner tarife değişikliği](https:
 | [OpenCode](https://status.opencode.ai/) ve [OpenRouter](https://openrouter.ai/blog/insights/evaluate-llm-provider-performance) | Bağlantı açıldıktan sonraki kesintileri, ilk kullanılabilir yanıtın gecikmesini ve üretim hızını gözle. Düşük trafik varsa güvenilir ölçüm için yeterli veri olmadığını göster. |
 | [GitHub Copilot](https://www.githubstatus.com/) ve [Vercel](https://www.vercel-status.com/) | Gateway kesintisini belirli bir model ailesindeki bozulmadan ayır. Herkese açık durum verisinde ticari yönlendirmeyi gizle. |
 
-İlk çalışmada önerilen OpenStatus Starter, Instatus ve diğer hazır hizmetler karşılaştırma örnekleri olarak kalıyor. OpenStatus’ın bileşen sınırı, abonelik bedeli, hazır servis için öngörülen 5–9 kişi-gün ve 285 € bütçe önerisi bu plana taşınmadı. Cloudflare Workers, D1, KV, bağımsız ölçüm için Grafana Cloud ve bildirim kanalları StatusTide ekibinin değerlendirebileceği adaylar. Seçim ve güncel fiyat doğrulaması o projede yapılacak.
+İlk çalışmada önerilen OpenStatus Starter, Instatus ve diğer hazır hizmetler karşılaştırma örnekleri olarak kalıyor. OpenStatus’ın bileşen sınırı, abonelik bedeli, hazır servis için öngörülen 5–9 kişi-gün ve 285 € bütçe önerisi bu plana taşınmadı. Cloudflare Workers, D1, KV, bağımsız ölçüm için Grafana Cloud ve bildirim kanalları UptimeFinch ekibinin değerlendirebileceği adaylar. Seçim ve güncel fiyat doğrulaması o projede yapılacak.
 
 **Bütçe hesabı.** Araştırmanın tek ürün için 5–15 $/ay işletim ve 15–28 kişi-gün geliştirme tahminleri ilk taslağa aitti. Ortak ürünün eforu ve Portal entegrasyonunun eforu ayrı tahmin edilecek. Üst tablodaki 15 $ mevcut paydır. Aynı gideri iki kez eklemeyelim. Örnek kur ve ihtiyatla Relavium’a düşen tutar 5 $ ise yaklaşık 262,95 €, 15 $ ise 272,95 € olur. Şimdilik 275 €/ay planlama tutarını koruyalım. P10-02’de gerçek bölge sayısını, saklamayı, bildirimlerin kesinti anındaki hacmini, ek servisleri ve paylaşılan maliyetleri yeniden hesaplayalım. P10-07’de fiilî giderlerle karşılaştıralım.
 
@@ -387,7 +387,7 @@ Aylık KDV hariç sunucu fiyatları için [Hetzner tarife değişikliği](https:
 | Her modele sürekli ücretli istek | 30 gün, 20 model, dakikada bir | 864.000 çağrı. Örnek 0,001 $/çağrı ile 864 $. |
 | Seçili modellere seyrek doğrulama | 30 gün, 10 model, saatte bir | 7.200 çağrı. Aynı varsayımla 7,20 $. Bunlar tarife veya harcama izni değildir. |
 
-Önce model çağırmayan dış kontrolleri ve gerçek trafikten üretilen içeriksiz ölçümleri kullan. Ücretli testler için ayrıca izin, ayrılmış test kimliği, harcama sınırı ve durdurma koşulu gerekir. Kullanıcı hakları ve 500 $ Free hedefi bu testlere kaynak sağlamaz. [Teknik profil](reference/statustide.md) ile [kabul örnekleri](roadmap/verification.md#statustide-acceptance) aynı sınırı kullanır.
+Önce model çağırmayan dış kontrolleri ve gerçek trafikten üretilen içeriksiz ölçümleri kullan. Ücretli testler için ayrıca izin, ayrılmış test kimliği, harcama sınırı ve durdurma koşulu gerekir. Kullanıcı hakları ve 500 $ Free hedefi bu testlere kaynak sağlamaz. [Teknik profil](reference/uptimefinch.md) ile [kabul örnekleri](roadmap/verification.md#uptimefinch-acceptance) aynı sınırı kullanır.
 
 ### Arıza ve büyüme planı
 
@@ -397,9 +397,9 @@ Aylık KDV hariç sunucu fiyatları için [Hetzner tarife değişikliği](https:
 | PostgreSQL yazıcısı veya lokasyonu kaybedildi | Eski yazıcı izole edilip yedeğin durumu doğrulanana kadar finansal yazmalar bekler. İki konum tek başına otomatik devir garantisi sağlamaz. |
 | Redis'te tüketim bilgisi eksik | Yeni ücretli rezervasyonlar bekler. Kalıcı kayıt ve açık isteklerden durum yeniden kurulur. Aynı bakiye iki kez harcanamaz. |
 | Bir model sağlayıcısında kesinti var | Yalnızca etkilenmiş rotalar durdurulur. Kullanıcı izinleri ve bütçe uygunsa alternatif denenir. Sonucu belirsiz çağrı tekrarlanmaz. |
-| İzleme sunucusu kapalı | Uygulama ve gateway bağımsız çalışır. StatusTide dış kontrolleri sürdürür. Güncelliğini kaybeden ölçümler belirsiz görünür. |
-| Hetzner ve Portal girişi birlikte kesildi | Yetkili kişi bağımsız kimlikle StatusTide üzerinden duyuru yayımlayabilmeli. Sayfayı, abonelere teslimi ve yedek duyuru adresini dışarıdan ayrı ayrı doğrula. |
-| StatusTide yanıt vermiyor | Portal ve gateway iş akışları etkilenmez. Geciken ölçümleri izle, bağımsız duyuru yolunu kullan ve yalnızca geçerli ölçümleri uzlaştır. |
+| İzleme sunucusu kapalı | Uygulama ve gateway bağımsız çalışır. UptimeFinch dış kontrolleri sürdürür. Güncelliğini kaybeden ölçümler belirsiz görünür. |
+| Hetzner ve Portal girişi birlikte kesildi | Yetkili kişi bağımsız kimlikle UptimeFinch üzerinden duyuru yayımlayabilmeli. Sayfayı, abonelere teslimi ve yedek duyuru adresini dışarıdan ayrı ayrı doğrula. |
+| UptimeFinch yanıt vermiyor | Portal ve gateway iş akışları etkilenmez. Geciken ölçümleri izle, bağımsız duyuru yolunu kullan ve yalnızca geçerli ölçümleri uzlaştır. |
 
 Önce sorunun kaynağını belirleyelim. Sağlayıcı kotası dolduğunda yeni gateway eklemek bu kotayı artırmaz. Darboğaz bizdeyse yukarıdaki fiyatlarla bir CX43 gateway için aylık 15,99 €, bir CX33 uygulama sunucusu için 8,49 € ek sunucu bedeli öngörülür. Yedek ve IPv4 ayrıca hesaplanır. Loki ve Alertmanager, içerikten arındırılmış günlükleri ve alarmları yönetmek için değerlendirilecek seçeneklerdir.
 

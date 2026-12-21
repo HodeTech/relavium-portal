@@ -8,7 +8,7 @@ Use [measurement definitions](../reference/operations.md). For each service list
 
 Use an allowlist of timestamp, environment, service revision, operation class, duration, bounded reason, synthetic correlation reference and outcome. Keep request references out of metric labels. Exclude payloads, credentials, signed URLs, identity claims, exact customer identifiers and unrestricted exception strings. Check all exporters, proxies and failure paths. Use separate restricted accounting and privileged audit records for attributable evidence.
 
-[StatusTide delivery](../reference/statustide.md#asynchronous-delivery-proposal) requires a reviewed projection of approved aggregates. Never forward the internal telemetry stream. Only opaque mapping keys and bounded dimensions belong in the private exchange. Test exporter loss independently of request success. A public report cannot settle a pending operation.
+[UptimeFinch delivery](../reference/uptimefinch.md#asynchronous-delivery-proposal) requires a reviewed projection of approved aggregates. Never forward the internal telemetry stream. Only opaque mapping keys and bounded dimensions belong in the private exchange. Test exporter loss independently of request success. A public report cannot settle a pending operation.
 
 ## Performance evidence
 

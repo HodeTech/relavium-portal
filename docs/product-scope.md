@@ -6,7 +6,7 @@ The [product record](analysis/private/product-decisions.md) sets commercial scop
 
 | Journey | Starting condition | Outcome and recovery | Verification |
 | --- | --- | --- | --- |
-| Check service health | A visitor cannot sign in or a Managed call is slow | Open `status.relavium.ai` independently. Check affected components, freshness and updates. A public notice cannot confirm the outcome of a personal request. | [StatusTide checks](roadmap/verification.md#statustide-acceptance) |
+| Check service health | A visitor cannot sign in or a Managed call is slow | Open `status.relavium.ai` independently. Check affected components, freshness and updates. A public notice cannot confirm the outcome of a personal request. | [UptimeFinch checks](roadmap/verification.md#uptimefinch-acceptance) |
 | Keep working locally | A direct connection exists | Account services may be unavailable. The user keeps local files and direct credentials. | [R5-13](../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-13-qualify-the-integrated-cli) |
 | First Managed response | A new customer opens the portal | Offer setup in English or Turkish. Preserve all menus. Approve the CLI separately. A skipped pick spends nothing. Show the dashboard after success. [F17](roadmap/verification.md#f17-included-dispatch) starts the short clock independently on the first included send. | [Cases 1–3](roadmap/verification.md#connection-usage-payment-and-publication) |
 | Continue at a limit | A window is exhausted | Explain reset and eligible funding. Stop safely when no source covers the call. Respect explicit return from BYOK. | [Cases 13–17](roadmap/verification.md#access-corrections-and-spending) |

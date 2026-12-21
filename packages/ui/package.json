@@ -1,0 +1,12 @@
+{
+  "name": "@portal/ui",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@portal/contracts": "workspace:*"
+  },
+  "exports": "./src/index.tsx"
+}

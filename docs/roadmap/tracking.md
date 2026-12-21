@@ -6,7 +6,7 @@
 
 Use this file for progress across the three Managed repositories. Follow a task link for its work and acceptance criteria. P rows belong to Portal, R5 to Relavium and C5 to Catalog. Direct dependencies refer to those same rows. Read the [release boundaries](README.md#release-boundaries) before scheduling work.
 
-Track the [parallel StatusTide integration](handoffs.md#statustide-in-parallel) through the existing P rows. Keep its product backlog in StatusTide. Local checks can use a simulator. Record joint measurement, continuity, candidate and public readback evidence on P10-02, P10-03, P10-04 and P10-06 respectively. A missing external result belongs on its consuming row.
+Track the [parallel UptimeFinch integration](handoffs.md#uptimefinch-in-parallel) through the existing P rows. Keep its product backlog in UptimeFinch. Local checks can use a simulator. Record joint measurement, continuity, candidate and public readback evidence on P10-02, P10-03, P10-04 and P10-06 respectively. A missing external result belongs on its consuming row.
 
 ## Maintaining the register
 
@@ -46,16 +46,18 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P01
 
-**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks
+See the [PR 1 compatibility and recovery checks](p01-evidence.md#pr-1-compatibility-and-recovery) alongside each task’s original evidence.
+
+**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Helsinki and UptimeFinch follow-up](p01-evidence.md#helsinki-and-uptimefinch-follow-up) · [PR 1 review](p01-evidence.md#pr-1-follow-up-review)
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P01-01 Test the stack and record the choices](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) | P00-08 | Planned | — |
-| [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Planned | — |
-| [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | Planned | — |
-| [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | Planned | — |
-| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | Planned | — |
-| [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | Planned | — |
+| [P01-01 Test the stack and record the choices](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) | P00-08 | Accepted | Codex · 2026-12-19 · [2026-12-20 isolated acceptance](p01-evidence.md#isolated-foundation-acceptance) |
+| [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Accepted | Codex · 2026-12-19 · [2026-12-20 isolated acceptance](p01-evidence.md#isolated-foundation-acceptance) |
+| [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | In progress | Codex · 2026-12-19 · [private checks](p01-evidence.md#applications-and-offline-examples) · [Relavium · reader after MVP](handoffs.md#resume-after-the-relavium-mvp) |
+| [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | In progress | Codex · 2026-12-21 · [storage checks](p01-evidence.md#storage-and-environments) · [Portal · repeat after P01-03](handoffs.md#resume-after-the-relavium-mvp) |
+| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [CX33 private access verified](p01-evidence.md#cx33-retirement-and-test-approval) · [operator · receiver upgrade and owner probe](../runbooks/helsinki-preview.md#publish-to-helsinki-test) · [Option B deferred allocation](../decisions/0010-pilot-production.md) · [infrastructure owner · staging](p01-evidence.md#remaining-p01-acceptance) |
+| [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | In progress | Codex · 2026-12-19 · [private checks](p01-evidence.md#safeguards-and-local-receiver) · [Portal · P01-04 and P01-05 acceptance](p01-evidence.md#remaining-p01-acceptance) |
 
 ## P02
 
@@ -222,7 +224,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
 | [R5-00 Reconcile product decisions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) | P00-05 | Planned | — |
-| [R5-01 Baseline the client and assign contracts](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts) | P00-08 | Planned | — |
+| [R5-01 Baseline the client and assign contracts](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts) | P00-08 | In progress | Codex · 2026-12-19 · [isolated input](p01-evidence.md#stack-and-client-input) · [historical CLI](p01-evidence.md#cli-baseline-comparison) · [Relavium · resume after MVP](handoffs.md#resume-after-the-relavium-mvp) |
 | [R5-02 Define the official provider reader](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-02-define-the-official-provider-reader) | R5-01 | Planned | — |
 | [R5-03 Resolve and persist model choices](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-03-resolve-and-persist-model-choices) | R5-02, P01-03 | Planned | — |
 | [R5-04 Connect from Home and the CLI](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-04-connect-from-home-and-the-cli) | R5-01, P01-03 | Planned | — |

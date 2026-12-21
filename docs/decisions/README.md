@@ -11,8 +11,12 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0003 | [Separate selection, spending and payment consent](0003-spend-authority.md) | Accepted |
 | Portal ADR-0004 | [Recover financial state from durable records](0004-durable-usage.md) | Proposed |
 | Portal ADR-0005 | [Deploy account and streaming services independently](0005-release-isolation.md) | Proposed |
-| Portal ADR-0006 | [Use StatusTide for independent public status](0006-statustide.md) | Accepted · product and ownership only |
+| Portal ADR-0006 | [Use UptimeFinch for independent public status](0006-uptimefinch.md) | Accepted · product and ownership only |
 | Portal ADR-0007 | [Start isolated individual pilot development](0007-isolated-development.md) | Accepted · isolated development only |
+| Portal ADR-0008 | [Private builds and local test services](0008-isolated-toolchain.md) | Accepted · P01 isolation only |
+| Portal ADR-0009 | [Isolated storage and recovery](0009-private-recovery.md) | Accepted · local rehearsal only |
+| Portal ADR-0010 | [Place the production pilot on Hetzner](0010-pilot-production.md) | Accepted · Option B architecture only · no allocation |
+| Portal ADR-0011 | [Approve a specific Master revision for the Helsinki test](0011-portal-test-delivery.md) | Accepted · Portal test only |
 
 ## Approved product amendments
 
@@ -24,9 +28,9 @@ On 2026-12-19 the owner approved Option B for both [F14 · voluntary refund with
 | --- | --- | --- |
 | P00 and R5-00 | Seller, MoR, route rights, data classes, legacy routing and system safety policy | [Entry review](../roadmap/p00-entry-conditions.md) and [proposed product amendment](../../../Relavium/docs/decisions/0251-align-managed-clients-and-account-ownership.md) |
 | P00-06 | Free anchors, calendar exceptions, rounding, mixed plan changes, excess value, credits, unresolved payment and usage | Signed examples including [the upgrade cases](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) |
-| P01 | Exact runtimes, storage and identity choices, environment isolation, retention and supported client versions | [Technology evaluation](../tech-stack.md) and consumer examples |
+| P01 | Deployment runtime, durable storage, identity, real environment isolation, retention and supported client versions beyond the private pins | [Technology evaluation](../tech-stack.md) and consumer examples |
 | P03 and P10 | Delivery protocol, safe refresh timing, actual Free models, recommended offers, access and recovery targets | Joint revisions, measurement and rollout record |
-| P01 and P10 with StatusTide | Readiness criteria, signal contract, public labels, coverage, thresholds, outage fallback and cost allocation | [Integration checks](../roadmap/verification.md#statustide-acceptance) |
+| P01 and P10 with UptimeFinch | Readiness criteria, signal contract, public labels, coverage, thresholds, outage fallback and cost allocation | [Integration checks](../roadmap/verification.md#uptimefinch-acceptance) |
 | P08 and P09 | Grandfathering, price notification dates and first-renewal denominator | Reviewed policy and before/after customer examples |
 | P11–P13 | Seat changes below minimum, contract specifics, SLA credit basis and optional integrations | Commercial decisions in the appropriate later scope |
 

@@ -38,7 +38,7 @@ Verify provider notifications and match order, account, currency, amount and pro
 
 **Acceptance.** A return page alone grants no entitlement. Duplicate and delayed events, partial failure after payment and a corrected status converge on one posting. The customer can see a pending state without paying again.
 
-**StatusTide check.** Use synthetic checkout events to distinguish payment failure from delayed delivery. Show only reviewed service impact in a [billing notice fixture](../reference/statustide.md#pilot-experience). Never create a live purchase to test uptime.
+**UptimeFinch check.** Use synthetic checkout events to distinguish payment failure from delayed delivery. Show only reviewed service impact in a [billing notice fixture](../reference/uptimefinch.md#pilot-experience). Never create a live purchase to test uptime.
 
 ### P06-04 Activate individual subscriptions
 
