@@ -17,7 +17,8 @@ echo "Isolated Relavium CLI source $revision"
 work=$(cd -P "$HOME" && pwd -P)
 mkdir "$work/home" "$work/tmp"
 GIT_ALLOW_PROTOCOL="" GIT_NO_LAZY_FETCH=1 /usr/bin/git --no-replace-objects -C "$client" archive "$revision" > "$work/source.tar"
-python3 -I tools/unpack-source.py "$work/source.tar" "$work/src"
+extractor="$PWD/tools/unpack-source.py"
+(cd "$work" && python3 -I "$extractor")
 cd -P "$work/src"
 test "$(node -v)" = v22.23.1
 local_pnpm() {

@@ -74,11 +74,15 @@ def check_baseline(app, release, receiver):
             raise ValueError("Missing static entry point")
 
 
-def inspect_root(root, account, receiver):
+def check_root_ownership(root):
     for parent in (root.parent, root):
         info = parent.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != ROOT_UID or info.st_mode & 0o022:
             raise ValueError("Expected an operator-owned preview root")
+
+
+def inspect_root(root, account, receiver):
+    check_root_ownership(root)
     current, ci, baseline = root / "current", root / "ci", root / "baseline"
     if current.lstat().st_uid != ROOT_UID:
         raise ValueError("Unexpected current link owner")

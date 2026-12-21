@@ -48,7 +48,7 @@ Keep the operator-managed [receiver](../../infra/hetzner/test-deploy/README.md) 
 
 ## Publish to Helsinki test
 
-**Before dispatch.** Require a clean full build, successful local preview verification and a successful `sh infra/hetzner/check-preview.sh` health check. Then run `sh infra/hetzner/check-preview.sh --compare`. A new UI build may intentionally differ from the served release. The comparison stops on the first difference. For the complete local inventory, run `python3 -B infra/hetzner/test-deploy/package_preview.py "$output"` with a new private archive path outside the checkout after verification. Compare all six hashes and the normalized archive digest with the workflow summary. A comparison exit of 0 is not required to dispatch.
+**Before dispatch.** Require a clean full build, successful local preview verification and a successful `sh infra/hetzner/check-preview.sh` health check. Then run `sh infra/hetzner/check-preview.sh --compare`. A new UI build may intentionally differ from the served release. The comparison stops on the first difference. For the complete local inventory, use the [private packaging procedure](../../infra/hetzner/test-deploy/README.md#evidence) outside the checkout after verification. Compare all six hashes and the normalized archive digest with the workflow summary. A comparison exit of 0 is not required to dispatch.
 
 | Comparison | Action |
 | --- | --- |

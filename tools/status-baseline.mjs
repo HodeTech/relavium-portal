@@ -18,7 +18,7 @@ export async function compare(work, env, execute, checkout = "../UptimeFinch") {
   }
 }
 async function runReader(work, env, execute, checkout, revision, lateStatus) {
-  const cwd = join(work, "consumer");
+  const cwd = join(work, "src");
 
   const options = {
     cwd,
@@ -32,7 +32,7 @@ async function runReader(work, env, execute, checkout, revision, lateStatus) {
     },
   };
   const unpack = { ...options, cwd: work };
-  const archive = join(work, "reader.tar");
+  const archive = join(work, "source.tar");
   await execute(
     "/usr/bin/git",
     [
@@ -47,11 +47,7 @@ async function runReader(work, env, execute, checkout, revision, lateStatus) {
     ],
     unpack,
   );
-  await execute(
-    "/usr/bin/python3",
-    ["-I", resolve("tools/unpack-source.py"), archive, cwd],
-    unpack,
-  );
+  await execute("/usr/bin/python3", ["-I", resolve("tools/unpack-source.py")], unpack);
   const cache = join(work, "npm");
   stageCache(join(cwd, "package-lock.json"), join(homedir(), ".npm"), cache);
   await execute(

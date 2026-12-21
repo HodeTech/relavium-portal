@@ -1,15 +1,16 @@
 -- Cluster roles belong to one disposable writer. Keep each file atomic even under autocommit.
 DO $migration$
+DECLARE public_schema CONSTANT text := 'public';
 BEGIN
 SET LOCAL lock_timeout = '2s';
 IF EXISTS (SELECT FROM pg_roles WHERE rolname IN
     ('p_account','p_receipts','p_worker','p_gateway','p_correct','p_effect','p_audit'))
    OR EXISTS (SELECT FROM pg_database WHERE NOT datistemplate AND datname <> current_database())
    OR current_database() <> 'postgres' OR current_user <> 'pilot'
-   OR EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname !~ '^pg_')
+   OR EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN (public_schema,'information_schema') AND nspname !~ '^pg_')
    OR EXISTS (SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass
-              AND refobjid='public'::regnamespace)
-   OR EXISTS (SELECT FROM pg_extension WHERE extnamespace='public'::regnamespace)
+              AND refobjid=public_schema::regnamespace)
+   OR EXISTS (SELECT FROM pg_extension WHERE extnamespace=public_schema::regnamespace)
   THEN RAISE EXCEPTION 'fresh disposable cluster required' USING ERRCODE='55000'; END IF;
 CREATE ROLE p_account NOLOGIN;
 CREATE ROLE p_receipts NOLOGIN;

@@ -36,6 +36,6 @@ def package(apps, output):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Expected a new output archive path")
-    package(Path("apps"), Path(sys.argv[1]))
+    if len(sys.argv) != 1:
+        sys.exit("Run in a new private output directory without arguments")
+    package(Path(__file__).resolve().parents[3] / "apps", Path("test.tar"))

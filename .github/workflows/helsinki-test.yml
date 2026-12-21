@@ -102,7 +102,7 @@ jobs:
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
           pnpm run check:preview
-          python3 -B infra/hetzner/test-deploy/package_preview.py "$RUNNER_TEMP/test.tar" > "$RUNNER_TEMP/hashes"
+          (cd "$RUNNER_TEMP" && python3 -B "$GITHUB_WORKSPACE/infra/hetzner/test-deploy/package_preview.py") > "$RUNNER_TEMP/hashes"
           {
             echo "### Candidate SHA-256 · $GITHUB_SHA"
             echo '```'
@@ -247,12 +247,13 @@ jobs:
             printf '%s  test.tar\n' "$DIGEST" | sha256sum --check -
           }
           receiver() {
+            local deadline="$1" request="$2"
             unset GH_TOKEN
-            timeout --kill-after=5s "$1" ssh -F /dev/null -T -p 2225 -i "$dir/key" \
+            timeout --kill-after=5s "$deadline" ssh -F /dev/null -T -p 2225 -i "$dir/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
               -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-              -- test-portal@10.203.77.1 "$2"
+              -- test-portal@10.203.77.1 "$request"
           }
           verify_candidate
           ready=$(receiver 90s probe </dev/null)

@@ -106,8 +106,9 @@ class Receipt(unittest.TestCase):
                         entry.pax_headers = {"comment": "extra"}
                         entry.size = 1
                     tar.addfile(entry, io.BytesIO(b"x"))
+                payload = out.getvalue()
                 with self.assertRaisesRegex(ValueError, "Invalid test bundle entry"):
-                    receive.unpack("portal", out.getvalue(), self.root)
+                    receive.unpack("portal", payload, self.root)
 
     def test_repeatable_archive_matches_six_file_evidence(self):
         apps = self.root / "apps"
@@ -162,8 +163,10 @@ class Receipt(unittest.TestCase):
             files = reader()
             name, raw = files[index]
             files[index] = name, (json.dumps({**json.loads(raw), field: content}).encode() if field else content)
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
-                receive.unpack("uptimefinch", archive(files), Path(tmp))
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                data, dest = archive(files), Path(tmp)
+                with self.assertRaises(ValueError):
+                    receive.unpack("uptimefinch", data, dest)
 
     @patch.object(receive, "verify_edge")
     @patch.object(receive, "get", side_effect=[

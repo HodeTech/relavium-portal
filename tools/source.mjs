@@ -28,7 +28,7 @@ function stamp(path) {
 }
 
 // ctime and inode are local build guards, never part of reproducible content hashes.
-export function sourceState(cwd = root, copy) {
+export function sourceState(cwd = root, copy = null) {
   const source = git(cwd, "rev-parse", "HEAD").trim();
   const list = (...flags) =>
     git(cwd, "ls-files", "-z", ...flags, "--", ...inputs)

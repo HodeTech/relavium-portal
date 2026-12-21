@@ -102,7 +102,14 @@ Before the rename on 2026-12-20 all four restricted SSH probes passed, all origi
 and both application service PIDs remained unchanged. Use only the active identities for new installation checks. The receiver tests exercise a
 successful switch, manual reversal, interruption, failed HTTPS guard, invalid archives
 and wrong digest in temporary directories. [Installer tests](test_install.py) use synthetic file trees and command substitutes. Run `python3 -B -m unittest` in this directory with Bash, jq, sha256sum and PyYAML or yq v4. From the repository root, run `actionlint .github/workflows/helsinki-test.yml` and `shellcheck infra/hetzner/*.sh infra/hetzner/portal.command infra/hetzner/test-deploy/install.sh`. Follow up on skipped native checks in CI using the approved environment with all dependencies installed. These tests do not exercise Linux namespaces, a host firewall, actual accounts, Caddy or SSH.
-After `pnpm run check:preview` on the clean candidate, run `python3 -B infra/hetzner/test-deploy/package_preview.py <new-output-path>` from the repository root to reproduce the deterministic USTAR bytes. Compare the six hashes and archive digest with the workflow summary. The workstation's `--compare` stops at the first difference and cannot enumerate all changes.
+After `pnpm run check:preview` on the clean candidate, start at the repository root. Use a new private directory outside the checkout to reproduce the deterministic USTAR bytes.
+
+```sh
+packager="$PWD/infra/hetzner/test-deploy/package_preview.py"
+output=$(mktemp -d) && (cd "$output" && python3 -B "$packager")
+```
+
+The packager reads the two builds from its own checkout. It accepts no path arguments and creates `test.tar` exclusively in the working directory. Stop on any error. Compare the six hashes and archive digest with the workflow summary. Remove the temporary archive and its directory after the comparison. The workstation's `--compare` stops at the first difference and cannot enumerate all changes.
 
 A full GitHub-hosted dispatch and an activation on the VM remain untested until the
 first separately requested publication.

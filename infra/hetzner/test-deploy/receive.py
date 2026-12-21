@@ -22,6 +22,7 @@ import time
 BASE = Path("/opt/relavium-previews")
 LIB = Path(__file__).resolve().parent
 ACTIVE = "ci/active"
+PREVIOUS = "ci/previous"
 INDEX = "index.html"
 READER_PORT = 18792
 READER_HOST = "relavium-review.localhost"
@@ -219,7 +220,9 @@ def check_static(app, root, release):
     def allowed(info, bit):
         if ci:
             return info.st_mode & bit
-        shift = 6 if info.st_uid == user.pw_uid else 3 if info.st_gid in groups else 0
+        if info.st_uid == user.pw_uid:
+            return info.st_mode & (bit << 6)
+        shift = 3 if info.st_gid in groups else 0
         return info.st_mode & (bit << shift)
 
     stack = [release]
@@ -305,7 +308,7 @@ def inspect_pointers(root):
             and os.readlink(root / "current") == ACTIVE, "Unexpected operator override")
     active = os.readlink(root / ACTIVE)
     release = resolve_release(root, active)
-    previous = root / "ci/previous"
+    previous = root / PREVIOUS
     prior = os.readlink(previous) if os.path.lexists(previous) else None
     if prior is not None:
         require(prior != active, "Duplicate release pointers")
@@ -355,7 +358,7 @@ def restore_links(current, old, previous, prior):
 def activation_targets(root, name, rollback):
     if rollback:
         old = os.readlink(root / ACTIVE)
-        prior = os.readlink(root / "ci/previous")
+        prior = os.readlink(root / PREVIOUS)
         require(name == prior and name != old, "No distinct rollback target")
         outer = root / "current"
         require(outer.is_symlink() and os.readlink(outer) == ACTIVE, "Unexpected operator override")
@@ -366,21 +369,25 @@ def activation_targets(root, name, rollback):
     return inspect_pointers(root)
 
 
+def portal_reverse_target(release):
+    # Keep any damaged files for inspection without selecting them for reversal.
+    if release is None:
+        return None
+    try:
+        web_files(release)
+    except (ValueError, FileNotFoundError, PermissionError, NotADirectoryError):
+        return None
+    return release
+
+
 def activate(app, root, name, *, rollback=False):
-    current = root / ACTIVE
-    previous = root / "ci/previous"
     old, old_release, prior = activation_targets(root, name, rollback)
     new_release = resolve_release(root, name)
     if app == "portal":
         proposed = web_files(new_release)
-        if rollback and old_release is not None:
-            try:
-                web_files(old_release)
-            except (ValueError, OSError):
-                # A broken pair cannot serve as a reverse target. Preserve its
-                # files and change previous only after recovery has succeeded.
-                old_release = None
-        elif not rollback and proposed == web_files(old_release):
+        if rollback:
+            old_release = portal_reverse_target(old_release)
+        elif proposed == web_files(old_release):
             with verification_deadline():
                 check(app, root, old_release)
                 verify_edge(app)
@@ -392,6 +399,14 @@ def activate(app, root, name, *, rollback=False):
         reader_identity(new_release)
         if not rollback:
             reader_identity(old_release)
+    switch_release(app, root, name, new_release, old, old_release, prior)
+    print(f"{app} active={name} previous={old if old_release else 'unavailable'}", flush=True)
+    return True
+
+
+def switch_release(app, root, name, new_release, old, old_release, prior):
+    current = root / ACTIVE
+    previous = root / PREVIOUS
     with activation_signals() as checkpoint:
         try:
             point(current, name)
@@ -416,8 +431,6 @@ def activate(app, root, name, *, rollback=False):
                         check(app, root, old_release)
             checkpoint()
             raise
-    print(f"{app} active={name} previous={old if old_release else 'unavailable'}", flush=True)
-    return True
 
 
 def publish(app, root, data, commit, digest):
@@ -470,7 +483,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if sys.argv[1:]:
             require(local_rollback, "Expected local rollback")
-            activate(app, root, os.readlink(root / "ci/previous"), rollback=True)
+            activate(app, root, os.readlink(root / PREVIOUS), rollback=True)
             return
         command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
         if command == "probe":

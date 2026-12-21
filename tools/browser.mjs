@@ -139,7 +139,7 @@ async function confirmState(page, lang, index) {
   const percent = t.percent[index];
   const until = t.times[index === 7 ? 1 : 0];
   const timed = [0, 3, 6, 7, 8].includes(index);
-  const warning = index === 3 ? t.stopped : [7, 8].includes(index) ? t.warning : null;
+  const warning = { 3: t.stopped, 7: t.warning, 8: t.warning }[index];
   assert.equal(
     await page.locator(".timestamp time").getAttribute("datetime"),
     index === 7 ? "2026-12-19T21:11:00Z" : "2026-12-19T14:00:00Z",
@@ -253,17 +253,34 @@ async function checkAssets(page, document, loaded, manifest) {
   assert.equal(await page.locator("script").textContent(), "");
 }
 
+function previewDirectory(name) {
+  if (name !== "prior") return `apps/${name}/dist/`;
+  const home = process.env.HOME;
+  assert.ok(home && home === tmpdir() && home === resolve(home));
+  assert.match(basename(home), /^portal-[a-zA-Z0-9]{6}$/);
+  const dir = lstatSync(home);
+  assert.ok(dir.isDirectory() && dir.uid === process.getuid() && (dir.mode & 0o7777) === 0o700);
+  return `${home}/current/`;
+}
+
+async function checkDisabledScript(browser, origin, base, manifest) {
+  const noScript = await browser.newPage({ javaScriptEnabled: false, offline: true });
+  await noScript.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    const file = url.pathname.slice(1) || "index.html";
+    return url.origin === origin && Object.hasOwn(manifest.files, file)
+      ? route.fulfill({ path: base + file })
+      : route.abort();
+  });
+  await noScript.goto(origin);
+  assert.match(await noScript.getByRole("alert").innerText(), /JavaScript.*Önizleme/);
+  await noScript.close();
+}
+
 await withChromium(async (browser) => {
   const apps = process.argv[2] === "preview" ? ["portal", "admin"] : ["portal", "admin", "prior"];
   for (const name of apps) {
-    if (name === "prior") {
-      const home = process.env.HOME;
-      assert.ok(home && home === tmpdir() && home === resolve(home));
-      assert.match(basename(home), /^portal-[a-zA-Z0-9]{6}$/);
-      const dir = lstatSync(home);
-      assert.ok(dir.isDirectory() && dir.uid === process.getuid() && (dir.mode & 0o7777) === 0o700);
-    }
-    const base = name === "prior" ? `${process.env.HOME}/current/` : `apps/${name}/dist/`;
+    const base = previewDirectory(name);
     const manifest = JSON.parse(readFileSync(`${base}artifact.json`, "utf8"));
     const origin = name === "prior" ? "https://sample.invalid" : `https://${name}.invalid`;
     const context = await browser.newContext({
@@ -323,17 +340,7 @@ await withChromium(async (browser) => {
       );
     } else await exercise(page, name, manifest.contract);
     if (name !== "prior") {
-      const noScript = await browser.newPage({ javaScriptEnabled: false, offline: true });
-      await noScript.route("**/*", (route) => {
-        const url = new URL(route.request().url());
-        const file = url.pathname.slice(1) || "index.html";
-        return url.origin === origin && Object.hasOwn(manifest.files, file)
-          ? route.fulfill({ path: base + file })
-          : route.abort();
-      });
-      await noScript.goto(origin);
-      assert.match(await noScript.getByRole("alert").innerText(), /JavaScript.*Önizleme/);
-      await noScript.close();
+      await checkDisabledScript(browser, origin, base, manifest);
     }
     if (name === "portal") {
       // Supply the expected URLs with wrong bytes, independently of the manifest.

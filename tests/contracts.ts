@@ -161,7 +161,7 @@ function checkReplay() {
   const history = { offer: "offer-a", retired: ["release-a"] };
   assert.deepEqual(read(fresh, clock, null, versions, withdrawn.body, history), fresh.body);
   const replay = { ...available, body: { ...available.body, revision: 4 } };
-  const saved = JSON.parse(JSON.stringify({ ...history, current: replay }));
+  const saved = structuredClone({ ...history, current: replay });
   assert.equal(read(replay, clock, null, versions, fresh.body, saved), "stale");
   assert.equal(read(replay, clock, null, versions, null, saved), "stale");
   assert.equal(read(fresh, clock, null, versions, withdrawn.body), "stale");
