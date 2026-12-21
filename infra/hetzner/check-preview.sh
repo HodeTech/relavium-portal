@@ -14,7 +14,6 @@ python3 -I -B - "$creds" <<'PY' || exit 2
 import netrc
 import os
 from pathlib import Path
-import shlex
 import stat
 import sys
 
@@ -32,7 +31,8 @@ for path in [root, *(root / f"{app}.netrc" for app in ("portal", "admin", "api",
     host = f"test-{path.stem}.relavium.ai"
     try:
         # netrc collapses duplicate machines and fields into one mapping.
-        fields = shlex.split(path.read_text(), comments=True)
+        fields = [word for line in path.read_text().splitlines()
+                  if not line.lstrip().startswith("#") for word in line.split()]
         credentials = netrc.netrc(str(path))
     except (netrc.NetrcParseError, OSError, ValueError):
         # Parser exceptions can include private file contents.

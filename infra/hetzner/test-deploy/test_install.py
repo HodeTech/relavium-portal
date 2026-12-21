@@ -1,6 +1,7 @@
 """Offline configuration checks. Do not start a listener or modify an OS account."""
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 import prepare
 import receive
+from test_operator import workflow_jobs
 from test_receive import archive, ui
 
 HERE = Path(__file__).resolve().parent
@@ -281,6 +283,11 @@ class Service(unittest.TestCase):
     @unittest.skipUnless(Path("/usr/sbin/sshd").is_file() and shutil.which("ssh-keygen"),
                          "Native SSH configuration check needs sshd and ssh-keygen")
     def test_native_ssh_policy(self):
+        # Match the effective private listener against the independent runner routes.
+        transport = next(s["run"] for s in workflow_jobs()["deploy"]["steps"] if s.get("id") == "transfer")
+        server, = re.findall(r"allowed-ips ([0-9.]+)/32\b", transport)
+        peer, = re.findall(r"ip address add ([0-9.]+)/32 dev wg-portal", transport)
+        self.assertNotEqual(server, peer)
         key = self.root / "synthetic"
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key],
                        check=True, timeout=10)
@@ -294,7 +301,11 @@ class Service(unittest.TestCase):
             if "Missing privilege separation directory" in result.stderr:
                 self.skipTest("Native sshd requires a pre-existing privilege separation directory")
             self.assertEqual(result.returncode, 0, result.stderr)
-            prepare.check_ssh_policy(config, portal=portal)
+            expected = (server, peer) if portal else None
+            prepare.check_ssh_policy(config, portal_hosts=expected)
+            if portal:
+                with self.assertRaises(ValueError):
+                    prepare.check_ssh_policy(config, portal_hosts=(peer, server))
             for old, new in (("AllowUsers ", "AllowUsers test-portal "),
                              ("ForceCommand exec", "ForceCommand echo"),
                              ("%u.keys", "unexpected.keys"), ("PermitTTY no", "PermitTTY yes"),
@@ -303,7 +314,7 @@ class Service(unittest.TestCase):
                              ("StrictModes yes", "StrictModes no")):
                 config.write_text(source.replace(old, new))
                 with self.subTest(portal=portal, setting=old), self.assertRaises(ValueError):
-                    prepare.check_ssh_policy(config, portal=portal)
+                    prepare.check_ssh_policy(config, portal_hosts=expected)
 
     @unittest.skipUnless(shutil.which("caddy"), "Native private configuration check needs Caddy")
     def test_native_caddy(self):

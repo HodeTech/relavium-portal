@@ -66,6 +66,17 @@ class Operator(unittest.TestCase):
         self.assertEqual(self.execute(HETZNER / "check-preview.sh").returncode, 2)
         self.assertFalse((self.root / "attempted").exists())
 
+    def test_netrc_punctuation_survives_validation(self):
+        self.stub("curl", "touch attempted; exit 28")
+        for value in ("synthetic#example", "synthetic'example"):
+            with self.subTest(value=value):
+                (self.root / "portal.netrc").write_text(
+                    f"machine test-portal.relavium.ai\nlogin user\npassword {value}\n")
+                result = self.execute(HETZNER / "check-preview.sh")
+                self.assertTrue((self.root / "attempted").is_file(), result.stderr)
+                self.assertNotIn(value, result.stderr)
+                (self.root / "attempted").unlink()
+
     def test_comparison_distinguishes_difference_from_failed_read(self):
         self.stub("node", "exit 0")
         self.stub("curl", """
@@ -326,6 +337,8 @@ gh() {
             unrelated = dict(self.pr_run, display_title=title, pull_requests=[], run_number=15)
             for runs in ([unrelated], [failed, unrelated]):
                 self.assertFalse(self.permits(step, dict(validation=dict(workflow_runs=runs))))
+            latest = dict(failed, run_number=16, display_title=title)
+            self.assertFalse(self.permits(step, dict(validation=dict(workflow_runs=[self.pr_run, latest]))))
             matching = dict(self.pr_run, pull_requests=[])
             self.assertTrue(self.permits(step, dict(validation=dict(workflow_runs=[unrelated, matching]))))
 

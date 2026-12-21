@@ -1043,11 +1043,23 @@ assert.equal(recovered.internal.complete, false);
 
 // The terminal slot may have rolled over before a failed clock read. Coverage
 // must remain incomplete even when the next minute has no collector yet.
-for (const buffered of [false, true]) {
+for (const [reading, buffered, earlyRecovery] of [
+  [Number.NaN, false, false],
+  [Number.NaN, true, false],
+  [Number.NaN, false, true],
+  [Number.NaN, true, true],
+  [start + 59999, false, true],
+  [start + 59999, true, true],
+] as const) {
   now = start;
   const lost = worker(rehearsal).observations(clock, sink);
-  now = Number.NaN;
-  assert.ok(!lost.terminal({ ...terminal, ended: start + 60001, result: "uncertain" }));
+  now = reading;
+  assert.ok(!lost.terminal({ ...terminal, ended: start + 60000, result: "uncertain" }));
+  if (earlyRecovery) {
+    now = start + 59999;
+    assert.equal(lost.finishIfDue(healthy), undefined);
+    assert.equal(lost.nextBoundary(), start + 60000);
+  }
   now = start + 61000;
   if (buffered) assert.ok(lost.capacityRefusal(now, 5));
   lost.finish(healthy);

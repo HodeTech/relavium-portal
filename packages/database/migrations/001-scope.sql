@@ -234,12 +234,12 @@ EXECUTE format('CREATE POLICY worker_effect ON purchases FOR SELECT TO p_effect 
 EXECUTE format('CREATE POLICY worker_effect ON outbox FOR SELECT TO p_effect USING (authorized(scope,%L))',worker_role);
 EXECUTE format('CREATE POLICY worker_effect ON delivered TO p_effect USING (authorized(scope,%L))',worker_role);
 EXECUTE format('CREATE POLICY device_lock ON devices TO p_effect USING (authorized(scope,%L)) WITH CHECK (false)',gateway_role);
-EXECUTE format('CREATE POLICY usage ON postings TO p_effect USING (authorized(scope,%1$L))
-                WITH CHECK (purpose=''usage'' AND authorized(scope,%1$L))',gateway_role);
-EXECUTE format('CREATE POLICY correction ON postings TO p_effect USING (authorized(scope,%1$L))
-                WITH CHECK (purpose=''correction'' AND authorized(scope,%1$L))',correction_role);
-EXECUTE format('CREATE POLICY funding ON postings FOR INSERT TO p_effect
-                WITH CHECK (purpose=''fund'' AND authorized(scope,%L))',worker_role);
+EXECUTE format('CREATE POLICY usage ON postings TO p_effect USING (authorized(scope,%1$L)) ' ||
+               'WITH CHECK (purpose=''usage'' AND authorized(scope,%1$L))',gateway_role);
+EXECUTE format('CREATE POLICY correction ON postings TO p_effect USING (authorized(scope,%1$L)) ' ||
+               'WITH CHECK (purpose=''correction'' AND authorized(scope,%1$L))',correction_role);
+EXECUTE format('CREATE POLICY funding ON postings FOR INSERT TO p_effect ' ||
+               'WITH CHECK (purpose=''fund'' AND authorized(scope,%L))',worker_role);
 
 CREATE FUNCTION protect_history() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog,pilot,pg_temp AS $$
 BEGIN

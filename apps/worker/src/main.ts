@@ -25,7 +25,7 @@ export function worker(input: unknown) {
       }
       let current = initial(exporter.sample());
       let following: Minute | undefined;
-      let unplacedLoss = false;
+      let recoverAt: number | undefined;
       let rejected = 0;
       function advance(slot: number) {
         if (following?.start === slot) return following;
@@ -37,15 +37,22 @@ export function worker(input: unknown) {
         current ??= initial(now);
         // An invalid reading cannot tell us whether the rejected observation
         // crossed a boundary. Resolve that gap before choosing or closing a slot.
-        if (unplacedLoss && current && Number.isSafeInteger(now)) {
+        if (recoverAt !== undefined && current && now >= recoverAt) {
           const slot = Math.floor(now / 60000) * 60000;
           if (slot > current.start) {
             following = advance(slot);
             following.invalidate();
           }
-          unplacedLoss = false;
+          recoverAt = undefined;
         }
         return now;
+      }
+      function rememberLoss(start: number, ended: number | undefined, now: number) {
+        // A rejected terminal can taint the adjacent minute but cannot move our clock.
+        // Keep that gap even when a trusted reading recovers just before the boundary.
+        if (ended !== undefined && Math.floor(ended / 60000) * 60000 === start + 60000)
+          recoverAt = start + 60000;
+        else if (!Number.isSafeInteger(now)) recoverAt ??= start;
       }
       function select(ended: number | undefined) {
         const now = sample();
@@ -61,7 +68,7 @@ export function worker(input: unknown) {
           ended > now
         ) {
           current.invalidate();
-          if (!Number.isSafeInteger(now)) unplacedLoss = true;
+          rememberLoss(current.start, ended, now);
           const slot = Math.floor(now / 60000) * 60000;
           if (slot > current.start && (!following || slot > following.start))
             following = advance(slot);

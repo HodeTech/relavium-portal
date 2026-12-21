@@ -16,9 +16,6 @@ HOME = "/var/empty/test-deploy"
 APPS = ("website", "catalog", "portal")
 ROOT_UID = 0
 ACTIVE = "ci/active"
-# Pin the two WireGuard host routes independently of the staged listener.
-PORTAL_SERVER = ipaddress.IPv4Interface("10.203.77.1/32")
-PORTAL_PEER = ipaddress.IPv4Interface("10.203.77.2/32")
 
 
 def check_destination(path, *, directory=False):
@@ -66,19 +63,22 @@ def check_listener(source):
     return str(address) if address.version == 4 else f"[{address}]"
 
 
-def check_ssh_policy(config, *, portal=False):
+def check_ssh_policy(config, *, portal_hosts=None):
     address = check_listener(config.read_text())
     output = subprocess.check_output(["/usr/sbin/sshd", "-T", "-f", str(config.absolute())], text=True)
     actual = {}
     for line in output.splitlines():
         key, _, value = line.partition(" ")
         actual.setdefault(key.lower(), []).append(value)
+    portal = portal_hosts is not None
+    if portal:
+        address, peer = portal_hosts
     port = "2225" if portal else "2224"
     directory = "portal-test" if portal else "test-deploy"
     receiver = ("portal/" if portal else "") + "receive.py"
     expected = {
-        "port": [port], "listenaddress": [f"{PORTAL_SERVER.ip if portal else address}:{port}"],
-        "allowusers": [f"test-portal@{PORTAL_PEER.ip}"] if portal else ["test-website", "test-catalog"],
+        "port": [port], "listenaddress": [f"{address}:{port}"],
+        "allowusers": [f"test-portal@{peer}"] if portal else ["test-website", "test-catalog"],
         "authorizedkeysfile": [f"/etc/ssh/{directory}/%u.keys"],
         "authenticationmethods": ["publickey"], "maxsessions": ["1"],
         "authorizedkeyscommand": ["none"], "trustedusercakeys": ["none"],

@@ -812,6 +812,43 @@ function checkPermissionHistory() {
     "stale",
   );
 }
+function checkUtcPeriods() {
+  const { final, afterRefusal } = supplement.snapshots;
+  function readPeriod(snapshot: unknown, at: number, prior: unknown = final) {
+    return readPermissions(
+      bytes(JSON.stringify(snapshot)),
+      owner,
+      final.revision,
+      at,
+      final.sequence,
+      prior,
+    );
+  }
+  for (const key of ["daily", "monthly", "automatic"] as const) {
+    for (const offset of [-1000, 1000, 86400000]) {
+      const changed = structuredClone(afterRefusal);
+      const period = changed.limits[key];
+      period.reset = new Date(Date.parse(period.reset) + offset)
+        .toISOString()
+        .replace(".000Z", "Z");
+      assert.deepEqual(permissions.parse(changed), changed);
+      assert.equal(readPeriod(changed, clock), "stale");
+      assert.equal(readPeriod(changed, clock, null), "stale");
+    }
+  }
+  const tomorrow = structuredClone(afterRefusal);
+  tomorrow.limits.daily.reset = "2026-12-21T00:00:00Z";
+  assert.deepEqual(readPeriod(tomorrow, Date.parse(final.limits.daily.reset)), tomorrow);
+  const january = structuredClone(tomorrow);
+  january.sequence++;
+  january.limits.daily.reset = "2027-01-02T00:00:00Z";
+  january.limits.monthly.reset = "2027-02-01T00:00:00Z";
+  january.limits.automatic.reset = january.limits.monthly.reset;
+  const midnight = Date.parse(final.limits.monthly.reset);
+  assert.equal(readPeriod(january, midnight - 1, tomorrow), "stale");
+  assert.deepEqual(readPeriod(january, midnight, tomorrow), january);
+}
+
 function checkPermissionBounds() {
   const { final: s } = fixtures.controls;
   const { revision, sequence } = s;
@@ -1249,6 +1286,7 @@ checkDeviceTransitions();
 checkStatus();
 checkBounds();
 checkPermissionBounds();
+checkUtcPeriods();
 checkPermissionHistory();
 checkWire();
 checkRevisions();

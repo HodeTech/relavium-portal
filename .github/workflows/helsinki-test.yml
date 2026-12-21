@@ -202,12 +202,15 @@ jobs:
             local event="$1" branch="$2" sha="$3"
             gh api "$repo/actions/workflows/helsinki-test.yml/runs?event=$event&branch=$branch&head_sha=$sha&per_page=100" --paginate |
               jq -se --arg event "$event" --arg branch "$branch" --arg sha "$sha" --argjson pr "$pr" '
+                "Portal PR \($pr) - \($sha)" as $title |
                 [.[].workflow_runs[] | select(.head_sha == $sha and .event == $event and
                   .head_branch == $branch and .head_repository.full_name == env.GITHUB_REPOSITORY and
-                  ($event != "pull_request" or .display_title == "Portal PR \($pr) - \($sha)"))] |
+                  ($event != "pull_request" or .display_title == $title or
+                    any((.pull_requests // [])[]; .number == $pr)))] |
                 max_by(.run_number, .run_attempt, .id) |
                 .conclusion == "success" and .status == "completed" and
-                ($event != "pull_request" or all((.pull_requests // [])[]; .number == $pr))' >/dev/null
+                ($event != "pull_request" or (.display_title == $title and
+                  all((.pull_requests // [])[]; .number == $pr)))' >/dev/null
           }
           require_validation pull_request development "$source"
           require_validation push Master "$GITHUB_SHA"

@@ -146,6 +146,20 @@ function advances(previous: Snapshot, next: Snapshot) {
   );
 }
 
+// The isolated limits cover the current UTC calendar day and month.
+function currentPeriods(limits: Snapshot["limits"], at: number) {
+  const daily = new Date(at);
+  daily.setUTCHours(24, 0, 0, 0);
+  const monthly = new Date(at);
+  monthly.setUTCMonth(monthly.getUTCMonth() + 1, 1);
+  monthly.setUTCHours(0, 0, 0, 0);
+  return (
+    Date.parse(limits.daily.reset) === daily.getTime() &&
+    Date.parse(limits.monthly.reset) === monthly.getTime() &&
+    limits.automatic.reset === limits.monthly.reset
+  );
+}
+
 export function readPermissions(
   input: unknown,
   owner: string,
@@ -165,7 +179,7 @@ export function readPermissions(
     !Number.isSafeInteger(minimumRevision) ||
     s.revision < minimumRevision ||
     Date.parse(s.effectiveAt) > at ||
-    Object.values(s.limits).some((l) => Date.parse(l.reset) <= at)
+    !currentPeriods(s.limits, at)
   )
     return "stale";
   if (previous === null) return s;
