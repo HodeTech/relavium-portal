@@ -33,7 +33,7 @@ InaccessiblePaths=-/srv -/etc/caddy -/etc/ssh -/var/lib/caddy
 InaccessiblePaths=-/opt/relavium-previews/website -/opt/relavium-previews/catalog -/usr/local/libexec/test-deploy
 InaccessiblePaths=-/opt/relavium-previews/uptimefinch -/opt/relavium-previews/uptimefinch-commercial
 InaccessiblePaths=-/var/lib/uptimefinch-helsinki -/var/lib/uptimefinch-helsinki-workforce
-# Keep the previous reader inaccessible until the operator retires the rollback directory.
+# Keep the retired reader inaccessible even during an operator rollback.
 InaccessiblePaths=-/opt/relavium-previews/statustide
 CapabilityBoundingSet=
 UMask=0077

@@ -1,10 +1,10 @@
 # Open and maintain the Helsinki test environment
 
-**2026-12-20 · P01-05 · Isolated UI previews.** The owner authorized two private static builds on the existing Helsinki CX33. The website and Catalog remain live. Use only synthetic account states. There is no persistent account API, gateway, worker or PostgreSQL deployment. Use [local checks](development-environment.md) for these modules and disposable PostgreSQL. Real integration remains subject to [P00-07](../roadmap/tracking.md#p00).
+**2026-12-21 · P01-05 · Isolated UI previews.** The owner authorized two private static builds on the existing Helsinki CX33. The website and Catalog remain live. Use only synthetic account states. There is no persistent account API, gateway, worker or PostgreSQL deployment. Use [local checks](development-environment.md) for these modules and disposable PostgreSQL. Real integration remains subject to [P00-07](../roadmap/tracking.md#p00).
 
 ## Scope of authority
 
-**2026-12-20 · Product owner · Existing Helsinki CX33.** The separate instruction to use the existing test machine for ready services covers the protected Portal and Admin synthetic UI pair. [ADR-0007](../decisions/0007-isolated-development.md) alone covers local development. This test scope does not authorize provisioning, opening an SSH listener, installing host configuration, publishing another product, live data, connected staging or production. Require the infrastructure owner to approve each host change, firewall boundary and rollback before installation. No new dispatch or installation took place in this review.
+**2026-12-21 · Product owner · Existing Helsinki CX33.** The owner authorized deployment and firewall preparation, retirement of the legacy StatusTide test reader and [single-owner test approval](../decisions/0011-portal-test-delivery.md). Preserve operator recovery, the website, Catalog, UptimeFinch and live traffic. Only the owner can approve publication of the synthetic Portal and Admin pair. [ADR-0007](../decisions/0007-isolated-development.md) covers local work. Provisioning, other products' releases, real integrations, connected staging and production remain outside this change.
 
 | Actor | Permitted effect | Required separation |
 | --- | --- | --- |
@@ -23,13 +23,12 @@ Each test name follows `test-<service>.<domain>`. Use the operator inventory for
 | [test-admin.relavium.ai](https://test-admin.relavium.ai/) | `admin.netrc` | Staff UI on port 18789. No account authority |
 | `test-api.relavium.ai` | `api.netrc` | 503 pending account API deployment |
 | `test-gateway.relavium.ai` | `gateway.netrc` | 503 pending metered gateway deployment |
-| [test-status.relavium.ai](https://test-status.relavium.ai/?lang=tr) | `status.netrc` | Earlier synthetic Relavium reader. Keep separate from the dedicated UptimeFinch deployment |
 | [test-www.relavium.ai](https://test-www.relavium.ai/) | `www.netrc` | [Website snapshot](../architecture/helsinki-test.md#static-previews) |
 | [test-catalog.relavium.ai/catalog/](https://test-catalog.relavium.ai/catalog/) | `catalog.netrc` | [Catalog browser snapshot](../architecture/helsinki-test.md#static-previews) |
 
 There is one test name per service. Use `test-api.relavium.ai` consistently. No `test.api.relavium.ai` alias exists. The worker and databases have no browser address. Future cloud UI naming is undecided. The production names in the [product plan](../analysis/private/product-decisions.md#deployment-and-architecture-context) remain separate.
 
-The [UptimeFinch operations guide](../../../UptimeFinch/docs/runbooks/helsinki-preview.md) covers `test-status.uptimefinch.com`, `test-management.uptimefinch.com` and `test-admin.uptimefinch.com`. All three are active. The last two present distinct workforce and customer staff roles. Use the customer management host for customer staff and the admin host for UptimeFinch operators. See the [shared host plan](../architecture/helsinki-test.md) for capacity, manual static reviews and separate reader ownership.
+The [UptimeFinch operations guide](../../../UptimeFinch/docs/runbooks/helsinki-preview.md) covers `test-status.uptimefinch.com`, `test-management.uptimefinch.com` and `test-admin.uptimefinch.com`. All three are active. The [previous test reader was removed](../roadmap/p01-evidence.md#cx33-retirement-and-test-approval). The last two present distinct workforce and customer staff roles. Use the customer management host for customer staff and the admin host for UptimeFinch operators. See the [shared host plan](../architecture/helsinki-test.md) for capacity, manual static reviews and separate reader ownership.
 
 ## HTTPS and SSH
 
@@ -54,26 +53,27 @@ Keep the operator-managed [receiver](../../infra/hetzner/test-deploy/README.md) 
 | Comparison | Action |
 | --- | --- |
 | 0 · All six files match | Leave the current release selected. Skip dispatch. |
-| 1 · Different bytes | Confirm the change matches the reviewed revision. Only an expected difference can proceed to the independent dispatch checks. Investigate unexpected differences first. |
+| 1 · Different bytes | Confirm the change matches the reviewed revision. Only an expected difference can proceed to the owner approval checks. Investigate unexpected differences first. |
 | 2 or any other error · Inconclusive | Stop. Resolve the failed check and rerun both checks. |
 
 After publication the comparison **must** exit 0 against that same revision. Verify both live sites separately. If the branch moved during publication, inspect both pointers and the served content before any retry or reversal.
 
-**Manual only.** The [workflow](../../.github/workflows/helsinki-test.yml) validates PRs without deployment credentials. A push never publishes a preview. [GitHub dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) requires the workflow on the default branch. The owner deferred branch protection for this private Portal repository on 2026-12-20. Require the private repository, the exact `development` branch and the same authorized maintainer for initial dispatch and reruns. Revisit this policy before changing visibility or granting additional write access.
+**Owner approval.** The [workflow](../../.github/workflows/helsinki-test.yml) validates PRs and pushes to `Master` without deployment credentials. A merge runs checks only. [Manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) becomes available after the workflow reaches the default branch. Keep the repository private with the owner as sole writer and `helsinki-test` restricted to the single branch `Master`. The owner deferred branch protection. Reassess [ADR-0011](../decisions/0011-portal-test-delivery.md) before changing visibility or writers.
 
-**Dispatch on hold · 2026-12-20.** At review, the workflow was absent from `Master`. The `helsinki-test` environment restricts deployments to `development` but has no required reviewers and allows administrator bypass. Before dispatch, require the workflow on the default branch and [environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) with an independent required reviewer, self-review disabled and administrator bypass disabled. Missing settings stop the workflow. If unavailable on this plan, keep dispatch disabled and document a separately approved equivalent before changing this gate. Workflow checks cannot replace repository settings. The [host inspection](../roadmap/p01-evidence.md#helsinki-console-inspection) also found a different receiver digest and no previous release. Have the operator reconcile the installed version, verify the listener and approved source restrictions, and confirm recovery from the known baseline before dispatch.
-
-1. Confirm the desired revision on GitHub. As the authorized maintainer, open [Actions](https://github.com/HodeTech/relavium-portal/actions/workflows/helsinki-test.yml), select **Helsinki test · Portal and Admin**, click **Run workflow**, choose **development** and confirm. The same identity is required for reruns.
-2. Follow validation, packaging and the `helsinki-test` deployment in that run. For the CLI equivalent, run the following once instead of using the button.
+1. Review and merge the same-repository `development` PR into `Master`. Require successful PR checks including SonarCloud, then the successful Master push run. Use the resulting full 40-character commit on Master for the build and comparison above. A direct push is ineligible.
+2. Before first use, follow the [receiver instructions](../../infra/hetzner/test-deploy/README.md) to verify host configuration, source restriction, baseline and recovery. Keep environment variable `HELSINKI_TEST_READY` set to `false` until these checks pass. Set it to `probe` for the initial access check, then to `true` only after a successful probe. Reset it to `false` on drift. A probe checks connectivity without publishing or changing pointers. It may run even if the current files match.
+3. As `cemililik`, open [Actions](https://github.com/HodeTech/relavium-portal/actions/workflows/helsinki-test.yml), select **Helsinki test · Portal and Admin → Run workflow → Master**, enter the exact reviewed commit and choose **probe** for the initial access check. Verify the probe result. Only for a reviewed change, use a fresh run with **publish**. That submission grants approval for that commit and attempt. Never rerun a failed job. Inspect the live state before making a new decision. A changed Master head needs fresh checks.
+4. Follow the run and record the PR, revision, artifact digest, result and active pointer. For the CLI equivalent, set `approved_sha` manually from the review and choose one operation per invocation. The example checks access only.
 
 ```sh
-gh workflow run helsinki-test.yml --repo HodeTech/relavium-portal --ref development
+gh workflow run helsinki-test.yml --repo HodeTech/relavium-portal --ref Master \
+  -f approved_sha="$approved_sha" -f operation=probe
 gh run list --repo HodeTech/relavium-portal --workflow helsinki-test.yml --event workflow_dispatch --limit 3
 ```
 
 The workflow runs `pnpm run ci` on Node 22.23.1 with the frozen lock, Bun, [sandboxed Chrome](development-environment.md#reproduce-locally) and disposable PostgreSQL. The [preview check](../../tools/preview.mjs) runs through `pnpm run check:preview` and verifies both UI manifests, revision, input fingerprint, lock digest and all six file hashes. Portal and Admin move together. The private Caddyfile stays under operator control. Neither the worker nor API, gateway, database or test credentials enter the bundle. API and gateway keep their authenticated 503 responses. Before enabling either endpoint, qualify its separate runtime, identity, data isolation, health check and rollback under P00-07. Never copy a Bun service into a static UI root.
 
-The deployment job downloads the checked archive, verifies SHA-256, rejects stale commits and uses `test-portal` on TCP 2224. Only the GitHub environment holds `TEST_DEPLOY_KEY`. Its variables are `TEST_DEPLOY_HOST` and `TEST_KNOWN_HOSTS`. Never use operator keys or browser passwords in Actions. The archive expires after seven days. The runner verifies the expected anonymous HTTPS 401. Run `sh infra/hetzner/check-preview.sh` on the operator workstation to confirm authenticated behavior.
+The deployment job downloads the checked archive, verifies SHA-256, rejects stale commits and uses `test-portal` on TCP 2225 through [the private link](../../infra/hetzner/test-deploy/README.md#portal-private-transport). Keep the separate SSH and tunnel secrets in the Portal test environment. Never use operator keys or browser passwords in Actions. The archive expires after seven days. The runner verifies the expected anonymous HTTPS 401. Run `sh infra/hetzner/check-preview.sh` on the operator workstation to confirm authenticated behavior.
 
 **Recovery.** The receiver restores the previous pointer on a failed activation check. A runner network failure after activation can leave the new release active. Inspect `ci/active` and `ci/previous` before deciding. The following commands are for the operator on the VM. Run the last line only to reverse a completed publication with a known previous release.
 
@@ -81,7 +81,7 @@ The deployment job downloads the checked archive, verifies SHA-256, rejects stal
 cd /opt/relavium-previews/portal
 readlink ci/active
 readlink ci/previous
-sudo -u test-portal env -i /usr/bin/python3 -I /usr/local/libexec/test-deploy/receive.py rollback
+sudo -u test-portal env -i /usr/bin/python3 -I /usr/local/libexec/test-deploy/portal/receive.py rollback
 ```
 
 Recheck the test URL and both live sites. Keep `current -> ci/active` and the root-owned `baseline` link intact. Before the first successful test publication, `ci/previous` is absent. A rollback requires an intact distinct previous target. If only the active directory disappeared, recovery still works and removes the dangling previous pointer. Otherwise it swaps the two releases. If neither is usable, stop dispatch and have the operator verify the root-owned baseline and the six UI files, restore that pair under the original link layout, recheck the private origins and HTTPS, then reconcile both pointers. Ordinary publication still requires an intact active pair.

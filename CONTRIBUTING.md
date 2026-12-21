@@ -6,7 +6,7 @@ For a new checkout see [environment preparation](docs/runbooks/development-envir
 
 ## Before opening a change
 
-- Read the current branch and working tree. Preserve parallel edits. The owner has deferred branch protection for this private repository. Follow the actual remote policy and the separate [test deployment approval rules](docs/runbooks/helsinki-preview.md#publish-to-helsinki-test).
+- Read the current branch and working tree. Preserve parallel edits. The owner has deferred branch protection for this private repository. Work on `development` and review a PR into `Master`. A merge runs checks only. Follow [ADR-0011](docs/decisions/0011-portal-test-delivery.md) and the [owner dispatch procedure](docs/runbooks/helsinki-preview.md#publish-to-helsinki-test) for a test publication.
 - Scope a review to a coherent behavior. Include necessary consumer fixtures, references, rollout and reversal. Avoid unrelated file regeneration, dependency updates or workbook edits.
 - For documentation, check links from the containing document, examples and dependency reachability. For code after authorization, include actual build and test results under the [verification standard](docs/standards/testing.md).
 - Use a descriptive Conventional Commit subject scoped to the affected area, such as `docs(billing): clarify refund eligibility`. Include task and decision IDs in the change description. Use [the review template](docs/templates/change-review.md).

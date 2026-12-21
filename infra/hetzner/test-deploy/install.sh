@@ -43,7 +43,8 @@ install -d -o root -g root -m 0755 "$lib" "$config" "$private" /var/empty/test-d
 install -o root -g root -m 0644 receive.py website-deploy.py catalog-deploy.py "$lib/"
 install -o root -g root -m 0644 Caddyfile "$private/"
 [[ $(stat -c '%u:%g:%a' "$private/Caddyfile") == 0:0:644 ]] || fail "Unexpected configuration owner or mode."
-install -o root -g root -m 0644 sshd.conf "${keys[@]}" "$config/"
+# Portal has a separate listener and key store on the private link.
+install -o root -g root -m 0644 sshd.conf keys/test-{website,catalog,uptimefinch}.keys "$config/"
 install -o root -g root -m 0440 test-uptimefinch.sudoers /etc/sudoers.d/test-uptimefinch
 install -d -m 0755 /etc/systemd/system/uptimefinch-preview.service.d
 install -m 0644 uptimefinch-sandbox.conf /etc/systemd/system/uptimefinch-preview.service.d/50-test-sandbox.conf

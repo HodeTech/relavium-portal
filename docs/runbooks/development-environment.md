@@ -17,7 +17,7 @@ pnpm install --offline --frozen-lockfile
 pnpm run ci
 ```
 
-This local CI entry point runs the checks below in order. The lock and application manifests govern the graph. The [Helsinki workflow](helsinki-preview.md#publish-to-helsinki-test) uses this same local suite on a GitHub-hosted Linux runner. Only a maintainer dispatch can publish the two isolated UI builds.
+This local CI entry point runs the checks below in order. The lock and application manifests govern the graph. The [Helsinki workflow](helsinki-preview.md#publish-to-helsinki-test) uses this same local suite on a GitHub-hosted Linux runner. Only a fresh owner dispatch for a reviewed `Master` commit can publish the two isolated UI builds.
 
 | Command | Check |
 | --- | --- |
@@ -43,7 +43,7 @@ The launcher stops the writer and cleans up its scratch directory on normal comp
 
 Run `pnpm run check:preview` after a full build from a clean reviewed checkout. The command checks local consistency and loads the referenced module and stylesheet in offline Chromium. It checks local `apps/{portal,admin}/dist` directories against Git, input fingerprints, lockfile and manifest digests. The [Helsinki server](../../infra/hetzner/Caddyfile) serves two manifest-free roots under the same release pointer. The local rollback test switches a temporary Portal pointer independently. Verify a real preview reversal separately, including the Admin root. Each root has one index, one script and one stylesheet. Compare the six listed paths and hashes to the intended release. Keep manifests, credentials, server configuration and services outside those roots. This command neither packages nor uploads files. The local suite also rehearses rejection of extra files, altered bytes and links. Keep the prior revision for rollback.
 
-Run `(cd infra/hetzner/test-deploy && python3 -B -m unittest)` for offline receiver, operator, deployment policy and rollback checks. The policy tests require `jq` and evaluate synthetic GitHub settings without making any API requests. On the authorized workstation only, follow the [shared host procedure](../architecture/helsinki-test.md#publishing-and-future-services) after the clean build. Run the health check before comparing files and follow [the dispatch rules](helsinki-preview.md#publish-to-helsinki-test). Leave the release selected on a match. Keep credentials and remote requests outside local CI.
+Run `(cd infra/hetzner/test-deploy && python3 -B -m unittest)` for offline receiver, operator, deployment policy and rollback checks. The policy tests require Bash, `jq` and `sha256sum` and evaluate synthetic GitHub settings without making any API requests. On the authorized workstation only, follow the [shared host procedure](../architecture/helsinki-test.md#publishing-and-future-services) after the clean build. Run the health check before comparing files and follow [the dispatch rules](helsinki-preview.md#publish-to-helsinki-test). Leave the release selected on a match. Keep credentials and remote requests outside local CI.
 
 For byte parity with the first Helsinki source use `pnpm run check:preview --baseline`. This additionally compares all six files to [independently rebuilt digests](../../tests/fixtures/preview-1143552.json) from clean `1143552`. Treat this as a historical regression check only. After intentional UI changes, obtain a separate reviewed digest record before promotion. Keep the prior evidence. Neither a self-reported manifest nor a local comparison proves what a remote server actually serves.
 

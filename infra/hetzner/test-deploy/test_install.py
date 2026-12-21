@@ -128,6 +128,14 @@ class Service(unittest.TestCase):
         for bad in ["", "ListenAddress 0.0.0.0", "ListenAddress ::", config+"ListenAddress ::"]:
             with self.assertRaises(ValueError):
                 prepare.check_listener(bad)
+        self.assertNotIn("test-portal", config)
+        private = (HERE / "portal-sshd.conf").read_text()
+        prepare.check_listener(private)
+        self.assertIn("ListenAddress 10.203.77.1\n", private)
+        self.assertIn("Port 2225\n", private)
+        self.assertIn("AllowUsers test-portal@10.203.77.2\n", private)
+        self.assertIn("AuthorizedKeysFile /etc/ssh/portal-test/%u.keys", private)
+        self.assertIn("BindsTo=wg-quick@wg-portal.service", (HERE / "portal-test-sshd.service").read_text())
         self.assertIn("ListenAddress 127.0.0.1", config)
         self.assertIn("StrictModes yes", config)
         self.assertIn("MaxStartups 5:30:12", config)

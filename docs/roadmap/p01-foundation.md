@@ -34,6 +34,8 @@ Define independently testable builds for portal, admin, API, gateway and backgro
 
 **Depends on** [P01-01](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices), [R5-01](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts).
 
+**Schedule · 2026-12-21.** Resume the remaining Relavium work [after the MVP release](handoffs.md#resume-after-the-relavium-mvp). Preserve the isolated examples and the acceptance criteria below.
+
 Own the service contracts for accounts, device approval, offer views, admission, streaming, errors, withdrawal, usage and payment events. Include a bounded customer charge or verified plan basis for local budget checks, opaque route and price references, and an authenticated status lookup for uncertain attempts. Agree on which requests can be repeated, version negotiation, expiry, monetary precision, request identity, redaction and unsupported features.
 
 **Acceptance.** Issue versioned examples for successful, stale, unauthenticated, denied, interrupted and duplicate requests. Include the [spending permissions](../reference/service-contracts.md#spending-permissions) read and independent mutations, conflicting edits and revocation between reservation and dispatch. Include F14 pending and terminal case revisions with separate consent and F17 absent, unopened, active, exhausted and uncertain windows. Relavium can consume the account and window examples offline. Keep concrete formats in the designated reference home.
@@ -44,6 +46,8 @@ Own the service contracts for accounts, device approval, offer views, admission,
 
 **Depends on** [P01-02](p01-foundation.md#p01-02-separate-application-releases), [P01-03](p01-foundation.md#p01-03-publish-consumer-agreements).
 
+After P01-03 acceptance, complete the [remaining storage review and retest](handoffs.md#resume-after-the-relavium-mvp) against the agreed contracts.
+
 Give accounts, billing owners, devices, grants, purchases, invoices, usage and corrections stable identities. Plan transactional migrations, row-level isolation, separate service roles, immutable financial history, event delivery and replay protection.
 
 **Acceptance.** Test two tenants including identical external identifiers, wrong-role access, worker retries, migration and restoration. A second delivery has one business effect and historical postings stay explainable.
@@ -52,7 +56,7 @@ Give accounts, billing owners, devices, grants, purchases, invoices, usage and c
 
 **Depends on** [P01-02](p01-foundation.md#p01-02-separate-application-releases).
 
-Keep the [existing Helsinki test host](../architecture/helsinki-test.md) separate from production and connected staging. Use [Option B approved in ADR-0010](../decisions/0010-pilot-production.md) as the [production architecture](../architecture/production.md). Defer paid allocation and installation until the application is ready and the owner approves an exact quote and scope. Use the [readiness and incident plan](../runbooks/production-readiness.md) for certificates, private routes, access controls, secret custody, backup destinations and independent UptimeFinch coverage. Portal, Admin and API may share an application VM with separate host names, listeners, processes, service identities and resource limits. Keep streaming gateways on separate VMs. Prepare synthetic test traffic and a provider simulator.
+Keep the [existing Helsinki test host](../architecture/helsinki-test.md) separate from production and connected staging. Use [ADR-0011](../decisions/0011-portal-test-delivery.md) for owner-approved test publications. Use [Option B approved in ADR-0010](../decisions/0010-pilot-production.md) as the [production architecture](../architecture/production.md). Defer paid allocation and installation until the application is ready and the owner approves an exact quote and scope. Use the [readiness and incident plan](../runbooks/production-readiness.md) for certificates, private routes, access controls, secret custody, backup destinations and independent UptimeFinch coverage. Portal, Admin and API may share an application VM with separate host names, listeners, processes, service identities and resource limits. Keep streaming gateways on separate VMs. Prepare synthetic test traffic and a provider simulator.
 
 **Acceptance.** Record the chosen sizes and quoted costs, approved access matrix, deployment order and reversal procedure. A staging environment cannot contact live checkout or spend production model funds.
 

@@ -1,9 +1,10 @@
 """Offline checks of the operator scripts using disposable commands and filesystem fixtures."""
 import json
 from pathlib import Path
-import re
+import os
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 HETZNER = Path(__file__).resolve().parents[1]
@@ -78,7 +79,7 @@ echo "$status"
             directory.mkdir(parents=True)
             for metric in ("cpu.stat", "memory.events", "memory.pressure", "pids.current", "pids.events"):
                 (directory / metric).write_text("0\n")
-        for name in ("portal", "uptimefinch", "uptimefinch-commercial", "statustide"):
+        for name in ("portal", "uptimefinch", "uptimefinch-commercial"):
             (self.root / "opt/relavium-previews" / name).mkdir(parents=True)
         for name in ("uptimefinch-helsinki", "uptimefinch-helsinki-workforce"):
             (self.root / "var/lib" / name).mkdir(parents=True)
@@ -154,28 +155,137 @@ esac
 
 
 class Dispatch(unittest.TestCase):
-    def test_environment_policy(self):
-        source = (HETZNER.parents[1] / ".github/workflows/helsinki-test.yml").read_text()
-        env, branch = re.findall(r"jq -e '([^']+)' >/dev/null", source)
+    """Run the workflow guards verbatim against synthetic API replies."""
 
-        def permits(predicate, payload):
-            result = subprocess.run(["jq", "-e", predicate], input=json.dumps(payload),
-                                    capture_output=True, text=True, timeout=5)
-            self.assertIn(result.returncode, (0, 1), result.stderr)
-            return result.returncode == 0
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.source = (HETZNER.parents[1] / ".github/workflows/helsinki-test.yml").read_text()
+        self.sha = "a" * 40
+        self.repo = "HodeTech/relavium-portal"
+        self.env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=temp.name, READY="true",
+                        GITHUB_EVENT_PATH=str(self.root / "event"), OPERATION="probe",
+                        GITHUB_REPOSITORY=self.repo, GITHUB_REPOSITORY_ID="1501264610",
+                        GITHUB_ACTOR="cemililik", GITHUB_ACTOR_ID="10156320",
+                        GITHUB_TRIGGERING_ACTOR="cemililik", GITHUB_RUN_ATTEMPT="1",
+                        GITHUB_REF="refs/heads/Master", GITHUB_SHA=self.sha, APPROVED=self.sha,
+                        EXPECTED="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        (self.root / "release").mkdir()
+        (self.root / "release/test.tar").touch()
+        self.pr = dict(merged_at="2026-12-21", merge_commit_sha=self.sha,
+                       head=dict(repo=dict(full_name=self.repo), ref="development", sha="b" * 40),
+                       base=dict(repo=dict(full_name=self.repo), ref="Master"))
+        self.check = dict(app=dict(id=12526), name="SonarCloud Code Analysis", conclusion="success")
+        policy = dict(custom_branch_policies=True, protected_branches=False)
+        self.results = dict(event=dict(repository=dict(private=True)),
+                            environment=dict(deployment_branch_policy=policy),
+                            targets=dict(total_count=1, branch_policies=[dict(name="Master", type="branch")]),
+                            pulls=[self.pr], checks=dict(check_runs=[self.check]),
+                            runs=dict(workflow_runs=[dict(head_sha=self.sha, conclusion="success")]))
 
-        rule = dict(type="required_reviewers", prevent_self_review=True, reviewers=[{"id": 1}])
-        policy = dict(deployment_branch_policy={"custom_branch_policies": True},
-                      protection_rules=[rule])
-        self.assertFalse(permits(env, policy))
-        self.assertFalse(permits(env, dict(policy, can_admins_bypass=True)))
-        policy["can_admins_bypass"] = False
-        self.assertTrue(permits(env, policy))
-        for rules in ([], [dict(rule, reviewers=[])], [dict(rule, prevent_self_review=False)]):
-            self.assertFalse(permits(env, dict(policy, protection_rules=rules)))
+    def script(self, name):
+        step = self.source.split("      - name: " + name, 1)[1].split("\n      - ", 1)[0]
+        return textwrap.dedent(step.split("        run: |\n", 1)[1])
 
-        development = dict(name="development", type="branch")
-        self.assertTrue(permits(branch, dict(total_count=1, branch_policies=[development])))
-        for targets in ([], [dict(development, type="tag")], [dict(development, name="Master")],
-                        [development, dict(development, name="*")]):
-            self.assertFalse(permits(branch, dict(total_count=len(targets), branch_policies=targets)))
+    def permits(self, name, responses=None, **env):
+        for key, value in (self.results | (responses or {})).items():
+            (self.root / key).write_text(json.dumps(value))
+        script = self.script(name)
+        stub = """
+gh() {
+  case "$2" in
+    */environments/helsinki-test) cat "$RUNNER_TEMP/environment";;
+    */deployment-branch-policies) cat "$RUNNER_TEMP/targets";;
+    */commits/"$GITHUB_SHA"/pulls) cat "$RUNNER_TEMP/pulls";;
+    */commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs*) cat "$RUNNER_TEMP/checks";;
+    */runs*event=push*branch=Master*head_sha="$GITHUB_SHA"*) cat "$RUNNER_TEMP/runs";;
+    */git/ref/heads/Master) echo "${HEAD_SHA:-$GITHUB_SHA}";;
+    *) exit 90;;
+  esac
+}
+"""
+        result = subprocess.run(["bash", "-c", stub + script], env=self.env | env,
+                                capture_output=True, text=True, timeout=8)
+        self.assertNotEqual(result.returncode, 90, result.stderr)
+        return result.returncode == 0
+
+    def test_owner_dispatch(self):
+        step = "Require a new owner"
+        self.assertTrue(self.permits(step))
+        self.assertTrue(self.permits(step, OPERATION="publish"))
+        self.assertFalse(self.permits(step, dict(event=dict(repository=dict(private=False)))))
+        for key, value in dict(GITHUB_REPOSITORY="another", GITHUB_REPOSITORY_ID="0",
+                               GITHUB_ACTOR="another", GITHUB_ACTOR_ID="0",
+                               GITHUB_TRIGGERING_ACTOR="another", GITHUB_RUN_ATTEMPT="2",
+                               OPERATION="rollback", APPROVED="b" * 40).items():
+            with self.subTest(key=key):
+                self.assertFalse(self.permits(step, **{key: value}))
+        for ref in ("refs/heads/development", "refs/heads/master", "refs/tags/Master"):
+            self.assertFalse(self.permits(step, GITHUB_REF=ref))
+
+    def test_release_eligibility(self):
+        step = "Require the merged PR"
+        self.assertTrue(self.permits(step))
+        self.assertTrue(self.permits(step, READY="probe"))
+        self.assertFalse(self.permits(step, READY="probe", OPERATION="publish"))
+        self.assertTrue(self.permits(step, OPERATION="publish"))
+        for change in [dict(READY="false"), dict(GITHUB_RUN_ATTEMPT="2"),
+                       dict(HEAD_SHA="c" * 40), dict(EXPECTED="0" * 64)]:
+            self.assertFalse(self.permits(step, **change))
+        for response in [
+            dict(environment={}),
+            dict(targets=dict(self.results["targets"], total_count=2)),
+            dict(targets=dict(total_count=1, branch_policies=[dict(name="Master", type="tag")])),
+            dict(targets=dict(total_count=1, branch_policies=[dict(name="development", type="branch")])),
+            dict(pulls=[]), dict(pulls=[dict(self.pr, merged_at=None)]),
+            dict(pulls=[dict(self.pr, merge_commit_sha="b" * 40)]),
+            dict(pulls=[dict(self.pr, head=dict(self.pr["head"], repo=dict(full_name="fork")))]),
+            dict(pulls=[dict(self.pr, head=dict(self.pr["head"], ref="test"))]),
+            dict(checks=dict(check_runs=[dict(self.check, app=dict(id=1))])),
+            dict(checks=dict(check_runs=[dict(self.check, conclusion="failure")])),
+            dict(runs=dict(workflow_runs=[dict(head_sha=self.sha, conclusion="failure")])),
+            dict(runs=dict(workflow_runs=[dict(head_sha="b" * 40, conclusion="success")]))
+        ]:
+            with self.subTest(response=response):
+                self.assertFalse(self.permits(step, response))
+
+    def test_private_transport(self):
+        # Stub every network and privilege boundary. Log commands using synthetic inputs only.
+        script = r"""
+gh() { echo "${HEAD_SHA:-$GITHUB_SHA}"; }
+sudo() {
+  echo "$*" >> "$RUNNER_TEMP/calls"
+  [[ "$1" != wg || -z "${BROKEN:-}" ]] || return 1
+}
+ssh() {
+  echo "$*" >> "$RUNNER_TEMP/calls"
+  cat > "$RUNNER_TEMP/upload"
+}
+""" + self.script("Use only the approved")
+        env = dict(self.env, DEPLOY_HOST="192.0.2.77", KNOWN_HOSTS="fixture", TEST_KEY="fixture",
+                   TUNNEL_KEY="fixture", SERVER_KEY="fixture", DIGEST="d" * 64, TMPDIR=str(self.root))
+        (self.root / "release/test.tar").write_text("test data")
+        for change in [{}, dict(OPERATION="publish"), dict(TUNNEL_KEY=""), dict(BROKEN="yes"),
+                       dict(HEAD_SHA="c" * 40), dict(OPERATION="rollback")]:
+            with self.subTest(change=change):
+                calls = self.root / "calls"
+                calls.write_text("")
+                result = subprocess.run(["bash", "-c", script], env=env | change, capture_output=True,
+                                        text=True, timeout=5)
+                log = calls.read_text()
+                self.assertNotIn("2224", log)
+                if "link add" in log:
+                    self.assertTrue(log.endswith("ip link del wg-portal\n"))
+                if change and change != dict(OPERATION="publish"):
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("test-portal@", log)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("allowed-ips 10.203.77.1/32", log)
+                self.assertIn("ip route add 10.203.77.1/32 dev wg-portal", log)
+                self.assertIn("-p 2225", log)
+                self.assertIn("StrictHostKeyChecking=yes", log)
+                command = f'publish {self.sha} {env["DIGEST"]}' if change else "probe"
+                self.assertIn("test-portal@10.203.77.1 " + command, log)
+                self.assertEqual((self.root / "upload").read_text(), "test data" if change else "")

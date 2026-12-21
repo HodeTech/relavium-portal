@@ -2,7 +2,20 @@ name: Helsinki test · Portal and Admin
 
 on:
   workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: 'Reviewed development PR merge on Master (full 40-character SHA)'
+        type: string
+        required: true
+      operation:
+        description: 'Probe checks access only. Publish approves this revision for the test UI pair.'
+        type: choice
+        options: [probe, publish]
+        required: true
+        default: probe
   pull_request:
+  push:
+    branches: [Master]
 
 permissions:
   contents: read
@@ -17,37 +30,23 @@ jobs:
       PORTAL_BROWSER: chrome
     permissions:
       contents: read
-      actions: read
     outputs:
       name: ${{ steps.bundle.outputs.name }}
       digest: ${{ steps.bundle.outputs.digest }}
     steps:
-      - name: Require an authorized development dispatch
-        if: >-
-          github.event_name == 'workflow_dispatch' &&
-          (github.repository != 'HodeTech/relavium-portal' ||
-           github.ref != 'refs/heads/development' ||
-           github.event.repository.private != true ||
-           github.actor != 'cemililik' ||
-           github.triggering_actor != 'cemililik')
-        run: |
-          echo "::error::Dispatch from development in the private repository as the approved maintainer."
-          exit 1
-      - name: Confirm independent deployment approval is configured
+      - name: Require a new owner dispatch on the exact approved Master commit
         if: github.event_name == 'workflow_dispatch'
         env:
-          GH_TOKEN: ${{ github.token }}
+          APPROVED: ${{ inputs.approved_sha }}
+          OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          env_path="repos/$GITHUB_REPOSITORY/environments/helsinki-test"
-          gh api "$env_path" | jq -e '
-            .can_admins_bypass == false and
-            .deployment_branch_policy.custom_branch_policies == true and
-            any(.protection_rules[]; .type == "required_reviewers" and
-              .prevent_self_review == true and (.reviewers | length) > 0)' >/dev/null
-          gh api "$env_path/deployment-branch-policies" | jq -e '
-            .total_count == 1 and .branch_policies[0].name == "development" and
-            .branch_policies[0].type == "branch"' >/dev/null
+          [[ "$GITHUB_REPOSITORY" == HodeTech/relavium-portal && "$GITHUB_REPOSITORY_ID" == 1501264610 ]] || exit 1
+          [[ "$GITHUB_ACTOR" == cemililik && "$GITHUB_ACTOR_ID" == 10156320 ]] || exit 1
+          [[ "$GITHUB_TRIGGERING_ACTOR" == cemililik && "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          [[ "$GITHUB_REF" == refs/heads/Master && "$APPROVED" =~ ^[0-9a-f]{40}$ && "$APPROVED" == "$GITHUB_SHA" ]] || exit 1
+          [[ "$OPERATION" == probe || "$OPERATION" == publish ]] || exit 1
+          jq -e '.repository.private == true' "$GITHUB_EVENT_PATH" >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -67,7 +66,7 @@ jobs:
       - name: Package only the two verified web roots
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
           pnpm run check:preview
           for app in portal admin; do
             mkdir -p "$RUNNER_TEMP/ui/$app/assets"
@@ -80,8 +79,8 @@ jobs:
         id: bundle
         run: |
           set -euo pipefail
-          [[ -s "$RUNNER_TEMP/test.tar" ]]
-          [[ "$(stat -c %s "$RUNNER_TEMP/test.tar")" -le 16777216 ]]
+          [[ -s "$RUNNER_TEMP/test.tar" ]] || exit 1
+          [[ "$(stat -c %s "$RUNNER_TEMP/test.tar")" -le 16777216 ]] || exit 1
           echo "name=test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "digest=$(sha256sum "$RUNNER_TEMP/test.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -93,17 +92,24 @@ jobs:
           retention-days: 7
 
   deploy:
-    name: Publish to Helsinki test only
+    name: Approved Helsinki test operation
     needs: build
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'HodeTech/relavium-portal' &&
-      github.ref == 'refs/heads/development' &&
+      github.ref == 'refs/heads/Master' &&
+      github.run_attempt == 1 &&
+      inputs.approved_sha == github.sha &&
       github.event.repository.private == true &&
       github.actor == 'cemililik' &&
       github.triggering_actor == 'cemililik'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      checks: read
     environment:
       name: helsinki-test
       url: https://test-portal.relavium.ai/
@@ -116,52 +122,103 @@ jobs:
         with:
           name: ${{ needs.build.outputs.name }}
           path: ${{ runner.temp }}/release
-      - name: Reject a superseded revision or changed archive
+      - name: Require the merged PR, its quality gate, Master CI and the test environment
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ needs.build.outputs.digest }}
+          READY: ${{ vars.HELSINKI_TEST_READY }}
+          OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/development" --jq .object.sha)
-          [[ "$GITHUB_SHA" == "$head_sha" ]] || { echo "::error::Run again on the new development HEAD"; exit 1; }
-          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          [[ "$READY" == true || ( "$READY" == probe && "$OPERATION" == probe ) ]] || exit 1
+          repo="repos/$GITHUB_REPOSITORY"
+          env_path="$repo/environments/helsinki-test"
+          gh api "$env_path" | jq -e '
+            .deployment_branch_policy == {custom_branch_policies:true, protected_branches:false}' >/dev/null
+          gh api "$env_path/deployment-branch-policies" | jq -e '
+            .total_count == 1 and .branch_policies[0].name == "Master" and
+            .branch_policies[0].type == "branch"' >/dev/null
+          source=$(gh api "$repo/commits/$GITHUB_SHA/pulls" | jq -er '
+            [.[] | select(.merged_at and .merge_commit_sha == env.GITHUB_SHA and
+              .head.repo.full_name == env.GITHUB_REPOSITORY and .head.ref == "development" and
+              .base.repo.full_name == env.GITHUB_REPOSITORY and .base.ref == "Master")] |
+            select(length == 1) | .[0].head.sha')
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          gh api "$repo/commits/$source/check-runs?filter=latest&per_page=100" | jq -e '
+            [.check_runs[] | select(.app.id == 12526 and .name == "SonarCloud Code Analysis")] |
+            length == 1 and .[0].conclusion == "success"' >/dev/null
+          gh api "$repo/actions/workflows/helsinki-test.yml/runs?event=push&branch=Master&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -e '.workflow_runs[0] | .head_sha == env.GITHUB_SHA and .conclusion == "success"' >/dev/null
+          [[ "$(gh api "$repo/git/ref/heads/Master" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 1
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || exit 1
           cd "$RUNNER_TEMP/release"
           printf '%s  test.tar\n' "$EXPECTED" | sha256sum --check -
-      - name: Publish using the dedicated test identity
+      - name: Prepare the private transport
+        run: |
+          set -euo pipefail
+          if ! command -v wg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends wireguard-tools
+          fi
+      - name: Use only the approved operation and the dedicated test identity
         env:
+          OPERATION: ${{ inputs.operation }}
           DEPLOY_HOST: ${{ vars.TEST_DEPLOY_HOST }}
           KNOWN_HOSTS: ${{ vars.TEST_KNOWN_HOSTS }}
+          GH_TOKEN: ${{ github.token }}
           TEST_KEY: ${{ secrets.TEST_DEPLOY_KEY }}
+          TUNNEL_KEY: ${{ secrets.TEST_TUNNEL_KEY }}
+          SERVER_KEY: ${{ vars.TEST_TUNNEL_PUBLIC_KEY }}
           DIGEST: ${{ needs.build.outputs.digest }}
         run: |
           set -euo pipefail
           : "${DEPLOY_HOST:?}" "${KNOWN_HOSTS:?}" "${TEST_KEY:?}" "${DIGEST:?}"
+          : "${TUNNEL_KEY:?}" "${SERVER_KEY:?}"
+          [[ "$DEPLOY_HOST" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || exit 1
           umask 077
           dir=$(mktemp -d)
           trap 'rm -rf "$dir"' EXIT
           trap 'exit 1' HUP INT TERM
           printf '%s\n' "$TEST_KEY" > "$dir/key"
-          unset TEST_KEY
+          printf '%s\n' "$TUNNEL_KEY" > "$dir/tunnel"
+          unset TEST_KEY TUNNEL_KEY
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
-          ssh -F /dev/null -T -p 2224 -i "$dir/key" \
+          case "$OPERATION" in
+            probe) command=probe; input=/dev/null ;;
+            publish) command="publish $GITHUB_SHA $DIGEST"; input="$RUNNER_TEMP/release/test.tar" ;;
+            *) exit 1 ;;
+          esac
+          sudo ip link add wg-portal type wireguard
+          trap 'rm -rf "$dir"; sudo ip link del wg-portal' EXIT
+          sudo wg set wg-portal private-key "$dir/tunnel" peer "$SERVER_KEY" \
+            endpoint "$DEPLOY_HOST:51820" allowed-ips 10.203.77.1/32
+          sudo ip address add 10.203.77.2/32 dev wg-portal
+          sudo ip link set dev wg-portal mtu 1380 up
+          sudo ip route add 10.203.77.1/32 dev wg-portal
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/Master" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 1
+          unset GH_TOKEN
+          ssh -F /dev/null -T -p 2225 -i "$dir/key" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$dir/known_hosts" -o ConnectTimeout=15 \
-            -- "test-portal@$DEPLOY_HOST" "publish $GITHUB_SHA $DIGEST" < "$RUNNER_TEMP/release/test.tar"
+            -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
+            -- test-portal@10.203.77.1 "$command" < "$input"
       - name: Flag a concurrent update after publication
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/development" --jq .object.sha)
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/Master" --jq .object.sha)
           [[ "$GITHUB_SHA" == "$head_sha" ]] || {
             echo "::error::Branch advanced during publication. Inspect active and previous releases before retrying."
             exit 1
           }
       - name: Check the public HTTPS challenges without credentials
+        env:
+          OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
           for host in test-portal.relavium.ai test-admin.relavium.ai test-api.relavium.ai test-gateway.relavium.ai; do
             status=$(curl -q -sS --max-time 15 --retry 2 -o /dev/null -w '%{http_code}' "https://$host/")
             [[ "$status" == 401 ]] || { echo "::error::Unexpected $host HTTP $status"; exit 1; }
           done
-          echo "Published $GITHUB_SHA to Helsinki test." >> "$GITHUB_STEP_SUMMARY"
+          echo "Helsinki test · $OPERATION · $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

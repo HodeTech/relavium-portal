@@ -1,0 +1,14 @@
+[Unit]
+Description=Private Portal and Admin test publication listener
+BindsTo=wg-quick@wg-portal.service
+After=wg-quick@wg-portal.service
+
+[Service]
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0755 /run/sshd
+ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/portal-test/sshd.conf
+ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/portal-test/sshd.conf
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

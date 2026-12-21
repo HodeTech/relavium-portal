@@ -41,10 +41,10 @@ for unit in caddy.service "$slice"/*.service; do
   if [ "$unit" != caddy.service ]; then counters "$unit"; fi
 done
 
-# Include retained releases, the earlier reader if present, and persistent commercial state.
+# Include retained releases, and persistent commercial state.
 for root in /opt/relavium-previews/website /opt/relavium-previews/catalog \
   /opt/relavium-previews/portal /opt/relavium-previews/uptimefinch \
-  /opt/relavium-previews/uptimefinch-commercial /opt/relavium-previews/statustide \
+  /opt/relavium-previews/uptimefinch-commercial \
   /var/lib/uptimefinch-helsinki /var/lib/uptimefinch-helsinki-workforce; do
   if [ -d "$root" ]; then
     du -skx "$root"
@@ -64,7 +64,7 @@ for root in /opt/relavium-previews/website /opt/relavium-previews/catalog \
   else
     printf 'No directory at %s\n' "$root"
     case "$root" in
-      */statustide|*/website|*/catalog) ;; # Optional snapshots and earlier reader.
+      */website|*/catalog) ;; # Optional snapshots.
       *) missing=1 ;;
     esac
   fi

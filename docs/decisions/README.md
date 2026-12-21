@@ -16,6 +16,7 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0008 | [Private builds and local test services](0008-isolated-toolchain.md) | Accepted · P01 isolation only |
 | Portal ADR-0009 | [Isolated storage and recovery](0009-private-recovery.md) | Accepted · local rehearsal only |
 | Portal ADR-0010 | [Place the production pilot on Hetzner](0010-pilot-production.md) | Accepted · Option B architecture only · no allocation |
+| Portal ADR-0011 | [Approve a specific Master revision for the Helsinki test](0011-portal-test-delivery.md) | Accepted · Portal test only |
 
 ## Approved product amendments
 
