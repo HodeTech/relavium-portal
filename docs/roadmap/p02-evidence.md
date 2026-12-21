@@ -72,3 +72,13 @@ Require a new confirmation after a revision change. Clear a cancelled review eve
 **Workflow check.** Review previously missed an unconsumed approval and a draft differing from the persisted grant. Added those cases to [access review](../../.agents/skills/portal-review-access/SKILL.md) and linked the runnable suite. The [primary](../../.agents/skills/implement-task/SKILL.md) and [compatibility](../../.agents/skills/portal-implement-task/SKILL.md) entries still share one procedure. P00-08 permits the local capture exercise with these inputs. Switching to an actual identity sandbox requires P00-07.
 
 **Review request.** Inspect the [API](../../apps/api/src/access), [migrations](../../packages/database/migrations) and [browser scenarios](../../tools/accounts.mjs). Replay an approved but unconsumed grant through cancellation, recover an owner with a live session, then remove a staff assignment while that staff member has the case open. Confirm no new session, duplicated allowance or unauthorized action. Keep customer data and codes out of review evidence.
+
+## PR 2 validation
+
+**2026-12-21 · Codex · development.** Follow [PR 2](https://github.com/HodeTech/relavium-portal/pull/2) for the exact head and hosted checks. The handoff table above records the pre-PR baseline.
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| [Ubuntu validation](https://github.com/HodeTech/relavium-portal/actions/runs/50877429950) · 9a7e96a | The browser timed out on a touch action during a deliberately delayed device decision. | FAIL |
+| [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/157040385777) · 9a7e96a | New-code reliability missed the required A. Reviewed the pending-delivery promise and the scope of restored session removal. | FAIL |
+| Follow-up · Darwin arm64 · `pnpm build` and `pnpm test:accounts` | Apply the restore fence twice. One active device retires with one notice and owner history survives. Check keyboard focus and approval during the delayed view, retain ordinary touch approval, and use a promise for every send delay. | PASS |

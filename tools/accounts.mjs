@@ -17,6 +17,37 @@ const staff = connect("p_staff"),
   signals = connect("p_signal");
 const office = directory(staff);
 const { api, offer, messages, request, services } = lab(db);
+function contentType(file) {
+  if (file.endsWith(".css")) return "text/css";
+  if (file.endsWith(".js")) return "application/javascript";
+  return "text/html";
+}
+
+async function privateRequest(route, service, delivery) {
+  const req = route.request();
+  const action = req.postDataJSON().action;
+  if (action === "review" && delivery.unavailable)
+    return route.fulfill({ status: 503, json: { error: "unavailable" } });
+  if (action === "view" && delivery.view) {
+    delivery.arrived.resolve();
+    await delivery.view.promise;
+  }
+  if (action === "send") await delivery.readyToSend;
+  if (action === "signout" && delivery.signout === "before") return route.abort();
+  const res = await service.request(req.url(), {
+    method: req.method(),
+    headers: await req.allHeaders(),
+    body: req.postDataBuffer(),
+  });
+  if (action === "signout" && delivery.signout === "after") return route.abort();
+  if (action === "revoke" && delivery.revoke) return route.abort();
+  if (action === "send" && delivery.drop) return route.abort();
+  const headers = Object.fromEntries(res.headers);
+  const [cookie] = res.headers.getSetCookie();
+  if (cookie) headers["set-cookie"] = cookie;
+  return route.fulfill({ status: res.status, headers, body: await res.text() });
+}
+
 async function workspace(browser, name, width) {
   const origin = `https://${name}.invalid`;
   const manifest = validate(name);
@@ -27,34 +58,14 @@ async function workspace(browser, name, width) {
     hasTouch: true,
   });
   const faults = [];
-  const delivery = { signout: "normal", pause: null };
-  await context.route("**/*", async (route) => {
+  const delivery = { signout: "normal", readyToSend: Promise.resolve() };
+  const service = name === "admin" ? office.api : api;
+  await context.route("**/*", (route) => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin === origin) {
-      if (url.pathname.startsWith("/private/v1/") && req.method() === "POST") {
-        const action = req.postDataJSON().action;
-        if (action === "review" && delivery.unavailable)
-          return route.fulfill({ status: 503, json: { error: "unavailable" } });
-        if (action === "view" && delivery.view) {
-          delivery.arrived.resolve();
-          await delivery.view.promise;
-        }
-        if (action === "send" && delivery.pause) await delivery.pause;
-        if (action === "signout" && delivery.signout === "before") return route.abort();
-        const res = await (name === "admin" ? office.api : api).request(req.url(), {
-          method: req.method(),
-          headers: await req.allHeaders(),
-          body: req.postDataBuffer(),
-        });
-        if (action === "signout" && delivery.signout === "after") return route.abort();
-        if (action === "revoke" && delivery.revoke) return route.abort();
-        if (action === "send" && delivery.drop) return route.abort();
-        const headers = Object.fromEntries(res.headers);
-        const [cookie] = res.headers.getSetCookie();
-        if (cookie) headers["set-cookie"] = cookie;
-        return route.fulfill({ status: res.status, headers, body: await res.text() });
-      }
+      if (url.pathname.startsWith("/private/v1/") && req.method() === "POST")
+        return privateRequest(route, service, delivery);
       const key = ["/account", "/device", "/staff"].includes(url.pathname)
         ? "index.html"
         : url.pathname.slice(1);
@@ -66,16 +77,12 @@ async function workspace(browser, name, width) {
             "content-security-policy":
               "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
           },
-          contentType: key.endsWith(".css")
-            ? "text/css"
-            : key.endsWith(".js")
-              ? "application/javascript"
-              : "text/html",
+          contentType: contentType(key),
         });
       }
     }
     faults.push("outside fixture");
-    await route.abort();
+    return route.abort();
   });
   const page = await context.newPage();
   page.setDefaultTimeout(3500);
@@ -127,7 +134,7 @@ async function customer(browser, tr, width) {
   const input = page.getByLabel(tr ? "E-posta" : "Email", { exact: true });
   await input.fill(email);
   const pending = Promise.withResolvers();
-  delivery.pause = pending.promise;
+  delivery.readyToSend = pending.promise;
   delivery.drop = tr;
   await input.press("Enter");
   await page.locator("input:disabled").waitFor();
@@ -315,7 +322,11 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
       await page.clock.setFixedTime(new Date());
     } else {
       if (mode === "delayed") {
-        const release = await holdRead(delivery, () => approve.tap());
+        // Start from Deny. Exercise keyboard approval while the follow-up view is held.
+        // The normal grant path below independently exercises touch.
+        await page.keyboard.press("Tab");
+        assert.ok(await focused(approve));
+        const release = await holdRead(delivery, () => page.keyboard.press("Enter"));
         await page.clock.fastForward(4000);
         release();
         await page.clock.setFixedTime(new Date());

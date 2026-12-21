@@ -135,8 +135,8 @@ async function identity() {
   assert.equal((await request(view, other, portal)).headers.get("cache-control"), "no-store");
   await assert.rejects(db`select * from pilot.owners`, { code: "42501" });
 }
-async function migration(file: string, abort = false) {
-  await root.begin(async (tx) => {
+function migration(file: string, abort = false) {
+  return root.begin(async (tx) => {
     await tx.unsafe(readFileSync(`packages/database/migrations/${file}.sql`, "utf8")).simple();
     if (abort) throw new Error("interrupted");
   });
@@ -161,9 +161,19 @@ try {
     assert.ok((await staff`select from workforce.session`).length);
     const journal = await staff`select * from workforce.audit order by sequence`;
     assert.ok(journal.length > 0);
-    assert.equal((await root`select from pilot.devices where active`).length, 1);
+    const active = await root`select device from pilot.devices where active`;
+    assert.equal(active.length, 1);
+    const device = active[0]?.device;
+    assert.ok(device);
+    const disconnected = () =>
+      db`select from identity.notice where device=${device} and not connected`;
+    assert.equal((await disconnected()).length, 0);
     assert.equal((await db`select from identity."deviceCode" where status='approved'`).length, 1);
-    await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
+    const fence = readFileSync("packages/database/restore-access.sql", "utf8");
+    await root.unsafe(fence).simple();
+    assert.equal((await disconnected()).length, 1);
+    await root.unsafe(fence).simple();
+    assert.equal((await disconnected()).length, 1);
     assert.equal((await db`select from identity."deviceCode"`).length, 0);
     assert.equal((await root`select from pilot.devices where active`).length, 0);
     assert.equal((await staff`select from workforce.session`).length, 0);
