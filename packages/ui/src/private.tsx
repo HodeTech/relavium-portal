@@ -93,6 +93,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
   );
   const [user, setUser] = useState<T | null>();
+  const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
@@ -154,7 +155,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
               : reason,
           );
       } finally {
-        if (current()) setBusy(false);
+        if (current()) {
+          setBusy(false);
+          setChecking(false);
+        }
       }
     },
     [path, decode],
@@ -201,7 +205,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       void refresh();
     };
     const resume = () => {
-      if (!document.hidden && !busy) check();
+      if (!document.hidden && !busy) {
+        setChecking(true);
+        void refresh();
+      }
     };
     document.addEventListener("visibilitychange", resume);
     const expiry = window.setTimeout(check, Math.max(1, user.expires - Date.now()));
@@ -225,10 +232,11 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     document.documentElement.lang = lang;
     document.title = `Relavium Access · ${path === "account" ? "Portal" : lang === "en" ? "Admin" : "Yönetim"}`;
   }, [lang, path]);
-  return { user, busy, lang, setLang, error, setError, done, setDone, refresh, signout };
+  return { user, busy, checking, lang, setLang, error, setError, done, setDone, refresh, signout };
 }
 export function Frame({
   lang,
+  checking,
   staff = false,
   user,
   busy,
@@ -239,6 +247,7 @@ export function Frame({
   children,
 }: Readonly<{
   lang: Language;
+  checking: boolean;
   staff?: boolean;
   user: unknown;
   busy: boolean;
@@ -290,7 +299,9 @@ export function Frame({
             {tr ? "Durumu kontrol et" : "Check status"}
           </button>
         )}
-        <div aria-busy={busy}>{children}</div>
+        <div hidden={checking} aria-busy={busy}>
+          {children}
+        </div>
       </main>
     </>
   );

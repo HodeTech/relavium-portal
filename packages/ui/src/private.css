@@ -161,6 +161,14 @@ body:has(.workspace) {
 .workspace li {
   padding: 0.6rem 0.25rem;
 }
+.workspace .device-list {
+  list-style: none;
+  padding: 0;
+}
+.workspace .device-list li {
+  border-top: 1px solid #d0deda;
+  padding: 1rem 0;
+}
 .workspace li::marker {
   color: #076452;
   font-weight: bold;

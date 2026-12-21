@@ -124,14 +124,16 @@ function Editor({ user, busy, tr, send }: Props) {
             ))}
           </ul>
         )}
-        <button type="submit" disabled={busy || !dirty}>
-          {tr ? "Rolü kaydet" : "Save role"}
-        </button>
-        {dirty && (
-          <button type="reset" disabled={busy}>
-            {tr ? "Düzenlemeleri geri al" : "Discard changes"}
+        <div className="actions">
+          <button className="primary" type="submit" disabled={busy || !dirty}>
+            {tr ? "Rolü kaydet" : "Save role"}
           </button>
-        )}
+          {dirty && (
+            <button type="reset" disabled={busy}>
+              {tr ? "Düzenlemeleri geri al" : "Discard changes"}
+            </button>
+          )}
+        </div>
       </form>
       {current && (
         <fieldset>
@@ -197,11 +199,13 @@ function Console({
   tr,
   busy,
   refresh,
+  clearStatus,
 }: Readonly<{
   user: StaffView;
   tr: boolean;
   busy: boolean;
   refresh: (body?: unknown, message?: string) => Promise<unknown>;
+  clearStatus: () => void;
 }>) {
   const [why, setWhy] = useState("");
   const index = tr ? 1 : 0;
@@ -226,7 +230,7 @@ function Console({
     );
   };
   return (
-    <section>
+    <section onChangeCapture={clearStatus}>
       <h1>{tr ? "Personel erişimi" : "Staff access"}</h1>
       <p>
         {user.actor} · {tr ? "Yetki sürümü" : "Access revision"} {user.revision}
@@ -312,6 +316,7 @@ export function Admin() {
           tr={tr}
           busy={busy}
           refresh={refresh}
+          clearStatus={() => setDone("")}
         />
       )}
     </Frame>

@@ -12,8 +12,12 @@ export async function verifyOwners(db: postgres.Sql, seed = false) {
   const grants = await db`select * from workforce.assignment order by staff,resource,role`;
   const roles = await db`select * from workforce.role order by id`;
   const audit = await db`select * from workforce.audit order by sequence`;
+  const resources = await db`select id,scope,label from workforce.resource order by id`;
+  const directory = await db`select id,active,owner from workforce.principal order by id`;
+  const changes = await db`select * from workforce.directory_history order by revision`;
+  const policy = await db`select revision from workforce.policy`;
   const digest = createHash("sha256")
-    .update(JSON.stringify([rows, grants, roles, audit]))
+    .update(JSON.stringify([rows, grants, roles, audit, resources, directory, changes, policy]))
     .digest("hex");
   if (seed) writeFileSync(file, digest, { mode: 0o600, flag: "wx" });
   else assert.equal(readFileSync(file, "utf8"), digest);

@@ -51,9 +51,15 @@ export function Devices({ user, busy, refresh }: Props) {
   const [pending, setPending] = useState<ReturnType<typeof review.parse>>();
   const [expired, setExpired] = useState(false);
   const deny = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const focusCode = useRef(false);
   useLayoutEffect(() => {
     if (pending) deny.current?.focus();
-  }, [pending]);
+    else if (!busy && (expired || focusCode.current)) {
+      focusCode.current = false;
+      input.current?.focus();
+    }
+  }, [pending, expired, busy]);
   useEffect(() => {
     if (!pending) return;
     const timer = window.setTimeout(
@@ -71,11 +77,7 @@ export function Devices({ user, busy, refresh }: Props) {
   async function inspect(raw: FormDataEntryValue | null) {
     if (typeof raw !== "string") return;
     const result = review.safeParse(
-      await refresh(
-        { action: "review", ...owned, code: raw.trim().replace("-", "") },
-        tr ? "İsteği inceleyin." : "Review the request.",
-        false,
-      ),
+      await refresh({ action: "review", ...owned, code: raw.trim().replace("-", "") }, "", false),
     );
     if (result.success) {
       setExpired(false);
@@ -91,8 +93,9 @@ export function Devices({ user, busy, refresh }: Props) {
       : tr
         ? "Bağlantı reddedildi."
         : "Connection denied.";
-    await refresh({ action: "decide", ...owned, challenge: pending.challenge, approve }, message);
+    focusCode.current = true;
     setPending(undefined);
+    await refresh({ action: "decide", ...owned, challenge: pending.challenge, approve }, message);
   }
   return (
     <>
@@ -106,24 +109,40 @@ export function Devices({ user, busy, refresh }: Props) {
       {pending ? (
         <fieldset>
           <legend>{tr ? "Bağlantı isteği" : "Connection request"}</legend>
-          <strong>{pending.label}</strong>
-          <p>
-            {user.email} · {user.plan}
-          </p>
-          <p>
-            {tr ? "Son onay zamanı" : "Expires"} · {format.format(pending.expires)}
-          </p>
-          <p>
-            {tr
-              ? "Yalnızca kendi başlattığınız isteği onaylayın. Bağlantı model seçmez veya ücretli kullanımı açmaz."
-              : "Approve only a request you started. Connecting does not select a model or enable paid usage."}
-          </p>
+          <div id="request-details">
+            <strong>{pending.label}</strong>
+            <p>
+              {user.email} · {user.plan}
+            </p>
+            <p>
+              {tr ? "Son onay zamanı" : "Expires"} · {format.format(pending.expires)}
+            </p>
+            <p>
+              {tr
+                ? "Yalnızca kendi başlattığınız isteği onaylayın. Bağlantı model seçmez veya ücretli kullanımı açmaz."
+                : "Approve only a request you started. Connecting does not select a model or enable paid usage."}
+            </p>
+          </div>
+          {user.sharing === "verify" && (
+            <p>
+              {tr
+                ? "Onay için önce e-posta ile hesabınızı kurtarın."
+                : "Recover your account by email before approving."}
+            </p>
+          )}
           <div className="actions">
-            <button ref={deny} type="button" disabled={busy} onClick={() => void decide(false)}>
+            <button
+              aria-describedby="request-details"
+              ref={deny}
+              type="button"
+              disabled={busy}
+              onClick={() => void decide(false)}
+            >
               {tr ? "Reddet" : "Deny"}
             </button>
             <button
               className="primary"
+              aria-describedby="request-details"
               type="button"
               disabled={busy || user.sharing === "verify"}
               onClick={() => void decide(true)}
@@ -143,6 +162,7 @@ export function Devices({ user, busy, refresh }: Props) {
             {tr ? "CLI cihaz kodu" : "CLI device code"}
             <input
               name="code"
+              ref={input}
               disabled={busy}
               required
               minLength={8}
@@ -208,11 +228,11 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
     title.current?.focus();
   }
   async function disconnect() {
-    const ok = await refresh(
+    if (all) clear();
+    await refresh(
       { action: "revoke", device: revoke, ...owned },
       tr ? "Bağlantı kesildi." : "Disconnected.",
     );
-    if (ok && all) clear();
     setRevoke(undefined);
     title.current?.focus();
   }
@@ -241,7 +261,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
       {devices.length === 0 ? (
         <p>{tr ? "Bağlı cihaz yok." : "No connected devices."}</p>
       ) : (
-        <ul>
+        <ul className="device-list">
           {devices.map((item) => (
             <li key={item.device}>
               <strong>{describe(item)}</strong>
@@ -249,9 +269,10 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
               <button
                 type="button"
                 disabled={busy}
+                aria-label={`${tr ? "Bağlantıyı kes" : "Disconnect"} · ${describe(item)}`}
                 onClick={(e) => ask(item.device, e.currentTarget)}
               >
-                {tr ? "Bağlantıyı kes" : "Disconnect"} · {describe(item)}
+                {tr ? "Bağlantıyı kes" : "Disconnect"}
               </button>
             </li>
           ))}

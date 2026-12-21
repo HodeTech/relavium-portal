@@ -315,7 +315,12 @@ export function Portal() {
                 {titles[area][index]}
               </h1>
               {area === "devices" ? (
-                <Devices key={user.scope} user={user} busy={busy} refresh={refresh} />
+                <Devices
+                  key={`${user.scope}-${user.revision}`}
+                  user={user}
+                  busy={busy}
+                  refresh={refresh}
+                />
               ) : area === "setup" ? (
                 <Guide lang={lang} />
               ) : area === "account" ? (

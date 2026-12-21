@@ -94,11 +94,15 @@ async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | 
       ? reply({ error: "invalid_grant", receipt: receipt.challenge }, 400)
       : refuse("invalid_grant", 400);
   }
-  if (input.action === "cancel" || row.expired || row.status === "denied") {
-    await db.execute(sql`delete from identity."deviceCode" where challenge=${row.challenge}`);
-    return input.action === "cancel"
-      ? reply({ cancelled: true })
-      : refuse(row.expired ? "expired_token" : "access_denied", 400);
+  if (row.status === "denied") return refuse("access_denied", 400);
+  if (row.status === "cancelled")
+    return input.action === "cancel" ? reply({ cancelled: true }) : refuse("invalid_grant", 400);
+  if (row.expired) return refuse("expired_token", 400);
+  if (input.action === "cancel") {
+    await db.execute(
+      sql`update identity."deviceCode" set status='cancelled' where challenge=${row.challenge}`,
+    );
+    return reply({ cancelled: true });
   }
   if (row.early || row.status === "pending") {
     const [updated] = await db.execute(sql`update identity."deviceCode" set
@@ -106,7 +110,9 @@ async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | 
     next_poll=clock_timestamp()+("pollingInterval"+${row.early ? 5000 : 0})*interval '1 ms'
     where challenge=${row.challenge} returning "pollingInterval"/1000 as seconds`);
     if (!updated || z.int().parse(updated.seconds) > 60) {
-      await db.execute(sql`delete from identity."deviceCode" where challenge=${row.challenge}`);
+      await db.execute(
+        sql`update identity."deviceCode" set status='denied' where challenge=${row.challenge}`,
+      );
       return refuse("access_denied", 400);
     }
     return reply(
@@ -153,7 +159,13 @@ async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) 
     const claimed = await db.execute(
       sql`insert into identity.allowance values(${owner.principal},${input.operation},${link.device}) on conflict do nothing`,
     );
-    if (!claimed.count) return refuse("limit", 409);
+    if (!claimed.count) {
+      const [prior] = await db.execute(
+        sql`select operation,device from identity.allowance where principal=${owner.principal}`,
+      );
+      if (prior?.operation !== input.operation) return refuse("limit", 409);
+      if (prior.device !== link.device) return refuse("conflict", 409);
+    }
   }
   return reply({ scope: owner.scope, device: link.device });
 }
@@ -181,6 +193,8 @@ export async function host(db: DB, auth: Auth, _headers: Headers, body: unknown)
 // Local outbox. The private sink deduplicates by notice ID across retries.
 export async function deliverNotices(services: LocalServices) {
   await services.database.begin(async (db) => {
+    await db`set local lock_timeout='2s'`;
+    await db`set local statement_timeout='3s'`;
     // Retire idle connections even if neither the terminal nor the browser returns.
     await db`with owners as materialized (
       select principal from identity.member m where exists (
@@ -193,27 +207,34 @@ export async function deliverNotices(services: LocalServices) {
       select id from identity."deviceCode" where "expiresAt"<now()-interval '10 minutes'
       order by "expiresAt" limit 100 for update skip locked
     )`;
-    const events =
-      await db`select n.id,n.connected,c.device,c.label,m.language,p.email from identity.notice n
+    // Two bounded passes let a disconnect follow its own connection without overtaking a locked row.
+    for (let pass = 0; pass < 2; pass++) {
+      const events =
+        await db`select n.id,n.connected,c.device,c.label,m.language,p.email from identity.notice n
  join identity.connection c on n.device=c.device join identity.member m using(principal) join identity.principal p on p.id=m.principal
- where not delivered order by n.connected desc,n.id limit 100 for update of n`;
-    for (const row of events) {
-      const tr = row.language === "tr";
-      const subject = row.connected
-        ? tr
-          ? "CLI cihazı bağlandı"
-          : "CLI device connected"
-        : tr
-          ? "CLI bağlantısı kesildi"
-          : "CLI device disconnected";
-      services.capture({
-        id: row.id,
-        to: row.email,
-        subject,
-        language: row.language,
-        body: `${subject} · ${row.label} · ${reference(row.device)}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`,
-      });
-      await db`update identity.notice set delivered=true where id=${row.id}`;
+ where m.active and not n.delivered and not n.suppressed
+ and (n.connected or not exists (select from identity.notice first_notice
+  where first_notice.device=n.device and first_notice.connected and not first_notice.delivered and not first_notice.suppressed))
+ order by n.connected desc,n.id limit 100 for update of m,n skip locked`;
+      if (!events.length) break;
+      for (const row of events) {
+        const tr = row.language === "tr";
+        const subject = row.connected
+          ? tr
+            ? "CLI cihazı bağlandı"
+            : "CLI device connected"
+          : tr
+            ? "CLI bağlantısı kesildi"
+            : "CLI device disconnected";
+        services.capture({
+          id: row.id,
+          to: row.email,
+          subject,
+          language: row.language,
+          body: `${subject} · ${row.label} · ${reference(row.device)}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`,
+        });
+        await db`update identity.notice set delivered=true where id=${row.id}`;
+      }
     }
   });
 }

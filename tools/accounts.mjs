@@ -36,6 +36,10 @@ async function workspace(browser, name, width) {
         const action = req.postDataJSON().action;
         if (action === "review" && delivery.unavailable)
           return route.fulfill({ status: 503, json: { error: "unavailable" } });
+        if (action === "view" && delivery.view) {
+          delivery.arrived.resolve();
+          await delivery.view.promise;
+        }
         if (action === "send" && delivery.pause) await delivery.pause;
         if (action === "signout" && delivery.signout === "before") return route.abort();
         const res = await (name === "admin" ? office.api : api).request(req.url(), {
@@ -44,6 +48,7 @@ async function workspace(browser, name, width) {
           body: req.postDataBuffer(),
         });
         if (action === "signout" && delivery.signout === "after") return route.abort();
+        if (action === "revoke" && delivery.revoke) return route.abort();
         if (action === "send" && delivery.drop) return route.abort();
         const headers = Object.fromEntries(res.headers);
         const [cookie] = res.headers.getSetCookie();
@@ -217,6 +222,24 @@ async function customer(browser, tr, width) {
   assert.ok(!(await page.locator("body").innerText()).includes(email));
   await close();
 }
+async function holdRead(delivery, action) {
+  delivery.view = Promise.withResolvers();
+  delivery.arrived = Promise.withResolvers();
+  await action();
+  const timeout = AbortSignal.timeout(3500);
+  await Promise.race([
+    delivery.arrived.promise,
+    new Promise((_, reject) =>
+      timeout.addEventListener("abort", () => reject(new Error("Expected view request")), {
+        once: true,
+      }),
+    ),
+  ]);
+  return () => {
+    delivery.view.resolve();
+    delivery.view = undefined;
+  };
+}
 async function deviceBrowser(page, button, heading, fits, tr, email, delivery, loginStatus) {
   delivery.drop = false;
   const cli = (input) => request(input, "", portal, "cli");
@@ -236,13 +259,14 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
     signals`select identity.report(${scope},${crypto.randomUUID()},clock_timestamp(),true,true)`;
   const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
   const status = (pattern) => page.getByRole("status").filter({ hasText: pattern }).waitFor();
-  async function grant(fault = false, paused = false) {
+  await page.clock.install();
+  async function grant(mode = "approve") {
     const start = await cli({ action: "start", client_id, label, version: "pilot-2" });
     assert.equal(start.status, 200);
     const { user_code, device_code, challenge, verification_uri } = await start.json();
     await page.goto(verification_uri);
     await heading(ready);
-    if (fault) {
+    if (mode === "delayed") {
       // The login UI is available even when the separate approval component fails.
       const approval = new Readiness();
       delivery.unavailable = true;
@@ -254,17 +278,51 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
       assert.deepEqual(await approval.response().json(), { ready: false });
       delivery.unavailable = false;
     }
+    // Review the final seconds without also expiring the browser request deadline.
+    if (mode === "delayed") await page.clock.setFixedTime(new Date(Date.now() + 597000));
     await fillProof(code, user_code);
     await code.press("Enter");
     await page.getByText(label, { exact: true }).waitFor();
     assert.ok(await focused(deny));
     await fits();
-    if (paused) {
+    for (const choice of [approve, deny]) {
+      const description = await choice.evaluate(
+        (el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent,
+      );
+      assert.ok(
+        description?.includes(email) && description.includes(label) && description.includes("Free"),
+      );
+    }
+    if (mode === "paused") {
       assert.ok(await approve.isDisabled());
       await deny.tap();
+      await status(/denied|reddedildi/);
+    } else if (mode === "lost") {
+      delivery.revoke = true;
+      await all.tap();
+      await confirm.tap();
+      await page.getByRole("alert").waitFor();
+      assert.equal(await approve.count(), 0);
+      delivery.revoke = false;
+    } else if (mode === "expiry") {
+      await page.clock.fastForward(610000);
+      await page
+        .getByRole("alert")
+        .filter({ hasText: /expired|süresi doldu/ })
+        .waitFor();
+      assert.ok(await focused(code));
+      await db`update identity."deviceCode" set "expiresAt"=now() where challenge=${challenge}`;
+      await page.clock.setFixedTime(new Date());
     } else {
-      await approve.tap();
+      if (mode === "delayed") {
+        const release = await holdRead(delivery, () => approve.tap());
+        await page.clock.fastForward(4000);
+        release();
+        await page.clock.setFixedTime(new Date());
+      } else await approve.tap();
       await status(/Approved|Onaylandı/);
+      assert.equal(await page.getByRole("alert").count(), 0);
+      assert.ok(await focused(code));
     }
     return async () => {
       await db`update identity."deviceCode" set next_poll=now() where challenge=${challenge}`;
@@ -283,12 +341,20 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
     await status(/Disconnected|Bağlantı kesildi/);
     await page.getByText(tr ? "Bağlı cihaz yok." : "No connected devices.").waitFor();
   }
-  const pending = await grant(true);
+  for (const mode of ["expiry", "lost"]) {
+    const refused = await grant(mode);
+    assert.equal((await refused()).status, 400);
+  }
+  const pending = await grant("delayed");
   await disconnectAll();
   assert.equal((await pending()).status, 400);
   const sessions = new Map();
   for (let i = 0; i < 2; i++) {
     const poll = await grant();
+    if (i === 1) {
+      await all.click();
+      await confirm.waitFor();
+    }
     const result = await poll();
     assert.equal(result.status, 200);
     const { access_token: token } = await result.json();
@@ -297,7 +363,10 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
     const { device } = await check.json();
     sessions.set(reference(device), token);
   }
-  await refresh.click();
+  // A new connection changes the revision while the previous confirmation is open.
+  await button(tr ? "English" : "Türkçe").click();
+  await page.getByRole("alert").waitFor();
+  assert.equal(await confirm.count(), 0);
   const rows = page.locator("li").filter({ hasText: label });
   await rows.nth(1).waitFor();
   const first = rows.first();
@@ -340,7 +409,7 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
   await report();
   await refresh.tap();
   await page.getByText(tr ? "Hesabınızı doğrulayın" : "Verify your account").waitFor();
-  const paused = await grant(false, true);
+  const paused = await grant("paused");
   assert.equal((await paused()).status, 400);
   await button(tr ? "Çıkış yap" : "Sign out").tap();
   await button(tr ? "Hesabı kurtar" : "Recover account").tap();
@@ -397,6 +466,14 @@ async function adminBrowser(browser) {
   assert.ok(await owner.button("Assign role").isDisabled());
   await owner.page.getByText(/Saved permissions.*Review catalog/).waitFor();
   await owner.fits();
+  const unpause = await holdRead(owner.delivery, () =>
+    owner.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+  );
+  await owner.page.locator("[hidden][aria-busy=true]").waitFor({ state: "attached" });
+  unpause();
+  await owner.button("Discard changes").waitFor();
+  assert.ok(!(await owner.page.getByLabel("Review catalog").isChecked()));
+  assert.equal(await reason.inputValue(), "access-review");
   await owner.button("Discard changes").tap();
   assert.ok(await owner.page.getByLabel("Review catalog").isChecked());
   await owner.button("Assign role").click();

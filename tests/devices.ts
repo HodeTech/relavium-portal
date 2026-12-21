@@ -28,11 +28,13 @@ async function waitForDecision(
   wait: (seconds: number) => Promise<void>,
   interval: number,
   lifetime: number,
+  now: () => number,
 ) {
   let delay = interval;
-  for (let elapsed = delay; elapsed < lifetime; elapsed += delay) {
-    if (delay > 60) break;
+  const deadline = now() + lifetime;
+  while (delay <= 60 && now() + delay < deadline) {
     await wait(delay);
+    if (now() >= deadline) break;
     let response: Response;
     try {
       response = await poll();
@@ -121,9 +123,12 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal((await challenge.decide(true, other)).status, 403);
   assert.equal((await challenge.decide(false)).status, 200);
   assert.equal((await challenge.decide()).status, 403);
+  assert.deepEqual(await (await challenge.cancel()).json(), { error: "access_denied" });
+  await root`update identity."deviceCode" set "expiresAt"=now() where challenge=${challenge.challenge}`;
   assert.deepEqual(await (await challenge.poll()).json(), { error: "access_denied" });
   const expired = await begin();
   await root`update identity."deviceCode" set "expiresAt"=now() where challenge=${expired.challenge}`;
+  assert.deepEqual(await (await expired.cancel()).json(), { error: "expired_token" });
   assert.deepEqual(await (await expired.poll()).json(), { error: "expired_token" });
   const cancelled = await begin();
   assert.equal((await cancelled.cancel()).status, 200);
@@ -136,12 +141,14 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   const tokens: string[] = [];
   const terminal = await begin();
   const waits: number[] = [];
+  let clock = 0;
   const access = await waitForDecision(
     async () => {
       if (waits.length === 3) throw new DOMException("timeout", "TimeoutError");
       return terminal.poll();
     },
     async (seconds) => {
+      clock += seconds;
       waits.push(seconds);
       // Advance a private polling deadline except once, when the server asks us to slow down.
       if (waits.length !== 2) await terminal.due();
@@ -152,6 +159,7 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
     },
     terminal.interval,
     terminal.expires_in,
+    () => clock,
   );
   assert.ok(access);
   assert.deepEqual(waits, [5, 5, 10, 20]);
@@ -165,10 +173,26 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
       },
       5,
       600,
+      () => clock,
     ),
     undefined,
   );
   assert.equal(failures, 1);
+  let delayed = 0;
+  await waitForDecision(
+    async () => {
+      delayed++;
+      clock += 596;
+      throw new DOMException("timeout", "TimeoutError");
+    },
+    async (seconds) => {
+      clock += seconds;
+    },
+    5,
+    600,
+    () => clock,
+  );
+  assert.equal(delayed, 1);
   for (let i = 1; i < 6; i++) {
     const connection = await begin();
     assert.equal((await connection.inspect()).status, 200);
@@ -214,13 +238,23 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal(rotate.status, 200);
   tokens[0] = credential.parse(await rotate.json()).access_token;
   assert.equal((await check(old)).status, 403);
-  const attempts = await Promise.all(
-    tokens.map((token) =>
-      host({ action: "admit", operation: crypto.randomUUID(), token, selected: true }),
-    ),
-  );
+  const admissions = tokens.map((token) => ({
+    action: "admit",
+    operation: crypto.randomUUID(),
+    token,
+    selected: true,
+  }));
+  const attempts = await Promise.all(admissions.map(host));
   assert.equal(attempts.filter((r) => r.ok).length, 1);
   assert.equal(attempts.filter((r) => r.status === 409).length, 5);
+  const winner = attempts.findIndex((r) => r.ok);
+  const accepted = admissions[winner];
+  assert.ok(accepted);
+  assert.deepEqual(await (await host(accepted)).json(), await attempts[winner]?.json());
+  assert.deepEqual(await (await host({ ...accepted, token: tokens[(winner + 1) % 6] })).json(), {
+    error: "conflict",
+  });
+  assert.equal((await db`select from identity.allowance`).length, 1);
   const active = await check(tokens[0]);
   const { device } = z.object({ device: z.uuid() }).parse(await active.json());
   const activity = (await view()).devices.find((d) => d.device === device)?.activity;
@@ -258,6 +292,7 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal((await root`select from pilot.devices where active`).length, 0);
   await deliverNotices(services);
   assert.equal(messages.length, 12);
+  assert.equal((await host(accepted)).status, 403);
   for (const item of six.devices)
     assert.equal(
       messages.filter(
@@ -279,6 +314,18 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
     assert.ok((await check(active.access_token)).ok);
     return { active, pending: await approve(cookie) };
   }
+  // Lose the successful response. A retry only identifies the prior grant.
+  const uncertain = await approve(other);
+  const lost = await uncertain.poll();
+  assert.ok(lost.ok);
+  await lost.body?.cancel();
+  assert.deepEqual(await (await uncertain.poll()).json(), {
+    error: "invalid_grant",
+    receipt: uncertain.challenge,
+  });
+  const [orphan] = (await view(other)).devices;
+  assert.ok(orphan);
+  assert.equal((await browser({ action: "revoke", device: orphan.device }, other)).status, 200);
   const previous = await pair(other);
   await root`update identity.challenge set sent=sent-interval '1 minute'`;
   const recovery = { ...send, recovery: true };
@@ -290,6 +337,18 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal((await check(previous.active.access_token)).status, 403);
   assert.equal((await previous.pending.poll()).status, 400);
   assert.equal((await view(fresh)).devices.length, 0);
+  // A held connection notice cannot block other pairs or let its disconnect overtake it.
+  await root.begin(async (tx) => {
+    await tx`select from identity.notice where device=${orphan.device} and connected for update`;
+    await deliverNotices(services);
+    assert.ok(!messages.some((m) => m.body.includes(reference(orphan.device))));
+    assert.equal(messages.length, 14);
+  });
+  await deliverNotices(services);
+  assert.deepEqual(
+    messages.filter((m) => m.body.includes(reference(orphan.device))).map((m) => m.subject),
+    ["CLI device connected", "CLI device disconnected"],
+  );
   // A page boundary never limits the number of personal terminals.
   await root`with sessions as (insert into identity.session(id,"userId",token,"createdAt","updatedAt","expiresAt")
     select gen_random_uuid(),principal,gen_random_uuid(),now(),now(),now()+interval '1 hour'
@@ -306,6 +365,19 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal(last.next, null);
   assert.ok(last.devices.every((item) => item.device > (page.next ?? "")));
   assert.equal((await browser({ action: "revoke", device: "all" }, fresh)).status, 200);
+  // A disabled member cannot receive queued notices, even after reactivation.
+  await db`update identity.notice set delivered=false where device=${device}`;
+  await root`update identity.member set active=false where scope=${scope}`;
+  const held = lab(db);
+  await deliverNotices(held.services);
+  assert.ok(!held.messages.some((m) => m.to === six.email));
+  await root`update identity.member set active=true where scope=${scope}`;
+  await deliverNotices(held.services);
+  assert.ok(!held.messages.some((m) => m.to === six.email));
+  assert.equal(
+    (await db`select from identity.notice where device=${device} and suppressed`).length,
+    2,
+  );
   await pair(fresh); // Leave one active connection and one unconsumed approval for cold restore.
   console.log(
     "Device approval, private probes, six shared clients, revocation and notification replay passed",

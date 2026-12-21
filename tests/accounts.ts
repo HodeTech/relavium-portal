@@ -168,6 +168,9 @@ try {
     assert.equal((await root`select from pilot.devices where active`).length, 0);
     assert.equal((await staff`select from workforce.session`).length, 0);
     assert.equal((await staff`select from workforce.assignment`).length, 1);
+    const [grant] = await root`select a.scope=r.scope as same from workforce.audit a
+     join workforce.resource r on a.target=r.id where actor='staff' and action='payment.read' and outcome='allowed'`;
+    assert.ok(grant?.same);
     assert.deepEqual(await staff`select * from workforce.audit order by sequence`, journal);
     await verifyOwners(root);
     assert.equal(

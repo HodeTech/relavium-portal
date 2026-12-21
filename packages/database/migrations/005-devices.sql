@@ -5,7 +5,7 @@ SET LOCAL search_path=identity,pg_catalog,pg_temp;
 CREATE TABLE "deviceCode" (
  id text PRIMARY KEY, "deviceCode" text UNIQUE NOT NULL, "userCode" text UNIQUE NOT NULL,
  "userId" text REFERENCES member, "expiresAt" timestamptz NOT NULL,
- status text NOT NULL CHECK(status IN ('pending','denied','approved')),
+ status text NOT NULL CHECK(status IN ('pending','denied','approved','cancelled')),
  "lastPolledAt" timestamptz, "pollingInterval" integer NOT NULL, "clientId" text NOT NULL, scope text,
  challenge uuid UNIQUE NOT NULL DEFAULT gen_random_uuid(), target uuid, label text,
  next_poll timestamptz NOT NULL DEFAULT clock_timestamp()+interval '5 seconds'
@@ -24,10 +24,10 @@ CREATE UNIQUE INDEX device_reference ON connection(principal,left(device::text,1
 CREATE INDEX devices_by_owner ON connection(principal,device) WHERE session_id IS NOT NULL;
 CREATE TABLE notice (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), device uuid NOT NULL REFERENCES connection,
- connected boolean NOT NULL, delivered boolean NOT NULL DEFAULT false,
+ connected boolean NOT NULL, delivered boolean NOT NULL DEFAULT false, suppressed boolean NOT NULL DEFAULT false,
  UNIQUE(device,connected)
 );
-CREATE INDEX pending_notice ON notice(connected DESC,id) WHERE NOT delivered;
+CREATE INDEX pending_notice ON notice(connected DESC,id) WHERE NOT delivered AND NOT suppressed;
 CREATE TABLE allowance (
  principal text PRIMARY KEY REFERENCES member, operation uuid NOT NULL, device uuid REFERENCES connection
 );
@@ -62,6 +62,10 @@ CREATE FUNCTION end_access() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  DELETE FROM identity."deviceCode" WHERE "userId"=NEW.principal OR target=NEW.scope;
+ IF NOT NEW.active THEN
+   UPDATE identity.notice n SET suppressed=true FROM identity.connection c
+    WHERE c.device=n.device AND c.principal=NEW.principal AND NOT n.delivered;
+ END IF;
  IF NEW.recoveries<>OLD.recoveries THEN
    UPDATE identity.member SET sharing='clear',warned_at=NULL WHERE principal=NEW.principal;
  END IF;

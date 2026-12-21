@@ -150,6 +150,22 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   assert.equal((await request(save, worker)).status, 403);
 
   const rev = (await read()).revision;
+  const snapshot = await read();
+  for (const input of [save, { ...grant, resource: two.id }, revoke]) {
+    const operation = crypto.randomUUID();
+    assert.equal(
+      (await request({ ...input, actor: "staff", revision: rev, operation }, worker)).status,
+      403,
+    );
+    const [receipt] =
+      await root`select outcome,scope from workforce.audit where actor='staff' and operation=${operation}`;
+    assert.equal(receipt?.outcome, "denied");
+    assert.equal(receipt?.scope, null);
+  }
+  const retained = await read();
+  assert.deepEqual(retained.assignments, snapshot.assignments);
+  assert.deepEqual(retained.roles, snapshot.roles);
+  assert.equal(retained.revision, snapshot.revision);
   const edit = { ...save, revision: rev, role: { ...save.role, permissions: ["support"] } };
   const edits = await Promise.all(
     [1, 2].map(() => request({ ...edit, operation: crypto.randomUUID() }, owner)),
@@ -203,6 +219,17 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   await root`update workforce.principal set active=true where id='reviewer'`;
   assert.equal((await request(view, reviewer)).status, 401);
   assert.deepEqual((await read(await login("reviewer"))).resources, []);
+  const changes = await root`select * from workforce.directory_history order by revision`;
+  assert.deepEqual(
+    changes.map((row) => [row.target, row.reason, row.previous_active, row.active]),
+    [
+      ["reviewer", "deactivate", true, false],
+      ["reviewer", "reactivate", false, true],
+    ],
+  );
+  assert.ok(changes.every((row) => row.actor && row.changed_at));
+  assert.equal(changes[1]?.revision, (await read()).revision);
+  await assert.rejects(root`truncate workforce.directory_history`, { code: "55000" });
   await assert.rejects(db`delete from workforce.audit`, { code: "42501" });
   await assert.rejects(root`truncate workforce.audit`, { code: "55000" });
   console.log("Independent staff grants, audit, cross-origin refusals and live revocation passed");
