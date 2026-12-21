@@ -128,6 +128,17 @@ async function customer(browser, tr, width) {
   const usage = tr ? "Kullanım" : "Usage";
   await page.goto(`${portal}/account${tr ? "?lang=tr" : ""}`);
   await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
+  assert.equal(await page.locator("header .wordmark").textContent(), "Relavium Access");
+  assert.equal(await page.locator("header .portal-mark").count(), 1);
+  assert.equal(
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      return [...document.fonts].filter(
+        (f) => f.status === "loaded" && f.family.startsWith("Portal "),
+      ).length;
+    }),
+    4,
+  );
   assert.ok(await login.refresh(() => page.getByRole("heading", { level: 1 }).isVisible()));
   const loginStatus = login.response().status;
   await fits();
@@ -153,20 +164,79 @@ async function customer(browser, tr, width) {
   assert.equal(await page.evaluate(() => document.activeElement?.tagName), "H1");
   await page.keyboard.press("Tab");
   await fits();
+  const openMenu = async (target) => {
+    if (width === 1180) return;
+    const control = target.getByRole("button", { name: tr ? "Menü" : "Menu", exact: true });
+    await control.focus();
+    await target.keyboard.press("Enter");
+    await target.getByRole("dialog").waitFor();
+  };
+  if (width === 320) {
+    await openMenu(page);
+    await page.keyboard.press("Escape");
+    assert.ok(await button(tr ? "Menü" : "Menu").evaluate((el) => el === document.activeElement));
+  }
+  // Check both clipboard outcomes without touching the system clipboard.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        async writeText(command) {
+          if (command !== "relavium login") throw new Error("Unavailable");
+        },
+      },
+    });
+  });
+  await button(tr ? "Kopyala · npm install -g relavium" : "Copy · npm install -g relavium").tap();
+  await page.getByText(tr ? "Elle kopyalayın." : "Copy manually.").waitFor();
+  await button(tr ? "Kopyala · relavium login" : "Copy · relavium login").tap();
+  await page.getByText(tr ? "Kopyalandı" : "Copied", { exact: true }).waitFor();
+  await button(tr ? "Cihaz kodu gir" : "Enter device code").tap();
+  await heading(tr ? "CLI cihazları" : "CLI devices");
+  await page.getByLabel(tr ? "CLI cihaz kodu" : "CLI device code").waitFor();
+  await openMenu(page);
+  await button(setup).tap();
+  await heading(setup);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+  });
+  await fits();
+  await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+  const theme = button(tr ? "Koyu tema" : "Dark theme");
+  await theme.tap();
+  await button(tr ? "Açık tema" : "Light theme").tap();
+  await openMenu(page);
+  await button(usage).tap();
+  await heading(usage);
+  assert.equal(await page.locator(".owner span").innerText(), email);
+  assert.equal(
+    await page.locator(".owner b").innerText(),
+    tr ? "Bireysel · Free" : "Personal · Free",
+  );
+  await page.getByText(tr ? /Henüz başarılı istek yok/ : /No successful requests yet/).waitFor();
+  await page
+    .getByText(tr ? /sıfırlama zamanları mevcut değil/ : /reset times are unavailable/)
+    .waitFor();
+  await button(tr ? "Kuruluma git" : "Open setup").tap();
+  await heading(setup);
   for (const name of tr
     ? ["Planlar", "Faturalandırma", "Gizlilik", "Destek", "Hesap"]
     : ["Plans", "Billing", "Privacy", "Support", "Account"]) {
+    await openMenu(page);
     await button(name).focus();
     await page.keyboard.press("Enter");
     await heading(name);
     await fits();
   }
-  const active = page.locator("nav [aria-current]");
-  await active.hover();
-  assert.equal(
-    await active.evaluate((el) => getComputedStyle(el).backgroundColor),
-    "rgb(8, 105, 89)",
+  await openMenu(page);
+  const active = page.locator("nav:visible [aria-current]");
+  const background = await active.evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.notEqual(
+    background,
+    await button(usage).evaluate((el) => getComputedStyle(el).backgroundColor),
   );
+  await active.hover();
+  assert.equal(await active.evaluate((el) => getComputedStyle(el).backgroundColor), background);
+  if (width === 320) await page.keyboard.press("Escape");
   const select = page.getByRole("combobox");
   await select.selectOption("EUR");
   await page.getByText(tr ? "Tercihler kaydedildi." : "Preferences saved.").waitFor();
@@ -176,6 +246,7 @@ async function customer(browser, tr, width) {
   const peer = await page.context().newPage();
   peer.setDefaultTimeout(3500);
   await peer.goto(`${portal}/account`);
+  await openMenu(peer);
   await peer.getByRole("button", { name: tr ? "Hesap" : "Account", exact: true }).click();
   await button(tr ? "English" : "Türkçe").click();
   await heading(tr ? "Account" : "Hesap");
@@ -200,8 +271,14 @@ async function customer(browser, tr, width) {
     );
   await page.reload();
   await heading(usage);
+  await page
+    .getByText(tr ? "İlk istek başarılı" : "First request succeeded", { exact: true })
+    .waitFor();
+  assert.equal(await page.getByRole("slider").count(), 0);
+  await fits();
   await peer.reload();
   await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
+  await openMenu(peer);
   await peer.getByRole("button", { name: usage, exact: true }).click();
   const exit = button(tr ? "Çıkış yap" : "Sign out");
   if (tr) {

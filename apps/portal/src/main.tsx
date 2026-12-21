@@ -7,5 +7,5 @@ if (
   location.origin === "https://portal.invalid" &&
   ["/account", "/device"].includes(location.pathname)
 )
-  renderWorkspace(<Portal />);
+  renderWorkspace(<Portal />, "customer");
 else mount("portal", revision);

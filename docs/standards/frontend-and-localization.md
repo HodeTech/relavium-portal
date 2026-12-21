@@ -19,3 +19,15 @@ English is the initial customer language. Provide Turkish throughout customer pa
 Keep the USD amount authoritative. Label the local amount as approximate before interaction. Use the [approved explanation](../analysis/private/product-decisions.md#119-checkout-currency) with keyboard, touch and pointer access. Retain a customer's chosen currency over suggestions. An unavailable quote must not obscure the charge.
 
 Require semantic headings and labels, visible focus, keyboard-complete dialogs, announced async outcomes, comprehensible errors and status cues beyond color. Verify narrow screens, zoom, return focus after closing, and a readable alternative to chart-only data. Avoid repeated announcements for each streamed token. Test disabled actions and recovery with a screen reader.
+
+## Customer workspace
+
+The [customer shell](../../apps/portal/src/portal.tsx) owns navigation and page focus. Keep the account type, owner and plan visible before actions. The current rehearsal supports only personal accounts. Review the [organization navigation proposal](customer-workspaces.md) before introducing a scope switcher. On compact displays, use a modal menu with a close button and Escape. Selecting a destination moves focus to its heading. Closing without a selection returns focus to the trigger. Keep the device approval path directly reachable.
+
+Use the [customer palette and layout](../../apps/portal/src/customer.css) for text, secondary text, interactive elements, surfaces, warnings and focus rings in both themes. The initial theme follows the device. Theme overrides last for the page lifetime. The language and display currency follow account preferences. Pair the [Portal mark](../../packages/ui/src/portal-mark.tsx) with the Relavium Access name. Keep decorative icons outside the reading order. Use [the design review](customer-portal-design.md) for the rationale, local font sources and comparison with other developer products.
+
+Verify touch targets after a message appears or disappears. In particular, deny clipboard access on the installation command and immediately copy the login command. The second tap must reach the intended control. Repeat with a keyboard and enlarged text.
+
+Keep current plan usage independent of report filters. Pair each remaining duration with a local reset timestamp. Show the local reporting period and label the model breakdown in requests. Keep the selected period, model and totals stable across chart types. Expose the selected time and counts to keyboard users. Distinguish repeated hours when clocks change. See the [usage study](customer-portal-design.md#usage-review-after-owner-feedback) for the boundaries of the sample.
+
+Keep the [offline design fixture](../runbooks/development-environment.md#customer-design-preview) separate from account responses. A connected device, a successful request and a known allowance are independent observations. Report only what the current read supplies.

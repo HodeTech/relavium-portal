@@ -1,5 +1,6 @@
 import { type AccountView, devicePage, reference, review } from "@portal/contracts/access";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./art.tsx";
 
 type Props = Readonly<{
   user: AccountView;
@@ -47,7 +48,7 @@ export function Warning({ user, busy, refresh }: Props) {
     </section>
   );
 }
-export function Devices({ user, busy, refresh }: Props) {
+export function Devices({ user, busy, refresh, offline = false }: Props & { offline?: boolean }) {
   const [pending, setPending] = useState<ReturnType<typeof review.parse>>();
   const [expired, setExpired] = useState(false);
   const deny = useRef<HTMLButtonElement>(null);
@@ -98,7 +99,7 @@ export function Devices({ user, busy, refresh }: Props) {
     await refresh({ action: "decide", ...owned, challenge: pending.challenge, approve }, message);
   }
   return (
-    <>
+    <div className="stack">
       {expired && (
         <p role="alert">
           {tr
@@ -106,85 +107,95 @@ export function Devices({ user, busy, refresh }: Props) {
             : "Request expired. Start again in the CLI."}
         </p>
       )}
-      {pending ? (
-        <fieldset>
-          <legend>{tr ? "Bağlantı isteği" : "Connection request"}</legend>
-          <div id="request-details">
-            <strong>{pending.label}</strong>
-            <p>
-              {user.email} · {user.plan}
+      <section className="panel pairing">
+        {pending ? (
+          <fieldset>
+            <legend>{tr ? "Bağlantı isteği" : "Connection request"}</legend>
+            <div id="request-details">
+              <strong>{pending.label}</strong>
+              <p>
+                {user.email} · {user.plan}
+              </p>
+              <p>
+                {tr ? "Son onay zamanı" : "Expires"} · {format.format(pending.expires)}
+              </p>
+              <p>
+                {tr
+                  ? "Yalnızca kendi başlattığınız isteği onaylayın. Bağlantı model seçmez veya ücretli kullanımı açmaz."
+                  : "Approve only a request you started. Connecting does not select a model or enable paid usage."}
+              </p>
+            </div>
+            {user.sharing === "verify" && (
+              <p>
+                {tr
+                  ? "Onay için önce e-posta ile hesabınızı kurtarın."
+                  : "Recover your account by email before approving."}
+              </p>
+            )}
+            <div className="actions">
+              <button
+                aria-describedby="request-details"
+                ref={deny}
+                type="button"
+                disabled={busy}
+                onClick={() => void decide(false)}
+              >
+                {tr ? "Reddet" : "Deny"}
+              </button>
+              <button
+                className="primary"
+                aria-describedby="request-details"
+                type="button"
+                disabled={busy || user.sharing === "verify"}
+                onClick={() => void decide(true)}
+              >
+                {tr ? "Bağlantıyı onayla" : "Approve connection"}
+              </button>
+            </div>
+          </fieldset>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void inspect(new FormData(e.currentTarget).get("code"));
+            }}
+          >
+            <h2>
+              <Icon name="devices" /> {tr ? "Yeni cihaz bağla" : "Connect a device"}
+            </h2>
+            <label>
+              {tr ? "CLI cihaz kodu" : "CLI device code"}
+              <input
+                name="code"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                ref={input}
+                disabled={busy || offline}
+                required
+                minLength={8}
+                maxLength={9}
+                autoComplete="off"
+                spellCheck={false}
+                aria-describedby="hint"
+              />
+            </label>
+            <p id="hint">
+              {offline
+                ? tr
+                  ? "Çevrimdışı önizlemede cihaz kodu girilemez."
+                  : "Device codes are disabled in the offline preview."
+                : tr
+                  ? "Terminalinizde görünen 8 karakteri girin. E-posta giriş kodunu burada kullanmayın."
+                  : "Enter the 8 characters from your terminal. Your email sign-in code is separate."}
             </p>
-            <p>
-              {tr ? "Son onay zamanı" : "Expires"} · {format.format(pending.expires)}
-            </p>
-            <p>
-              {tr
-                ? "Yalnızca kendi başlattığınız isteği onaylayın. Bağlantı model seçmez veya ücretli kullanımı açmaz."
-                : "Approve only a request you started. Connecting does not select a model or enable paid usage."}
-            </p>
-          </div>
-          {user.sharing === "verify" && (
-            <p>
-              {tr
-                ? "Onay için önce e-posta ile hesabınızı kurtarın."
-                : "Recover your account by email before approving."}
-            </p>
-          )}
-          <div className="actions">
-            <button
-              aria-describedby="request-details"
-              ref={deny}
-              type="button"
-              disabled={busy}
-              onClick={() => void decide(false)}
-            >
-              {tr ? "Reddet" : "Deny"}
+            <button disabled={busy || offline} type="submit" className="primary">
+              {tr ? "Cihazı incele" : "Review device"}
             </button>
-            <button
-              className="primary"
-              aria-describedby="request-details"
-              type="button"
-              disabled={busy || user.sharing === "verify"}
-              onClick={() => void decide(true)}
-            >
-              {tr ? "Bağlantıyı onayla" : "Approve connection"}
-            </button>
-          </div>
-        </fieldset>
-      ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void inspect(new FormData(e.currentTarget).get("code"));
-          }}
-        >
-          <label>
-            {tr ? "CLI cihaz kodu" : "CLI device code"}
-            <input
-              name="code"
-              ref={input}
-              disabled={busy}
-              required
-              minLength={8}
-              maxLength={9}
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby="hint"
-            />
-          </label>
-          <p id="hint">
-            {tr
-              ? "Terminalinizde görünen 8 karakteri girin. E-posta giriş kodunu burada kullanmayın."
-              : "Enter the 8 characters from your terminal. Your email sign-in code is separate."}
-          </p>
-          <button disabled={busy} type="submit" className="primary">
-            {tr ? "Cihazı incele" : "Review device"}
-          </button>
-        </form>
-      )}
-      <hr />
+          </form>
+        )}
+      </section>
       <Connections user={user} busy={busy} refresh={refresh} clear={() => setPending(undefined)} />
-    </>
+    </div>
   );
 }
 function Connections({ user, busy, refresh, clear }: Props & { clear: () => void }) {
@@ -237,8 +248,8 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
     title.current?.focus();
   }
   return (
-    <>
-      <div className="actions">
+    <section className="panel sessions">
+      <div className="row between">
         <h2 tabIndex={-1} ref={title}>
           {tr ? "Bağlı cihazlar" : "Connected devices"}
         </h2>
@@ -250,6 +261,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
             void refresh();
           }}
         >
+          <Icon name="refresh" size={16} />
           {tr ? "Yenile" : "Refresh"}
         </button>
       </div>
@@ -264,8 +276,13 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
         <ul className="device-list">
           {devices.map((item) => (
             <li key={item.device}>
-              <strong>{describe(item)}</strong>
-              <p>{last(item)}</p>
+              <span className="tile">
+                <Icon name="terminal" />
+              </span>
+              <div>
+                <strong>{describe(item)}</strong>
+                <p>{last(item)}</p>
+              </div>
               <button
                 type="button"
                 disabled={busy}
@@ -342,6 +359,6 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
           </div>
         </fieldset>
       )}
-    </>
+    </section>
   );
 }

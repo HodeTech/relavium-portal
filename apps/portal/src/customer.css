@@ -1,0 +1,940 @@
+/* Portal's private workspace and its static sample share the site typography.
+   This stylesheet is only imported by the customer application. */
+body:where(:has(> .customer)) {
+  margin: 0;
+}
+body:where(:has(.customer dialog[open])) {
+  overflow: hidden;
+}
+.customer,
+body:has(> .usage-preview) {
+  --paper: #fdfefc;
+  --sheet: #ffffff;
+  --ink: #172b25;
+  --text: #34433e;
+  --muted: #586760;
+  --border: #dfe5e1;
+  --control: #c8d1cc;
+  --accent: #17694f;
+  --tint: #eef2ef;
+  --selected: #e0efe8;
+  --rust: #b74b25;
+  --danger: #9d3427;
+  --warning: #f7ead7;
+  --caution: #704719;
+  --focus: #4475a5;
+  --serif: "Portal Serif", Georgia, serif;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --gap: 1.65rem;
+  --gutter: clamp(1.65rem, 4.4vw, 5.5rem);
+  --rail: #f6f8f5;
+  color-scheme: light;
+  font:
+    400 0.9375rem / 1.55 "Portal Sans",
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
+}
+body:has(> .usage-preview) {
+  background: var(--paper);
+  color: var(--ink);
+}
+.usage-preview :is(header, section) {
+  background: var(--sheet);
+  border-color: var(--border);
+  box-shadow: none;
+}
+.usage-preview h1 {
+  font-family: var(--serif);
+  font-weight: 610;
+}
+.usage-preview .overline {
+  color: var(--rust);
+}
+.customer {
+  & .dark {
+    color-scheme: dark;
+    --paper: #121917;
+    --sheet: #1a2420;
+    --rail: #161f1c;
+    --ink: #f9f7ef;
+    --text: #e0e8dc;
+    --muted: #a9b9b2;
+    --border: #303d37;
+    --control: #708475;
+    --accent: #84d5b5;
+    --tint: #283930;
+    --selected: #324b3b;
+    --rust: #fa996b;
+    --danger: #ffa48f;
+    --warning: #3e3021;
+    --caution: #ffdaad;
+    --focus: #90c0f3;
+  }
+  & .surface {
+    container: portal / inline-size;
+    background: var(--paper);
+    color: var(--text);
+    min-height: 100dvh;
+  }
+  & * {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+  & ::selection {
+    background: #f5cfab;
+    color: #192a20;
+  }
+  & svg {
+    flex: none;
+    vertical-align: middle;
+  }
+  & h1,
+  & h2,
+  & h3,
+  & b,
+  & strong {
+    color: var(--ink);
+    font-weight: 640;
+  }
+  & h1,
+  & h2,
+  & h3 {
+    line-height: 1.25;
+    margin: 0;
+    text-wrap: balance;
+  }
+  & h1 {
+    font-size: clamp(1.75rem, 2.6vw, 2.1rem);
+    font-weight: 680;
+    letter-spacing: -0.046em;
+    word-spacing: 0.06em;
+  }
+  & h2 {
+    font-size: 1.07rem;
+    letter-spacing: -0.03em;
+  }
+  & h3 {
+    font-size: 1rem;
+    margin-top: 1rem;
+  }
+  & p {
+    color: var(--muted);
+    margin: 0.5rem 0 0;
+    text-wrap: pretty;
+  }
+  & small {
+    display: block;
+    font-size: 0.81rem;
+    color: var(--muted);
+  }
+  & label {
+    font-weight: 560;
+    color: var(--ink);
+    display: block;
+  }
+  & :is(button, select, input) {
+    font: inherit;
+    font-size: 0.89rem;
+    color: var(--ink);
+    background: var(--sheet);
+    min-height: 2.625rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--control);
+    padding: 0.53rem 1rem;
+    max-width: 100%;
+  }
+  & :is(input, select) {
+    font-size: 1rem;
+    border-color: var(--muted);
+  }
+  & input {
+    display: block;
+    width: 100%;
+    margin-top: 0.42rem;
+    font-weight: 400;
+  }
+  & button,
+  & select,
+  & summary {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  & button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.52rem;
+    font-weight: 590;
+    line-height: 1.3;
+    letter-spacing: -0.014em;
+    border-radius: 0.58rem;
+  }
+  & :is(button, select):where(:hover:enabled) {
+    background: var(--tint);
+  }
+  & :disabled {
+    cursor: not-allowed;
+    opacity: 0.64;
+  }
+  & :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+  }
+  & h1:focus {
+    outline: none;
+  }
+  & button.primary,
+  & button.warn {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: transparent;
+  }
+  & button.warn {
+    background: var(--danger);
+  }
+  & button:is(.primary, .warn):where(:hover:enabled) {
+    background: var(--accent);
+  }
+  & button:is(.text-button, .icon),
+  & .tools button,
+  & .navigation button {
+    background: none;
+    border: none;
+    color: var(--muted);
+  }
+  & button.text-button {
+    color: var(--accent);
+    padding-inline: 0;
+    font-size: 0.875rem;
+    font-weight: 650;
+  }
+  & button.text-button:where(:hover:enabled) {
+    color: var(--rust);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  & button.icon {
+    padding: 0.5rem;
+    width: 2.625rem;
+    flex: none;
+  }
+  & :is(p, fieldset) + :where(button),
+  & .actions {
+    margin-top: 1rem;
+  }
+  & .row,
+  & .actions,
+  & .mast,
+  & .page-title,
+  & .plan-line,
+  & .rail-head {
+    display: flex;
+    gap: 0.8rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  & .between,
+  & .page-title,
+  & .plan-line,
+  & .rail-head {
+    justify-content: space-between;
+  }
+  & .stack {
+    display: grid;
+    gap: var(--gap);
+    align-content: start;
+  }
+  & .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 29%);
+    gap: clamp(1.75rem, 4vw, 3.5rem);
+  }
+  & .panel,
+  & fieldset {
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+  }
+  & fieldset {
+    border: 1px solid var(--control);
+    border-radius: 0.7rem;
+    background: var(--sheet);
+    padding: 1.35rem;
+  }
+  & .panel > svg,
+  & .panel :where(h2) svg {
+    color: var(--accent);
+  }
+  & .panel > :where(svg) + h2,
+  & .tile + h2 {
+    margin-top: 0.85rem;
+  }
+  & .tile,
+  & .avatar {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 2.4rem;
+    height: 2.4rem;
+    border-radius: 50%;
+    background: var(--tint);
+    color: var(--accent);
+  }
+  & .avatar {
+    font-weight: 650;
+    background: var(--selected);
+  }
+  & .mast,
+  & .guest {
+    width: min(calc(100% - 2 * var(--gutter)), 75rem);
+    margin-inline: auto;
+  }
+  & header {
+    border-bottom: 1px solid var(--border);
+  }
+  & .mast {
+    min-height: 4.25rem;
+    gap: 0.58rem;
+    padding-block: 0.6rem;
+  }
+  & .wordmark {
+    display: flex;
+    align-items: center;
+    gap: 0.52rem;
+    color: var(--ink);
+    font-size: 1.23rem;
+    font-weight: 750;
+    letter-spacing: -0.045em;
+    line-height: 1.15;
+  }
+  & .wordmark span span {
+    font-weight: 490;
+    color: var(--muted);
+    margin-left: 0.08rem;
+  }
+  & .tools,
+  & .owner,
+  & .linked,
+  & .environment {
+    display: flex;
+    align-items: center;
+    gap: 0.58rem;
+    font-size: 0.875rem;
+  }
+  & .tools {
+    margin-left: auto;
+    gap: 0.15rem;
+    flex-wrap: wrap;
+  }
+  & .tools button:where(:not(.icon)) {
+    font-size: 0.845rem;
+    padding-inline: 0.75rem;
+  }
+  & .environment {
+    margin-right: 0.9rem;
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 520;
+    gap: 0.42rem;
+  }
+  & .environment::before {
+    content: "";
+    width: 0.4rem;
+    height: 0.4rem;
+    border-radius: 50%;
+    background: var(--rust);
+  }
+  & button.mobile,
+  & .compact-head {
+    display: none;
+  }
+  & .shell {
+    display: grid;
+    grid-template-columns: 15.2rem minmax(0, 1fr);
+  }
+  & .shell .body {
+    width: min(calc(100% - 2 * var(--gutter)), 69rem);
+    margin-inline: auto;
+    padding: 2.6rem 0 4rem;
+  }
+  & .rail {
+    display: flex;
+    flex-direction: column;
+    background: var(--rail);
+    border-right: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow: auto;
+    padding: 1.85rem 1rem 1rem;
+  }
+  & :where(.rail) .rail-head {
+    padding-left: 0.55rem;
+  }
+  & .rail .tools {
+    margin: auto 0 0;
+    padding: 1.5rem 0 0.2rem;
+    justify-content: space-between;
+  }
+  & .rail .environment {
+    flex-basis: 100%;
+    margin: 0 0 0.55rem;
+    border-bottom: 1px solid var(--border);
+    padding: 0.8rem;
+  }
+  & .drawer {
+    padding: 0;
+    color: var(--text);
+    border: none;
+    max-height: 100dvh;
+    width: min(19rem, 92vw);
+    margin: 0;
+    max-width: 100%;
+    background: var(--paper);
+  }
+  & .drawer::backdrop {
+    background: #141e1966;
+  }
+  & .drawer > div {
+    padding: 1rem;
+    min-height: 100dvh;
+  }
+  & .rail-head {
+    margin-bottom: 2.1rem;
+  }
+  & .navigation > div + div {
+    border-top: 1px solid var(--border);
+    margin-top: 1.1rem;
+    padding-top: 1.1rem;
+  }
+  & .navigation button {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 0.78rem;
+    color: var(--text);
+    margin: 0.08rem 0;
+    min-height: 2.65rem;
+    padding: 0.55rem 0.82rem;
+    font-size: 0.91rem;
+    font-weight: 500;
+    text-align: start;
+  }
+  & .navigation button:where(:hover:enabled),
+  & .tools button:where(:hover:enabled),
+  & button.icon:where(:hover:enabled) {
+    background: var(--tint);
+  }
+  & .navigation button:where([aria-current]) {
+    color: var(--accent);
+    background: var(--selected);
+    font-weight: 660;
+  }
+  & .page-title {
+    margin-bottom: 1.4rem;
+  }
+  & .owner {
+    color: var(--muted);
+    flex-wrap: wrap;
+    row-gap: 0.3rem;
+  }
+  & .owner b,
+  & .linked {
+    background: var(--selected);
+    color: var(--accent);
+    padding: 0.18rem 0.62rem;
+    border-radius: 1rem;
+    font-weight: 620;
+    font-size: 0.8rem;
+    flex: none;
+  }
+  & .message:not(:empty),
+  & [role="alert"],
+  & .sample-notice {
+    padding: 0.85rem 1rem;
+    border-radius: 0.55rem;
+    margin-bottom: 1.25rem;
+    color: var(--accent);
+    background: var(--selected);
+  }
+  & [role="alert"] {
+    background: var(--warning);
+    color: var(--caution);
+  }
+  & [role="alert"] :is(h2, p) {
+    color: inherit;
+  }
+  & .allowance {
+    padding: 0;
+  }
+  & .plan-line {
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  & .connections {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  & .connections h2 {
+    line-height: 2.55rem;
+  }
+  & ul {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  & .connections ul {
+    margin: 0.4rem 0;
+  }
+  & ul li {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 1.02rem 0;
+  }
+  & ul li + li {
+    border-top: 1px solid var(--border);
+  }
+  & .connections li {
+    font-size: 0.92rem;
+  }
+  & .connections small {
+    margin-top: 0.12rem;
+  }
+  & .connections button.text-button {
+    margin-top: auto;
+  }
+  & .intro {
+    margin: -0.7rem 0 0;
+    max-width: 64ch;
+    font-size: 1rem;
+  }
+  & .steps {
+    counter-reset: step;
+    list-style: none;
+    align-self: start;
+  }
+  & .steps li {
+    counter-increment: step;
+    position: relative;
+    padding-left: 2.9rem;
+    min-height: 2rem;
+  }
+  & .steps li:not(:last-child) {
+    padding-bottom: 1.9rem;
+  }
+  & .steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 2.2rem;
+    bottom: 0.56rem;
+    left: 0.91rem;
+    border-left: 1px dashed var(--control);
+  }
+  & .steps li::before {
+    content: counter(step);
+    position: absolute;
+    top: -0.15rem;
+    left: 0;
+    border-radius: 50%;
+    background: var(--selected);
+    color: var(--accent);
+    width: 1.88rem;
+    line-height: 1.88rem;
+    text-align: center;
+    font-weight: 620;
+  }
+  & .steps h2 {
+    font-size: 1.05rem;
+  }
+  & .copy-status {
+    min-height: 1lh;
+    margin-top: 0.25rem;
+    color: var(--accent);
+  }
+  & .steps li:has(.copy-status):not(:last-child) {
+    padding-bottom: 1.05rem;
+  }
+  & .command {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    margin-top: 0.8rem;
+    padding: 0.2rem 0.3rem 0.2rem 0.88rem;
+    border-radius: 0.58rem;
+    background: #172b25;
+    color: #f9f7ef;
+    border: 1px solid #455048;
+  }
+  & .command svg {
+    color: #f8b289;
+  }
+  & .command code {
+    font: 0.86rem / 1.6 var(--mono);
+    user-select: all;
+  }
+  & .command button {
+    margin-left: auto;
+    border: none;
+    background: none;
+    padding: 0.6rem;
+  }
+  & .command button:where(:hover:enabled) {
+    background: #354d3f;
+  }
+  & .aside-note {
+    margin: 0;
+    font-size: 0.85rem;
+  }
+  & .sessions,
+  & .settings + .panel {
+    border-top: 1px solid var(--border);
+    padding-top: 1.7rem;
+  }
+  & pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: 0.8rem / 1.6 var(--mono);
+  }
+  & .guest {
+    max-width: 28rem;
+    padding: clamp(2rem, 6vh, 5rem) 0;
+  }
+  & .login h1 {
+    font: 610 clamp(2rem, 3vw, 2.55rem) / 1.15 var(--serif);
+  }
+  & .login .text-button {
+    width: 100%;
+    margin-top: 1rem;
+  }
+  & .login form,
+  & .providers {
+    display: grid;
+    gap: 0.86rem;
+    margin-top: 1.2rem;
+  }
+  & .or {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  & .or::before,
+  & .or::after {
+    content: "";
+    height: 1px;
+    background: var(--border);
+    flex: 1;
+  }
+
+  & .pairing form {
+    display: grid;
+    grid-template-columns: minmax(13rem, 24rem) auto;
+    align-items: end;
+    justify-content: start;
+    gap: 0.85rem 1rem;
+  }
+  & .pairing :is(h2, p) {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  & .pairing p {
+    font-size: 0.9rem;
+  }
+  & .pairing :where(form) button {
+    grid-row: 2;
+    grid-column: 2;
+    min-height: 2.72rem;
+  }
+  & .pairing input {
+    letter-spacing: 0.15em;
+    font-family: ui-monospace, monospace;
+  }
+  & .sessions fieldset {
+    margin-top: 1.3rem;
+  }
+  & legend {
+    font-weight: 620;
+    padding: 0 0.3rem;
+  }
+  & .sessions ul {
+    margin-top: 0.75rem;
+  }
+  & .sessions :where(li) button {
+    margin-left: auto;
+    color: var(--danger);
+  }
+  & .sessions :where(li) p {
+    font-size: 0.84rem;
+    margin-top: 0.24rem;
+  }
+  & .settings .row,
+  & details {
+    border-top: 1px solid var(--border);
+    margin-top: 1.25rem;
+    padding-top: 1.25rem;
+  }
+  & .settings p {
+    font-size: 0.89rem;
+    margin-top: 0.25rem;
+  }
+  & .personal-plan .row > div {
+    flex: 1 1 22rem;
+    max-width: 58ch;
+  }
+  & .profile .avatar {
+    width: 3.2rem;
+    height: 3.2rem;
+    font-size: 1.32rem;
+  }
+  & .profile p {
+    margin: 0;
+  }
+  & .info,
+  & .faq {
+    max-width: 48rem;
+  }
+  & .info .tile {
+    background: var(--selected);
+    color: var(--accent);
+    width: 3.2rem;
+    height: 3.2rem;
+  }
+  & .info p {
+    margin-top: 0.85rem;
+  }
+  & .faq > p {
+    margin-top: 1.9rem;
+    font-size: 0.88rem;
+  }
+  & summary {
+    font-size: 1rem;
+    color: var(--ink);
+    font-weight: 540;
+  }
+  & .report-footer {
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+  }
+  & .report-footer .connections {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    border: 0;
+    padding: 0;
+  }
+  & .report-footer .connections :is(ul, p) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 0.75rem;
+  }
+  & .report-footer .connections :where(li) {
+    border: none;
+    padding-block: 0.35rem;
+  }
+  & summary::marker {
+    color: var(--accent);
+  }
+}
+@container portal (width < 61rem) {
+  .customer {
+    & .shell {
+      display: block;
+      margin-inline: auto;
+      width: calc(100% - 2 * var(--gutter));
+    }
+    & .shell .body {
+      padding-top: 1.6rem;
+      width: 100%;
+    }
+    & .rail {
+      display: none;
+    }
+    & .compact-head {
+      display: block;
+    }
+    & button.mobile {
+      display: inline-flex;
+    }
+    & .drawer .wordmark {
+      font-size: 1.1rem;
+      gap: 0.45rem;
+    }
+  }
+}
+@container portal (width < 46rem) {
+  .customer {
+    & .columns {
+      grid-template-columns: 1fr;
+    }
+    & .mast,
+    & .guest,
+    & .shell {
+      width: calc(100% - 2.5rem);
+    }
+    & .mast {
+      min-height: 4.2rem;
+      gap: 0.22rem;
+    }
+    & .wordmark {
+      font-size: 1.18rem;
+      gap: 0.44rem;
+    }
+    & .portal-mark {
+      width: 2rem;
+      height: 2rem;
+    }
+    & .tools button:where(:not(.icon)) span {
+      display: none;
+    }
+    & .page-title {
+      margin-bottom: 1.4rem;
+    }
+    & .connections {
+      border-top: 1px solid var(--border);
+      padding-top: 1rem;
+    }
+    & .pairing form {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+    }
+    & .sessions li {
+      flex-wrap: wrap;
+    }
+    & .sessions li div {
+      flex: 1;
+      min-width: 72%;
+    }
+    & .sessions :where(li) button {
+      margin: 0;
+    }
+    & .actions button,
+    & .settings .row button {
+      flex: 1 1 auto;
+    }
+    & .personal-plan .row button {
+      justify-content: start;
+    }
+  }
+}
+@container portal (width < 34rem) {
+  .customer {
+    & .mast {
+      width: calc(100% - 1rem);
+    }
+    & .tools {
+      display: contents;
+    }
+    & .environment {
+      order: 1;
+      width: 100%;
+      justify-content: center;
+      margin: 0;
+      font-size: 0.73rem;
+    }
+    & .report-footer .connections {
+      display: flex;
+      align-items: flex-start;
+    }
+    & .mast .wordmark {
+      margin-right: auto;
+    }
+    & .mast .tools button {
+      width: 2.5rem;
+      padding-inline: 0.35rem;
+    }
+    & .page-title {
+      display: grid;
+      gap: 0.65rem;
+    }
+    & .steps li {
+      padding-left: 0;
+    }
+    & .steps li::after {
+      display: none;
+    }
+    & .steps h2 {
+      padding-left: 2.38rem;
+      min-height: 2rem;
+    }
+    & .command {
+      gap: 0.35rem;
+      padding-left: 0.5rem;
+    }
+    & .command code {
+      font-size: 0.82rem;
+    }
+    & .command > svg {
+      display: none;
+    }
+    & .info .tile {
+      display: none;
+    }
+  }
+}
+@container portal (width < 23rem) {
+  .customer {
+    & .wordmark {
+      font-size: 0.96rem;
+    }
+    & .wordmark > span span {
+      display: block;
+      margin: 0;
+    }
+    & .mast {
+      justify-content: space-between;
+    }
+    & .mast .tools button {
+      width: 2.25rem;
+    }
+    & .shell,
+    & .guest {
+      width: calc(100% - 1.65rem);
+    }
+    & h1 {
+      font-size: 1.7rem;
+    }
+  }
+}
+@container portal (width < 16rem) {
+  .customer {
+    & .mast .wordmark {
+      order: -1;
+      flex-basis: 100%;
+      justify-content: center;
+    }
+    & .drawer .wordmark > span {
+      display: none;
+    }
+    & .mast .wordmark > span span {
+      display: inline;
+    }
+    & h1 {
+      font-size: 1.45rem;
+    }
+    & .drawer > div {
+      padding: 0.5rem;
+    }
+    & .navigation button {
+      border-radius: 0.5rem;
+      padding: 0.35rem;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .customer {
+    & nav [aria-current] {
+      outline: 2px solid Highlight;
+    }
+    & button {
+      border: 1px solid ButtonText;
+    }
+  }
+}

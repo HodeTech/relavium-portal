@@ -1,8 +1,11 @@
 import type { WindowState } from "@portal/contracts";
 import { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { PortalMark } from "./portal-mark.tsx";
 import { asOf, plans, samples } from "./samples.ts";
 import "./style.css";
+
+export { PortalMark };
 
 type Screen = "portal" | "admin";
 type Language = "en" | "tr";
@@ -140,12 +143,16 @@ function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: stri
     <>
       <header>
         <strong>
-          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M2 3h14a9 9 0 0 1 2 17l7 6h-9L4 15h12a3 3 0 0 0 0-6H2zM2 20l7 6H2z"
-            />
-          </svg>
+          {screen === "portal" ? (
+            <PortalMark />
+          ) : (
+            <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M2 3h14a9 9 0 0 1 2 17l7 6h-9L4 15h12a3 3 0 0 0 0-6H2zM2 20l7 6H2z"
+              />
+            </svg>
+          )}
           {product}
         </strong>
         <button

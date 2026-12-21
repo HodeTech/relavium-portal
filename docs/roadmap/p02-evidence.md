@@ -84,3 +84,78 @@ Require a new confirmation after a revision change. Clear a cancelled review eve
 | Follow-up · Darwin arm64 · `pnpm build` and `pnpm test:accounts` | Apply the restore fence twice. One active device retires with one notice and owner history survives. Check keyboard focus and approval during the delayed view, retain ordinary touch approval, and use a promise for every send delay. | PASS |
 | [Ubuntu validation](https://github.com/HodeTech/relavium-portal/actions/runs/50878094807) · 0ae36bd | Chrome advanced beyond delayed approval. The 90-second child limit stopped the sequential browser suite. Allow four minutes for this suite only, retain the per-action deadlines and report each completed journey. | FAIL |
 | [SonarCloud](https://github.com/HodeTech/relavium-portal/runs/157042709318) · 0ae36bd | Quality gate passed. The check still reported 63 new issues and 0% coverage on new code. | PASS |
+
+## Local customer workspace follow-up
+
+**2026-12-21 · Codex self-review · Darwin arm64 · local edits on 571fd16 · Portal input fingerprint d199aacf731b.** [Interface guidance](../standards/frontend-and-localization.md#customer-workspace) and [offline review procedure](../runbooks/development-environment.md#customer-design-preview). The local changes are outside the hosted PR checks above.
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| First clipboard rehearsal · English · 320 CSS pixels | Dismissing the first command's manual-copy hint moved the second button by 40 pixels between pointer down and click. The second tap missed. | FAIL |
+| Revised [browser suite](../../tools/accounts.mjs) · `pnpm run ci` | Reserved space for feedback. Both clipboard outcomes, mobile menu dismissal and focus return, keyboard, touch, theme changes, unavailable usage, confirmed first success, account recovery, device approval and revocation passed in both languages at 320 and 1180 CSS pixels. The static readers and staff checks also passed. | PASS |
+| Local design file · offline Chromium | Checked nine views in each language at 12 widths from 320 to 1600 pixels with root text at 16, 24 and 32 pixels. No horizontal page overflow. Matched 7, 14 and 30 day totals to the accessible table, checked keyboard selection, local sample device removal and reset, and observed no external requests. | PASS |
+| Other browsers, physical touch devices and manual screen reader review | Browser automation covers Chromium emulation and accessible roles only. | NOT RUN |
+| Live accounts, usage, billing, support and publication | The offline example supplies its own usage data. No real connection or hosted rollout was attempted. Follow the existing integration and P08 prerequisites. | NOT RUN |
+
+**Review request.** Compare [the account entry](../../apps/portal/src/main.tsx) with [the design fixture](../../apps/portal/review/customer.tsx). Check that only the latter supplies chart values. Revisit the guide from the dashboard and repeat the interrupted copy sequence on a narrow screen. The implementation workflow still applies. The development runbook now documents the additional review command.
+
+## Customer design refinement
+
+**2026-12-21 · Codex self-review · local development edits on 571fd16 · Darwin arm64 · final Portal input fingerprint 43aa6bb9d633.** [Comparison and rationale](../standards/customer-portal-design.md) and [reproduction](../runbooks/development-environment.md#customer-design-preview).
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| Initial full site font inputs · 52ecb16e6bb6 | Vite reported a 512.67 kB script above its 500 kB warning threshold. The four font files contained 116,860 bytes. | FAIL |
+| Revised [font inputs](../../apps/portal/brand/README.md) · local build | The four files total 59,348 bytes. The script is 435.97 kB, 171.43 kB gzip. CSS is 20.43 kB, 5.27 kB gzip. No threshold change. Earlier system-font design measured 108.38 kB gzip for JS. | PASS |
+| `pnpm run ci` · local application | Lint, strict types, isolation guards, stack, build, static previews, storage and account suites passed. The account browser checked the customer mark and all four loaded faces, then exercised both languages at 320 and 1180 CSS pixels. | PASS |
+| Initial preview checker | The test abbreviated the Turkish disconnect confirmation and timed out. Corrected the expected accessible name to match the existing device action. | FAIL |
+| `node tools/customer-preview.mjs --check` · revised [checker](../../tools/check-customer-preview.mjs) | Verified offline requests, matched bar and table counts and totals for three date ranges, keyboard endpoints and touch selection, equal bar tracks, cancellation, device reset and disabled credential inputs in EN/TR. | PASS |
+| Final offline file · layout sweep | Nine views including sign-in in EN/TR at 320, 360, 390, 520, 680, 705, 820, 896, 975, 976, 1024, 1180, 1366 and 1600 CSS pixels with 16, 24 and 32 pixel root text. No horizontal overflow in the page or checked content groups. Inspected the light and dark themes and mobile menu. | PASS |
+| Independent usability research, manual assistive technology, physical devices, other browser engines, hosted CI and live integration | The current design study and service simulations do not establish these outcomes. | NOT RUN |
+
+**Workflow review.** Added the optional local check to the development runbook. The implementation workflow and release authority are unchanged. For review, switch the chart period and confirm that the historical total changes independently of the current limit bars. The account service still has no production metering feed.
+
+## Customer usage exploration
+
+**2026-12-21 · Darwin arm64 · Codex self-review · local edits on 571fd16 · Portal input fingerprint 0ebfa62de54b.** [Design analysis](../standards/customer-portal-design.md#usage-review-after-owner-feedback) · [Run locally](../runbooks/development-environment.md#customer-design-preview). Isolated customer presentation only. P08 and real integrations retain their prerequisites.
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| Initial visual review · local Chromium | Axis numbers wrapped to a single digit per line and filter styles obscured the date dialog's primary action in dark mode. | FAIL |
+| Revised visual review · local Chromium | Kept numeric labels on one line and scoped the filter styles to the toolbar. Checked the custom interval dialog at 320 pixels in dark mode. Replaced the single-model 100% readout with daily average, active days and peak day. | PASS |
+| Local `pnpm run ci` | Checked 115 files, strict types, isolated stack, builds, static readers, storage, staff and customer journeys. EN/TR account journeys passed at 320 and 1180 pixels. Customer JS 435.70 kB, 171.43 kB gzip. CSS 21.37 kB, 5.40 kB gzip. Checked that the output excludes example models and the sample export filename. | PASS |
+| [Offline standalone checker](../../tools/check-customer-preview.mjs) | 482, 801 and 1,504 requests over 7, 14 and 30 days. Bar segments, day totals and model counts agreed. Verified custom dates, invalid interval, model drill-down, daily history, focus return, token availability, filtered CSV, zero matches and recovery. Both languages, both widths, no external requests. | PASS |
+| Final offline layout sweep · local Chromium | Fourteen states including custom dates, single model, daily table, funding, request details and account screens. EN/TR at the 14 widths and three text sizes from the [previous sweep](#customer-design-refinement). No horizontal overflow in 1,176 checks of the page and selected content groups. | PASS |
+| Owner's two open browser tabs | Desktop application discovery and browser transport were unavailable. Used first-party documentation and the published OpenAI date-picker image. | BLOCKED |
+| Physical touch devices, manual screen-reader review, other engines, live usage, publication, and hosted CI | Local checks only. The synthetic Free records cannot qualify accounting, billing, model availability or actual export authority. | NOT RUN |
+
+**Workflow review.** The same local commands apply. Extended the optional preview checker and updated its runbook. For owner review, filter to one model, open one day and a request, then return and compare the daily totals. The current plan meters must stay unchanged.
+
+## Customer report and reference follow-up
+
+**2026-12-22 · Darwin arm64 · Codex self-review · local development edits on 571fd16 · Portal input fingerprint edba5b7b3636.** [Observed layouts and rationale](../standards/customer-portal-design.md#observations-in-brave) · [Local procedure](../runbooks/development-environment.md#customer-design-preview). This check covers an isolated design fixture. P02 acceptance, P08 and release authority are unchanged.
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| Owner-authorized visual review in Brave | Inspected the two requested portals with AppleScript and local screen captures after the earlier connection failure. Reviewed Home and Usage in OpenCode and Home, Analytics Overview and Usage in OpenAI Platform. Removed the temporary reference captures. No account values or screenshots from these services are included in the study or example. | PASS |
+| Local `pnpm run ci` | Lint, types, isolation, stack, builds, static readers, storage and account suites passed. EN/TR account journeys passed at 320 and 1180 pixels. Customer JS 435.87 kB, 171.52 kB gzip. CSS 21.37 kB, 5.40 kB gzip. Verified the Portal manifest and absence of the sample model names and export prefix in its assets. | PASS |
+| `node tools/customer-preview.mjs --check` | Compared daily bar segments and line points with the table for 7, 14 and 30 days in both languages. Checked selected-model durations, unchanged plan resets, a filtered daily CSV, hourly sums, zero matches and keyboard navigation. At 13:35 Istanbul time the example showed 14 hours including the partial hour. The main offline journey made no external requests. | PASS |
+| New York clock · local Chromium | On 8 March and 1 November 2026 the chart showed 23 and 25 distinct hourly labels respectively. Repeated local hours had distinct offsets. At midnight the new day began with a single interval. | PASS |
+| Final layout sweep · offline Chromium | Fifteen states in both languages, including the line view and single model view. Repeated the [14 widths and three text sizes](#customer-design-refinement). No horizontal overflow in 1,260 checks of the page and selected groups. Visually inspected light and dark screens, phone layout, model details and hourly reporting. | PASS |
+| Physical devices, manual screen reader, other browser engines, live metering, hosted CI and publication | Outside this isolated review. No customer service gained a usage feed. | NOT RUN |
+
+**Workflow review.** The existing implementation and review skills still apply. Added deterministic time-zone and chart comparisons to the [preview checker](../../tools/check-customer-preview.mjs) and documented their scope. For owner review, select yesterday as both endpoints, change the chart type and choose one model. The period, request sum across hours and daily table should agree. Account limits should remain fixed.
+
+## Personal context and organization design review
+
+**2026-12-22 · Darwin arm64 · Codex self-review · local development edits on 571fd16 · Portal input fingerprint b758fe3f71e5.** [Personal design](../standards/customer-portal-design.md) · [Workspace proposal](../standards/customer-workspaces.md) · [Preview procedure](../runbooks/development-environment.md#customer-design-preview).
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| Personal navigation · local `pnpm run ci` | Checked lint, types, isolation, build and all local suites including the [account journey](../../tools/accounts.mjs). Verified the authenticated email, personal plan label and unavailable usage at 320 and 1180 pixels in EN/TR. Portal JS 436.86 kB, 171.78 kB gzip. CSS 21.48 kB, 5.44 kB gzip. | PASS |
+| Offline file · `node tools/customer-preview.mjs --check` | The [checker](../../tools/check-customer-preview.mjs) exercised plan links to invoices and CLI devices. Yesterday showed 66 requests across 24 hours. Opening the peak day showed 88 across the partial day, 38 for the selected model. Returning restored focus, period and chart type across EN/TR and both widths. | PASS |
+| Local Chromium · personal layout | Repeated the [14 widths and three text sizes](#customer-design-refinement) in both languages for 17 states including yesterday and filtered peak inspection. No horizontal overflow in the page and checked groups across 1,428 combinations. | PASS |
+| Separate owner-facing navigation study · local Chromium | Compared 11 synthetic scenarios and 27 menu destinations, including a seat holder with management access, an administrator without a seat, a removed member, a funding delegate and a technical contact. Verified menu labels, keyboard selection, replacement of the visible example and 270 layout combinations. These static examples contain all scenarios and provide no isolation or service enforcement. | PASS |
+| Organization authorization, connected services, independent usability testing, assistive technology, physical devices and other browser engines | The organization screens are design proposals. P11 and P12 retain the prerequisite and acceptance checks in the [register](tracking.md#p11). | NOT RUN |
+
+**Workflow review.** Extended the existing local checks and updated the preview procedure. The skills and release boundaries still apply. For review follow the same individual across two organization examples. Compare a management-only user with a user who also holds a paid seat. Check that a removed member has no automatic switch to personal spending.

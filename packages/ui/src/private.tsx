@@ -3,10 +3,10 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client";
 import "./private.css";
 
-export function renderWorkspace(view: ReactNode) {
+export function renderWorkspace(view: ReactNode, surface: "workspace" | "customer" = "workspace") {
   const root = document.getElementById("root");
   if (!root) return;
-  root.classList.add("workspace");
+  root.classList.add(surface);
   createRoot(root, {
     onUncaughtError: () => {
       root.replaceChildren();
