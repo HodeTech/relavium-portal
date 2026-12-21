@@ -23,3 +23,9 @@
 Three independent reviewers inspected 36261b3..adf7f40. Recovery discarded the original issuer binding. Preserve inactive ownership and test rejection under a different address. Invalidate sessions on deactivation and run [proof invalidation](../../packages/database/restore-access.sql) before post-restore reads. Test a pending code, an inactive member and explicit re-link. Compare the original worker and ledger digest across interrupted and completed expansion. Run the validated Bun API against the restored writer.
 
 The browser reviewers identified stale language on conflict, retained navigation, a sign-out with a lost response, editable pending mail input, low active-hover contrast and an ambiguous first request. Reconcile after interrupted actions, clear other tabs during sign-out, exercise sign-out failures on both sides of the commit and test the stale currency edit in a second tab. Sanitize proof input failures.
+
+### Account review round two
+
+Two new reviewers inspected 36261b3..a9ecb13. Full local CI and the static preview passed on a9ecb13. The review found that clearing mail cooldowns weakened the restore, and a count comparison could miss swapped owners. Preserve send timestamps, invalidate verification rows and compare a private SHA-256 digest of identity, scope, tenant, account, payer and plan across restore and both returning clients. Append binding and recovery history in the same transaction. Keep private details out of error output.
+
+Test both languages at both widths. Recheck a resumed or expired session, focus the default home and test an interrupted email response followed by a rejected and then correct code. These are private input checks for P02-03 through P02-05. Repeat on changing the API, browser or migration.

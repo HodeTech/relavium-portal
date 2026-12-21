@@ -44,7 +44,7 @@ CREATE TABLE member (
   language text NOT NULL CHECK(language IN ('en','tr')),
   currency text NOT NULL DEFAULT 'USD' CHECK(currency IN ('USD','TRY','EUR','GBP')),
   revision integer NOT NULL DEFAULT 1, first_success timestamptz,
-  active boolean NOT NULL DEFAULT true
+  active boolean NOT NULL DEFAULT true, recoveries integer NOT NULL DEFAULT 0
 );
 -- A trusted local completion source is the only writer of first success.
 CREATE ROLE p_completion LOGIN;
@@ -79,8 +79,31 @@ END
 $$;
 REVOKE ALL ON FUNCTION enroll() FROM PUBLIC;
 CREATE TRIGGER enroll BEFORE INSERT ON member FOR EACH ROW EXECUTE FUNCTION enroll();
+CREATE TABLE history (
+ revision bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ actor text NOT NULL, target text NOT NULL, reason text NOT NULL, outcome text NOT NULL DEFAULT 'committed',
+ prior_active boolean, active boolean NOT NULL
+);
+CREATE TRIGGER immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON history FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
+CREATE FUNCTION journal() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF TG_TABLE_NAME='account' THEN
+  INSERT INTO identity.history(actor,target,reason,prior_active,active)
+  VALUES(NEW."userId",NEW.id,CASE WHEN TG_OP='INSERT' THEN 'link' WHEN NEW.active THEN 'relink' ELSE 'unlink' END,OLD.active,NEW.active);
+ ELSE
+  INSERT INTO identity.history(actor,target,reason,prior_active,active)
+  VALUES(CASE WHEN TG_OP='UPDATE' AND NEW.active IS DISTINCT FROM OLD.active THEN session_user::text ELSE NEW.principal END,
+   NEW.scope::text,CASE WHEN TG_OP='INSERT' THEN 'enroll' WHEN OLD.recoveries<>NEW.recoveries THEN 'recover' ELSE 'membership' END,OLD.active,NEW.active);
+ END IF;
+ RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION journal() FROM PUBLIC;
+CREATE TRIGGER linked AFTER INSERT OR UPDATE OF active ON account FOR EACH ROW EXECUTE FUNCTION journal();
+CREATE TRIGGER membership AFTER INSERT OR UPDATE OF active,recoveries ON member FOR EACH ROW EXECUTE FUNCTION journal();
 GRANT SELECT,INSERT ON principal,account TO p_identity;
 GRANT SELECT,INSERT,UPDATE,DELETE ON session,verification TO p_identity;
-GRANT SELECT,INSERT(principal,language),UPDATE(language,currency,revision) ON member TO p_identity;
+GRANT SELECT,INSERT(principal,language),UPDATE(language,currency,revision,recoveries) ON member TO p_identity;
 END
 $migration$;

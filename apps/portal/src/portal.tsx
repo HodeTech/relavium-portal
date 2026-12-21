@@ -4,6 +4,7 @@ import {
   currency,
   issuer,
   type Language,
+  mailbox,
 } from "@portal/contracts/access";
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -97,12 +98,18 @@ function SignIn({ state }: Readonly<{ state: Workspace }>) {
   const tr = lang === "tr";
   const details = { email: email.trim(), language: lang, recovery };
   async function send() {
-    if (
-      await refresh({ action: "send", ...details }, tr ? "Kod gönderildi." : "Code sent.", false)
-    ) {
-      setSent(true);
-      requestAnimationFrame(() => code.current?.focus());
+    if (!mailbox.safeParse(details.email).success) {
+      setError("invalid");
+      return;
     }
+    const delivered = await refresh(
+      { action: "send", ...details },
+      tr ? "Kod gönderildi." : "Code sent.",
+      false,
+    );
+    if (delivered && code.current) code.current.value = "";
+    setSent(true);
+    requestAnimationFrame(() => code.current?.focus());
   }
   function reset() {
     setSent(false);
@@ -236,9 +243,12 @@ export function Portal() {
   const heading = useRef<HTMLHeadingElement>(null);
   const tr = lang === "tr";
   const index = tr ? 1 : 0;
+  const scope = user?.scope;
+  const prior = useRef(scope);
   useLayoutEffect(() => {
-    if (!user) setPage(undefined);
-  }, [user]);
+    if (prior.current !== scope) setPage(undefined);
+    prior.current = scope;
+  }, [scope]);
   const area = page ?? (user?.success ? "usage" : "setup");
   const intent = { scope: user?.scope, revision: user?.revision };
   function preferences(language: Language, currency: string) {
@@ -248,8 +258,8 @@ export function Portal() {
     );
   }
   useLayoutEffect(() => {
-    if (page) heading.current?.focus();
-  }, [page]);
+    if (scope || page) heading.current?.focus();
+  }, [page, scope]);
   function navigate(id: Area) {
     setPage(id);
     setDone("");

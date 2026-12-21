@@ -4,6 +4,7 @@ import postgres from "postgres";
 import { accountView } from "../packages/contracts/src/access.ts";
 import { environment } from "./environment.ts";
 import { admin, lab, portal } from "./fixtures/identity.ts";
+import { verifyOwners } from "./fixtures/owners.ts";
 
 const config = environment();
 const connect = (username: string) =>
@@ -142,15 +143,31 @@ try {
     await assert.rejects(migration("004-identity", true), /interrupted/);
     await migration("004-identity");
     await identity();
+    await verifyOwners(root, true);
     await send("pending@example.invalid");
     assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
   } else {
     assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
     await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
-    for (const table of ["verification", "challenge", "session"])
+    await verifyOwners(root);
+    assert.equal(
+      (
+        await request({
+          action: "send",
+          language: "en",
+          email: "pending@example.invalid",
+          recovery: false,
+        })
+      ).status,
+      429,
+    );
+    await root`update identity.challenge set sent=sent-interval '1 minute'`;
+    for (const table of ["verification", "session"])
       assert.equal((await db`select from identity.${db(table)}`).length, 0);
     assert.equal((await db`select from identity.member where not active`).length, 1);
     assert.equal((await db`select from identity.account where not active`).length, 2);
+    await assert.rejects(db`select * from identity.history`, { code: "42501" });
+    await assert.rejects(root`delete from identity.history`, { code: "55000" });
     const restored = cookie(await request(await send(a)));
     const before = await account(restored);
     assert.equal(
@@ -171,7 +188,14 @@ try {
       200,
     );
     assert.deepEqual((await account(restored)).linked, ["google"]);
+    const audit =
+      await root`select reason from identity.history join identity.principal on actor=id where email=${a} order by revision`;
+    assert.deepEqual(
+      audit.map((row) => row.reason),
+      ["enroll", "link", "link", "recover", "unlink", "unlink", "relink"],
+    );
   }
+  await verifyOwners(root);
   const [pair] =
     await root`select count(*)::int as n,count(distinct billing_owner)::int as payers,count(distinct tenant)::int as tenants from identity.member join pilot.owners using(scope) where plan='Free'`;
   assert.equal(pair?.n, 3);

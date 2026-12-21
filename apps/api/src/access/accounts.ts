@@ -71,7 +71,7 @@ async function emailAccess(db: DB, auth: Auth, input: Action<"send" | "verify">)
   await enroll(db, user.id, input.language);
   if (recovery) {
     await db.execute(
-      sql`update identity.member set revision=revision+1 where principal=${user.id}`,
+      sql`update identity.member set revision=revision+1,recoveries=recoveries+1 where principal=${user.id}`,
     );
     await db.execute(
       sql`delete from identity.session where "userId"=${user.id} and token<>${token}`,
@@ -193,6 +193,7 @@ export async function customer(
     return reply(
       accountView.parse({
         ...member,
+        expires: login.session.expiresAt.getTime(),
         email: login.user.email,
         linked: links.map((row) => row.providerId),
       }),

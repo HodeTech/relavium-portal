@@ -17,6 +17,7 @@ export const accountView = z.strictObject({
   revision: z.int().positive(),
   linked: z.array(issuer),
   success: z.boolean(),
+  expires: z.int().positive(),
 });
 export type AccountView = z.infer<typeof accountView>;
 const owned = { scope: z.uuid(), revision: z.int().positive() };

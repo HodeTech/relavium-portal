@@ -19,6 +19,10 @@ export function renderWorkspace(view: ReactNode) {
   }).render(view);
 }
 const errors = {
+  delivery: [
+    "Delivery is unconfirmed. Enter the code if received, or request a new one in 30 seconds.",
+    "Gönderim doğrulanamadı. Kod geldiyse girin veya 30 saniye sonra yenisini isteyin.",
+  ],
   unavailable: [
     "We couldn’t confirm the result. Refresh to check before trying again.",
     "Sonucu doğrulayamadık. Tekrar denemeden önce sayfayı yenileyin.",
@@ -73,7 +77,7 @@ async function send(path: string, body: unknown) {
     );
   return data;
 }
-export function useWorkspace<T extends { language?: Language }>(
+export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
   decode: (value: unknown) => T,
 ) {
@@ -104,6 +108,13 @@ export function useWorkspace<T extends { language?: Language }>(
         if (!current()) return;
         if (read) await apply();
         if (!current()) return;
+        if (
+          result &&
+          typeof result === "object" &&
+          "signedIn" in result &&
+          result.signedIn === true
+        )
+          peers.current?.postMessage("reset");
         setDone(success);
         return result;
       } catch (e) {
@@ -123,7 +134,17 @@ export function useWorkspace<T extends { language?: Language }>(
               );
           }
         }
-        if (current()) setError(reason);
+        if (current())
+          setError(
+            body &&
+              typeof body === "object" &&
+              "action" in body &&
+              body.action === "send" &&
+              reason !== "wait" &&
+              reason !== "invalid"
+              ? "delivery"
+              : reason,
+          );
       } finally {
         if (current()) setBusy(false);
       }
@@ -165,6 +186,22 @@ export function useWorkspace<T extends { language?: Language }>(
       window.removeEventListener("pageshow", restore);
     };
   }, [refresh, path]);
+  useEffect(() => {
+    if (!user) return;
+    const check = () => {
+      setUser(undefined);
+      void refresh();
+    };
+    const resume = () => {
+      if (!document.hidden && !busy) check();
+    };
+    document.addEventListener("visibilitychange", resume);
+    const expiry = window.setTimeout(check, Math.max(1, user.expires - Date.now()));
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      clearTimeout(expiry);
+    };
+  }, [refresh, user, busy]);
   function signout() {
     setUser(undefined);
     peers.current?.postMessage("clear");
@@ -185,6 +222,7 @@ export function useWorkspace<T extends { language?: Language }>(
 export function Frame({
   lang,
   staff = false,
+  user,
   busy,
   error,
   done,
@@ -194,6 +232,7 @@ export function Frame({
 }: Readonly<{
   lang: Language;
   staff?: boolean;
+  user: unknown;
   busy: boolean;
   error: string;
   done: string;
@@ -238,7 +277,7 @@ export function Frame({
             {notice(error, lang)}
           </p>
         )}
-        {error && !busy && !signout && (
+        {error && !busy && user === undefined && (
           <button type="button" onClick={() => location.reload()}>
             {tr ? "Durumu kontrol et" : "Check status"}
           </button>
