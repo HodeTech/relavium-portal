@@ -249,11 +249,14 @@ try {
       gauges: () => ({ paymentLagMs: 0, reservationAgeMs: 0, releaseDrift: false }),
     },
   );
-  await new Promise((resolve) => setTimeout(resolve, 0));
   const services = [api(rehearsal, runtime.accounts), gateway(rehearsal, runtime.admission)];
-  for (const app of services) assert.equal((await app.request("/health/ready")).status, 200);
-  host.abort();
-  assert.ok(await runtime.stopped);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const app of services) assert.equal((await app.request("/health/ready")).status, 200);
+  } finally {
+    host.abort();
+    assert.ok(await runtime.stopped);
+  }
   assert.equal(deliveries, 0);
   for (const app of services) assert.equal((await app.request("/health/ready")).status, 503);
   assert.equal(external, 0);

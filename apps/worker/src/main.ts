@@ -32,7 +32,9 @@ export function worker(input: unknown) {
       function advance(slot: number) {
         if (following?.start === slot) return following;
         if (following) rejected += following.collected;
-        return new Minute(slot);
+        const minute = new Minute(slot);
+        if (current?.lostIdentities && slot === current.start + 60000) minute.invalidate();
+        return minute;
       }
       function sample() {
         const now = exporter.sample();
@@ -123,7 +125,8 @@ export function worker(input: unknown) {
         terminal: (value: unknown) => terminalFor(primarySeries, value),
         terminalFor,
         capacityRefusal(ended: number, delay: number) {
-          const accepted = select(ended)?.capacityRefusal(delay);
+          const slot = select(ended);
+          const accepted = slot?.capacityRefusal(delay, slot === current ? following : current);
           if (accepted === false) rejected++;
           return accepted ?? false;
         },

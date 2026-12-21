@@ -34,18 +34,28 @@ export function schedule(monitor: Monitor, options: Schedule) {
   const done = Promise.withResolvers<boolean>();
   let latest: ReturnType<Monitor["finishIfDue"]>;
   let sending: Promise<void> | undefined;
+  let failures = 0;
   function pulse() {
     if (signal.aborted) return;
     void accounts.refresh(options.accounts);
     void admission.refresh(options.admission);
     const gauges = snapshot(options.gauges);
-    if (!signal.aborted) latest = monitor.finishIfDue(gauges) ?? latest;
+    try {
+      if (!signal.aborted) latest = monitor.finishIfDue(gauges) ?? latest;
+    } catch {
+      failures++;
+    }
   }
   function tick() {
     if (signal.aborted || sending) return;
-    sending = monitor.tick().finally(() => {
-      sending = undefined;
-    });
+    sending = monitor
+      .tick()
+      .catch(() => {
+        failures++;
+      })
+      .finally(() => {
+        sending = undefined;
+      });
   }
   const cancelPulse = every(5000, pulse);
   const cancelTick = every(500, tick);
@@ -60,7 +70,11 @@ export function schedule(monitor: Monitor, options: Schedule) {
     const timer = setTimeout(() => deadline.abort(), 500);
     try {
       await sending;
-      done.resolve(await monitor.drain(deadline.signal));
+      const drained = await monitor.drain(deadline.signal);
+      done.resolve(drained && failures === 0);
+    } catch {
+      failures++;
+      done.resolve(false);
     } finally {
       clearTimeout(timer);
     }
@@ -76,7 +90,7 @@ export function schedule(monitor: Monitor, options: Schedule) {
     capacityRefusal: (ended: number, delay: number) =>
       !signal.aborted && monitor.capacityRefusal(ended, delay),
     resume: (reason: Parameters<Monitor["resume"]>[0]) => !signal.aborted && monitor.resume(reason),
-    status: () => ({ ...monitor.status(), unclosed: monitor.unclosed(), latest }),
+    status: () => ({ ...monitor.status(), unclosed: monitor.unclosed(), latest, failures }),
     stopped: done.promise,
   };
 }

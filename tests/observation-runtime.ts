@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { api } from "../apps/api/src/main.ts";
 import { gateway } from "../apps/gateway/src/main.ts";
 import { scheduleObservations, worker } from "../apps/worker/src/main.ts";
+import { schedule } from "../apps/worker/src/schedule.ts";
 import { bucket, empty, type Traffic } from "../packages/contracts/src/index.ts";
 import { Minute } from "../packages/operations/src/index.ts";
 import { rehearsal } from "./fixtures/lab.ts";
@@ -129,10 +130,75 @@ function rejectedCapacity() {
   }
   assert.equal(damaged.collected, 0);
   assert.ok(
-    !following.observe({ ...event, ended: following.start, attempt: "bad-10000" }, damaged),
+    !following.observe({ ...event, ended: following.start, attempt: "never-seen" }, damaged),
   );
   assert.equal(following.close(start + 120000, gauges).internal.complete, false);
   assert.equal(damaged.close(start + 120000, gauges).internal.complete, false);
+}
+
+async function overflow(open: boolean) {
+  let now = start;
+  const sent: Traffic[] = [];
+  const monitor = worker(rehearsal).observations(() => now, {
+    environment: rehearsal.environment,
+    async accept(value) {
+      sent.push(value);
+      return { id: value.id, state: "stored" };
+    },
+  });
+  now += 60000;
+  const ended = now;
+  if (open) assert.ok(monitor.terminal({ ...event, ended }));
+  for (let i = 0; i <= 10000; i++)
+    assert.ok(!monitor.terminalFor("unknown", { ...event, attempt: `reject-${i}` }));
+  assert.equal(monitor.capacityRefusal(ended, 5), false);
+  assert.equal(monitor.status().rejected, 10002);
+  monitor.finish(gauges);
+  await monitor.tick();
+  assert.ok(monitor.terminal({ ...event, attempt: "fresh", ended }));
+  now += 60000;
+  const { internal } = monitor.finish(gauges);
+  assert.equal(internal.refusalLoss, 1);
+  assert.equal(internal.complete, false);
+  await monitor.tick();
+  assert.deepEqual(sent.at(-1), bucket(ended, empty(), false));
+}
+
+async function scheduleFailure() {
+  const controller = new AbortController();
+  const monitor = worker(rehearsal).observations(() => start, {
+    environment: rehearsal.environment,
+    async accept() {
+      return null;
+    },
+  });
+  const tasks = new Map<number, () => void>();
+  const run = schedule(
+    {
+      ...monitor,
+      finishIfDue() {
+        throw Error("pulse");
+      },
+      async tick() {
+        throw Error("tick");
+      },
+    },
+    {
+      signal: controller.signal,
+      accounts: async () => true,
+      admission: async () => true,
+      gauges: () => gauges,
+      every(ms, task) {
+        tasks.set(ms, task);
+        return () => tasks.delete(ms);
+      },
+    },
+  );
+  tasks.get(500)?.();
+  controller.abort();
+  assert.equal(await run.stopped, false);
+  assert.equal(run.status().failures, 2);
+  assert.equal(tasks.size, 0);
 }
 
 async function lifecycle(stalled: boolean) {
@@ -241,6 +307,9 @@ export async function checkObservationRuntime() {
     conflictingMinutes(reversed, true);
   }
   rejectedCapacity();
+  await overflow(false);
+  await overflow(true);
+  await scheduleFailure();
   await lifecycle(false);
   await lifecycle(true);
 }

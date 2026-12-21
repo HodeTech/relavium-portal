@@ -97,9 +97,12 @@ export class Minute {
   invalidate() {
     this.complete = false;
   }
-  capacityRefusal(delay: number) {
+  get lostIdentities() {
+    return this.identitiesLost;
+  }
+  capacityRefusal(delay: number, adjacent?: Minute) {
     if (this.closed) return false;
-    if (!ms.safeParse(delay).success || this.refused.length >= 10000) {
+    if (adjacent?.identitiesLost || !ms.safeParse(delay).success || this.refused.length >= 10000) {
       this.refusalLoss++;
       this.invalidate();
       return false;
