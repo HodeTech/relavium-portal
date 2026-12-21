@@ -26,7 +26,7 @@ flowchart LR
     end
 ```
 
-The [planned private transport](../../infra/hetzner/test-deploy/README.md#portal-private-transport) accepts the Portal deployment identity only over WireGuard. Check the [installation status](../roadmap/p01-evidence.md#cx33-retirement-and-test-approval) before use. The diagram combines the intended routing with the observed service inventory. See [HTTPS checks](../roadmap/p01-evidence.md#shared-cx33-verification) and [host measurements](../roadmap/p01-evidence.md#helsinki-console-inspection). Verify the upstream bindings before changing any route.
+The [installed private transport](../../infra/hetzner/test-deploy/README.md#portal-private-transport) accepts the Portal deployment identity only over WireGuard. Check the [installation status](../roadmap/p01-evidence.md#cx33-retirement-and-test-approval) before use. The diagram combines the intended routing with the observed service inventory. See [HTTPS checks](../roadmap/p01-evidence.md#shared-cx33-verification) and [host measurements](../roadmap/p01-evidence.md#helsinki-console-inspection). Verify the upstream bindings before changing any route.
 
 | Surface | Routing and ownership | Operating decision |
 | --- | --- | --- |

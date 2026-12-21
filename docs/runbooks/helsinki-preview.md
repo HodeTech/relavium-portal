@@ -52,7 +52,7 @@ Keep the operator-managed [receiver](../../infra/hetzner/test-deploy/README.md) 
 
 | Comparison | Action |
 | --- | --- |
-| 0 · All six files match | Leave the current release selected. Skip dispatch. |
+| 0 · All six files match | Leave the current release selected. Skip publication. An access-only probe is still permitted. |
 | 1 · Different bytes | Confirm the change matches the reviewed revision. Only an expected difference can proceed to the owner approval checks. Investigate unexpected differences first. |
 | 2 or any other error · Inconclusive | Stop. Resolve the failed check and rerun both checks. |
 
@@ -61,7 +61,7 @@ After publication the comparison **must** exit 0 against that same revision. Ver
 **Owner approval.** The [workflow](../../.github/workflows/helsinki-test.yml) validates PRs and pushes to `Master` without deployment credentials. A merge runs checks only. [Manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) becomes available after the workflow reaches the default branch. Keep the repository private with the owner as sole writer and `helsinki-test` restricted to the single branch `Master`. The owner deferred branch protection. Reassess [ADR-0011](../decisions/0011-portal-test-delivery.md) before changing visibility or writers.
 
 1. Review and merge the same-repository `development` PR into `Master`. Require successful PR checks including SonarCloud, then the successful Master push run. Use the resulting full 40-character commit on Master for the build and comparison above. A direct push is ineligible.
-2. Before first use, follow the [receiver instructions](../../infra/hetzner/test-deploy/README.md) to verify host configuration, source restriction, baseline and recovery. Keep environment variable `HELSINKI_TEST_READY` set to `false` until these checks pass. Set it to `probe` for the initial access check, then to `true` only after a successful probe. Reset it to `false` on drift. A probe checks connectivity without publishing or changing pointers. It may run even if the current files match.
+2. Before first use, follow the [receiver instructions](../../infra/hetzner/test-deploy/README.md) to verify host configuration, source restriction, baseline and recovery. Keep environment variable `HELSINKI_TEST_READY` set to `false` until these checks pass. Set it to `probe` for the initial access check, then to `true` only after a successful owner-dispatched GitHub Actions probe. A workstation probe alone cannot qualify the runner. Reset it to `false` on drift. A probe checks connectivity without publishing or changing pointers. It may run even if the current files match.
 3. As `cemililik`, open [Actions](https://github.com/HodeTech/relavium-portal/actions/workflows/helsinki-test.yml), select **Helsinki test · Portal and Admin → Run workflow → Master**, enter the exact reviewed commit and choose **probe** for the initial access check. Verify the probe result. Only for a reviewed change, use a fresh run with **publish**. That submission grants approval for that commit and attempt. Never rerun a failed job. Inspect the live state before making a new decision. A changed Master head needs fresh checks.
 4. Record the PR, revision, archive digest, all six hashes from `pnpm run check:preview`, result and active pointer. A probe leaves deployment history unchanged. For the CLI equivalent, set `approved_sha` manually from the review and choose one operation per invocation. The example checks access only.
 
@@ -88,7 +88,7 @@ Recheck the test URL and both live sites. Keep `current -> ci/active` and the ro
 
 ## Initial evidence
 
-See the [later console and HTTPS verification](../roadmap/p01-evidence.md#helsinki-console-inspection) for the current pointers, measured resources and receiver mismatch.
+The [console inspection](../roadmap/p01-evidence.md#helsinki-console-inspection) identified the shared receiver mismatch. The [2026-12-21 operator checks](../roadmap/p01-evidence.md#cx33-retirement-and-test-approval) cover the dedicated Portal receiver and the current release. The first GitHub Actions probe still requires the reviewed merge.
 
 **Operator report · 2026-12-20 · Unverified in this session.** On 2026-12-20, the two web builds from clean source `1143552054da3b0e5b539e6826d892f816603524` and contract `pilot-1` matched the six installed files through SSH. Wrong-host reads and `/artifact.json` returned 404. Both ports were bound to 127.0.0.1. The [existing environment plan](private-environments.md) still governs future staging. **NOT RUN · real integration.** No provider, live identity, payment, external status integration, load or site-loss qualification was attempted.
 
