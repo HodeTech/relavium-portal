@@ -147,13 +147,22 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         setUser(value);
         if (value.language) setLang(value.language);
       };
+      let signedIn = false;
       try {
         const result = body ? await send(path, body) : undefined;
         if (!current()) return;
+        // The shared cookie already changed, even if this tab's view cannot load.
+        if (
+          result &&
+          typeof result === "object" &&
+          "signedIn" in result &&
+          result.signedIn === true
+        ) {
+          signedIn = true;
+          peers.current?.postMessage("reset");
+        }
         if (read) await apply();
         if (!current()) return;
-        if (body && ["login", "verify", "signin"].includes(body.action))
-          peers.current?.postMessage("reset");
         setDone(success);
         return result;
       } catch (e) {
@@ -171,7 +180,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           try {
             await apply();
             if (current() && ["login", "verify", "signin"].includes(body.action)) {
-              peers.current?.postMessage("reset");
+              if (!signedIn) peers.current?.postMessage("reset");
               return;
             }
           } catch (readError) {

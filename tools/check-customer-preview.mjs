@@ -61,13 +61,14 @@ export async function checkCustomerPreview(file) {
 }
 
 async function checkLocalHours(browser, url) {
-  const page = await browser.newPage({ offline: true, timezoneId: "America/New_York" });
-  page.setDefaultTimeout(3500);
-  for (const [snapshot, date, hours] of [
+  for (const [snapshot, date, hours, timezoneId = "America/New_York"] of [
     ["2026-03-09T12:00:00-04:00", "2026-03-08", 23],
     ["2026-11-02T12:00:00-05:00", "2026-11-01", 25],
     ["2026-11-01T00:00:00-04:00", "2026-11-01", 1],
+    ["2026-09-07T12:00:00-03:00", "2026-09-06", 23, "America/Santiago"],
   ]) {
+    const page = await browser.newPage({ offline: true, timezoneId });
+    page.setDefaultTimeout(3500);
     await page.clock.setFixedTime(new Date(snapshot));
     await page.goto(url);
     await page.locator(".filters > button[aria-haspopup]").click();
@@ -79,13 +80,17 @@ async function checkLocalHours(browser, url) {
     const slider = page.getByRole("slider");
     await slider.press("Home");
     const labels = new Set();
+    let requests = 0;
     for (let i = 0; i < hours; i++) {
-      labels.add((await slider.getAttribute("aria-valuetext")).split(" · ")[0]);
+      const [label, amount] = (await slider.getAttribute("aria-valuetext")).split(" · ");
+      labels.add(label);
+      requests += Number.parseInt(amount, 10);
       await slider.press("ArrowRight");
     }
     assert.equal(labels.size, hours);
+    assert.equal(requests, Number(await page.locator(".totals b").first().innerText()));
+    await page.close();
   }
-  await page.close();
 }
 
 async function checkDailyReport(page, tr) {

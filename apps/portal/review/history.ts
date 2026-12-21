@@ -10,10 +10,12 @@ const counts = [
 export function history(now: number): ReportDay[] {
   return counts.map((count, i) => {
     const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
     start.setDate(start.getDate() - counts.length + i + 1);
+    start.setHours(0, 0, 0, 0);
     const next = new Date(start);
     next.setDate(next.getDate() + 1);
+    // A skipped midnight may have normalized the start to 01:00.
+    next.setHours(0, 0, 0, 0);
     const span = Math.min(now, next.getTime()) - start.getTime();
     // Model two busy periods with longer gaps outside them. Keep the
     // existing chronological IDs and the same number of requests per day.

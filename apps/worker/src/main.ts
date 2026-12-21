@@ -29,11 +29,11 @@ export function worker(input: unknown) {
       let following: Minute | undefined;
       let recoverAt: number | undefined;
       let rejected = 0;
-      function advance(slot: number) {
+      function advance(slot: number, lostIdentities = current?.lostIdentities) {
         if (following?.start === slot) return following;
         if (following) rejected += following.collected;
         const minute = new Minute(slot);
-        if (current?.lostIdentities && slot === current.start + 60000) minute.invalidate();
+        if (lostIdentities && current && slot === current.start + 60000) minute.invalidate();
         return minute;
       }
       function sample() {
@@ -105,12 +105,13 @@ export function worker(input: unknown) {
         }
         if (next <= current.start || (following && next < following.start)) return;
         const epoch = exporter.clockEpoch;
+        const lostIdentities = current.lostIdentities;
         const { internal, observation } = current.close(now, gauges);
         const queued = exporter.enqueue(observation);
         const after = exporter.sample();
         if (Number.isSafeInteger(after)) next = Math.max(next, Math.floor(after / 60000) * 60000);
         const missed = (next - current.start) / 60000 - 1;
-        current = advance(next);
+        current = advance(next, lostIdentities);
         if (missed > 0 || epoch !== exporter.clockEpoch) current.invalidate();
         following = undefined;
         return { start: observation.start, end: observation.observed, internal, missed, queued };

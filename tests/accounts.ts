@@ -5,7 +5,7 @@ import { deliverNotices } from "../apps/api/src/main.ts";
 import { accountView } from "../packages/contracts/src/access.ts";
 import { deviceSuite } from "./devices.ts";
 import { environment } from "./environment.ts";
-import { admin, lab, portal } from "./fixtures/identity.ts";
+import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { staffSuite } from "./staff.ts";
 
@@ -20,12 +20,7 @@ const { request, offer, messages, services, api } = lab(db);
 const a = "alice@example.invalid",
   b = "bob@example.invalid";
 function cookie(res: Response) {
-  assert.equal(res.status, 200);
-  const value = res.headers.get("set-cookie") ?? "";
-  for (const flag of ["httponly", "secure", "samesite=strict"])
-    assert.ok(value.toLowerCase().includes(flag));
-  assert.ok(value.startsWith("__Secure-customer.session_token=") && value.includes("Max-Age=3600"));
-  return value.split(";")[0] ?? "";
+  return sessionCookie(res, "customer");
 }
 const view = { action: "view" };
 async function account(session: string) {

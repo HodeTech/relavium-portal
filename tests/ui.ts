@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { z } from "zod";
+import { ReportChart } from "../apps/portal/src/report-chart.tsx";
 import { account, windowState } from "../packages/contracts/src/index.ts";
 import { asOf, plans, samples } from "../packages/ui/src/samples.ts";
 
@@ -18,4 +21,17 @@ assert.throws(
   () => account.parse({ ...owner, plan: "plus", short: { state: "absent" } }),
   z.ZodError,
 );
+for (const lang of ["en", "tr"] as const) {
+  const empty = renderToStaticMarkup(
+    createElement(ReportChart, {
+      report: { lang, models: [], days: [], rows: [], model: -1 },
+      asOf: 0,
+      line: false,
+      peakButton: null,
+      inspect: () => assert.fail("An empty chart has no peak to inspect"),
+    }),
+  );
+  assert.ok(empty.includes(lang === "tr" ? "Bu dönem için veri yok." : "No data for this period."));
+  assert.doesNotMatch(empty, /slider|NaN|Infinity/);
+}
 console.log("Ten UI samples validated against account and window rules");

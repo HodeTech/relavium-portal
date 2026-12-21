@@ -143,8 +143,7 @@ export class Minute {
       (adjacent.identitiesLost || adjacent.samples.has(key) || adjacent.rejectedKeys.has(key))
     ) {
       adjacent.invalidate();
-      this.invalidate();
-      return "rejected";
+      return this.rejectIdentity(key, adjacent);
     }
     const name = series.safeParse(label).data;
     if (!parsed.success || !name || this.rejectedKeys.has(key))

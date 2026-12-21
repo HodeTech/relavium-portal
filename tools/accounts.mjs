@@ -375,8 +375,26 @@ async function customer(browser, tr, width) {
   await peer
     .getByRole("heading", { name: tr ? "Giriş yap veya kaydol" : "Sign in or register" })
     .waitFor();
+  // A successful login changes the shared cookie even if only the initiating tab loses its view.
+  const failedView = tr && width === 320;
+  const accountPath = `${portal}/private/v1/account`;
+  if (failedView)
+    await peer.route(accountPath, (route) =>
+      route.request().postDataJSON().action === "view"
+        ? route.fulfill({ status: 503, json: { error: "unavailable" } })
+        : route.fallback(),
+    );
   offer(`new${email}`, `new${key}`);
   await peer.getByRole("button", { name: /Google/ }).click();
+  if (failedView) {
+    await peer
+      .getByRole("alert")
+      .filter({ hasText: /Sonucu doğrulayamadık/ })
+      .waitFor();
+    await heading(setup);
+    await peer.unroute(accountPath);
+    await peer.reload();
+  }
   await peer.getByRole("heading", { name: setup, level: 1 }).waitFor();
   await heading(setup);
   await deviceBrowser(page, button, heading, fits, tr, `new${email}`, delivery, login);

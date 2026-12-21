@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type postgres from "postgres";
 import { capability, staffView } from "../packages/contracts/src/staff.ts";
-import { admin, lab, portal } from "./fixtures/identity.ts";
+import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { directory } from "./fixtures/staff.ts";
 export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db: postgres.Sql) {
   const { api, verify, request } = directory(db);
@@ -22,13 +22,7 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   }
   async function login(person: string) {
     verify(person, person === "owner" ? { event } : {});
-    const res = await request(signin);
-    assert.equal(res.status, 200);
-    const raw = res.headers.get("set-cookie") ?? "";
-    assert.ok(raw.startsWith("__Secure-staff.session_token="));
-    for (const flag of ["httponly", "secure", "samesite=strict", "max-age=900"])
-      assert.ok(raw.toLowerCase().includes(flag));
-    return raw.split(";")[0] ?? "";
+    return sessionCookie(await request(signin), "staff");
   }
   const owner = await login("owner");
   verify("owner", { event });
@@ -221,6 +215,7 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   assert.equal((await request(view, reviewer)).status, 401);
   await assert.rejects(root`update workforce.principal set active=true where id='reviewer'`, {
     code: "55000",
+    message: "Remove assignments before reactivating inactive staff",
   });
   const roster = await read();
   assert.ok(roster.staff.some((p) => p.id === "reviewer" && !p.active));
@@ -271,13 +266,21 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   await assert.rejects(root`update workforce.principal set owner=false where owner`, {
     code: "55000",
   });
-  for (const next of ["reviewer", "owner"]) {
+  // Ownership changes on active staff must not remove or require removing existing grants.
+  for (const next of ["staff", "owner"]) {
     await root.begin(async (tx) => {
       await tx`update workforce.principal set owner=false where owner`;
       await tx`update workforce.principal set owner=true where id=${next}`;
     });
   }
   assert.equal((await request(view, owner)).status, 401);
+  assert.equal((await request(view, worker)).status, 401);
+  assert.equal(
+    (
+      await root`select from workforce.assignment where staff='staff' and role=${id} and resource=${one.id}`
+    ).length,
+    1,
+  );
   assert.equal(
     (await root`select from workforce.directory_history where reason='owner-change'`).length,
     4,

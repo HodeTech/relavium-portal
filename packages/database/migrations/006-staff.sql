@@ -74,8 +74,8 @@ CREATE TRIGGER change_directory BEFORE UPDATE OF active,owner ON principal FOR E
 CREATE FUNCTION end_staff_access() RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
- IF NEW.active AND EXISTS (SELECT FROM workforce.assignment WHERE staff=NEW.id) THEN
-   RAISE EXCEPTION 'Remove assignments before reactivation' USING ERRCODE='55000';
+ IF NOT OLD.active AND NEW.active AND EXISTS (SELECT FROM workforce.assignment WHERE staff=NEW.id) THEN
+   RAISE EXCEPTION 'Remove assignments before reactivating inactive staff' USING ERRCODE='55000';
  END IF;
  DELETE FROM workforce.session WHERE "userId"=NEW.id;
  WITH changed AS (UPDATE workforce.policy SET revision=revision+1 RETURNING revision)

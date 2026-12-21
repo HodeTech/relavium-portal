@@ -54,7 +54,9 @@ export function ReportChart({
   const tr = lang === "tr";
   const hourly = days.length === 1;
   const series = buckets(report, asOf);
-  const max = series.reduce((best, item) => (item.count > best.count ? item : best));
+  const first = series[0];
+  if (!first) return <p>{tr ? "Bu dönem için veri yok." : "No data for this period."}</p>;
+  const max = series.reduce((best, item) => (item.count > best.count ? item : best), first);
   const hourlyLabel = tr
     ? `${max.label} için saatlik istekleri göster`
     : `Show hourly requests for ${max.label}`;

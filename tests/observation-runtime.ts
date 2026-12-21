@@ -77,6 +77,8 @@ async function separateSeries() {
   now += 60000;
   assert.ok(!monitor.terminalFor("route-a-image", { ...event, ended: now }));
   assert.ok(!monitor.finish(gauges).internal.complete);
+  // The receiving minute must remember the conflict after the original minute closes.
+  assert.ok(!monitor.terminal({ ...event, ended: now }));
   now += 60000;
   assert.ok(!monitor.finish(gauges).internal.complete);
 
@@ -136,7 +138,7 @@ function rejectedCapacity() {
   assert.equal(damaged.close(start + 120000, gauges).internal.complete, false);
 }
 
-async function overflow(open: boolean) {
+async function overflow(first: "terminal" | "refusal" | "close") {
   let now = start;
   const sent: Traffic[] = [];
   const monitor = worker(rehearsal).observations(() => now, {
@@ -148,17 +150,18 @@ async function overflow(open: boolean) {
   });
   now += 60000;
   const ended = now;
-  if (open) assert.ok(monitor.terminal({ ...event, ended }));
+  if (first === "terminal") assert.ok(monitor.terminal({ ...event, ended }));
   for (let i = 0; i <= 10000; i++)
     assert.ok(!monitor.terminalFor("unknown", { ...event, attempt: `reject-${i}` }));
-  assert.equal(monitor.capacityRefusal(ended, 5), false);
-  assert.equal(monitor.status().rejected, 10002);
+  const refusals = first === "close" ? 0 : 1;
+  if (refusals) assert.equal(monitor.capacityRefusal(ended, 5), false);
+  assert.equal(monitor.status().rejected, 10001 + refusals);
   monitor.finish(gauges);
   await monitor.tick();
   assert.ok(monitor.terminal({ ...event, attempt: "fresh", ended }));
   now += 60000;
   const { internal } = monitor.finish(gauges);
-  assert.equal(internal.refusalLoss, 1);
+  assert.equal(internal.refusalLoss, refusals);
   assert.equal(internal.complete, false);
   await monitor.tick();
   assert.deepEqual(sent.at(-1), bucket(ended, empty(), false));
@@ -307,8 +310,9 @@ export async function checkObservationRuntime() {
     conflictingMinutes(reversed, true);
   }
   rejectedCapacity();
-  await overflow(false);
-  await overflow(true);
+  await overflow("terminal");
+  await overflow("refusal");
+  await overflow("close");
   await scheduleFailure();
   await lifecycle(false);
   await lifecycle(true);

@@ -1,9 +1,21 @@
+import assert from "node:assert/strict";
 import type postgres from "postgres";
 import type { LocalMail, LocalServices } from "../../apps/api/src/access/common.ts";
 import { privateAccounts } from "../../apps/api/src/main.ts";
 import { rehearsal } from "./lab.ts";
 export const portal = "https://portal.invalid";
 export const admin = "https://admin.invalid";
+export function sessionCookie(res: Response, audience: "staff" | "customer") {
+  assert.equal(res.status, 200);
+  const [pair = "", ...attributes] = (res.headers.getSetCookie()[0] ?? "").split(";");
+  assert.ok(pair.startsWith(`__Secure-${audience}.session_token=`));
+  const flags = attributes.map((value) => value.trim().toLowerCase());
+  const age = audience === "staff" ? 900 : 3600;
+  for (const flag of ["httponly", "secure", "samesite=strict", `max-age=${age}`])
+    assert.ok(flags.includes(flag), `Missing cookie attribute ${flag}`);
+  return pair;
+}
+
 // Local stand-in for rendering. No credentials, sender selection or external delivery.
 function renderSample(mail: LocalMail) {
   const tr = mail.language === "tr";
