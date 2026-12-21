@@ -14,6 +14,7 @@ import {
   claim,
   type DB,
   IdentityConflict,
+  InactiveMember,
   type LocalServices,
   refuse,
   reply,
@@ -42,7 +43,7 @@ async function enroll(db: DB, principal: string, language: Language) {
   const [row] = await db.execute(
     sql`select active from identity.member where principal=${principal} for update`,
   );
-  if (!row?.active) throw new Error("unavailable");
+  if (!row?.active) throw new InactiveMember();
 }
 async function emailAccess(db: DB, auth: Auth, input: Action<"send" | "verify">) {
   const { email, recovery } = input;

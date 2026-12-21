@@ -1,4 +1,5 @@
 // Offline design fixture. Never imported by the application entry point.
+import "@portal/contracts/browser";
 import { accountView, customerAction, type Language } from "@portal/contracts/access";
 import { renderWorkspace } from "@portal/ui/private";
 import { useEffect, useState } from "react";

@@ -91,7 +91,7 @@ function previewFiles(entries, base, name) {
     assert.ok(stat.isFile() && stat.size > 0);
     references[ext] = asset;
   }
-  // The private UI entry has a fixed shape. Reject extra markup and external references.
+  // The static UI entry has a fixed shape. Reject extra markup and external references.
   const title = name === "portal" ? "Portal" : "Admin";
   const template = `<!doctype html>
 <html lang="en">

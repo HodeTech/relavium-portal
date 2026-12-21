@@ -1,19 +1,25 @@
-import { type AccountView, devicePage, reference, review } from "@portal/contracts/access";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type AccountView,
+  type CustomerAction,
+  devicePage,
+  reference,
+  review,
+} from "@portal/contracts/access";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 
 type Props = Readonly<{
   user: AccountView;
   busy: boolean;
-  refresh: (body?: unknown, message?: string, read?: boolean) => Promise<unknown>;
+  refresh: (body?: CustomerAction, message?: string, read?: boolean) => Promise<unknown>;
 }>;
 export function Warning({ user, busy, refresh }: Props) {
   const tr = user.language === "tr";
   if (user.sharing === "clear") return null;
   const verify = user.sharing === "verify";
   return (
-    <section role="alert">
-      <h2>
+    <section className="warning" aria-labelledby="sharing-title">
+      <h2 id="sharing-title">
         {verify
           ? tr
             ? "Hesabınızı doğrulayın"
@@ -25,13 +31,16 @@ export function Warning({ user, busy, refresh }: Props) {
       <p>
         {verify
           ? tr
-            ? "Paylaşım belirtileri devam ediyor. Çıkış yapıp e-posta ile hesabı kurtarın. CLI erişimi doğrulamaya kadar durduruldu."
+            ? "Paylaşım belirtileri devam ediyor. Çıkış yapıp e-posta ile hesabı kurtarın. Doğrulama tamamlanana kadar CLI erişimi durduruldu."
             : "Signs of account sharing continued. Sign out and recover by email. CLI access is paused until verification."
           : tr
             ? "Bu hesap tek kişiliktir. Tanımadığınız cihazların bağlantısını kesin. Paylaşım sürerse doğrulama isteyeceğiz."
             : "This account is for one person. Disconnect unfamiliar devices. Continued sharing will require verification."}
       </p>
-      {!verify && (
+      {!verify && user.acknowledged && (
+        <p>{tr ? "Uyarıyı gördünüz." : "You acknowledged this warning."}</p>
+      )}
+      {!verify && !user.acknowledged && (
         <button
           type="button"
           disabled={busy}
@@ -54,6 +63,21 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
   const deny = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const focusCode = useRef(false);
+  const previous = useRef(user);
+  useLayoutEffect(() => {
+    const prior = previous.current;
+    previous.current = user;
+    if (prior.revision === user.revision) return;
+    // Only a single preference change can carry the same review across languages.
+    if (
+      prior.language !== user.language &&
+      prior.revision + 1 === user.revision &&
+      prior.sharing === user.sharing
+    )
+      return;
+    setPending(undefined);
+    setExpired(false);
+  }, [user]);
   useLayoutEffect(() => {
     if (pending) deny.current?.focus();
     else if (!busy && (expired || focusCode.current)) {
@@ -74,7 +98,10 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
   }, [pending]);
   const tr = user.language === "tr";
   const owned = { scope: user.scope, revision: user.revision };
-  const format = new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "long" });
+  const format = useMemo(
+    () => new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "long" }),
+    [user.language],
+  );
   async function inspect(raw: FormDataEntryValue | null) {
     if (typeof raw !== "string") return;
     const result = review.safeParse(
@@ -117,7 +144,10 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
                 {user.email} · {user.plan}
               </p>
               <p>
-                {tr ? "Son onay zamanı" : "Expires"} · {format.format(pending.expires)}
+                {tr ? "İstek numarası" : "Request ID"} · {reference(pending.challenge)}
+              </p>
+              <p>
+                {tr ? "Son geçerlilik zamanı" : "Expires"} · {format.format(pending.expires)}
               </p>
               <p>
                 {tr
@@ -200,8 +230,10 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
 }
 function Connections({ user, busy, refresh, clear }: Props & { clear: () => void }) {
   const tr = user.language === "tr";
-  const [revoke, setRevoke] = useState<string>();
+  const [confirmation, setConfirmation] = useState<{ device: string; revision: number }>();
+  const revoke = confirmation?.revision === user.revision ? confirmation.device : undefined;
   const cancel = useRef<HTMLButtonElement>(null);
+  const afterDisconnect = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const [page, setPage] = useState<{
@@ -212,7 +244,10 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   const current = page?.source === user ? page : undefined;
   const { devices, next } = current?.data ?? user;
   const owned = { scope: user.scope, revision: user.revision };
-  const format = new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "long" });
+  const format = useMemo(
+    () => new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "long" }),
+    [user.language],
+  );
   const describe = (item: AccountView["devices"][number]) =>
     `${item.label} · ${reference(item.device)}`;
   const last = (item: AccountView["devices"][number]) =>
@@ -221,13 +256,17 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   const all = revoke === "all";
   useLayoutEffect(() => {
     if (revoke) cancel.current?.focus();
-  }, [revoke]);
+    else if (!busy && afterDisconnect.current) {
+      afterDisconnect.current = false;
+      title.current?.focus();
+    }
+  }, [revoke, busy]);
   function ask(id: string, button: HTMLButtonElement) {
     trigger.current = button;
-    setRevoke(id);
+    setConfirmation({ device: id, revision: user.revision });
   }
   async function navigate(cursors: string[]) {
-    setRevoke(undefined);
+    setConfirmation(undefined);
     const after = cursors.at(-1);
     if (!after) setPage(undefined);
     else {
@@ -239,13 +278,14 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
     title.current?.focus();
   }
   async function disconnect() {
+    if (!revoke) return;
     if (all) clear();
+    afterDisconnect.current = true;
     await refresh(
       { action: "revoke", device: revoke, ...owned },
       tr ? "Bağlantı kesildi." : "Disconnected.",
     );
-    setRevoke(undefined);
-    title.current?.focus();
+    setConfirmation(undefined);
   }
   return (
     <section className="panel sessions">
@@ -257,7 +297,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
           type="button"
           disabled={busy}
           onClick={() => {
-            setRevoke(undefined);
+            setConfirmation(undefined);
             void refresh();
           }}
         >
@@ -270,6 +310,13 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
           ? "Tüm cihazlar aynı kullanım limitini paylaşır."
           : "All devices share one account allowance."}
       </p>
+      {!devices.length && (
+        <p>
+          {tr
+            ? "Tüm bağlantıları keserek bekleyen onayları da iptal edebilirsiniz."
+            : "Disconnect all also cancels pending approvals."}
+        </p>
+      )}
       {devices.length === 0 ? (
         <p>{tr ? "Bağlı cihaz yok." : "No connected devices."}</p>
       ) : (
@@ -342,7 +389,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
               type="button"
               disabled={busy}
               onClick={() => {
-                setRevoke(undefined);
+                setConfirmation(undefined);
                 trigger.current?.focus();
               }}
             >

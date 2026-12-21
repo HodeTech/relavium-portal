@@ -1,5 +1,12 @@
-import type { Language } from "@portal/contracts";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type CustomerAction,
+  customerAction,
+  customerReplies,
+  type Language,
+  workspaceError,
+} from "@portal/contracts/access";
+import { type StaffAction, staffAction, staffReplies } from "@portal/contracts/staff";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./private.css";
 
@@ -66,24 +73,38 @@ export function notice(reason: string, lang: Language) {
   const pair = Object.entries(errors).find(([key]) => key === reason)?.[1] ?? errors.unavailable;
   return pair[lang === "tr" ? 1 : 0];
 }
-async function send(path: string, body: unknown) {
+type Action = CustomerAction | StaffAction;
+async function send(path: "account" | "staff", body: Action) {
+  const command = path === "account" ? customerAction.safeParse(body) : staffAction.safeParse(body);
+  if (!command.success) throw new Error("invalid");
   const response = await fetch(`/private/v1/${path}`, {
     method: "POST",
     cache: "no-store",
     redirect: "error",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify(command.data),
     signal: AbortSignal.timeout(8000),
   });
   const data: unknown = await response.json();
-  if (!response.ok)
-    throw new Error(
-      data && typeof data === "object" && "error" in data && typeof data.error === "string"
-        ? data.error
-        : "unavailable",
-    );
-  return data;
+  if (!response.ok) throw new Error(workspaceError.safeParse(data).data?.error ?? "unavailable");
+  const input = command.data;
+  if (input.action === "view") return data;
+  const schema =
+    input.action === "save" ||
+    input.action === "assign" ||
+    input.action === "exercise" ||
+    input.action === "signin"
+      ? staffReplies[input.action]
+      : customerReplies[input.action];
+  const result = schema.safeParse(data);
+  if (
+    !result.success ||
+    (input.action === "decide" &&
+      !("approved" in result.data && result.data.approved === input.approve))
+  )
+    throw new Error("unavailable");
+  return result.data;
 }
 export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
@@ -97,11 +118,25 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  const priorFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (busy || checking) return;
+    const prior = priorFocus.current;
+    priorFocus.current = null;
+    if (document.activeElement !== document.body) return;
+    if (prior?.isConnected) prior.focus({ preventScroll: true });
+    if (document.activeElement === document.body)
+      document
+        .querySelector<HTMLElement>(user === undefined ? "main [data-retry]" : "main h1")
+        ?.focus();
+  }, [busy, checking, user]);
   const generation = useRef(0);
   const peers = useRef<BroadcastChannel | null>(null);
   const refresh = useCallback(
-    async (body?: unknown, success = "", read = true) => {
+    async (body?: Action, success = "", read = true): Promise<unknown> => {
       const run = ++generation.current;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body) priorFocus.current = active;
       setBusy(true);
       setError("");
       setDone("");
@@ -117,18 +152,17 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (!current()) return;
         if (read) await apply();
         if (!current()) return;
-        if (
-          result &&
-          typeof result === "object" &&
-          "signedIn" in result &&
-          result.signedIn === true
-        )
+        if (body && ["login", "verify", "signin"].includes(body.action))
           peers.current?.postMessage("reset");
         setDone(success);
         return result;
       } catch (e) {
         if (!current()) return;
-        const reason = e instanceof Error ? e.message : "unavailable";
+        let reason = e instanceof Error ? e.message : "unavailable";
+        if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
+          setError("delivery");
+          return { unconfirmed: true };
+        }
         if (reason === "session") {
           setUser(null);
           if (!body) return;
@@ -136,24 +170,21 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           try {
             await apply();
+            if (current() && ["login", "verify", "signin"].includes(body.action)) {
+              peers.current?.postMessage("reset");
+              return;
+            }
           } catch (readError) {
-            if (current())
-              setUser(
-                readError instanceof Error && readError.message === "session" ? null : undefined,
-              );
+            if (!current()) return;
+            const signedOut = readError instanceof Error && readError.message === "session";
+            setUser(signedOut ? null : undefined);
+            if (signedOut && body.action === "signout") return;
+            // A sign-in refusal is expected to leave the browser signed out.
+            if (!signedOut || !["login", "verify", "signin"].includes(body.action))
+              reason = signedOut ? "session" : "unavailable";
           }
         }
-        if (current())
-          setError(
-            body &&
-              typeof body === "object" &&
-              "action" in body &&
-              body.action === "send" &&
-              reason !== "wait" &&
-              reason !== "invalid"
-              ? "delivery"
-              : reason,
-          );
+        if (current()) setError(reason);
       } finally {
         if (current()) {
           setBusy(false);
@@ -200,10 +231,6 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   }, [refresh, path]);
   useEffect(() => {
     if (!user) return;
-    const check = () => {
-      setUser(undefined);
-      void refresh();
-    };
     const resume = () => {
       if (!document.hidden && !busy) {
         setChecking(true);
@@ -211,7 +238,9 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       }
     };
     document.addEventListener("visibilitychange", resume);
-    const expiry = window.setTimeout(check, Math.max(1, user.expires - Date.now()));
+    // A valid response can still look expired on a fast client clock.
+    const remaining = user.expires - Date.now();
+    const expiry = busy ? undefined : window.setTimeout(resume, remaining > 0 ? remaining : 30000);
     return () => {
       document.removeEventListener("visibilitychange", resume);
       clearTimeout(expiry);
@@ -230,6 +259,11 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   }
   useEffect(() => {
     document.documentElement.lang = lang;
+    const url = new URL(location.href);
+    if (url.searchParams.get("lang") !== lang) {
+      url.searchParams.set("lang", lang);
+      history.replaceState(history.state, "", url);
+    }
     document.title = `Relavium Access · ${path === "account" ? "Portal" : lang === "en" ? "Admin" : "Yönetim"}`;
   }, [lang, path]);
   return { user, busy, checking, lang, setLang, error, setError, done, setDone, refresh, signout };
@@ -271,7 +305,13 @@ export function Frame({
           Relavium Access
         </div>
         <div className="actions">
-          <button type="button" disabled={busy} lang={tr ? "en" : "tr"} onClick={toggle}>
+          <button
+            type="button"
+            disabled={busy}
+            lang={tr ? "en" : "tr"}
+            aria-description={tr ? "Switch language to English" : "Dili Türkçe yap"}
+            onClick={toggle}
+          >
             {tr ? "English" : "Türkçe"}
           </button>
           {signout && (
@@ -295,7 +335,7 @@ export function Frame({
           </p>
         )}
         {error && !busy && user === undefined && (
-          <button type="button" onClick={() => location.reload()}>
+          <button data-retry type="button" onClick={() => location.reload()}>
             {tr ? "Durumu kontrol et" : "Check status"}
           </button>
         )}

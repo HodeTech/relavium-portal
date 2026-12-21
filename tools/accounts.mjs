@@ -1,17 +1,51 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import postgres from "postgres";
-import { deliverNotices } from "../apps/api/src/main.ts";
+import { build } from "vite";
+import { deliverNotices, api as healthService } from "../apps/api/src/main.ts";
 import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
 import { environment } from "../tests/environment.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
+import { rehearsal } from "../tests/fixtures/lab.ts";
 import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
+import { checkBrowser } from "./boundaries.mjs";
 import { withChromium } from "./chromium.mjs";
 
 const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, ...isolated } = process.env;
 const { socket } = environment(isolated);
+// Build private workspaces only in memory. They never enter either release directory.
+async function compile(name) {
+  validate(name);
+  const root = resolve("apps", name);
+  const { output } = await build({
+    root,
+    configFile: false,
+    envDir: false,
+    envPrefix: [],
+    publicDir: false,
+    logLevel: "error",
+    css: { postcss: { plugins: [] } },
+    build: { write: false },
+    plugins: [
+      {
+        name: "private-workspace",
+        transformIndexHtml: {
+          order: "pre",
+          handler: (html) => html.replace("/src/main.tsx", "/src/private.tsx"),
+        },
+        moduleParsed({ id }) {
+          checkBrowser(id, root);
+        },
+      },
+    ],
+  });
+  return new Map(
+    output.map((item) => [item.fileName, item.type === "chunk" ? item.code : item.source]),
+  );
+}
+const assets = { admin: await compile("admin"), portal: await compile("portal") };
 const connect = (username) =>
   postgres({ host: socket, username, database: "postgres", max: 3, onnotice() {} });
 const db = connect("p_identity"),
@@ -29,6 +63,10 @@ function contentType(file) {
 async function privateRequest(route, service, delivery) {
   const req = route.request();
   const action = req.postDataJSON().action;
+  if (delivery.readFailure && action === "exercise")
+    return route.fulfill({ status: 409, json: { error: "conflict" } });
+  if (delivery.readFailure && action === "view")
+    return route.fulfill({ status: 503, json: { error: "unavailable" } });
   if (action === "review" && delivery.unavailable)
     return route.fulfill({ status: 503, json: { error: "unavailable" } });
   if (action === "view" && delivery.view) {
@@ -46,14 +84,19 @@ async function privateRequest(route, service, delivery) {
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
   const headers = Object.fromEntries(res.headers);
-  const [cookie] = res.headers.getSetCookie();
-  if (cookie) headers["set-cookie"] = cookie;
+  const cookies = res.headers.getSetCookie();
+  if (cookies.length) headers["set-cookie"] = cookies.join("\n");
+  if (action === "view") delivery.views++;
+  if (action === "view" && delivery.skew && res.ok) {
+    const view = await res.json();
+    return route.fulfill({ headers, json: { ...view, expires: Date.now() - 1000 } });
+  }
   return route.fulfill({ status: res.status, headers, body: await res.text() });
 }
 
 async function workspace(browser, name, width) {
   const origin = `https://${name}.invalid`;
-  const manifest = validate(name);
+  const files = assets[name];
   const context = await browser.newContext({
     viewport: { width, height: 850 },
     offline: true,
@@ -61,8 +104,28 @@ async function workspace(browser, name, width) {
     hasTouch: true,
   });
   const faults = [];
-  const delivery = { signout: "normal", readyToSend: Promise.resolve() };
+  const delivery = { views: 0, signout: "normal", readyToSend: Promise.resolve() };
   const service = name === "admin" ? office.api : api;
+  await context.routeWebSocket(/.*/, (ws) => {
+    faults.push("unexpected websocket");
+    void ws.close();
+  });
+  context.on("page", (page) => {
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", () => faults.push("page error"));
+    page.on("popup", () => faults.push("unexpected popup"));
+    page.on("console", (message) => {
+      if (message.type() !== "error" && message.type() !== "warning") return;
+      if (
+        message.location().url.startsWith(`${origin}/private/v1/`) &&
+        /^Failed to load resource: (net::ERR_FAILED|the server responded with a status of (400|401|403|409|429|503)\b)/.test(
+          message.text(),
+        )
+      )
+        return;
+      faults.push("unexpected browser diagnostic");
+    });
+  });
   await context.route("**/*", (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -72,9 +135,9 @@ async function workspace(browser, name, width) {
       const key = ["/account", "/device", "/staff"].includes(url.pathname)
         ? "index.html"
         : url.pathname.slice(1);
-      if (Object.hasOwn(manifest.files, key)) {
+      if (files.has(key)) {
         return route.fulfill({
-          body: readFileSync(`apps/${name}/dist/${key}`),
+          body: files.get(key),
           headers: {
             "cache-control": "no-store",
             "content-security-policy":
@@ -88,8 +151,7 @@ async function workspace(browser, name, width) {
     return route.abort();
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(3500);
-  page.on("pageerror", () => faults.push("page error"));
+
   const button = (name) => page.getByRole("button", { name, exact: true });
   const heading = (name) => page.getByRole("heading", { name, exact: true, level: 1 }).waitFor();
   const fits = async () =>
@@ -118,6 +180,13 @@ await assert.rejects(
   ),
   { message: "Private proof input failed" },
 );
+async function readiness(probe, expected) {
+  const response = await healthService(rehearsal, probe).request("/health/ready");
+  assert.equal(response.status, expected ? 200 : 503);
+  assert.equal(response.headers.has("set-cookie"), false);
+  assert.deepEqual(await response.json(), { ready: expected });
+}
+const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
 async function customer(browser, tr, width) {
   const { page, button, heading, fits, close, delivery } = await workspace(
     browser,
@@ -143,7 +212,7 @@ async function customer(browser, tr, width) {
     4,
   );
   assert.ok(await login.refresh(() => page.getByRole("heading", { level: 1 }).isVisible()));
-  const loginStatus = login.response().status;
+  await readiness(login, true);
   await fits();
   const input = page.getByLabel(tr ? "E-posta" : "Email", { exact: true });
   await input.fill(email);
@@ -164,6 +233,7 @@ async function customer(browser, tr, width) {
   await fillProof(code, mail.code === "000000" ? "111111" : "000000");
   await code.press("Enter");
   await page.getByText(tr ? /Kod geçersiz veya/ : /That code is invalid/).waitFor();
+  assert.ok(await focused(code));
   await fillProof(code, mail.code);
   await code.press("Enter");
   await heading(setup);
@@ -244,8 +314,10 @@ async function customer(browser, tr, width) {
   assert.equal(await active.evaluate((el) => getComputedStyle(el).backgroundColor), background);
   if (width === 320) await page.keyboard.press("Escape");
   const select = page.getByRole("combobox");
+  await select.focus();
   await select.selectOption("EUR");
   await page.getByText(tr ? "Tercihler kaydedildi." : "Preferences saved.").waitFor();
+  assert.ok(await focused(select));
   offer(email, key);
   await button(tr ? "GitHub bağla" : "Link GitHub").tap();
   await page.getByText(tr ? "Hesap bağlandı." : "Account linked.").waitFor();
@@ -298,6 +370,8 @@ async function customer(browser, tr, width) {
   await exit.tap();
   await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
   assert.ok(!(await page.locator("body").innerText()).includes(email));
+  assert.ok(await focused(page.locator("main h1")));
+  assert.equal(await page.getByRole("alert").count(), 0);
   await peer
     .getByRole("heading", { name: tr ? "Giriş yap veya kaydol" : "Sign in or register" })
     .waitFor();
@@ -305,7 +379,7 @@ async function customer(browser, tr, width) {
   await peer.getByRole("button", { name: /Google/ }).click();
   await peer.getByRole("heading", { name: setup, level: 1 }).waitFor();
   await heading(setup);
-  await deviceBrowser(page, button, heading, fits, tr, `new${email}`, delivery, loginStatus);
+  await deviceBrowser(page, button, heading, fits, tr, `new${email}`, delivery, login);
   await page.context().clearCookies();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
@@ -330,7 +404,7 @@ async function holdRead(delivery, action) {
     delivery.view = undefined;
   };
 }
-async function deviceBrowser(page, button, heading, fits, tr, email, delivery, loginStatus) {
+async function deviceBrowser(page, button, heading, fits, tr, email, delivery, login) {
   delivery.drop = false;
   const cli = (input) => request(input, "", portal, "cli");
   const client_id = "relavium-cli";
@@ -347,9 +421,9 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
     await db`select scope from identity.member join identity.principal on id=principal where email=${email}`;
   const report = () =>
     signals`select identity.report(${scope},${crypto.randomUUID()},clock_timestamp(),true,true)`;
-  const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
   const status = (pattern) => page.getByRole("status").filter({ hasText: pattern }).waitFor();
-  await page.clock.install();
+  await page.clock.install({ time: new Date(Date.now() - 1000) });
+  await page.clock.pauseAt(new Date());
   async function grant(mode = "approve") {
     const start = await cli({ action: "start", client_id, label, version: "pilot-2" });
     assert.equal(start.status, 200);
@@ -364,16 +438,33 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
       await code.press("Enter");
       await page.getByRole("alert").waitFor();
       assert.ok(!(await approval.refresh(() => approve.isVisible())));
-      assert.equal(loginStatus, 200);
-      assert.deepEqual(await approval.response().json(), { ready: false });
+      // Exercise another signed-out page during the outage, independently of the approval view.
+      const probe = await workspace(page.context().browser(), "portal", 320);
+      try {
+        await probe.page.goto(`${portal}/account`);
+        await probe.heading("Sign in or register");
+        assert.ok(
+          await login.refresh(() => probe.page.getByRole("heading", { level: 1 }).isVisible()),
+        );
+      } finally {
+        await probe.close();
+      }
+      await readiness(login, true);
+      await readiness(approval, false);
       delivery.unavailable = false;
     }
     // Review the final seconds without also expiring the browser request deadline.
-    if (mode === "delayed") await page.clock.setFixedTime(new Date(Date.now() + 597000));
+    if (mode === "delayed") {
+      const [{ deadline }] =
+        await db`select floor(extract(epoch from "expiresAt")*1000)::float8 as deadline from identity."deviceCode" where challenge=${challenge}`;
+      // Keep the virtual wall clock fixed during keyboard interaction.
+      await page.clock.setSystemTime(new Date(deadline - 6000));
+    }
     await fillProof(code, user_code);
     await code.press("Enter");
     await page.getByText(label, { exact: true }).waitFor();
     assert.ok(await focused(deny));
+    assert.ok((await page.locator("#request-details").innerText()).includes(reference(challenge)));
     await fits();
     for (const choice of [approve, deny]) {
       const description = await choice.evaluate(
@@ -381,6 +472,16 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
       );
       assert.ok(
         description?.includes(email) && description.includes(label) && description.includes("Free"),
+      );
+    }
+    if (mode === "lost") {
+      await button(tr ? "English" : "Türkçe").click();
+      await heading(tr ? "CLI devices" : "CLI cihazları");
+      await button(tr ? "Deny" : "Reddet").waitFor();
+      await button(tr ? "Türkçe" : "English").click();
+      await heading(ready);
+      assert.ok(
+        (await page.locator("#request-details").innerText()).includes(reference(challenge)),
       );
     }
     if (mode === "paused") {
@@ -402,7 +503,7 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
         .waitFor();
       assert.ok(await focused(code));
       await db`update identity."deviceCode" set "expiresAt"=now() where challenge=${challenge}`;
-      await page.clock.setFixedTime(new Date());
+      await page.clock.setSystemTime(new Date());
     } else {
       if (mode === "delayed") {
         // Start from Deny. Exercise keyboard approval while the follow-up view is held.
@@ -410,9 +511,9 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
         await page.keyboard.press("Tab");
         assert.ok(await focused(approve));
         const release = await holdRead(delivery, () => page.keyboard.press("Enter"));
-        await page.clock.fastForward(4000);
+        await page.clock.fastForward(6500);
         release();
-        await page.clock.setFixedTime(new Date());
+        await page.clock.setSystemTime(new Date());
       } else await approve.tap();
       await status(/Approved|Onaylandı/);
       assert.equal(await page.getByRole("alert").count(), 0);
@@ -437,11 +538,14 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
   }
   for (const mode of ["expiry", "lost"]) {
     const refused = await grant(mode);
-    assert.equal((await refused()).status, 400);
+    assert.deepEqual(await (await refused()).json(), {
+      error: mode === "expiry" ? "expired_token" : "invalid_grant",
+    });
   }
   const pending = await grant("delayed");
+  await page.clock.resume();
   await disconnectAll();
-  assert.equal((await pending()).status, 400);
+  assert.deepEqual(await (await pending()).json(), { error: "invalid_grant" });
   const sessions = new Map();
   for (let i = 0; i < 2; i++) {
     const poll = await grant();
@@ -503,13 +607,25 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
   }
   await report();
   await refresh.tap();
+  const warning = page.getByRole("region", {
+    name: tr ? "Cihazlarınızı kontrol edin" : "Review your devices",
+  });
+  await warning.waitFor();
+  assert.ok(
+    await page.evaluate(
+      () =>
+        document.querySelector("main h1,h2")?.tagName === "H1" &&
+        !document.querySelector('[role="alert"] button'),
+    ),
+  );
   await button(tr ? "Anladım" : "I understand").tap();
   await status(/Warning acknowledged|Uyarıyı gördüğünüz/);
+  assert.equal(await warning.getByRole("button").count(), 0);
   await report();
   await refresh.tap();
   await page.getByText(tr ? "Hesabınızı doğrulayın" : "Verify your account").waitFor();
   const paused = await grant("paused");
-  assert.equal((await paused()).status, 400);
+  assert.deepEqual(await (await paused()).json(), { error: "access_denied" });
   await button(tr ? "Çıkış yap" : "Sign out").tap();
   await button(tr ? "Hesabı kurtar" : "Recover account").tap();
   await page.getByLabel(tr ? "E-posta" : "Email", { exact: true }).fill(email);
@@ -556,18 +672,56 @@ async function adminBrowser(browser) {
   await worker.page.getByRole("alert").waitFor();
   await worker.page.getByText("Atanmış erişim yok.").waitFor();
   await reason.selectOption("access-review");
-  await owner.page.getByLabel("Role name").fill("Reviewers");
-  await owner.page.getByLabel("Review catalog").check();
+  const name = owner.page.getByLabel("Role name");
+  for (const [value, pattern] of [
+    ["bad!", /Use letters/],
+    ["customer care", /already in use/],
+  ]) {
+    await name.fill(value);
+    await owner.button("Save role").click();
+    await owner.page.getByRole("alert").filter({ hasText: pattern }).waitFor();
+    assert.ok(await focused(name));
+    assert.ok(await role.isDisabled());
+  }
+  await name.fill("Reviewers");
+  const permission = owner.page.locator('input[name="catalog.review"]');
+  for (const width of [1180, 320]) {
+    if (width === 320) await owner.button("Türkçe").click();
+    await owner.page.setViewportSize({ width, height: 850 });
+    await permission.uncheck();
+    await permission.focus();
+    const size = await permission.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [
+        el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        el.clientHeight,
+        el.closest("label").offsetHeight,
+      ];
+    });
+    assert.ok(size[0] >= 18 && size[1] >= 18 && size[2] >= 44);
+    const before = await permission.screenshot();
+    await permission.press("Space");
+    assert.ok(await permission.isChecked());
+    assert.ok(!before.equals(await permission.screenshot()));
+  }
+  await owner.button("English").click();
+  await owner.page.setViewportSize({ width: 1180, height: 850 });
   await owner.button("Save role").click();
   await owner.page.getByText("Access updated.").waitFor();
   await reason.selectOption("access-review");
   await role.selectOption({ label: "Reviewers" });
   await owner.page.getByLabel("Staff member").selectOption("staff");
   await owner.page.setViewportSize({ width: 320, height: 850 });
-  await owner.page.getByLabel("Review catalog").uncheck();
+  await permission.uncheck();
+  assert.ok(await role.isDisabled());
+  assert.equal(
+    await owner.button("Assign role").getAttribute("aria-describedby"),
+    "saved-permissions",
+  );
   assert.ok(await owner.button("Assign role").isDisabled());
   await owner.page.getByText(/Saved permissions.*Review catalog/).waitFor();
   await owner.fits();
+  await permission.focus();
   const unpause = await holdRead(owner.delivery, () =>
     owner.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
   );
@@ -576,7 +730,9 @@ async function adminBrowser(browser) {
   await owner.button("Discard changes").waitFor();
   assert.ok(!(await owner.page.getByLabel("Review catalog").isChecked()));
   assert.equal(await reason.inputValue(), "access-review");
+  assert.ok(await focused(permission));
   await owner.button("Discard changes").tap();
+  assert.ok(await focused(name));
   assert.ok(await owner.page.getByLabel("Review catalog").isChecked());
   await owner.button("Assign role").click();
   await owner.page.getByText("Access updated.").waitFor();
@@ -586,6 +742,41 @@ async function adminBrowser(browser) {
   assert.ok(await worker.button("Kataloğu incele").isEnabled());
   assert.ok(!(await worker.button("Kataloğu yayınla").isEnabled()));
   await worker.fits();
+  worker.delivery.readFailure = true;
+  await worker.button("Kataloğu incele").click();
+  await worker.page
+    .getByRole("alert")
+    .filter({ hasText: /Sonucu doğrulayamadık/ })
+    .waitFor();
+  assert.equal(await worker.button("Kataloğu incele").count(), 0);
+  worker.delivery.readFailure = false;
+  await worker.button("Durumu kontrol et").click();
+  await worker.heading("Personel erişimi");
+  await worker.page.clock.install();
+  worker.delivery.skew = true;
+  const views = worker.delivery.views;
+  await worker.button("Yenile").click();
+  await worker.page.locator('[aria-busy="false"]').waitFor();
+  await worker.page.clock.fastForward(1000);
+  await worker.fits();
+  assert.equal(worker.delivery.views, views + 1);
+  await worker.page.context().addCookies([
+    {
+      url: admin,
+      name: "__Secure-staff.session_data",
+      value: "fixture",
+      secure: true,
+      httpOnly: true,
+    },
+  ]);
+  await worker.button("Çıkış yap").click();
+  await worker.heading("Personel girişi");
+  assert.ok(await focused(worker.page.locator("main h1")));
+  assert.equal((await worker.page.context().cookies(admin)).length, 0);
+  await worker.button("English").click();
+  await worker.heading("Staff sign-in");
+  await worker.page.reload();
+  await worker.heading("Staff sign-in");
   await worker.close();
   await owner.close();
 }

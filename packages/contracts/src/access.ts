@@ -77,6 +77,37 @@ export const customerAction = z.discriminatedUnion("action", [
 ]);
 export type CustomerAction = z.infer<typeof customerAction>;
 
+export const workspaceError = z.strictObject({
+  error: z.enum([
+    "session",
+    "code",
+    "invalid",
+    "unavailable",
+    "device",
+    "denied",
+    "link",
+    "conflict",
+    "wait",
+    "recent",
+    "throttled",
+  ]),
+});
+const signedIn = z.strictObject({ signedIn: z.literal(true) });
+export const customerReplies = {
+  view: accountView,
+  login: signedIn,
+  verify: signedIn,
+  send: z.strictObject({ sent: z.literal(true) }),
+  link: z.strictObject({ linked: z.literal(true) }),
+  preferences: z.strictObject({ saved: z.literal(true) }),
+  review,
+  devices: devicePage,
+  decide: z.strictObject({ approved: z.boolean() }),
+  revoke: z.strictObject({ revoked: z.literal(true) }),
+  acknowledge: z.strictObject({ ok: z.literal(true) }),
+  signout: z.strictObject({ signedOut: z.literal(true) }),
+} satisfies Record<CustomerAction["action"], z.ZodType>;
+
 const proof = { device_code: z.string().regex(/^[a-zA-Z0-9]{40}$/) };
 const token = { token: z.string().min(20).max(128) };
 export const hostAction = z.discriminatedUnion("action", [

@@ -1,4 +1,4 @@
-import { type AccountView, accountView } from "@portal/contracts/access";
+import { type AccountView, accountView, currency } from "@portal/contracts/access";
 import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Account, SignIn } from "./account.tsx";
@@ -77,10 +77,16 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     setError("");
     if (id === area) heading.current?.focus();
   }
-  function preferences(language: "tr" | "en", currency: string) {
+  function preferences(language: "tr" | "en", code: string) {
     if (!user) return;
     void refresh(
-      { action: "preferences", scope: user.scope, revision: user.revision, language, currency },
+      {
+        action: "preferences",
+        scope: user.scope,
+        revision: user.revision,
+        language,
+        currency: currency.parse(code),
+      },
       language === "tr" ? "Tercihler kaydedildi." : "Preferences saved.",
     );
   }
@@ -116,6 +122,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
         lang={tr ? "en" : "tr"}
         onClick={toggle}
         aria-label={tr ? "English" : "Türkçe"}
+        aria-description={tr ? "Switch language to English" : "Dili Türkçe yap"}
       >
         <Icon name="language" />
         <span>{tr ? "English" : "Türkçe"}</span>
@@ -215,10 +222,12 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
               {busy ? (tr ? "Kontrol ediliyor…" : "Checking…") : done}
             </div>
             {error && (
-              <div role="alert">
-                {notice(error, lang)}
+              <div>
+                <div role="alert" id="account-error">
+                  {notice(error, lang)}
+                </div>
                 {!busy && user === undefined && (
-                  <button type="button" onClick={() => location.reload()}>
+                  <button data-retry type="button" onClick={() => location.reload()}>
                     {tr ? "Durumu kontrol et" : "Check status"}
                   </button>
                 )}
@@ -248,11 +257,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   </div>
                   <Warning {...controls} />
                   {area === "devices" ? (
-                    <Devices
-                      offline={Boolean(sample)}
-                      key={`${user.scope}-${user.revision}`}
-                      {...controls}
-                    />
+                    <Devices offline={Boolean(sample)} key={user.scope} {...controls} />
                   ) : area === "account" ? (
                     <Account state={state} preferences={preferences} />
                   ) : area === "setup" ? (

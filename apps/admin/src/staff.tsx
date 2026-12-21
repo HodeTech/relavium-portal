@@ -1,12 +1,14 @@
 import {
   capability,
   reason,
+  role as roleSchema,
+  type StaffAction,
   type StaffChange,
   type StaffView,
   staffView,
 } from "@portal/contracts/staff";
 import { Frame, useWorkspace } from "@portal/ui/private";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 const labels = {
   "catalog.review": ["Review catalog", "Kataloğu incele"],
@@ -40,6 +42,8 @@ type Props = Readonly<{
 function Editor({ user, busy, tr, send }: Props) {
   const [role, setRole] = useState("");
   const [dirty, setDirty] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const [issue, setIssue] = useState<"duplicate" | "invalid">();
   const [person, setPerson] = useState(user.staff[0]?.id ?? "");
   const [resource, setResource] = useState(user.resources[0]?.id ?? "");
   const current = user.roles.find((item) => item.id === role);
@@ -54,7 +58,7 @@ function Editor({ user, busy, tr, send }: Props) {
       <label>
         {tr ? "Rol" : "Role"}
         <select
-          disabled={busy}
+          disabled={busy || dirty}
           value={role}
           onChange={(e) => {
             setRole(e.target.value);
@@ -72,15 +76,29 @@ function Editor({ user, busy, tr, send }: Props) {
       <form
         key={role}
         onChange={() => setDirty(true)}
-        onReset={() => setDirty(false)}
+        onReset={() => {
+          setDirty(false);
+          setIssue(undefined);
+          input.current?.focus();
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
+          const label = String(data.get("label")).trim();
+          const invalid = !roleSchema.shape.label.safeParse(label).success;
+          const duplicate = user.roles.some(
+            (r) => r.id !== role && r.label.toLowerCase() === label.toLowerCase(),
+          );
+          if (invalid || duplicate) {
+            setIssue(invalid ? "invalid" : "duplicate");
+            input.current?.focus();
+            return;
+          }
           send({
             action: "save",
             role: {
               id: current?.id ?? crypto.randomUUID(),
-              label: String(data.get("label")).trim(),
+              label,
               permissions: capability.options.filter((item) => data.has(item)),
             },
           });
@@ -90,12 +108,27 @@ function Editor({ user, busy, tr, send }: Props) {
           {tr ? "Rol adı" : "Role name"}
           <input
             name="label"
+            ref={input}
+            aria-invalid={!!issue}
+            aria-describedby={issue ? "role-issue" : undefined}
+            onChange={() => setIssue(undefined)}
             required
             maxLength={48}
             defaultValue={current?.label}
             disabled={busy}
           />
         </label>
+        {issue && (
+          <p role="alert" className="error" id="role-issue">
+            {issue === "duplicate"
+              ? tr
+                ? "Bu rol adı zaten kullanılıyor."
+                : "This role name is already in use."
+              : tr
+                ? "Harf, sayı, boşluk, nokta, alt çizgi veya kısa çizgi kullanın."
+                : "Use letters, numbers, spaces, periods, underscores or hyphens."}
+          </p>
+        )}
         <fieldset>
           <legend>{tr ? "Tek tek izinler" : "Individual permissions"}</legend>
           {capability.options.map((item) => (
@@ -138,7 +171,7 @@ function Editor({ user, busy, tr, send }: Props) {
       {current && (
         <fieldset>
           <legend>{tr ? "Rol ataması" : "Role assignment"}</legend>
-          <p>
+          <p id="saved-permissions">
             {tr ? "Kayıtlı izinler" : "Saved permissions"} ·{" "}
             {current.permissions.map((key) => labels[key][tr ? 1 : 0]).join(", ") ||
               (tr ? "Yok" : "None")}
@@ -173,6 +206,7 @@ function Editor({ user, busy, tr, send }: Props) {
           </label>
           <button
             type="button"
+            aria-describedby="saved-permissions"
             disabled={busy || dirty || !person || !resource || (!active && !assigned)}
             onClick={() =>
               send({ action: "assign", staff: person, role, resource, enabled: !assigned })
@@ -204,7 +238,7 @@ function Console({
   user: StaffView;
   tr: boolean;
   busy: boolean;
-  refresh: (body?: unknown, message?: string) => Promise<unknown>;
+  refresh: (body?: StaffAction, message?: string) => Promise<unknown>;
   clearStatus: () => void;
 }>) {
   const [why, setWhy] = useState("");
@@ -231,7 +265,7 @@ function Console({
   };
   return (
     <section onChangeCapture={clearStatus}>
-      <h1>{tr ? "Personel erişimi" : "Staff access"}</h1>
+      <h1 tabIndex={-1}>{tr ? "Personel erişimi" : "Staff access"}</h1>
       <p>
         {user.actor} · {tr ? "Yetki sürümü" : "Access revision"} {user.revision}
       </p>
@@ -293,7 +327,7 @@ export function Admin() {
     >
       {user === null && (
         <section className="login">
-          <h1>{tr ? "Personel girişi" : "Staff sign-in"}</h1>
+          <h1 tabIndex={-1}>{tr ? "Personel girişi" : "Staff sign-in"}</h1>
           <p>
             {tr
               ? "Yalnızca yerel personel kimliği ve kullanıcı doğrulamalı geçiş anahtarı denemesi."

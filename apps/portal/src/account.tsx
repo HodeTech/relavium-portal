@@ -25,7 +25,9 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
       tr ? "Kod gönderildi." : "Code sent.",
       false,
     );
-    if (delivered && code.current) code.current.value = "";
+    if (!delivered) return;
+    if (code.current && typeof delivered === "object" && "sent" in delivered)
+      code.current.value = "";
     setSent(true);
     requestAnimationFrame(() => code.current?.focus());
   }
@@ -38,7 +40,7 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
   return (
     <div className="welcome">
       <section className="login">
-        <h1>
+        <h1 tabIndex={-1}>
           {sent
             ? tr
               ? "E-postanızı kontrol edin"
@@ -65,7 +67,7 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void refresh({ action: "verify", otp: code.current?.value, ...details });
+              void refresh({ action: "verify", otp: code.current?.value ?? "", ...details });
             }}
           >
             <p>
@@ -84,6 +86,7 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
                   : "Email sign-in code"}
               <input
                 aria-invalid={state.error === "code"}
+                aria-describedby={state.error ? "account-error" : undefined}
                 disabled={busy}
                 ref={code}
                 required
@@ -126,6 +129,7 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
                   type="email"
                   ref={address}
                   aria-invalid={state.error === "invalid"}
+                  aria-describedby={state.error ? "account-error" : undefined}
                   maxLength={128}
                   placeholder="name@example.invalid"
                   value={email}

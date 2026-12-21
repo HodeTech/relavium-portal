@@ -95,7 +95,7 @@ body:has(.workspace) {
   color: white;
   border-color: #086959;
 }
-.workspace .primary:hover {
+.workspace .primary:enabled:hover {
   background: #064c41;
 }
 .workspace .warn,
@@ -148,8 +148,13 @@ body:has(.workspace) {
   border-color: transparent;
   background: transparent;
 }
-.workspace button:where(:hover):not(.primary, [aria-current]) {
+.workspace button:where(:enabled:hover):not(.primary, [aria-current]) {
   background: #e9f5f1;
+}
+.workspace :is(input, select):disabled {
+  background-color: #edf2f1;
+  color: #526463;
+  cursor: not-allowed;
 }
 .workspace button:disabled {
   cursor: not-allowed;
@@ -208,8 +213,14 @@ body:has(.workspace) {
   margin: 0.15rem 0;
 }
 .workspace .permission input {
+  flex: none;
   width: 1.3rem;
+  height: 1.3rem;
   min-height: 1.3rem;
+  padding: 0;
+  border: 0;
+  background: initial;
+  accent-color: #086959;
   margin: 0 0.5rem 0 0;
 }
 

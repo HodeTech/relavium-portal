@@ -450,6 +450,7 @@ body:has(> .usage-preview) {
     flex: none;
   }
   & .message:not(:empty),
+  & .warning,
   & [role="alert"],
   & .sample-notice {
     padding: 0.85rem 1rem;
@@ -458,11 +459,12 @@ body:has(> .usage-preview) {
     color: var(--accent);
     background: var(--selected);
   }
+  & .warning,
   & [role="alert"] {
     background: var(--warning);
     color: var(--caution);
   }
-  & [role="alert"] :is(h2, p) {
+  & .warning :is(h2, p) {
     color: inherit;
   }
   & .allowance {

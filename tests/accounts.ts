@@ -198,6 +198,8 @@ async function identity() {
   assert.equal((await account(third)).language, "en");
   await root`update identity.member set active=false where scope=${(await account(third)).scope}`;
   assert.equal((await request(view, third)).status, 401);
+  offer("third@example.invalid", "four");
+  assert.equal((await request({ ...login, issuer: "google" })).status, 403);
   offer(b, "two");
   assert.equal((await request(login, third)).status, 200);
   assert.equal((await request(view, other, portal)).headers.get("cache-control"), "no-store");

@@ -15,7 +15,7 @@ export const capability = z.enum([
 ]);
 export const reason = z.enum(["access-review", "case-review", "training"]);
 const principal = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
-const role = z.strictObject({
+export const role = z.strictObject({
   id: z.uuid(),
   label: z
     .string()
@@ -56,4 +56,17 @@ export const staffView = z.strictObject({
   ),
 });
 export type StaffView = z.infer<typeof staffView>;
+const recorded = z.union([
+  z.strictObject({ recorded: z.literal(true), outcome: z.literal("allowed") }),
+  z.strictObject({ outcome: z.literal("allowed"), revision: z.int().positive() }),
+]);
+export const staffReplies = {
+  view: staffView,
+  signin: z.strictObject({ signedIn: z.literal(true) }),
+  signout: z.strictObject({ signedOut: z.literal(true) }),
+  save: recorded,
+  exercise: recorded,
+  assign: recorded,
+} satisfies Record<z.infer<typeof staffAction>["action"], z.ZodType>;
+export type StaffAction = z.infer<typeof staffAction>;
 export type StaffChange = Extract<z.infer<typeof staffAction>, { operation: string }>;

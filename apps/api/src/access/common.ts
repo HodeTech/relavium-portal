@@ -48,6 +48,7 @@ export async function claim(db: DB, event: string) {
 }
 // Throw to roll back a partially provisioned identity on a concurrent conflict.
 export class IdentityConflict extends Error {}
+export class InactiveMember extends Error {}
 export function endpoint(
   services: LocalServices,
   origin: string,
@@ -63,6 +64,7 @@ export function endpoint(
   const store = drizzle(services.database);
   const secret = crypto.randomUUID() + crypto.randomUUID();
   app.onError((error) => {
+    if (error instanceof InactiveMember) return refuse();
     if (error instanceof IdentityConflict) return refuse("conflict", 409);
     if (error instanceof APIError && error.statusCode === 401) return refuse("session", 401);
     if (error instanceof APIError && [400, 403].includes(error.statusCode)) return refuse();
