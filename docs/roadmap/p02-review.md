@@ -45,7 +45,21 @@ Node 22.23.1, pnpm 10.34.10, Bun 1.5.0, disposable PostgreSQL 16.16 and offline 
 | Operations · bf63510 | `pnpm test:status` passed the four [pinned UptimeFinch comparisons](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader). | PASS |
 | Dependency metadata · bf63510 | Compared [lockfile](../../pnpm-lock.yaml) SHA-256 `84f64767a4906fd4a6f693c267afbef5fc246de57fb8eeb616f8b6dd40915b8f` against 36261b3. All twenty additions match installed name, version and MIT metadata, have integrity pins and declare no install hooks. | PASS |
 | External advisory check | The offline package review establishes metadata only. No public registry submission or advisory clearance. | NOT RUN |
-| Hosted checks for local fixes | The GitHub run and Sonar results above predate these commits. No new push or remote analysis. | NOT RUN |
+| Hosted checks at local handoff · bf63510 | No hosted result was available at this handoff. See the later PR update below. | NOT RUN |
 | Live qualification | Real sign-in, CLI, Managed calls, HodeMail, deployment and operational recovery require separate evidence. | BLOCKED |
+
+## Review of bf0e0a1
+
+**2026-12-22 · Codex · development.** The [SonarCloud check](https://github.com/HodeTech/relavium-portal/runs/157210306352) on bf0e0a1 rated new-code reliability C against the required A. The only bug was S6959 in [ReportChart](../../apps/portal/src/report-chart.tsx). Rendering an empty series reproduced the exception. The 133 maintainability findings were separate from this gate failure.
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| SonarCloud · bf0e0a1 | New-code reliability missed the threshold. | FAIL |
+| Restore · bf0e0a1 · disposable copy | Reactivating a retained inactive issuer before the [custodian check](../../tools/fence.mjs) blocked reopening. The existing [snapshot](../../tests/fixtures/owners.ts) includes every account column. The separate owner comparison remains stable across an explicit re-link. | PASS |
+| Charts · cf415e5 · local | [Empty EN/TR charts](../../tests/ui.ts) omit the slider and average. In the [offline preview](../../tools/check-customer-preview.mjs) all 66 requests stayed on September 6 in Santiago despite the skipped midnight. Hourly counts matched daily totals. | PASS |
+| Operations · cf415e5 · local | [Regression checks](../../tests/observation-runtime.ts) reject a repeated conflicting key after its neighbor closes and invalidate a successor first created at close after overflow. | PASS |
+| Accounts · cf415e5 · local | [Account tests](../../tools/accounts.mjs) covered a failed initiating-tab view after sign-in and repeated the existing signed-out login probe during an approval outage. Exact cookie attributes, active owner transfers and the inactive-staff guard passed. | PASS |
+
+The [HodeMail qualification](verification.md#hodemail-acceptance) and [Helsinki procedure](../runbooks/helsinki-preview.md#publish-to-helsinki-test) changed only in documentation. No message, publication or environment change was attempted. The existing implementation and verification workflows still apply.
 
 **Review exercise.** Use [the local runbook](../runbooks/development-environment.md#reproduce-locally). Compare a newly bound approval with a consumed receipt, recover a customer while a second login is pending and repeat an allowed exercise after removing its assignment. Confirm that no stale proof or historical exercise grants access. Do not copy application data into the report.
