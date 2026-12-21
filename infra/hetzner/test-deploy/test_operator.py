@@ -297,3 +297,13 @@ ssh() {
                 command = f'publish {self.sha} {env["DIGEST"]}' if change else "probe"
                 self.assertIn("test-portal@10.203.77.1 " + command, log)
                 self.assertEqual((self.root / "upload").read_text(), "test data" if change else "")
+
+    def test_concurrent_update(self):
+        script = 'gh() { echo "$HEAD_SHA"; }\n' + self.script("Flag a concurrent update")
+        for operation in ("probe", "publish"):
+            for sha in (self.sha, "c" * 40):
+                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                        env=dict(self.env, OPERATION=operation, HEAD_SHA=sha), timeout=5)
+                self.assertEqual(result.returncode, int(sha != self.sha), result.stderr)
+                self.assertEqual("access check" in result.stdout, sha != self.sha and operation == "probe")
+                self.assertEqual("previous releases" in result.stdout, sha != self.sha and operation == "publish")

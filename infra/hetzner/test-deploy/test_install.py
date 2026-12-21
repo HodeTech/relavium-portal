@@ -135,7 +135,16 @@ class Service(unittest.TestCase):
         self.assertIn("Port 2225\n", private)
         self.assertIn("AllowUsers test-portal@10.203.77.2\n", private)
         self.assertIn("AuthorizedKeysFile /etc/ssh/portal-test/%u.keys", private)
-        self.assertIn("BindsTo=wg-quick@wg-portal.service", (HERE / "portal-test-sshd.service").read_text())
+        unit = (HERE / "portal-test-sshd.service").read_text()
+        self.assertIn("BindsTo=wg-quick@wg-portal.service", unit)
+        self.assertIn("ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/portal-test/sshd.conf\n", unit)
+        self.assertIn("ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/portal-test/sshd.conf\n", unit)
+        for listener in (config, private):
+            self.assertIn("PidFile none", listener.splitlines())
+        receiver = "/usr/bin/python3 -I /usr/local/libexec/test-deploy/portal/receive.py"
+        self.assertIn("ForceCommand exec /usr/bin/timeout 150s " + receiver, private.splitlines())
+        runbook = HETZNER.parents[1] / "docs/runbooks/helsinki-preview.md"
+        self.assertIn("sudo -u test-portal env -i " + receiver + " rollback", runbook.read_text())
         self.assertIn("ListenAddress 127.0.0.1", config)
         self.assertIn("StrictModes yes", config)
         self.assertIn("MaxStartups 5:30:12", config)

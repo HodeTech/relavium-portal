@@ -209,14 +209,19 @@ jobs:
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
             -- test-portal@10.203.77.1 "$command" < "$input"
-      - name: Flag a concurrent update after publication
+      - name: Flag a concurrent update after the test operation
         env:
+          OPERATION: ${{ inputs.operation }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/Master" --jq .object.sha)
           [[ "$GITHUB_SHA" == "$head_sha" ]] || {
-            echo "::error::Branch advanced during publication. Inspect active and previous releases before retrying."
+            if [[ "$OPERATION" == probe ]]; then
+              echo "::error::Master advanced during the access check. Review the new commit before another probe."
+            else
+              echo "::error::Master advanced during publication. Inspect active and previous releases before retrying."
+            fi
             exit 1
           }
       - name: Check the public HTTPS challenges without credentials
