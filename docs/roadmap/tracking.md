@@ -46,18 +46,18 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P01
 
-See the [PR 1 compatibility and recovery checks](p01-evidence.md#pr-1-compatibility-and-recovery) alongside each task’s original evidence.
+**Completed 2026-12-21 · [PR 1](https://github.com/HodeTech/relavium-portal/pull/1).** The isolated Portal implementation, [two review rounds](p01-evidence.md#two-independent-rounds) and [Master validation](p01-evidence.md#pr-1-merge-verification) are complete. The table separates this work from full task acceptance.
 
-**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Helsinki and UptimeFinch follow-up](p01-evidence.md#helsinki-and-uptimefinch-follow-up) · [PR 1 review](p01-evidence.md#pr-1-follow-up-review)
+**[Portal foundation and shared contracts](p01-foundation.md)** · 6 tasks · [Remaining checks and owners](p01-evidence.md#remaining-p01-acceptance)
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
 | [P01-01 Test the stack and record the choices](p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) | P00-08 | Accepted | Codex · 2026-12-19 · [2026-12-20 isolated acceptance](p01-evidence.md#isolated-foundation-acceptance) |
 | [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Accepted | Codex · 2026-12-19 · [2026-12-20 isolated acceptance](p01-evidence.md#isolated-foundation-acceptance) |
-| [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | In progress | Codex · 2026-12-19 · [private checks](p01-evidence.md#applications-and-offline-examples) · [Relavium · reader after MVP](handoffs.md#resume-after-the-relavium-mvp) |
-| [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | In progress | Codex · 2026-12-21 · [storage checks](p01-evidence.md#storage-and-environments) · [Portal · repeat after P01-03](handoffs.md#resume-after-the-relavium-mvp) |
-| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [CX33 private access verified](p01-evidence.md#cx33-retirement-and-test-approval) · [operator · receiver upgrade and owner probe](../runbooks/helsinki-preview.md#publish-to-helsinki-test) · [Option B deferred allocation](../decisions/0010-pilot-production.md) · [infrastructure owner · staging](p01-evidence.md#remaining-p01-acceptance) |
-| [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | In progress | Codex · 2026-12-19 · [private checks](p01-evidence.md#safeguards-and-local-receiver) · [Portal · P01-04 and P01-05 acceptance](p01-evidence.md#remaining-p01-acceptance) |
+| [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | In progress | Codex · 2026-12-19 · [Portal examples complete](p01-evidence.md#verified-implementation-and-digests) · [Relavium · approve R5-01 and verify the reader after MVP](handoffs.md#resume-after-the-relavium-mvp) |
+| [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | In progress | Codex · 2026-12-19 · [Isolated storage checks complete](p01-evidence.md#pr-1-merge-verification) · [Portal · review and retest after P01-03](handoffs.md#resume-after-the-relavium-mvp) |
+| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [Master package complete](p01-evidence.md#pr-1-merge-verification) · [Operator upgrade and owner probe](../runbooks/helsinki-preview.md#publish-to-helsinki-test) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) |
+| [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | In progress | Codex · 2026-12-19 · [Isolated incident and delivery checks complete](p01-evidence.md#pr-1-merge-verification) · [Portal · qualify safeguards after P01-04 and P01-05](p01-evidence.md#remaining-p01-acceptance) |
 
 ## P02
 

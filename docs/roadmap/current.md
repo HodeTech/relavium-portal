@@ -1,15 +1,21 @@
 # Current development position
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19**
+**Product Phase 2 · Build Phase 5 · 2026-12-21**
 
 [Option A](../decisions/0007-isolated-development.md) authorizes isolated development of the individual pilot. The [workspace](../project-structure.md) now supports private builds and local rehearsals. Commercial permissions, real integrations and release remain separate.
 
 ## Where to resume
 
-1. Start with the [P01 evidence](p01-evidence.md) and [register](tracking.md#p01). Reproduce the applicable [isolated checks](../runbooks/development-environment.md) against the actual revision before consuming an input. [R5-01](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts) and [C5-01](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-01-freeze-the-compatibility-baseline) have separate schedules. Keep [remaining client work and the subsequent storage review](handoffs.md#resume-after-the-relavium-mvp) after the Relavium MVP release. Catalog can collect private examples independently.
-2. The project owner pursues company formation, merchant acceptance and written model provider rights together. Use the [owner checkpoints](entry-review.md#owner-checkpoints) to schedule reviews and record restricted references in the [register](tracking.md#p00).
-3. Continue P00-05 and [R5-00](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) in parallel. Resolve conflicts before implementing disputed defaults. Verify [F14 and F17](verification.md#approved-product-amendments) and resolve remaining financial cases at P00-06. Leave [open decisions](../decisions/README.md) open until reviewed.
-4. Use the [real integration checklist](entry-review.md#real-integration) before building a real binding. [P00-07](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) still requires all its own evidence and a separate decision. Follow P10-04, P10-05 and P10-06 for candidate review, controlled purchase and public release.
+Start with the [verified Master merge](p01-evidence.md#pr-1-merge-verification) and [task register](tracking.md#p01). The next operational step and the next development work can proceed independently.
+
+1. **Helsinki test · P01-05.** The operator should verify the installed version and [upgrade the dedicated receiver](../../infra/hetzner/test-deploy/README.md#portal-private-transport). Then the owner can [probe the current Master revision](../runbooks/helsinki-preview.md#publish-to-helsinki-test). Keep publication disabled until the probe passes. A changed web pair requires separate approval.
+2. **Decision review · [P00-05](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions).** Map conflicting legacy rules and contract owners for [R5-00](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions). This can proceed during the Relavium MVP. Catalog can collect [C5-01](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-01-freeze-the-compatibility-baseline) examples independently.
+3. **Next Portal feature · [P02-01](p02-accounts.md#p02-01-create-and-recover-an-account).** Start with account creation and recovery using disposable identities and captured mail. First verify that the [isolated inputs](entry-review.md#isolated-development) from P01-04 and P01-05 cover the exact revision and behavior required. Hold any missing input. Keep external sign-in, real mail and public registration disabled.
+4. **After the Relavium MVP.** Follow the [client handoff](handoffs.md#resume-after-the-relavium-mvp) for R5-01 and P01-03. Repeat the P01-04 review and storage checks immediately after P01-03 acceptance. Reassess P01-06 when P01-04 and P01-05 are accepted.
+
+The owner can pursue company formation, merchant acceptance and written provider rights in parallel using the [owner checkpoints](entry-review.md#owner-checkpoints). Verify [F14 and F17](verification.md#approved-product-amendments) and resolve the remaining financial cases at P00-06. Leave [open decisions](../decisions/README.md) open until reviewed.
+
+Apply the [real integration checklist](entry-review.md#real-integration) before building any real binding. [P00-07](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) requires its own evidence and decision. Follow P10-04, P10-05 and P10-06 for candidate review, controlled purchase and public release.
 
 ## Parallel UptimeFinch work
 
