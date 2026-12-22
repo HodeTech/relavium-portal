@@ -1,0 +1,171 @@
+import { positive, ref } from "@portal/contracts";
+import { z } from "zod";
+import { type Tariff, tariff, usage } from "../publication/rates.ts";
+
+export const day = 86_400_000;
+export const time = z.int().positive().max(4_000_000_000_000);
+export const plans = z.enum(["Free", "One", "Plus", "Pro", "Ultra", "Max"]);
+export type Plan = z.infer<typeof plans>;
+const o = z.strictObject;
+const kind = z.literal;
+const money = positive.refine((x) => x.length <= 14);
+export const preference = z.discriminatedUnion("control", [
+  o({ control: kind("extra"), enabled: z.boolean() }),
+  o({ control: kind("daily"), capUSD: money.nullable() }),
+  o({ control: kind("fallback"), enabled: z.boolean(), monthlyUSD: money.nullable() }),
+]);
+const route = o({
+  model: ref,
+  deployment: ref,
+  release: z.int().positive(),
+  region: tariff.shape.region,
+  rates: z.array(tariff).min(1).max(16),
+  mode: z.enum(["eligible", "manual", "fallback"]),
+  freeUnavailable: z.boolean(),
+  cacheAllowed: z.boolean(),
+});
+const attempt = { operation: ref, attempt: ref };
+const origin = { lot: ref, origin: ref, currency: kind("USD"), amountUSD: money };
+export const command = z.discriminatedUnion("type", [
+  o({
+    type: kind("term"),
+    term: ref,
+    plan: plans,
+    anchor: time,
+    months: z.union([kind(1), kind(12)]),
+    calendar: kind("utc-clamp-fixture"),
+  }),
+  o({ type: kind("pause"), term: ref, free: ref }),
+  o({ type: kind("restore"), term: ref }),
+  o({
+    type: kind("purchase"),
+    ...origin,
+    purpose: kind("prepaid"),
+    source: z.enum(["manual", "automatic"]),
+    issued: time,
+  }),
+  o({
+    type: kind("grant"),
+    ...origin,
+    source: z.enum(["goodwill", "promotion"]),
+    validDays: z.int().positive().max(3650),
+  }),
+  o({ type: kind("file"), lot: ref, claim: ref }),
+  o({ type: kind("refund"), lot: ref, claim: ref, reference: ref }),
+  o({
+    type: kind("correct"),
+    lot: ref,
+    attempt: ref,
+    verifiedOvercharge: money,
+    amountUSD: money,
+    reason: kind("meter-error"),
+  }),
+  o({ type: kind("policy"), expected: z.int().positive(), change: preference }),
+  o({
+    type: kind("reserve"),
+    ...attempt,
+    device: z.uuid(),
+    route,
+    maximum: usage,
+    expires: time,
+    replaces: ref.nullable(),
+    maxUSD: money.nullable(),
+    policy: z.int().positive(),
+    cache: z.enum(["on", "off"]),
+  }),
+  o({ type: kind("dispatch"), ...attempt, device: z.uuid(), route }),
+  o({ type: kind("cancel"), ...attempt }),
+  o({ type: kind("sent"), ...attempt }),
+  o({ type: kind("void"), ...attempt, proof: ref }),
+  o({
+    type: kind("settle"),
+    ...attempt,
+    receipt: ref,
+    actual: usage,
+    outcome: z.enum(["success", "failure", "cancelled"]),
+  }),
+]);
+export type Command = z.infer<typeof command>;
+export type Input<T extends Command["type"]> = Extract<Command, { type: T }>;
+export type Term = {
+  id: string;
+  plan: Plan;
+  anchor: number;
+  months: number;
+  paused: number;
+  short?: number;
+};
+export type Lot = {
+  id: string;
+  source: "purchased" | "promotion" | "goodwill";
+  issued: number;
+  expires: number | null;
+  amount: number;
+  spent: number;
+  restored: number;
+  claim?: string;
+  refunded?: string;
+};
+export type Part = { lot: string; amount: number };
+export type Measurement = { provider: number; reference: number; customer: number; parts: Part[] };
+export type Attempt = {
+  request: Input<"reserve">;
+  rate: Tariff;
+  term: string;
+  plan: Plan;
+  maximum: number;
+  parts: Part[];
+  reserved: number;
+  deadline: number;
+  status: "reserved" | "unknown" | "sent" | "cancelled" | "void" | "settled";
+  candidate?: number;
+  service?: number;
+  actual?: Measurement;
+};
+export function empty() {
+  return {
+    seq: 0,
+    at: 0,
+    term: undefined as Term | undefined,
+    paused: undefined as { term: Term; since: number } | undefined,
+    terms: new Set<string>(),
+    origins: new Set<string>(),
+    proofs: new Set<string>(),
+    rates: new Map<string, string>(),
+    lots: new Map<string, Lot>(),
+    attempts: new Map<string, Attempt>(),
+    operations: new Map<string, Attempt>(),
+    corrections: new Map<string, { limit: number; total: number }>(),
+    policy: {
+      revision: 1,
+      at: 0,
+      extra: false,
+      fallback: false,
+      daily: null as string | null,
+      monthly: null as string | null,
+    },
+  };
+}
+export type Book = ReturnType<typeof empty>;
+export class Denied extends Error {}
+export function requireThat(ok: unknown, reason = "conflict"): asserts ok {
+  if (!ok) throw new Denied(reason);
+}
+export function once(set: Set<string>, key: string) {
+  requireThat(!set.has(key));
+  set.add(key);
+}
+export function exact(n: number) {
+  requireThat(Number.isSafeInteger(n) && n >= 0, "precision");
+  return n;
+}
+export function units(amount: string) {
+  return exact(Number(amount.replace(".", "")) * 10);
+}
+export function open(a: Attempt) {
+  return a.status === "reserved" || a.status === "unknown" || a.status === "sent";
+}
+export function current(b: Book) {
+  requireThat(b.term, "term");
+  return b.term;
+}

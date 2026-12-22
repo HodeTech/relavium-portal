@@ -24,7 +24,8 @@ try {
     assert.ok(ready);
     await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
     await verifyOwners(root);
-  } else assert.equal(process.argv[2], "tests/storage.ts");
+  } else if (process.argv[2] === "tests/ledger.ts") await verifySnapshot(root);
+  else assert.equal(process.argv[2], "tests/storage.ts");
 } finally {
   await root.end();
 }

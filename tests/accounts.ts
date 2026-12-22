@@ -290,6 +290,7 @@ try {
       ["007-catalog", "workforce.resource", "workforce.catalog_scope"],
       ["008-readback", "workforce.catalog", "workforce.readback"],
       ["009-preflight", "workforce.catalog", "workforce.preflight"],
+      ["010-ledger", "identity.member", "metering.journal"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;

@@ -96,13 +96,13 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
 | [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | Codex · 2026-12-22 · [Synthetic rates](p03-evidence.md#intake-and-authority) · Portal to persist and replay the price basis per attempt. Binding terms require P00-06. |
-| [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | Planned | — |
-| [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | Planned | — |
-| [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | Planned | — |
-| [P04-05 Reserve and settle once](p04-usage-ledger.md#p04-05-reserve-and-settle-once) | P04-04, P01-06 | Planned | — |
-| [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | Planned | — |
-| [P04-07 Track Free costs and exceptions](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions) | P04-05, P02-05 | Planned | — |
-| [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | Planned | — |
+| [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
+| [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
+| [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
+| [P04-05 Reserve and settle once](p04-usage-ledger.md#p04-05-reserve-and-settle-once) | P04-04, P01-06 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
+| [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
+| [P04-07 Track Free costs and exceptions](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions) | P04-05, P02-05 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
+| [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
 
 ## P05
 

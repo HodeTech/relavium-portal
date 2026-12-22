@@ -1,0 +1,98 @@
+import { ref } from "@portal/contracts";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import type postgres from "postgres";
+import { z } from "zod";
+import type { DB } from "../access/common.ts";
+import { apply, event, projection, replay } from "./journal.ts";
+import { command, requireThat, time } from "./model.ts";
+
+export interface Mirror {
+  get(key: string): Promise<string | null>;
+  set(key: string, holds: string): Promise<void>;
+}
+export async function readBook(db: DB, scope: string) {
+  const rows = await db.execute<{ sequence: number; body: string; result: string }>(
+    sql`select sequence,body,result from metering.journal where scope=${scope} order by sequence`,
+  );
+  return replay(Array.from(rows));
+}
+export async function append(
+  db: DB,
+  scope: string,
+  history: ReturnType<typeof replay>,
+  actor: string,
+  id: string,
+  value: unknown,
+  now: number,
+) {
+  const { book, prior } = history;
+  const e = event.parse({ version: "ledger-1", actor, id, input: value, at: now });
+  const prev = prior.get(e.id);
+  if (prev) {
+    requireThat(prev.actor === actor && JSON.stringify(prev.input) === JSON.stringify(e.input));
+    return false;
+  }
+  const result = JSON.stringify(apply(book, e));
+  const body = JSON.stringify(e);
+  await db.execute(
+    sql`insert into metering.journal(scope,sequence,body,result) values(${scope},${book.seq},${body},${result})`,
+  );
+  return true;
+}
+// Trusted private producers supply verified funding, route and delivery evidence.
+// The browser can only submit a scoped policy change via its authenticated service.
+export function meter(client: postgres.Sql, cache: Mirror, clock: () => number) {
+  const store = drizzle(client);
+  async function locked<T>(
+    owner: string,
+    device: string | null,
+    fn: (db: DB, scope: string, key: string) => Promise<T>,
+  ) {
+    const scope = z.uuid().toLowerCase().parse(owner);
+    return store.transaction(async (db) => {
+      await db.execute(sql`set local lock_timeout='2s'`);
+      await db.execute(sql`set local statement_timeout='3s'`);
+      const [row] = await db.execute(
+        sql`select metering.authorize(${scope},${device}) as permitted`,
+      );
+      requireThat(row?.permitted, "owner");
+      return fn(db, scope, `private:ledger-1:${scope}`);
+    });
+  }
+  return {
+    inspect: (owner: string) => locked(owner, null, async (db, s) => (await readBook(db, s)).book),
+    repair: (owner: string) =>
+      locked(owner, null, async (db, s, k) => {
+        const { book } = await readBook(db, s);
+        const holds = projection(book);
+        await cache.set(k, holds);
+        requireThat((await cache.get(k)) === holds, "cache");
+      }),
+    async record(owner: string, identity: string, value: unknown) {
+      const id = ref.parse(identity),
+        c = command.parse(value);
+      const submitting = c.type === "reserve" || c.type === "dispatch";
+      const device = submitting ? c.device : null;
+      return locked(owner, device, async (db, s, k) => {
+        const history = await readBook(db, s);
+        const before = projection(history.book);
+        const now = time.parse(clock());
+        if (!(await append(db, s, history, device ?? "fixture", id, c, now)))
+          return { fresh: false, send: false };
+        const after = projection(history.book);
+        if (submitting) requireThat((await cache.get(k)) === before, "cache");
+        if (before !== after) {
+          try {
+            await cache.set(k, after);
+            requireThat((await cache.get(k)) === after, "cache");
+          } catch (error) {
+            if (submitting) throw error;
+            // Durable outcomes can still close exposure. A stale mirror blocks new admissions.
+          }
+        }
+        return { fresh: true, send: c.type === "dispatch" };
+      });
+    },
+  };
+}

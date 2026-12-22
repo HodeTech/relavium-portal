@@ -27,7 +27,7 @@ export const tariff = z
   .refine((t) => t.starts < t.ends);
 export type Tariff = z.infer<typeof tariff>;
 const count = z.int().nonnegative().max(10_000_000);
-const usage = z.strictObject({
+export const usage = z.strictObject({
   input: count,
   output: count,
   reasoning: count,

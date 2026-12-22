@@ -1,0 +1,141 @@
+import { basis, quote, type Tariff, usage } from "../publication/rates.ts";
+import { consume, select } from "./funds.ts";
+import { type Attempt, type Book, current, exact, type Input, once, requireThat } from "./model.ts";
+import { ceilings, included, shortStart } from "./windows.ts";
+
+function peak(rate: Tariff, r: Input<"reserve">) {
+  const q = quote(rate, r.maximum);
+  // A cheaper long-context band must never underprotect a smaller actual input.
+  const normal = quote({ ...rate, threshold: Number.MAX_SAFE_INTEGER }, r.maximum);
+  const maximum = exact(Math.max(q.provider, normal.provider));
+  requireThat(maximum > 0, "empty");
+  return maximum;
+}
+function price(b: Book, r: Input<"reserve">, now: number) {
+  const { rates, region, deployment, cacheAllowed } = r.route;
+  const rate = basis(rates, region, now);
+  requireThat(rate, "price");
+  if (r.maximum.cacheRead || r.maximum.cacheWrite)
+    requireThat(cacheAllowed && r.cache === "on", "cache");
+  const key = [deployment, region, rate.revision].join("/");
+  const previous = b.rates.get(key);
+  requireThat(!previous || previous === JSON.stringify(rate), "revision");
+  b.rates.set(key, JSON.stringify(rate));
+  return rate;
+}
+function reserve(b: Book, c: Input<"reserve">, now: number) {
+  const prev = b.operations.get(c.operation);
+  requireThat(!b.attempts.has(c.attempt) && c.policy === b.policy.revision);
+  if (prev) {
+    requireThat(
+      prev.status === "void" &&
+        prev.request.replaces === null &&
+        c.replaces === prev.request.attempt &&
+        prev.request.device === c.device,
+      "replacement",
+    );
+    requireThat(
+      JSON.stringify(c.maximum) === JSON.stringify(prev.request.maximum) &&
+        c.maxUSD === prev.request.maxUSD &&
+        c.cache === prev.request.cache,
+      "intent",
+    );
+  } else requireThat(c.replaces === null);
+  const deadline = prev?.deadline ?? c.expires;
+  requireThat(c.expires <= deadline && now < c.expires && c.expires <= now + 300000, "expired");
+  const rate = price(b, c, now),
+    maximum = peak(rate, c);
+  const parts = select(b, c, maximum, now);
+  const t = current(b);
+  const a: Attempt = {
+    request: c,
+    rate,
+    term: t.id,
+    plan: t.plan,
+    maximum,
+    parts,
+    reserved: now,
+    deadline,
+    status: "reserved",
+  };
+  b.attempts.set(c.attempt, a);
+  b.operations.set(c.operation, a);
+  return a;
+}
+function submit(b: Book, a: Attempt, c: Input<"dispatch">, now: number) {
+  const r = a.request,
+    t = current(b);
+  requireThat(a.status === "reserved" && r.device === c.device && a.term === t.id);
+  requireThat(now < r.expires, "expired");
+  requireThat(
+    JSON.stringify(r.route) === JSON.stringify(c.route) &&
+      price(b, r, now).revision === a.rate.revision,
+    "route",
+  );
+  requireThat(b.policy.revision === r.policy, "policy");
+  const parts = select(b, r, a.maximum, now, a);
+  requireThat(JSON.stringify(parts) === JSON.stringify(a.parts), "payer");
+  a.status = "unknown";
+  a.candidate = now;
+  a.service = now - t.paused;
+}
+function sent(b: Book, a: Attempt) {
+  requireThat(a.status === "unknown" && a.service !== undefined);
+  const t = b.paused?.term.id === a.term ? b.paused.term : current(b);
+  if (
+    included(a) &&
+    a.term === t.id &&
+    ceilings[a.plan][2] &&
+    shortStart(t, a.service) === undefined
+  )
+    t.short = a.service;
+  a.status = "sent";
+}
+function settle(b: Book, a: Attempt, c: Input<"settle">) {
+  if (a.status === "unknown") sent(b, a);
+  requireThat(a.status === "sent");
+  once(b.proofs, c.receipt);
+  requireThat(
+    usage.keyof().options.every((k) => c.actual[k] <= a.request.maximum[k]),
+    "overrun",
+  );
+  const { provider, reference } = quote(a.rate, c.actual);
+  requireThat(provider <= a.maximum, "overrun");
+  a.actual = {
+    provider,
+    reference,
+    customer: included(a) ? 0 : exact(provider * 24),
+    parts: consume(b, a, provider),
+  };
+  a.status = "settled";
+}
+export function transition(
+  b: Book,
+  c: Input<"reserve" | "cancel" | "dispatch" | "sent" | "void" | "settle">,
+  now: number,
+) {
+  if (c.type === "reserve") return reserve(b, c, now);
+  const a = b.attempts.get(c.attempt);
+  requireThat(a && a.request.operation === c.operation);
+  switch (c.type) {
+    case "dispatch":
+      submit(b, a, c, now);
+      break;
+    case "cancel":
+      requireThat(a.status === "reserved");
+      a.status = "cancelled";
+      break;
+    case "void":
+      requireThat(a.status === "unknown");
+      once(b.proofs, c.proof);
+      a.status = "void";
+      break;
+    case "sent":
+      sent(b, a);
+      break;
+    case "settle":
+      settle(b, a, c);
+      break;
+  }
+  return a;
+}
