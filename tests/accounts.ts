@@ -76,6 +76,17 @@ async function identity() {
   const browser = cookie(first);
   assert.equal((await request(view, `${browser}x`)).status, 401);
   const owner = await account(browser);
+  for (const callback of [
+    async () => {
+      throw new Error("catalog unavailable");
+    },
+    async () => ({ plan: "pro", release: 1, version: 1, offers: [], checked: 1, fresh: true }),
+    async () => ({ bad: true }),
+  ]) {
+    services.catalog = callback;
+    assert.deepEqual(await account(browser), owner);
+  }
+  delete services.catalog;
   assert.equal(owner.language, "tr");
   assert.equal(owner.currency, "USD");
   assert.equal(owner.success, false);

@@ -53,6 +53,14 @@ const db = connect("p_identity"),
   completion = connect("p_completion");
 const staff = connect("p_staff"),
   signals = connect("p_signal");
+const listeners = new Set();
+async function signalChange() {
+  await Promise.all(
+    [...listeners]
+      .filter((p) => !p.isClosed())
+      .map((p) => p.evaluate(() => window.dispatchEvent(new Event("private-models")))),
+  );
+}
 const office = directory(staff);
 const { api, offer, messages, request, services } = lab(db);
 services.catalog = () => personal(staff);
@@ -82,6 +90,7 @@ async function privateRequest(route, service, delivery) {
     headers: await req.allHeaders(),
     body: req.postDataBuffer(),
   });
+  if (action === "catalog" && res.ok) await signalChange();
   if (action === "signout" && delivery.signout === "after") return route.abort();
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
@@ -157,6 +166,10 @@ async function workspace(browser, name, width) {
     return route.abort();
   });
   const page = await context.newPage();
+  if (name === "portal") {
+    listeners.add(page);
+    page.on("close", () => listeners.delete(page));
+  }
 
   const button = (name) => page.getByRole("button", { name, exact: true });
   const heading = (name) => page.getByRole("heading", { name, exact: true, level: 1 }).waitFor();
@@ -288,6 +301,9 @@ async function customer(browser, tr, width) {
   await button(models).tap();
   await heading(models);
   const search = page.getByLabel(tr ? "Model ara" : "Search models");
+  const resumeCatalog = await holdRead(delivery, signalChange);
+  assert.equal(await page.locator(".model-list summary").count(), 0);
+  resumeCatalog();
   await search.fill("opus");
   await page
     .getByText(tr ? "Ek Kullanım · Onay gerekir" : "Extra Usage · Confirmation required", {
@@ -305,10 +321,14 @@ async function customer(browser, tr, width) {
   await page
     .getByText(tr ? /Güncel erişim doğrulanamadı/ : /Access could not be verified/)
     .waitFor();
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, "onLine", { get: () => true, configurable: true });
-    window.dispatchEvent(new Event("online"));
-  });
+  const reconnect = await holdRead(delivery, () =>
+    page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", { get: () => true, configurable: true });
+      window.dispatchEvent(new Event("online"));
+    }),
+  );
+  assert.equal(await search.count(), 0);
+  reconnect();
   await search.waitFor();
   await button(tr ? "Şimdilik atla" : "Skip for now").tap();
   await heading(usage);

@@ -21,7 +21,12 @@ export const state = z.strictObject({
   approved: candidate.nullable(),
   status: desk.shape.status,
   decision: z
-    .strictObject({ actor: z.string().max(64), policy: z.int().positive(), at: z.int().positive() })
+    .strictObject({
+      actor: z.string().max(64),
+      rules: z.int().positive().optional(),
+      policy: z.int().positive(),
+      at: z.int().positive(),
+    })
     .nullable(),
   changes: desk.shape.changes,
   suspended: z.array(modelId),
@@ -83,7 +88,12 @@ export function receive(current: State | undefined, source: Candidate, policy: n
   }
   const automatic =
     current?.decision?.policy === policy &&
-    current.status !== "rejected" &&
+    current.decision.rules === current.rules?.revision &&
+    (current.status === "approved" || current.status === "automatic") &&
+    source.models.every((model) => {
+      const cap = limits.get(model.id);
+      return cap && JSON.stringify(constrain(model, cap)) === JSON.stringify(model);
+    }) &&
     changes.length > 0 &&
     changes.every((d) => d.kind === "display");
   return {
@@ -103,7 +113,8 @@ export function receive(current: State | undefined, source: Candidate, policy: n
 export function pending(current: State, policy: number) {
   return (
     current.status === "pending" ||
-    (current.status !== "rejected" && current.decision?.policy !== policy)
+    (current.status !== "rejected" &&
+      (current.decision?.policy !== policy || current.decision?.rules !== current.rules?.revision))
   );
 }
 export function review(
@@ -121,7 +132,7 @@ export function review(
       ...next,
       status: "approved",
       approved: current.source,
-      decision: { actor, policy, at },
+      decision: { actor, policy, at, rules: current.rules?.revision },
     };
   }
   if (

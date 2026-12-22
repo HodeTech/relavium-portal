@@ -167,6 +167,21 @@ async function social(
   return reply({ signedIn: true }, 200, result);
 }
 
+async function optionalInventory(services: LocalServices) {
+  if (!services.catalog) return;
+  const deadline = AbortSignal.timeout(500);
+  try {
+    const input = await Promise.race([
+      services.catalog(),
+      new Promise<undefined>((resolve) =>
+        deadline.addEventListener("abort", () => resolve(undefined), { once: true }),
+      ),
+    ]);
+    return accountView.shape.inventory.safeParse(input).data;
+  } catch {
+    return;
+  }
+}
 export async function customer(
   db: DB,
   auth: Auth,
@@ -210,7 +225,7 @@ export async function customer(
     return reply(
       accountView.parse({
         ...member,
-        inventory: member.plan === "Free" ? await services.catalog?.() : undefined,
+        inventory: member.plan === "Free" ? await optionalInventory(services) : undefined,
         ...(await connected(db, id)),
         expires: login.session.expiresAt.getTime(),
         email: login.user.email,

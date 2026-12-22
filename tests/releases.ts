@@ -10,9 +10,10 @@ import {
   publish,
   resolve,
 } from "../apps/api/src/publication/release.ts";
-import { review } from "../apps/api/src/publication/review.ts";
+import { receive, review } from "../apps/api/src/publication/review.ts";
 import { accountInventory, inventory, plan } from "../packages/contracts/src/catalog.ts";
 import { deployments, instant, selection } from "./fixtures/deployments.ts";
+import { observe } from "./fixtures/observe.ts";
 import { approve, rehearsalReleases } from "./fixtures/releases.ts";
 
 function read(name: string, digest: string) {
@@ -49,7 +50,7 @@ for (const [i, s] of Object.values(releases).entries()) {
     count: offers.length,
     search: offers.map((m) => m.id),
     families: [...new Set(offers.map((m) => m.family))].sort(),
-    gateway: offers.map((m) => ({ id: m.id, allowed: true })),
+    gateway: observe(s, instant, instant, i).gateway,
   };
   assert.deepEqual(compare(s, "free", instant, instant, seen), []);
   for (const k of Object.keys(seen))
@@ -167,4 +168,55 @@ for (const field of [
 }
 console.log(
   "Four private readers agree across eight snapshots, six plans, tighter limits and rollback",
+);
+
+const repeated = deployments();
+const original = repeated.routes.find((r) => r.model.id === "haiku" && r.primary);
+assert(original);
+repeated.routes.push({ ...original, id: "second" });
+assert(!live({ ...fixed, rules: repeated }, instant).some((b) => b.model.id === "haiku"));
+for (const data of ["eu", "regulated"] as const)
+  assert.equal(
+    disposition(
+      { ...original, host: "deepseek", data: ["eu", "regulated"] },
+      original.model,
+      data,
+      instant,
+    ),
+    "excluded",
+  );
+const later = { ...larger.source, revision: 17 };
+const held = receive(releases.reduced, later, 1);
+assert.equal(held.status, "pending");
+assert.equal(
+  accountView(held, "free", instant, instant)?.offers.find((m) => m.id === "luna")?.context,
+  64000,
+);
+assert.equal(
+  resolve(
+    held,
+    instant,
+    instant,
+    {
+      version: held.version,
+      release: 3,
+      plan: "free",
+      funding: "included",
+      offer: "luna",
+      input: 100000,
+      output: 1,
+    },
+    "eu",
+  ),
+  undefined,
+);
+const cut = receive(
+  larger,
+  { ...later, models: later.models.map((m) => (m.id === "haiku" ? { ...m, stream: false } : m)) },
+  1,
+);
+assert(!accountView(cut, "free", instant, instant)?.offers.some((m) => m.id === "haiku"));
+assert.equal(
+  publish({ ...prepared, rules: { ...p, revision: 2 } }, stage, 1, instant, instant),
+  undefined,
 );

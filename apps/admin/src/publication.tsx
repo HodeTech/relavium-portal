@@ -3,7 +3,21 @@ import { useState } from "react";
 import type { DeskProps } from "./catalog.tsx";
 
 type Report = NonNullable<Desk["publication"]>;
+const comparisons: Record<string, string> = {
+  missing: "Ölçüm yok",
+  stale: "Güncel değil",
+  catalog: "Katalog",
+  portal: "Portal",
+  cli: "CLI",
+  gateway: "Ağ geçidi",
+  detail: "Ayrıntı",
+  search: "Arama",
+  families: "Aileler",
+  count: "Sayı",
+  unpublished: "Yayın yok",
+};
 const reasons: Record<string, string> = {
+  stream: "Akış desteklenmiyor",
   definition: "Teknik tanım uyuşmuyor",
   excluded: "Veri kısıtı",
   quota: "Kota",
@@ -37,6 +51,7 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
   });
   const ready = r.fresh && data.status !== "pending" && data.status !== "rejected";
   const names = (id: string) => data.models.find((m) => m.id === id)?.name ?? id;
+  const identify = (id: string) => `${names(id)} (${id})`;
   const valid =
     (["free", "paid"] as const).every((key) => {
       const choices = picks[key];
@@ -62,7 +77,11 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
       <p>
         {tr ? "Okuyucu kontrolü" : "Reader comparison"} ·{" "}
         {r.compared ? new Date(r.compared).toLocaleString(tr ? "tr-TR" : "en-US") : "—"} ·{" "}
-        {r.mismatch.length ? r.mismatch.join(", ") : tr ? "Uyumlu" : "Match"}
+        {r.mismatch.length
+          ? r.mismatch.map((k) => (tr ? (comparisons[k] ?? k) : k)).join(", ")
+          : tr
+            ? "Uyumlu"
+            : "Match"}
       </p>
       {r.rolledBack && (
         <p>
@@ -96,11 +115,35 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
           {r.staged && (
             <fieldset>
               <legend>{tr ? "Yayın öncesi kontrol" : "Release review"}</legend>
-              <p>Free · {r.staged.included.map(names).join(", ")}</p>
-              <p>Free · {r.staged.free.map(names).join(" → ")}</p>
               <p>
-                {tr ? "Ücretli" : "Paid"} · {r.staged.paid.map(names).join(" → ")}
+                {tr ? "Mevcut ücretli modeller" : "Current paid inventory"} ·{" "}
+                {r.activePaid.map(identify).join(", ") || "—"}
               </p>
+              <p>
+                {tr ? "Hazırlanan ücretli modeller" : "Staged paid inventory"} ·{" "}
+                {r.stagedPaid.map(identify).join(", ")}
+              </p>
+              <p>
+                Free · {r.selected?.included.map(identify).join(", ") || "—"} →{" "}
+                {r.staged.included.map(identify).join(", ")}
+              </p>
+              {(["free", "paid"] as const).map((group) => (
+                <div key={group}>
+                  <strong>{group === "free" ? "Free" : tr ? "Ücretli" : "Paid"}</strong>
+                  {(tr
+                    ? ["Hız", "Günlük işler", "Karmaşık işler"]
+                    : ["Speed", "Everyday", "Complex work"]
+                  ).map((label, i) => {
+                    const old = r.selected?.[group][i],
+                      next = r.staged?.[group][i];
+                    return (
+                      <p key={label}>
+                        {label} · {old ? identify(old) : "—"} → {next && identify(next)}
+                      </p>
+                    );
+                  })}
+                </div>
+              ))}
               <button
                 className="primary"
                 type="button"

@@ -31,16 +31,23 @@ export function Models({
   const [included, setIncluded] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [offline, setOffline] = useState(!navigator.onLine);
+  const [invalid, setInvalid] = useState(false);
   useEffect(() => {
-    const channel = new BroadcastChannel("private-models");
+    if (invalid && !busy && !offline) {
+      setInvalid(false);
+      void refresh();
+    }
+  }, [invalid, busy, offline, refresh]);
+  useEffect(() => {
+    const invalidate = () => setInvalid(true);
     function check() {
       if (navigator.onLine && !document.hidden && !busy) void refresh();
     }
     function connectivity() {
       setOffline(!navigator.onLine);
-      check();
+      invalidate();
     }
-    channel.onmessage = check;
+    window.addEventListener("private-models", invalidate);
     window.addEventListener("online", connectivity);
     window.addEventListener("offline", connectivity);
     const timer = setInterval(() => {
@@ -49,13 +56,13 @@ export function Models({
     }, 60000);
     return () => {
       clearInterval(timer);
-      channel.close();
+      window.removeEventListener("private-models", invalidate);
       window.removeEventListener("online", connectivity);
       window.removeEventListener("offline", connectivity);
     };
   }, [refresh, busy]);
   const age = data ? Math.max(0, Math.floor((now - data.checked) / 60000)) : 0;
-  const fresh = data?.fresh && !offline && age < 5;
+  const fresh = data?.fresh && !offline && !invalid && !busy && age < 5;
   const index = tr ? 1 : 0;
   const number = (n: number) => n.toLocaleString(tr ? "tr-TR" : "en-US");
   const offers =

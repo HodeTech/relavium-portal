@@ -2,8 +2,8 @@ import { modelId, plan } from "@portal/contracts/catalog";
 import { z } from "zod";
 
 const request = z.strictObject({
-  operation: z.uuid(),
-  attempt: z.uuid(),
+  operation: z.uuid().toLowerCase(),
+  attempt: z.uuid().toLowerCase(),
   release: z.int().positive(),
   version: z.int().positive(),
   offer: modelId,
@@ -29,14 +29,21 @@ function same(a: Identity, b: Identity) {
 }
 // Called synchronously under the private authority lock. The session and grant come from the host.
 export function streams<Rate>() {
-  type Attempt = { identity: Identity; request: Start; route: string; rate: Rate; units?: number };
+  type Attempt = {
+    data: string;
+    identity: Identity;
+    request: Start;
+    route: string;
+    rate: Rate;
+    units?: number;
+  };
   const operations = new Map<string, Attempt>();
   const attempts = new Set<string>();
   return {
     start(
       user: Access | undefined,
       input: unknown,
-      resolve: (intent: Start) => { rate: Rate; route: string } | undefined,
+      resolve: (intent: Start) => { rate: Rate; route: string; data: string } | undefined,
     ) {
       const command = request.safeParse(input).data;
       if (
@@ -55,17 +62,18 @@ export function streams<Rate>() {
         identity: { ...user },
         request: command,
         route: binding.route,
+        data: binding.data,
         rate: structuredClone(binding.rate),
       });
       attempts.add(command.attempt);
       return true;
     },
     finish(owner: Identity, operation: string, attempt: string, units: number) {
-      const item = operations.get(operation);
+      const item = operations.get(operation.toLowerCase());
       if (
         !item ||
         !same(item.identity, owner) ||
-        item.request.attempt !== attempt ||
+        item.request.attempt !== attempt.toLowerCase() ||
         !Number.isSafeInteger(units) ||
         units < 0 ||
         units > item.request.output
@@ -75,6 +83,7 @@ export function streams<Rate>() {
       item.units = units;
       return structuredClone({
         release: item.request.release,
+        data: item.data,
         rate: item.rate,
         route: item.route,
         units,

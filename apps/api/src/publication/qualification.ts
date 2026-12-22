@@ -88,8 +88,9 @@ export function disposition(r: Route, model: Technical | undefined, data: DataCl
   if (!Number.isSafeInteger(now) || r.at > now || r.until <= now) return "expired";
   if (data === "unknown" || !r.data.includes(data) || (data === "eu" && r.region !== "eu"))
     return "locality";
-  if ((model.family === "deepseek" || model.developer === "deepseek") && data !== "general")
+  if ([model.family, model.developer, r.host].includes("deepseek") && data !== "general")
     return "excluded";
+  if (!model.stream) return "stream";
   if (!r.checks.quota) return "quota";
   for (const [key, valid] of Object.entries(r.checks))
     if (!valid) return key === "noTraining" ? "training" : key === "cacheMeasured" ? "cache" : key;
@@ -139,12 +140,12 @@ export function entries(p: Policy, source: Candidate, now: number) {
   }
   return routes;
 }
-export function bind(p: Policy, models: Technical[], now: number) {
+export function bind(p: Policy, models: Technical[], now: number, data: DataClass = "eu") {
   if (p.at > now || p.retest <= now) return [];
   return models.flatMap((model) => {
     const candidates = p.routes.filter(
       (r) =>
-        r.primary && r.model.id === model.id && disposition(r, model, "eu", now) === "qualified",
+        r.primary && r.model.id === model.id && disposition(r, model, data, now) === "qualified",
     );
     const deployment = candidates[0];
     if (!deployment || candidates.length !== 1) return [];

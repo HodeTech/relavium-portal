@@ -7,15 +7,8 @@ import {
   type Selection,
   type Technical,
 } from "@portal/contracts/catalog";
-import {
-  bind,
-  bundle,
-  type DataClass,
-  disposition,
-  entries,
-  type Release,
-} from "./qualification.ts";
-import { basis } from "./rates.ts";
+import { bind, bundle, type DataClass, entries, type Release } from "./qualification.ts";
+
 import { constrain, pending, type State } from "./review.ts";
 export const fresh = (checked: number, now: number) =>
   Number.isSafeInteger(now) && checked <= now && now - checked < 300_000;
@@ -110,7 +103,7 @@ export function correct(old: State | undefined, next: State, staff: number, at: 
     JSON.stringify(withoutName(active.bindings)) !== JSON.stringify(withoutName(rebuilt.bindings))
   )
     return next;
-  return { ...activate(next, rebuilt, at), version: next.version };
+  return { ...activate(next, rebuilt, at), limits: next.limits, version: next.version };
 }
 function restricted(s: State, m: Technical) {
   const limit = s.limits.find((item) => item.id === m.id);
@@ -122,13 +115,12 @@ export function live(s: State, now: number, data: DataClass = "eu") {
   if (!active || !p || p.at > now || now >= p.retest || now < active.at) return [];
   return active.bindings.flatMap((b) => {
     const model = restricted(s, b.model);
-    const route = p.routes.find((r) => r.id === b.route.id);
+    const [binding] = bind(p, [b.model], now, data);
     if (
-      !model ||
-      !route?.primary ||
-      JSON.stringify(route) !== JSON.stringify(b.route) ||
-      disposition(route, b.model, data, now) !== "qualified" ||
-      JSON.stringify(basis(route.rates, route.region, now)) !== JSON.stringify(b.rate)
+      !model?.stream ||
+      !binding ||
+      JSON.stringify(binding.route) !== JSON.stringify(b.route) ||
+      JSON.stringify(binding.rate) !== JSON.stringify(b.rate)
     )
       return [];
     return [{ ...b, model }];
@@ -179,6 +171,8 @@ export function summary(s: State, staff: number, checked: number, now: number) {
       .map((b) => b.model.id),
     eligible: eligible(s, now).map((b) => b.model.id),
     staged: s.stage?.staff === staff ? s.stage.selection : null,
+    stagedPaid: s.stage?.staff === staff ? s.stage.bindings.map((b) => b.model.id) : [],
+    activePaid: live(s, now).map((b) => b.model.id),
     selected: s.active?.selection ?? null,
     restore: Boolean(s.previous),
     rolledBack: s.active?.restore ?? false,
@@ -208,5 +202,5 @@ export function resolve(s: State, checked: number, at: number, intent: Intent, d
     return;
   const included = intent.plan !== "free" || s.active.selection.included.includes(intent.offer);
   if (included !== (intent.funding === "included")) return;
-  return { route: binding.route.id, rate: binding.rate };
+  return { route: binding.route.id, rate: binding.rate, data };
 }

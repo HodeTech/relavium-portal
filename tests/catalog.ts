@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import type postgres from "postgres";
 import type { Tariff } from "../apps/api/src/publication/rates.ts";
-import { expected } from "../apps/api/src/publication/readback.ts";
 import { resolve } from "../apps/api/src/publication/release.ts";
 import {
   configure,
@@ -18,6 +17,7 @@ import { row } from "./fixtures/catalog.ts";
 import { deployments, selection } from "./fixtures/deployments.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
 import { laboratory, rehearsal } from "./fixtures/lab.ts";
+import { observe } from "./fixtures/observe.ts";
 import { directory } from "./fixtures/staff.ts";
 
 export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
@@ -220,6 +220,11 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
 
   await act(stage);
+  const stagedView = await snapshot(db, (s, checked) => observe(s, checked, Date.now(), 1));
+  assert(stagedView);
+  assert.deepEqual(await recordReadback(db, { ...stagedView, cli: null }), ["cli"]);
+  assert.equal((await request(await command(promote), owner)).status, 409);
+  assert.deepEqual(await recordReadback(db, stagedView), []);
   const candidate = await command(promote);
   await root`create function fail_promotion() returns trigger language plpgsql as $$ begin if new.event='promote' then raise exception 'building'; end if;return new;end $$`;
   await root`create trigger interrupt_release before insert on workforce.catalog for each row execute function fail_promotion()`;
@@ -269,6 +274,14 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal(await start(undefined, requestModel), false);
   assert.equal(await start(caller, requestModel), true);
   assert.equal(await start(caller, requestModel), false);
+  assert.equal(
+    await start(caller, {
+      ...requestModel,
+      operation: requestModel.operation.toUpperCase(),
+      attempt: requestModel.attempt.toUpperCase(),
+    }),
+    false,
+  );
   const upstream = laboratory(rehearsal)
     .provider({ parts: 3, result: "complete" })
     .body?.getReader();
@@ -288,7 +301,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal(finish(caller.payer)?.rate.revision, 1);
   assert.equal(finish(caller.payer, 4), undefined);
   assert.equal(calls.settled, 1);
-  const seen = await snapshot(db, (s, checked) => expected(s, "free", checked, Date.now()));
+  const seen = await snapshot(db, (s, checked) => observe(s, checked, Date.now(), 5));
   assert(seen);
   assert.deepEqual(await recordReadback(db, { ...seen, cli: open }), ["cli"]);
   assert.deepEqual((await view()).catalog?.publication?.mismatch, ["cli"]);

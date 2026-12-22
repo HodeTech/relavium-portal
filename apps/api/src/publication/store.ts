@@ -11,6 +11,12 @@ import { accountView, correct, publish, summary } from "./release.ts";
 import { pending, receive, review, type State, state } from "./review.ts";
 import { verifiedSource } from "./source.ts";
 
+async function mismatch(db: DB) {
+  const [last] = await db.execute(
+    sql`select cardinality(mismatch)>0 as failed from workforce.readback order by sequence desc limit 1`,
+  );
+  return last?.failed === true;
+}
 export async function head(db: DB) {
   const [entry] = await db.execute(
     sql`select body, floor(extract(epoch from effective_at)*1000)::float8 as effective from workforce.catalog order by version desc limit 1`,
@@ -51,12 +57,11 @@ export async function ingest(
         sql`insert into workforce.sources(revision,raw,digest) values(${revision},${item.raw},${item.digest})`,
       );
       const authorityRevision = z.int().parse(policy?.revision);
-      const next = correct(
-        prior,
-        receive(prior, item.source, authorityRevision),
-        authorityRevision,
-        Date.now(),
-      );
+      const received = receive(prior, item.source, authorityRevision);
+      const next =
+        received.status === "automatic" && (await mismatch(db))
+          ? received
+          : correct(prior, received, authorityRevision, Date.now());
       await append(db, next, "catalog", next.status === "automatic" ? "automatic" : channel);
     }
     const loss = previous ? Math.max(0, revision - previous - (channel === "poll" ? 0 : 1)) : 0;
@@ -158,6 +163,7 @@ export async function moderate(
     return finish("conflict");
   const approval = ["stage", "promote", "restore"].includes(input.decision.kind);
   if (approval && !access.publish) return finish("denied");
+  if (input.decision.kind === "promote" && (await mismatch(db))) return finish("conflict");
   const next = approval
     ? publish(current, input.decision, policy, await comparisonTime(db, current), Date.now())
     : review(current, input.decision, actor, policy, Date.now());

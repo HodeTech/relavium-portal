@@ -84,6 +84,8 @@ export const publication = z.strictObject({
   eligible: z.array(modelId),
   economical: z.array(modelId),
   staged: selection.nullable(),
+  stagedPaid: z.array(modelId),
+  activePaid: z.array(modelId),
   selected: selection.nullable(),
   restore: z.boolean(),
   rolledBack: z.boolean(),

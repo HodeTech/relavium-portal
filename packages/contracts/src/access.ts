@@ -28,7 +28,7 @@ export const accountView = z.strictObject({
   email: mailbox,
   scope: z.uuid(),
   plan: z.literal("Free"),
-  inventory: accountInventory.optional(),
+  inventory: accountInventory.refine((value) => value.plan === "free").optional(),
   language,
   currency,
   revision: z.int().positive(),
