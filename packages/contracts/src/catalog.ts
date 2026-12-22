@@ -30,3 +30,34 @@ export const candidate = z
   .refine(({ models }) => new Set(models.map((m) => m.id)).size === models.length);
 export type Candidate = z.infer<typeof candidate>;
 export type Technical = z.infer<typeof technical>;
+
+export const changeType = z.enum(["addition", "display", "behavior", "restriction", "withdrawal"]);
+const diff = z.strictObject({
+  id: modelId,
+  kind: changeType,
+  before: technical.nullable(),
+  after: technical.nullable(),
+});
+export type Difference = z.infer<typeof diff>;
+export const decision = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.enum(["approve", "reject"]) }),
+  z.strictObject({ kind: z.enum(["suspend", "resume"]), id: modelId }),
+]);
+export type Decision = z.infer<typeof decision>;
+export const desk = z.strictObject({
+  resource: z.uuid(),
+  review: z.boolean(),
+  publish: z.boolean(),
+  version: z.int().positive(),
+  source: z.int().positive(),
+  approved: z.int().nonnegative(),
+  status: z.enum(["pending", "automatic", "approved", "rejected"]),
+  checked: z.int().positive(),
+  missed: z.int().nonnegative(),
+  effective: z.int().positive(),
+  changes: z.array(diff),
+  suspended: z.array(modelId),
+  withdrawn: z.array(modelId),
+  models: z.array(technical),
+});
+export type Desk = z.infer<typeof desk>;

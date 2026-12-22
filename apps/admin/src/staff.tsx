@@ -10,6 +10,8 @@ import {
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useRef, useState } from "react";
 
+import { Catalog } from "./catalog.tsx";
+
 const labels = {
   "catalog.review": ["Review catalog", "Kataloğu incele"],
   "catalog.publish": ["Publish catalog", "Kataloğu yayınla"],
@@ -283,6 +285,32 @@ function Console({
           ))}
         </select>
       </label>
+      {user.catalog && (
+        <Catalog
+          data={user.catalog}
+          tr={tr}
+          busy={busy || !why}
+          send={(decision) => {
+            const result = reason.safeParse(why);
+            if (!result.success || !user.catalog) return;
+            const { resource, source, version } = user.catalog;
+            void refresh(
+              {
+                action: "catalog",
+                actor: user.actor,
+                operation: crypto.randomUUID(),
+                reason: result.data,
+                revision: user.revision,
+                resource,
+                source,
+                version,
+                decision,
+              },
+              tr ? "Katalog kararı kaydedildi." : "Catalog decision recorded.",
+            );
+          }}
+        />
+      )}
       {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}
       <h2>{tr ? "İzin kontrolü" : "Check a permission"}</h2>
       <p>

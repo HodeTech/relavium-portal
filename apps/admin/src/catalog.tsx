@@ -1,0 +1,140 @@
+import type { Decision, Desk, Technical } from "@portal/contracts/catalog";
+import "./catalog.css";
+
+const labels = {
+  id: ["ID", "Kimlik"],
+  family: ["Family", "Aile"],
+  developer: ["Developer", "Geliştirici"],
+  name: ["Name", "Ad"],
+  variant: ["Variant", "Varyant"],
+  context: ["Context", "Bağlam"],
+  output: ["Output", "Çıktı"],
+  tools: ["Tools", "Araçlar"],
+  reasoning: ["Reasoning", "Akıl yürütme"],
+  cache: ["Caching", "Önbellek"],
+  media: ["Media", "Medya"],
+  stream: ["Streaming", "Akış"],
+  withdrawn: ["Withdrawn", "Geri çekildi"],
+  evidence: ["Evidence", "Kanıt"],
+  addition: ["New model", "Yeni model"],
+  restriction: ["Stricter limits", "Daha sıkı sınırlar"],
+  behavior: ["Technical change", "Teknik değişiklik"],
+  display: ["Display", "Görünüm"],
+  withdrawal: ["Withdrawal", "Geri çekme"],
+  pending: ["Needs review", "İnceleme bekliyor"],
+  automatic: ["Display updated", "Görünüm güncellendi"],
+  approved: ["Approved", "Onaylandı"],
+  rejected: ["Rejected", "Reddedildi"],
+};
+function Diff({
+  before,
+  after,
+  tr,
+}: Readonly<{ before: Technical | null; after: Technical | null; tr: boolean }>) {
+  const format = (v: string | number | boolean | undefined) => {
+    if (typeof v === "number") return v.toLocaleString(tr ? "tr-TR" : "en-US");
+    if (typeof v === "boolean") return v ? (tr ? "Evet" : "Yes") : tr ? "Hayır" : "No";
+    return v ?? "—";
+  };
+  return (
+    <dl>
+      {Object.keys({ ...before, ...after }).map((key) => {
+        const field = key as keyof Technical;
+        if (before?.[field] === after?.[field]) return null;
+        return (
+          <div key={key}>
+            <dt>{labels[field][tr ? 1 : 0]}</dt>
+            <dd>
+              {format(before?.[field])} → <strong>{format(after?.[field])}</strong>
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+export type DeskProps = Readonly<{
+  data: Desk;
+  tr: boolean;
+  busy: boolean;
+  send: (decision: Decision) => void;
+}>;
+export function Catalog({ data, tr, busy, send }: DeskProps) {
+  const index = tr ? 1 : 0;
+  const date = (at: number) => new Date(at).toLocaleString(tr ? "tr-TR" : "en-US");
+  return (
+    <div className="catalog-desk">
+      <h2>{tr ? "Model incelemesi" : "Model review"}</h2>
+      <p>
+        {tr ? "Özel deneme · Kaynak" : "Private rehearsal · Source"} {data.source} ·{" "}
+        {labels[data.status][index]}
+      </p>
+      <p>
+        {tr ? "Son onay" : "Last approval"} {data.approved || "—"} ·{" "}
+        {tr ? "Son işlem" : "Last action"} {date(data.effective)}
+      </p>
+      <p>
+        {tr ? "Son kontrol" : "Last checked"} {date(data.checked)} ·{" "}
+        {tr ? "Kaçırılan bildirim" : "Missed notifications"} {data.missed}
+      </p>
+      {(data.withdrawn.length > 0 || data.suspended.length > 0) && (
+        <p className="warn">
+          {tr ? "Kullanılamıyor" : "Unavailable"} ·{" "}
+          {[...new Set([...data.withdrawn, ...data.suspended])].join(", ")}
+        </p>
+      )}
+      {data.changes.map((change) => (
+        <div key={change.id} className="catalog-change">
+          <strong>{change.after?.name ?? change.before?.name}</strong> ·{" "}
+          {labels[change.kind][index]}
+          <Diff before={change.before} after={change.after} tr={tr} />
+        </div>
+      ))}
+      {data.review && data.status === "pending" && (
+        <>
+          <p>
+            {tr
+              ? "Azaltılan sınırlar ve geri çekmeler hemen uygulanır. Onay yalnızca bu sürümü kapsar."
+              : "Lower limits and withdrawals apply immediately. Approval covers only this version."}
+          </p>
+          <div className="actions">
+            <button
+              className="primary"
+              type="button"
+              disabled={busy}
+              onClick={() => send({ kind: "approve" })}
+            >
+              {tr ? "Sürümü onayla" : "Approve revision"} {data.source}
+            </button>
+            <button type="button" disabled={busy} onClick={() => send({ kind: "reject" })}>
+              {tr ? "Reddet" : "Reject"}
+            </button>
+          </div>
+        </>
+      )}
+      {data.review && (
+        <details>
+          <summary>{tr ? "Model erişimini yönet" : "Manage model access"}</summary>
+          {data.models
+            .filter((m) => !data.withdrawn.includes(m.id))
+            .map((model) => {
+              const suspended = data.suspended.includes(model.id);
+              return (
+                <div className="actions" key={model.id}>
+                  <span>{model.name}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label={`${suspended ? (tr ? "Askıyı kaldır" : "Resume") : tr ? "Askıya al" : "Suspend"} ${model.name}`}
+                    onClick={() => send({ kind: suspended ? "resume" : "suspend", id: model.id })}
+                  >
+                    {suspended ? (tr ? "Askıyı kaldır" : "Resume") : tr ? "Askıya al" : "Suspend"}
+                  </button>
+                </div>
+              );
+            })}
+        </details>
+      )}
+    </div>
+  );
+}

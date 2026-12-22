@@ -26,6 +26,11 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "workforce.principal",
     "workforce.session",
     "workforce.claims",
+    "workforce.catalog_scope",
+    "workforce.sources",
+    "workforce.catalog",
+    "workforce.comparison",
+    "workforce.reviews",
   ]) {
     const rows = await db`select to_jsonb(t)::text as item from ${db(table)} t order by 1`;
     digest.update(JSON.stringify([table, rows.map((r) => r.item)]));

@@ -1,0 +1,136 @@
+import {
+  type Candidate,
+  candidate,
+  type Decision,
+  type Difference,
+  desk,
+  modelId,
+  type Technical,
+  technical,
+} from "@portal/contracts/catalog";
+import { z } from "zod";
+
+export const state = z.strictObject({
+  version: z.int().positive(),
+  source: candidate,
+  approved: candidate.nullable(),
+  status: desk.shape.status,
+  decision: z
+    .strictObject({ actor: z.string().max(64), policy: z.int().positive(), at: z.int().positive() })
+    .nullable(),
+  changes: desk.shape.changes,
+  suspended: z.array(modelId),
+  withdrawn: z.array(modelId),
+  limits: z.array(technical),
+});
+export type State = z.infer<typeof state>;
+const fields = ["tools", "reasoning", "cache", "media", "stream"] as const;
+function classify(before: Technical | null, after: Technical | null): Difference["kind"] {
+  if (!after || after.withdrawn) return "withdrawal";
+  if (!before || before.withdrawn) return "addition";
+  if (
+    before.name.toLowerCase() === after.name.toLowerCase() &&
+    before.name !== after.name &&
+    JSON.stringify({ ...before, name: after.name }) === JSON.stringify(after)
+  )
+    return "display";
+  if (
+    after.context < before.context ||
+    after.output < before.output ||
+    fields.some((k) => before[k] && !after[k])
+  )
+    return "restriction";
+  return "behavior";
+}
+export function differences(approved: Candidate | null, next: Candidate) {
+  const previous = new Map(approved?.models.map((m) => [m.id, m]));
+  const proposed = new Map(next.models.map((m) => [m.id, m]));
+  const result: Difference[] = [];
+  for (const id of new Set([...previous.keys(), ...proposed.keys()])) {
+    const before = previous.get(id) ?? null,
+      after = proposed.get(id) ?? null;
+    if (JSON.stringify(before) !== JSON.stringify(after))
+      result.push({ id, before, after, kind: classify(before, after) });
+  }
+  return result;
+}
+// A later proposal cannot lift a restriction on the active release.
+export function constrain(before: Technical, after: Technical) {
+  const model = {
+    ...before,
+    context: Math.min(before.context, after.context),
+    output: Math.min(before.output, after.output),
+  };
+  for (const key of fields) model[key] &&= after[key];
+  return model;
+}
+export function receive(current: State | undefined, source: Candidate, policy: number): State {
+  const approved = current?.approved ?? null;
+  const changes = differences(approved, source);
+  const withdrawn = new Set(current?.withdrawn);
+  const limits = new Map(current?.limits.map((m) => [m.id, m]));
+  for (const old of current?.source.models ?? [])
+    if (!source.models.some((m) => m.id === old.id)) withdrawn.add(old.id);
+  for (const model of source.models) {
+    const old = limits.get(model.id);
+    if (model.withdrawn) withdrawn.add(model.id);
+    limits.set(model.id, old ? constrain(old, model) : model);
+  }
+  const automatic =
+    current?.decision?.policy === policy &&
+    current.status !== "rejected" &&
+    changes.length > 0 &&
+    changes.every((d) => d.kind === "display");
+  return {
+    ...current,
+    version: (current?.version ?? 0) + 1,
+    source,
+    approved: automatic ? source : approved,
+    decision: current?.decision ?? null,
+    status: automatic ? "automatic" : "pending",
+    changes,
+    suspended: current?.suspended ?? [],
+    withdrawn: [...withdrawn],
+    limits: [...limits.values()],
+  };
+}
+export function review(
+  current: State,
+  action: Decision,
+  actor: string,
+  policy: number,
+  at: number,
+): State | undefined {
+  const next = { ...current, version: current.version + 1 };
+  if (action.kind === "approve" || action.kind === "reject") {
+    if (
+      current.status !== "pending" &&
+      !(
+        action.kind === "approve" &&
+        current.status !== "rejected" &&
+        current.decision?.policy !== policy
+      )
+    )
+      return;
+    if (action.kind === "reject") return { ...next, status: "rejected" };
+    return {
+      ...next,
+      status: "approved",
+      approved: current.source,
+      decision: { actor, policy, at },
+    };
+  }
+  if (
+    !("id" in action) ||
+    !current.source.models.some((m) => m.id === action.id) ||
+    current.withdrawn.includes(action.id)
+  )
+    return;
+  const suspended = new Set(current.suspended);
+  if (action.kind === "suspend" ? !suspended.has(action.id) : suspended.has(action.id)) {
+    if (action.kind === "suspend") suspended.add(action.id);
+    else suspended.delete(action.id);
+    return { ...next, suspended: [...suspended] };
+  }
+  return;
+}

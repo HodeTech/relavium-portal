@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { decision, desk } from "./catalog.ts";
 export const capability = z.enum([
   "catalog.review",
   "catalog.publish",
@@ -32,6 +33,14 @@ const assignment = { staff: principal, role: z.uuid(), resource: z.uuid() };
 const change = { actor: principal, revision: z.int().positive(), operation: z.uuid(), reason };
 export const staffAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("view") }),
+  z.strictObject({
+    action: z.literal("catalog"),
+    ...change,
+    resource: z.uuid(),
+    version: z.int().positive(),
+    source: z.int().positive(),
+    decision,
+  }),
   z.strictObject({ action: z.literal("signin") }),
   z.strictObject({ action: z.literal("signout") }),
   z.strictObject({ action: z.literal("save"), ...change, role }),
@@ -44,6 +53,7 @@ export const staffAction = z.discriminatedUnion("action", [
   }),
 ]);
 export const staffView = z.strictObject({
+  catalog: desk.optional(),
   actor: principal,
   owner: z.boolean(),
   revision: z.int().positive(),
@@ -64,6 +74,7 @@ export const staffReplies = {
   view: staffView,
   signin: z.strictObject({ signedIn: z.literal(true) }),
   signout: z.strictObject({ signedOut: z.literal(true) }),
+  catalog: recorded,
   save: recorded,
   exercise: recorded,
   assign: recorded,

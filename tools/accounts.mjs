@@ -675,7 +675,17 @@ async function adminBrowser(browser) {
   }
   await login(owner, "owner", false);
   await login(worker, "staff", true);
+  await owner.page.getByRole("heading", { name: "Model review" }).waitFor();
+  await owner.page.getByText("64,000", { exact: true }).waitFor();
+  await owner.page.getByText("Unavailable · flash").waitFor();
+  assert.equal(await worker.page.getByRole("heading", { name: "Model incelemesi" }).count(), 0);
   const reason = owner.page.getByLabel("Reason for action");
+  await reason.selectOption("access-review");
+  const approve = owner.button("Approve revision 16");
+  await approve.press("Enter");
+  await owner.page.getByText("Catalog decision recorded.").waitFor();
+  await owner.page.reload();
+  await owner.page.getByText(/Source 16 · Approved/).waitFor();
   const pick = worker.page.getByLabel("İşlem gerekçesi");
   await pick.selectOption("case-review");
   assert.equal(await worker.button("İadeyi onayla").isEnabled(), false);

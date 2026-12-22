@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { deliverNotices } from "../apps/api/src/main.ts";
 import { accountView } from "../packages/contracts/src/access.ts";
+import { catalogSuite } from "./catalog.ts";
 import { deviceSuite } from "./devices.ts";
 import { environment } from "./environment.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
@@ -247,6 +248,7 @@ try {
       ["004-identity", "pilot.owners", "identity.member"],
       ["005-devices", "identity.member", "identity.connection"],
       ["006-staff", "identity.principal", "workforce.policy"],
+      ["007-catalog", "workforce.resource", "workforce.catalog_scope"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
@@ -259,6 +261,7 @@ try {
     await permissions();
     await identity();
     await staffSuite(root, db, staff);
+    await catalogSuite(root, staff);
     await deviceSuite(db, root, signals);
     await verifyOwners(root, true);
     await send("pending@example.invalid");
@@ -344,7 +347,13 @@ try {
   assert.equal(pair?.n, 3);
   assert.equal(pair?.payers, 3);
   assert.equal(pair?.tenants, 3);
-  assert.equal((await root`select count(*)::int as n from pilot.owners`)[0]?.n, 3);
+  assert.equal((await root`select count(*)::int as n from pilot.owners`)[0]?.n, 4);
+  assert.equal(
+    (
+      await root`select from pilot.owners o join workforce.resource r using(scope) join workforce.catalog_scope c on c.resource=r.id left join identity.member m using(scope) where o.owner_ref='catalog' and m.principal is null`
+    ).length,
+    1,
+  );
   assert.equal((await root`select count(*)::int as n from pilot.postings`)[0]?.n, 0);
   console.log("Private account, owner and session checks passed", process.argv[2]);
 } finally {

@@ -94,6 +94,7 @@ async function send(path: "account" | "staff", body: Action) {
     input.action === "save" ||
     input.action === "assign" ||
     input.action === "exercise" ||
+    input.action === "catalog" ||
     input.action === "signin"
       ? staffReplies[input.action]
       : customerReplies[input.action];

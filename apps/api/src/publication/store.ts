@@ -1,0 +1,134 @@
+import { desk } from "@portal/contracts/catalog";
+import type { StaffChange } from "@portal/contracts/staff";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import type postgres from "postgres";
+import { z } from "zod";
+import { type DB, refuse, reply } from "../access/common.ts";
+import { receive, review, type State, state } from "./review.ts";
+import { verifiedSource } from "./source.ts";
+
+export async function head(db: DB) {
+  const [entry] = await db.execute(
+    sql`select body, floor(extract(epoch from effective_at)*1000)::float8 as effective from workforce.catalog order by version desc limit 1`,
+  );
+  if (!entry) return;
+  return {
+    current: state.parse(JSON.parse(z.string().parse(entry.body))),
+    effective: z.int().parse(entry.effective),
+  };
+}
+export async function append(db: DB, next: State, actor: string, event: string) {
+  const body = JSON.stringify(state.parse(next));
+  await db.execute(
+    sql`insert into workforce.catalog(version,source,actor,event,body) values(${next.version},${next.source.revision},${actor},${event},${body})`,
+  );
+}
+// Private push and pull share the same pins and serialized high-water mark.
+export async function ingest(
+  database: postgres.Sql,
+  bytes: Uint8Array,
+  channel: "notification" | "poll",
+) {
+  const item = verifiedSource(bytes);
+  if (!item) return "invalid";
+  return drizzle(database).transaction(async (db) => {
+    await db.execute(sql`set local lock_timeout='2s'`);
+    const [policy] = await db.execute(sql`select revision from workforce.policy for update`);
+    const prior = (await head(db))?.current;
+    const previous = prior?.source.revision ?? 0;
+    const revision = item.source.revision;
+    if (revision < previous) return "stale";
+    if (revision !== previous) {
+      await db.execute(
+        sql`insert into workforce.sources(revision,raw,digest) values(${revision},${item.raw},${item.digest})`,
+      );
+      const next = receive(prior, item.source, z.int().parse(policy?.revision));
+      await append(db, next, "catalog", next.status === "automatic" ? "automatic" : channel);
+    }
+    const loss = previous ? Math.max(0, revision - previous - (channel === "poll" ? 0 : 1)) : 0;
+    await db.execute(sql`insert into workforce.comparison as c(source,checked,missed)
+ values(${revision},floor(extract(epoch from clock_timestamp())*1000),${loss})
+ on conflict(singleton) do update set source=excluded.source,checked=excluded.checked,missed=c.missed+excluded.missed`);
+    return revision === previous ? "duplicate" : "received";
+  });
+}
+async function authority(db: DB, actor: string, owner: boolean) {
+  const [row] = await db.execute(sql`select c.resource,
+ coalesce(bool_or(r.permissions ? 'catalog.review'),false) as review,
+ coalesce(bool_or(r.permissions ? 'catalog.publish'),false) as publish
+ from workforce.catalog_scope c left join workforce.assignment a on c.resource=a.resource and a.staff=${actor}
+ left join workforce.role r on a.role=r.id group by c.resource`);
+  if (!row) return;
+  return {
+    resource: z.uuid().parse(row.resource),
+    review: owner || row.review === true,
+    publish: owner || row.publish === true,
+  };
+}
+export async function catalogView(db: DB, actor: string, owner: boolean, policy: number) {
+  const access = await authority(db, actor, owner);
+  if (!access || (!access.review && !access.publish)) return;
+  const entry = await head(db);
+  if (!entry) return;
+  const { current, effective } = entry;
+  const [comparison] = await db.execute(
+    sql`select checked::float8,missed from workforce.comparison where source=${current.source.revision}`,
+  );
+  return desk.parse({
+    ...access,
+    version: current.version,
+    source: current.source.revision,
+    approved: current.approved?.revision ?? 0,
+    status:
+      current.status !== "rejected" && current.decision?.policy !== policy
+        ? "pending"
+        : current.status,
+    checked: comparison?.checked,
+    missed: comparison?.missed,
+    effective,
+    changes: current.changes,
+    suspended: current.suspended,
+    withdrawn: current.withdrawn,
+    models: current.source.models,
+  });
+}
+type Command = Extract<StaffChange, { action: "catalog" }>;
+export async function moderate(
+  db: DB,
+  input: Command,
+  actor: string,
+  owner: boolean,
+  policy: number,
+) {
+  const intent = JSON.stringify(input);
+  const [prior] = await db.execute(
+    sql`select intent=${intent}::jsonb as same,outcome from workforce.reviews where actor=${actor} and operation=${input.operation}`,
+  );
+  if (prior) {
+    if (!prior.same || prior.outcome === "conflict") return refuse("conflict", 409);
+    return prior.outcome === "allowed" ? reply({ recorded: true, outcome: "allowed" }) : refuse();
+  }
+  async function finish(outcome: "allowed" | "denied" | "conflict") {
+    await db.execute(
+      sql`insert into workforce.reviews(actor,operation,intent,outcome,revision) values(${actor},${input.operation},${intent}::jsonb,${outcome},${policy})`,
+    );
+    if (outcome === "allowed") return reply({ outcome, revision: policy });
+    return outcome === "denied" ? refuse() : refuse("conflict", 409);
+  }
+  const access = await authority(db, actor, owner);
+  if (actor !== input.actor || access?.resource !== input.resource || !access.review)
+    return finish("denied");
+  const current = (await head(db))?.current;
+  if (
+    !current ||
+    input.version !== current.version ||
+    input.source !== current.source.revision ||
+    input.revision !== policy
+  )
+    return finish("conflict");
+  const next = review(current, input.decision, actor, policy, Date.now());
+  if (!next) return finish("conflict");
+  await append(db, next, actor, input.decision.kind);
+  return finish("allowed");
+}

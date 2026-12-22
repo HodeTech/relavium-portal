@@ -35,3 +35,34 @@ for (const patch of [
   { models: [{ ...source.models[0], output: 10_000_001 }] },
 ])
   assert.equal(candidate.safeParse({ ...source, ...patch }).success, false);
+
+import { basis, quote } from "../apps/api/src/publication/rates.ts";
+import { syntheticRate } from "./fixtures/rates.ts";
+
+const rates = [syntheticRate(1, 1, 500), syntheticRate(2, 500, 1000)];
+const prior = basis(rates, "eu", 499);
+const changed = basis(rates, "eu", 500);
+assert(prior && changed);
+const measured = {
+  input: 127990,
+  cacheRead: 6,
+  cacheWrite: 4,
+  reasoning: 3,
+  tool: 1,
+  media: 0,
+  output: 2,
+};
+assert.deepEqual(quote(prior, measured), {
+  revision: 1,
+  provider: 128021,
+  reference: 767971,
+  allowance: 128021,
+  deduction: 256042,
+});
+assert.equal(quote(changed, measured).provider, 256011);
+assert.equal(quote(prior, { ...measured, input: 127991 }).provider, 511995);
+assert.equal(basis(rates, "us", 500), undefined);
+assert.equal(basis(rates, "eu", 1000), undefined);
+assert.equal(basis([...rates, changed], "eu", 500), undefined);
+assert.throws(() => quote(prior, { ...measured, price: 0 }));
+assert.equal(quote(prior, measured).provider, 128021);

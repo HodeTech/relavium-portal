@@ -1,6 +1,7 @@
 import { capability, type StaffChange, staffAction, staffView } from "@portal/contracts/staff";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { catalogView, moderate } from "../publication/store.ts";
 import { admin } from "./auth.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
 
@@ -47,7 +48,7 @@ async function resources(db: DB, actor: string, owner: boolean) {
 }
 async function authorize(
   db: DB,
-  input: StaffChange,
+  input: Exclude<StaffChange, { action: "catalog" }>,
   actor: string,
   owner: boolean,
   revision: number,
@@ -164,6 +165,7 @@ export async function staff(
         actor,
         owner,
         revision,
+        catalog: await catalogView(db, actor, owner, revision),
         expires: login.session.expiresAt.getTime(),
         resources: owner
           ? list.map((item) => ({ ...item, permissions: capability.options }))
@@ -190,5 +192,6 @@ export async function staff(
     );
   }
   if (input.action === "signin") return refuse("conflict", 409);
+  if (input.action === "catalog") return moderate(db, input, actor, owner, revision);
   return authorize(db, input, actor, owner, revision);
 }
