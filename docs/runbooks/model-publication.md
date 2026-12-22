@@ -15,3 +15,12 @@ Scope this procedure to a permitted environment. For pre-development review use 
 Stop promotion on missing permission, material drift, partial build or reader mismatch. A verified withdrawal blocks new work even if notification delivery fails. Remove unsafe recommendations. Preserve the effective terms of admitted work. Reissue a known compatible configuration as a newer release with all withdrawals applied. Recheck the four views and compare [handoff evidence](../roadmap/handoffs.md) before re-enabling.
 
 For drill F06 send the same revision twice, interrupt delivery, submit a stale review and withdraw a model during a stream. Expect one pending item, no stale approval, no new dispatch and one final settlement.
+
+## Rehearse locally
+
+Follow the [isolation procedure](development-environment.md#reproduce-locally). Run `pnpm run ci` from Portal and compare the [pinned reader outputs](../roadmap/p03-evidence.md#releases-and-readback). The tests keep the private entries in memory. There is no live endpoint to visit.
+
+1. Load the technical feed and separately supply the synthetic policy. Verify the recorded source, time, missed notifications, eligibility and decision under the dedicated catalog scope. Recheck if either permissions or the policy changes.
+2. Compare each deployment, Free list and the two suggestion sets. Stage the intended selection and inspect current and proposed IDs. Require a fresh successful staged comparison. On mismatch identify the reader and repair it. Rebuild the stage after a version or evidence change.
+3. Under the same authorization check, activate the complete private revision. Verify the [eight-snapshot matrix](../../tests/releases.ts), the [PostgreSQL transaction and stream](../../tests/catalog.ts) and the [browser journeys](../../tools/accounts.mjs). Check age, English and Turkish controls, search, details, skip and refusal of stale inventory.
+4. To recover prior choices, stage them under the latest definitions, rights and restrictions. Confirm a higher release ID. Never rewind database history. For active disagreement, hold new admissions, compare again and verify the deferred display correction if still applicable. No private comparison authorizes a live release.

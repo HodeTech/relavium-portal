@@ -8,9 +8,9 @@
 
 Start with the [PR 2 merge verification](p02-evidence.md#pr-2-merge-verification) and [remaining integration checks](tracking.md#p02). The account, onboarding, device, session and staff journeys use synthetic inputs. [Team and Enterprise examples](p02-evidence.md#personal-context-and-organization-design-review) remain design studies for P11 and P12.
 
-1. **Start with [P00-05](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions).** List outdated domain, login, routing, spending and reporting rules. Identify each contract owner and the decision needed for [R5-00](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions). This review can proceed during the Relavium MVP.
-2. **Prepare [P03-01](p03-model-publication.md#p03-01-ingest-verified-candidates), the next Portal feature.** Before importing model candidates, verify the P01-04 storage inputs and obtain [R5-02 reader examples](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-02-define-the-official-provider-reader) for trusted, malformed, stale, revoked and unsupported revisions. The [R5-01 account reader](p01-evidence.md#relavium-account-reader) covers a different contract. Hold ingestion until the [isolated input checks](entry-review.md#isolated-development) pass.
-3. **Parallel work.** Catalog can freeze [C5-01 compatibility examples](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-01-freeze-the-compatibility-baseline). While waiting for R5-02, Portal can verify P01-04 inputs and prepare [P04-01](p04-usage-ledger.md#p04-01-version-the-price-basis) with synthetic rates. Binding prices require P00-06.
+1. **[P00-05](p00-reconciliation.md) is accepted as a reviewed change list.** Relavium owns the shared R5-00 amendments. Preserve the historical ADRs until their owner accepts the changes.
+2. **[P03 private publication](p03-evidence.md) covers the six isolated paths.** Use the same offline feeds for regression. The official client and publisher deployments and external routes remain open. The static previews do not serve the private workspaces.
+3. **Continue [P04-01](p04-usage-ledger.md#p04-01-version-the-price-basis) in isolation.** Extend the versioned synthetic examples to the full ledger and window cases. Keep binding prices behind P00-06. Follow the [register](tracking.md#p04) for the funding and window prerequisites.
 
 ## Operational and client follow-up
 

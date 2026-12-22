@@ -6,6 +6,10 @@
 
 Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md) for host behavior, [Catalog](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md) for publication and the Portal phase plans for the services. This page identifies the evidence one owner needs from another. Keep payloads and wire formats in their designated reference documents.
 
+## Private publication handoff
+
+Use [P03 evidence](p03-evidence.md) for the exact offline R5-02 and C5 inputs, the two projection digests and the reader comparison. These examples do not ship a client adapter, signed setup update or live Catalog page. Retain the producer and consumer prerequisites below.
+
 ## CLI contract ownership
 
 Use the following split for isolated R5-01 and P01-03 comparisons. Relavium owns client behavior and approval of compatible hosts. Record each supported release and the negotiated revision before claiming Managed interoperability.

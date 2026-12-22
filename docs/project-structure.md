@@ -10,11 +10,11 @@ Root guides serve contributors and agents. [Documents](README.md) hold design, c
 
 | Path | Current private behavior | Boundary |
 | --- | --- | --- |
-| [portal](../apps/portal) and [admin](../apps/admin) | Separate EN/TR static previews and [in-memory private entries](../tools/accounts.mjs) for customer and staff journeys on reserved origins | No real identities, grant decisions, price calculation or server imports |
-| [api](../apps/api) | Scoped account projection, version, readiness and [in-process identity and staff services](reference/access-control.md#private-authority-profile) | No dispatch, external identity or mail service |
-| [gateway](../apps/gateway) | Scoped attempt lookup, version and local readiness | No real inference, provider credential or workflow execution |
-| [worker](../apps/worker) | Notice validation and asynchronous aggregate handling | No external delivery |
-| [contracts](../packages/contracts) | Strict service and traffic examples, independent permission controls, account and staff inputs and views | No ORM, vendor or application types |
+| [portal](../apps/portal) and [admin](../apps/admin) | Separate EN/TR static previews and [in-memory private entries](../tools/accounts.mjs) for customer, model and staff journeys on reserved origins | No real identities, grant decisions, price calculation or server imports |
+| [api](../apps/api) | Scoped account projection, version, readiness and [in-process identity and staff services](reference/access-control.md#private-authority-profile) and [private catalog writer](reference/publication.md#private-publication) | No dispatch, external identity or mail service |
+| [gateway](../apps/gateway) | Scoped attempt lookup, isolated release admission, version and local readiness | No real inference, provider credential or workflow execution |
+| [worker](../apps/worker) | Notice validation, private candidate reconciliation and asynchronous aggregate handling | No external delivery |
+| [contracts](../packages/contracts) | Strict service and traffic examples, independent permission controls, account, staff and model inputs and views | No ORM, vendor or application types |
 | [config](../packages/config) and [database](../packages/database) | Closed environment settings, transactional SQL, service roles and intent delivery | No browser dependencies or shared owner session |
 | [ui](../packages/ui) | Localized components, public revision and preview state | No secret, server grant or financial authority |
 | [operations](../packages/operations) | Readiness snapshots, attempt metrics and bounded local export | No raw observations in public or status results |

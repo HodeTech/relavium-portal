@@ -14,7 +14,7 @@ Follow the [ownership and synchronization design](../architecture/catalog-portal
 
 ## Work and acceptance
 
-Follow [ADR-0014](../decisions/0014-isolated-catalog.md) for the private exercise. Record isolated inputs and cross-reader checks separately from qualification of real deployments.
+Follow [ADR-0014](../decisions/0014-isolated-catalog.md) for the private exercise. See the [isolated results, reader pins and remaining qualification](p03-evidence.md) before repeating any stage.
 
 ### P03-01 Ingest verified candidates
 
