@@ -14,6 +14,8 @@ The effect role owns the definer functions. Grant it to no login or group. The [
 
 ### Private usage recovery
 
+For the [policy transition](../reference/usage-ledger.md#policy-transition) fence all writers, including reads that can open or adopt a term. Confirm untagged receipts still replay and the first tagged entry advances the sequence. Compare pending fractional clocks before and after resolution. A pre-transition reader must remain stopped once tagged entries exist.
+
 Run [the ledger suite](development-environment.md#reproduce-locally) on an unchanged checkout. A stopped writer is copied with an unresolved send and a separate account under review. The [custodian](../../tools/fence.mjs) compares owners and the full private snapshot, including journal entries, cost attribution and intervention decisions. It then invalidates sessions and device access. Stop on mismatched bytes, unexpected owner or missing history. Retain the failed scratch directory privately until the writer has exited cleanly and the failure has been examined.
 
 [Reconcile each attempt](../reference/usage-ledger.md#held-and-uncertain-work) from its original scope. Confirm a late receipt can close prior exposure without allowing a new dispatch from an old device. The recovered Redis mirror starts empty. Require a deliberate scoped rebuild and verify a live incident still blocks new work. Check the previous alert month against the original dispatch, including settlements received later. Repeat on a fresh disposable writer after any failure. Never use these local repair fixtures on a connected target.

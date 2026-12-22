@@ -135,7 +135,7 @@ For scenario 3 use the [approved rule](../analysis/private/product-decisions.md#
 
 ### Individual pilot policy checks
 
-**2026-12-23 · Expected results for [K1–K6](../decisions/0016-individual-pilot-policy.md).** Preserve the 48 journey numbers. Record actual results separately. P00-06 requires written financial examples. Repeat relevant checks with the approved merchant at P06-01 after P00-07. The original P04 rehearsal predates this decision. See the [policy comparison](p04-evidence.md#owner-policy-comparison) for remaining implementation gaps.
+**2026-12-23 · Expected results for [K1–K6](../decisions/0016-individual-pilot-policy.md).** Preserve the 48 journey numbers. Record actual results separately. P00-06 requires written financial examples. Repeat relevant checks with the approved merchant at P06-01 after P00-07. The [P04 comparison](p04-evidence.md#owner-policy-comparison) records the earlier behavior. The [follow-up](p04-evidence.md#policy-application) distinguishes verified local results from remaining commercial and operational checks.
 
 | Scope | Input and required outcome |
 | --- | --- |

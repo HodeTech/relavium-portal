@@ -8,7 +8,7 @@
 
 [PR 3](p03-evidence.md#pr-3-merge-verification) brings the six private model publication paths into Master. Reuse the [pinned reader examples](p03-evidence.md#releases-and-readback) for regression and the [P02 account inputs](p02-evidence.md#pr-2-merge-verification) for personal ownership. See [P03 remaining checks](tracking.md#p03) before connecting any reader.
 
-[P04 private evidence](p04-evidence.md) covers price snapshots, personal journals, reservations and the usage views on development. Consult the [remaining P04 checks](tracking.md#p04) before using any financial result outside isolation.
+[P04 private evidence](p04-evidence.md) covers price snapshots, personal journals, reservations and the usage views on development. Use [the tagged journal](p04-evidence.md#policy-application) for new private exercises. Consult the [remaining P04 checks](tracking.md#p04) before using any financial result outside isolation.
 
 1. **Start [P05-01](p05-inference-gateway.md#p05-01-isolate-provider-access) in isolation.** Recheck [safeguards](p01-evidence.md#safeguards-and-local-receiver) and [synthetic deployment qualification](p03-evidence.md#releases-and-readback). Exercise gateway-only dummy references, rotation, draining and throttling against local substitutes. Require P00-03 and P00-07 before building an actual binding.
 2. **Prepare [P05-02](p05-inference-gateway.md#p05-02-schedule-work-fairly) with private inputs.** Use the [hold and recovery protocol](../reference/usage-ledger.md#held-and-uncertain-work), P03-05 offers and the explicit P04-08 fixture only after checking the consumed revisions. Keep waiting work outside reservations. Repeat safety checks after R5-00 policy review.

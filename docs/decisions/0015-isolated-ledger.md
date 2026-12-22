@@ -2,6 +2,8 @@
 
 **2026-12-22 · Accepted for isolated P04 only** · Codex, delegated Portal technical decision under [ADR-0007](0007-isolated-development.md). [P04](../roadmap/p04-usage-ledger.md) consumes the [private account](0012-isolated-accounts.md), [recovery](0009-private-recovery.md) and [synthetic price](../roadmap/p03-evidence.md#intake-and-authority) inputs.
 
+**2026-12-23 amendment.** [ADR-0016](0016-individual-pilot-policy.md#isolated-implementation-scope) updates the clock, rate conversion, funding order, cadence and safety comparisons for tagged entries. Retain this record for original replay. Follow the [writer transition](../reference/usage-ledger.md#policy-transition) for compatibility and recovery.
+
 ## Context
 
 A plan ceiling measures provider cost. Purchased or granted USD measures customer spending. A reported price, an old reservation or a cached permission could let an interrupted call spend the wrong balance. The [durability proposal](0004-durable-usage.md) still needs operational evidence. The shared [metering decision](../../../Relavium/docs/decisions/0014-managed-metering-quota-and-billing.md) requires Redis coordination.
