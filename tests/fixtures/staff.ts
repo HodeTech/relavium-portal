@@ -6,6 +6,7 @@ export function directory(database: postgres.Sql, factory = privateStaff) {
   let next: unknown;
   const api = factory(rehearsal, {
     database,
+    catalogDesk: true,
     capture() {
       throw new Error("unexpected delivery");
     },

@@ -1,16 +1,9 @@
-import { modelId, plan } from "@portal/contracts/catalog";
+import { admission, type plan } from "@portal/contracts/catalog";
 import { z } from "zod";
 
-const request = z.strictObject({
+const request = admission.extend({
   operation: z.uuid().toLowerCase(),
   attempt: z.uuid().toLowerCase(),
-  release: z.int().positive(),
-  version: z.int().positive(),
-  offer: modelId,
-  input: z.int().positive(),
-  output: z.int().positive(),
-  funding: z.enum(["included", "extra"]),
-  plan,
 });
 type Access = {
   scope: string;
@@ -43,7 +36,9 @@ export function streams<Rate>() {
     start(
       user: Access | undefined,
       input: unknown,
-      resolve: (intent: Start) => { rate: Rate; route: string; data: string } | undefined,
+      resolve: (
+        intent: z.infer<typeof admission>,
+      ) => { rate: Rate; route: string; data: string } | undefined,
     ) {
       const command = request.safeParse(input).data;
       if (
@@ -51,12 +46,14 @@ export function streams<Rate>() {
         !command ||
         command.plan !== user.plan ||
         command.attempt === command.operation ||
+        operations.size >= 1024 ||
         operations.has(command.operation) ||
         attempts.has(command.attempt) ||
         (command.funding === "extra" && !user.extra)
       )
         return false;
-      const binding = resolve(command);
+      const { operation: _, attempt: __, ...intent } = command;
+      const binding = resolve(intent);
       if (!binding) return false;
       operations.set(command.operation, {
         identity: { ...user },
@@ -80,8 +77,12 @@ export function streams<Rate>() {
       )
         return;
       if (item.units !== undefined && item.units !== units) return;
+      const replay = item.units !== undefined;
       item.units = units;
       return structuredClone({
+        operation: item.request.operation,
+        attempt: item.request.attempt,
+        replay,
         release: item.request.release,
         data: item.data,
         rate: item.rate,

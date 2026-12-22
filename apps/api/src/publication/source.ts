@@ -15,7 +15,8 @@ export function verifiedSource(bytes: Uint8Array) {
   const digest = createHash("sha256").update(bytes).digest("hex");
   if (!Array.from(rows.values()).includes(digest)) return;
   const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  const source = candidate.parse(JSON.parse(raw));
+  const source = candidate.safeParse(JSON.parse(raw)).data;
+  if (!source) return;
   if (JSON.stringify(source) !== raw || rows.get(source.revision) !== digest) return;
   return { source, raw, digest };
 }

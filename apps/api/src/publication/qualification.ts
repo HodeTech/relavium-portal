@@ -1,6 +1,7 @@
 import {
   type Candidate,
   modelId,
+  type qualification,
   selection,
   type Technical,
   technical,
@@ -40,24 +41,30 @@ const checks = z.strictObject({
   approved: z.boolean(),
   cacheMeasured: z.boolean(),
 });
-const time = z.int().positive();
-export const route = z.strictObject({
-  id: modelId,
-  host: modelId,
-  region: z.enum(["eu", "us"]),
-  model: technical,
-  tier: modelId,
-  account: modelId,
-  owner: modelId,
-  proof: modelId,
-  at: time,
-  until: time,
-  checks,
-  rates: z.array(tariff).max(16),
-  primary: z.boolean(),
-  economical: z.boolean(),
-  data: z.array(z.enum(["general", "eu", "regulated"])).min(1),
-});
+const time = z.int().positive().max(8640000000000000);
+export const route = z
+  .strictObject({
+    id: modelId,
+    host: modelId,
+    region: z.enum(["eu", "us"]),
+    model: technical,
+    tier: modelId,
+    account: modelId,
+    owner: modelId,
+    proof: modelId,
+    at: time,
+    until: time,
+    checks,
+    rates: z.array(tariff).max(16),
+    primary: z.boolean(),
+    economical: z.boolean(),
+    data: z
+      .array(z.enum(["general", "eu", "regulated"]))
+      .min(1)
+      .max(3)
+      .refine((items) => new Set(items).size === items.length),
+  })
+  .refine((r) => r.at < r.until);
 export type Route = z.infer<typeof route>;
 export const policy = z
   .strictObject({
@@ -85,48 +92,78 @@ export function equivalent(a: Technical, b: Technical) {
 }
 export function disposition(r: Route, model: Technical | undefined, data: DataClass, now: number) {
   if (!model || model.withdrawn || !equivalent(model, r.model)) return "definition";
-  if (!Number.isSafeInteger(now) || r.at > now || r.until <= now) return "expired";
+  if (!Number.isSafeInteger(now) || r.until <= now) return "expired";
+  if (r.at > now) return "scheduled";
   if (data === "unknown" || !r.data.includes(data) || (data === "eu" && r.region !== "eu"))
     return "locality";
-  if ([model.family, model.developer, r.host].includes("deepseek") && data !== "general")
+  if (
+    [model.family, model.developer, r.host].some(
+      (id) => id === "deepseek" || id.startsWith("deepseek-"),
+    ) &&
+    data !== "general"
+  )
     return "excluded";
   if (!model.stream) return "stream";
   if (!r.checks.quota) return "quota";
   for (const [key, valid] of Object.entries(r.checks))
     if (!valid) return key === "noTraining" ? "training" : key === "cacheMeasured" ? "cache" : key;
   if (!basis(r.rates, r.region, now)) return "pricing";
-  return "qualified";
+  return r.primary ? "qualified" : "alternate";
 }
 export function entries(p: Policy, source: Candidate, now: number) {
-  const routes: Array<{
-    model: string;
-    deployment: string;
-    family: string;
-    owner: string;
-    at: number;
-    retest: number;
-    developer: string;
-    host: string;
-    reason: string;
-  }> = p.routes.map((r) => ({
+  const routes: z.infer<typeof qualification>[] = p.routes.map((r) => ({
     model: r.model.id,
     deployment: r.id,
     family: r.model.family,
     owner: r.owner,
-    at: r.at,
+    at: Math.max(r.at, p.at),
+    evidence: {
+      region: r.region,
+      proof: r.proof,
+      primary: r.primary,
+      economical: r.economical,
+      rate: basis(r.rates, r.region, now)?.revision ?? null,
+    },
     retest: Math.min(r.until, p.retest),
     developer: r.model.developer,
     host: r.host,
     reason:
-      now < p.at || now >= p.retest
-        ? "expired"
-        : disposition(
-            r,
-            source.models.find((m) => m.id === r.model.id),
-            "eu",
-            now,
-          ),
+      now < p.at
+        ? "scheduled"
+        : now >= p.retest
+          ? "expired"
+          : disposition(
+              r,
+              source.models.find((m) => m.id === r.model.id),
+              "eu",
+              now,
+            ),
   }));
+  for (const entry of routes) {
+    if (
+      entry.reason === "qualified" &&
+      routes.some(
+        (other) =>
+          other !== entry &&
+          other.model === entry.model &&
+          (other.reason === "qualified" || other.reason === "ambiguous"),
+      )
+    )
+      entry.reason = "ambiguous";
+  }
+  for (const m of source.models)
+    if (!routes.some((r) => r.model === m.id))
+      routes.push({
+        family: m.family,
+        model: m.id,
+        developer: m.developer,
+        host: "unassigned",
+        deployment: "unassigned",
+        owner: p.owner,
+        reason: "missing",
+        at: p.at,
+        retest: p.retest,
+      });
   for (const family of new Set([...families, ...source.models.map((m) => m.family)])) {
     if (!routes.some((r) => r.family === family))
       routes.push({

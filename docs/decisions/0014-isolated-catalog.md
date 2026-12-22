@@ -12,7 +12,7 @@ Extend the [private toolchain](0008-isolated-toolchain.md), [writer](0009-privat
 
 Use a single serialized writer for immutable input, review decisions and complete release snapshots. Preserve the last valid selection on failure. Verify staff authority on the current resource at every mutation. Review and publication are distinct grants. Bind approvals to the proposed source and policy. Refresh the evidence before switching. Verified withdrawals and stricter limits take effect independently and survive corrective releases. Admitted work retains its basis. Keep every price, route and grant synthetic.
 
-Exercise readback with independent consumers. A stale screen can explain the last observation but cannot grant a dispatch. Disable new work on unverified freshness. Keep the published test pair separate from the private entry points. [The next decision](../reference/publication.md) must qualify actual transport, publisher authentication, production refresh limits and recovery with the owners.
+Exercise readback with independent consumers. A stale screen can explain the last observation but cannot grant a dispatch. Disable new work on unverified freshness. Keep the published test pair separate from the private entry points. [The next decision](README.md#decisions-still-needed) must qualify actual transport, publisher authentication, production refresh limits and recovery with the owners.
 
 ## Consequences
 

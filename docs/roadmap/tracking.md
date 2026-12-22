@@ -93,7 +93,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | Codex · 2026-12-22 · [Rate examples](p03-evidence.md#intake-and-authority) · Portal to qualify binding terms after P00-06 |
+| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | Codex · 2026-12-22 · [Isolated rate examples only](p03-evidence.md#intake-and-authority) · Portal to qualify binding terms after P00-06 |
 | [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | Planned | — |
 | [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | Planned | — |
 | [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | Planned | — |
@@ -110,7 +110,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | --- | --- | --- | --- |
 | [P05-01 Isolate provider access](p05-inference-gateway.md#p05-01-isolate-provider-access) | P01-06, P03-03 | Planned | — |
 | [P05-02 Schedule work fairly](p05-inference-gateway.md#p05-02-schedule-work-fairly) | P04-05, P03-05, P04-08 | Planned | — |
-| [P05-03 Stream and finish requests](p05-inference-gateway.md#p05-03-stream-and-finish-requests) | P05-01, P05-02 | In progress | Codex · 2026-12-22 · [Stream input](p03-evidence.md#releases-and-readback) · Portal to verify full admission, settlement and recovery |
+| [P05-03 Stream and finish requests](p05-inference-gateway.md#p05-03-stream-and-finish-requests) | P05-01, P05-02 | In progress | Codex · 2026-12-22 · [Isolated stream input only](p03-evidence.md#releases-and-readback) · Portal to verify full admission, settlement and recovery |
 | [P05-04 Handle media and long-running jobs](p05-inference-gateway.md#p05-04-handle-media-and-long-running-jobs) | P05-03 | Planned | — |
 | [P05-05 Constrain fallback and abuse response](p05-inference-gateway.md#p05-05-constrain-fallback-and-abuse-response) | P05-03, P04-06 | Planned | — |
 | [P05-06 Reconcile actual costs](p05-inference-gateway.md#p05-06-reconcile-actual-costs) | P05-04, P05-05, P04-07 | Planned | — |
@@ -233,7 +233,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [R5-04 Connect from Home and the CLI](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-04-connect-from-home-and-the-cli) | R5-01, P01-03 | Planned | — |
 | [R5-05 Keep sessions in host custody](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-05-keep-sessions-in-host-custody) | R5-04, P02-03 | Planned | — |
 | [R5-06 Offer Relavium in the provider picker](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-06-offer-relavium-in-the-provider-picker) | R5-02, R5-05, C5-03 | Planned | — |
-| [R5-07 Read the account catalog](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-07-read-the-account-catalog) | R5-03, R5-06, P03-05 | In progress | Codex · 2026-12-22 · [Account vectors](p03-evidence.md#releases-and-readback) · Relavium to qualify the actual picker |
+| [R5-07 Read the account catalog](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-07-read-the-account-catalog) | R5-03, R5-06, P03-05 | In progress | Codex · 2026-12-22 · [Isolated account vectors only](p03-evidence.md#releases-and-readback) · Relavium to qualify the actual picker |
 | [R5-08 Add ManagedGatewayProvider](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-08-add-managedgatewayprovider) | R5-03, R5-05, P01-03 | Planned | — |
 | [R5-09 Handle interruption and replay](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-09-handle-interruption-and-replay) | R5-08, P05-03 | Planned | — |
 | [R5-10 Preserve local execution and media](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-10-preserve-local-execution-and-media) | R5-09, R5-07, P05-04 | Planned | — |
@@ -258,6 +258,6 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [C5-05 Build reproducible candidate revisions](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-05-build-reproducible-candidate-revisions) | C5-04 | Planned | — |
 | [C5-06 Deliver candidates to Portal](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-06-deliver-candidates-to-portal) | C5-05, P03-01 | In progress | Codex · 2026-12-22 · [Isolated feed](p03-evidence.md) · Catalog loopback only |
 | [C5-07 Display the approved public view](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-07-display-the-approved-public-view) | C5-06, P03-05 | In progress | Codex · 2026-12-22 · [Projection](p03-evidence.md#releases-and-readback) · Catalog to qualify the storefront |
-| [C5-08 Handle stale views and corrections](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-08-handle-stale-views-and-corrections) | C5-07 | In progress | Codex · 2026-12-22 · [Readback vectors](p03-evidence.md#releases-and-readback) · Catalog to qualify connected refresh |
+| [C5-08 Handle stale views and corrections](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-08-handle-stale-views-and-corrections) | C5-07 | In progress | Codex · 2026-12-22 · [Isolated readback vectors only](p03-evidence.md#releases-and-readback) · Catalog to qualify connected refresh |
 | [C5-09 Rehearse publication and recovery](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-09-rehearse-publication-and-recovery) | C5-08, P03-05 | Planned | — |
 | [C5-10 Return Catalog release evidence](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-10-return-catalog-release-evidence) | C5-09, R5-07 | Planned | — |

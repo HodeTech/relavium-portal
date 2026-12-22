@@ -84,9 +84,14 @@ export function receive(current: State | undefined, source: Candidate, policy: n
   for (const old of current?.source.models ?? [])
     if (!source.models.some((m) => m.id === old.id)) withdrawn.add(old.id);
   for (const model of source.models) {
+    const previous = current?.source.models.find((m) => m.id === model.id);
     const old = limits.get(model.id);
     if (model.withdrawn) withdrawn.add(model.id);
-    limits.set(model.id, old ? constrain(old, model) : model);
+    // The active binding already limits an unapproved increase. Retain actual
+    // reductions separately so promotion cannot silently undo them.
+    if (old) limits.set(model.id, constrain(model, old));
+    else if (previous && classify(previous, model) === "restriction")
+      limits.set(model.id, constrain(model, previous));
   }
   const automatic =
     current?.decision?.policy === policy &&
@@ -94,7 +99,7 @@ export function receive(current: State | undefined, source: Candidate, policy: n
     (current.status === "approved" || current.status === "automatic") &&
     source.models.every((model) => {
       const cap = limits.get(model.id);
-      return cap && JSON.stringify(constrain(model, cap)) === JSON.stringify(model);
+      return !cap || JSON.stringify(constrain(model, cap)) === JSON.stringify(model);
     }) &&
     changes.length > 0 &&
     changes.every((d) => d.kind === "display");
@@ -131,6 +136,7 @@ export function review(
   const next = { ...current, stage: undefined, version: current.version + 1 };
   if (action.kind === "approve" || action.kind === "reject") {
     if (!pending(current, policy)) return;
+    next.deferred = undefined;
     if (action.kind === "reject") return { ...next, status: "rejected" };
     return {
       ...next,

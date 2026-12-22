@@ -5,6 +5,7 @@ import { resolve } from "../apps/api/src/publication/release.ts";
 import {
   configure,
   ingest,
+  inspect,
   personal,
   preflight,
   preview,
@@ -19,7 +20,7 @@ import { row } from "./fixtures/catalog.ts";
 import { deployments, selection } from "./fixtures/deployments.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
 import { laboratory, rehearsal } from "./fixtures/lab.ts";
-import { observe } from "./fixtures/observe.ts";
+import { reading } from "./fixtures/observe.ts";
 import { directory } from "./fixtures/staff.ts";
 
 export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
@@ -33,12 +34,28 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const view = async (cookie = owner) =>
     staffView.parse(await (await request({ action: "view" }, cookie)).json());
   const push = (n: number) => ingest(db, row(n), "notification");
+  await assert.rejects(configure(db, deployments()), /source required/);
+  await assert.rejects(
+    root`insert into workforce.catalog_scope(resource) select id from workforce.resource limit 1`,
+    { code: "23514" },
+  );
   const [scope] =
     await root`with created as (insert into pilot.owners(tenant,account,billing_owner,owner_ref) values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'catalog') returning scope),
  res as (insert into workforce.resource(scope,label) select scope,'Model catalog' from created returning id)
  insert into workforce.catalog_scope(resource) select id from res returning resource`;
   assert.ok(scope);
   const resource = scope.resource;
+  await assert.rejects(root`delete from workforce.catalog_scope`, { code: "55000" });
+  const sample = async (index: number) => {
+    const entry = await inspect(db);
+    assert(entry);
+    return reading(entry.s, entry.checked, entry.at, index);
+  };
+  const verifyActive = async (index: number) => {
+    const measured = await sample(index);
+    assert.deepEqual(await recordReadback(db, measured), []);
+    return measured;
+  };
   assert.deepEqual((await Promise.all([push(11), push(11)])).sort(), ["duplicate", "received"]);
   assert.equal((await view(employee)).catalog, undefined);
   const initial = (await view()).catalog;
@@ -140,16 +157,45 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const reuse = await command(approve, employee);
   assert.equal((await request(exercise(reuse), employee)).status, 200);
   assert.equal((await request(reuse, employee)).status, 409);
+  assert.equal(
+    (await request({ ...(await command(approve, employee)), actor: "owner" }, employee)).status,
+    403,
+  );
   const review = await act(approve, employee);
+  assert.equal(
+    (
+      await request(
+        { ...review, resource: resource.toUpperCase(), operation: review.operation.toUpperCase() },
+        employee,
+      )
+    ).status,
+    200,
+  );
   assert.equal((await request(exercise(review), employee)).status, 409);
   assert.equal((await request({ ...review, reason: "training" }, employee)).status, 409);
-  const contest = await command({ kind: "suspend", id: "luna" }, employee);
+  for (const d of [
+    { kind: "suspend", id: "luna" },
+    { kind: "resume", id: "luna" },
+    { kind: "restore" },
+    { kind: "promote" },
+  ] as const)
+    assert.equal((await request(await command(d, employee), employee)).status, 403);
+  const contest = await command({ kind: "suspend", id: "luna" });
   const concurrent = await Promise.all([
-    request(contest, employee),
-    request(exercise(contest), employee),
+    request(contest, owner),
+    request(exercise(contest), owner),
   ]);
   assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
-  if (concurrent[0]?.status === 200) await act({ kind: "resume", id: "luna" }, employee);
+  if (concurrent[0]?.status === 200) await act({ kind: "resume", id: "luna" });
+  await act({ kind: "stage", selection });
+  const restricted = (await view(employee)).catalog?.publication;
+  assert(
+    restricted &&
+      restricted.staged === null &&
+      !restricted.canPromote &&
+      restricted.stagedPaid.length === 0,
+  );
+  await act({ kind: "discard" });
   const stage = { kind: "stage", selection } as const;
   assert.equal((await request(await command(stage, employee), employee)).status, 403);
   const pause = await command({ kind: "suspend", id: "luna" }, employee);
@@ -163,7 +209,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   await act({ kind: "suspend", id: "luna" });
   assert.deepEqual((await view()).catalog?.suspended, ["luna"]);
   await act({ kind: "resume", id: "luna" });
-  assert.deepEqual(await recordReadback(db, {}), ["unpublished"]);
+  assert.deepEqual(await recordReadback(db, { version: 0, checked: 0, seen: {} }), ["unpublished"]);
   await act(stage);
   const promote = { kind: "promote" } as const;
   const obsolete = await command(promote);
@@ -175,10 +221,12 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const initialStage = await preview(db);
   assert(initialStage);
   assert.deepEqual(
-    await preflight(db, observe(initialStage.candidate, initialStage.checked, Date.now(), 0)),
+    await preflight(db, reading(initialStage.candidate, initialStage.checked, initialStage.at, 0)),
     [],
   );
   await act(promote);
+  assert.equal(await personal(db), undefined);
+  await verifyActive(0);
   assert.equal((await personal(db))?.offers.length, 5);
   assert.equal(await push(12), "received");
   const stale = await command(approve);
@@ -201,8 +249,35 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
     }),
     "duplicate",
   );
+  const abort = new AbortController();
+  const entered = Promise.withResolvers<void>(),
+    proceed = Promise.withResolvers<void>(),
+    done = Promise.withResolvers<void>();
+  const delayedTick = reconciliation(
+    () => 0,
+    async () => row(13),
+    async (bytes, signal) => {
+      entered.resolve();
+      await proceed.promise;
+      try {
+        return await ingest(db, bytes, "poll", signal);
+      } finally {
+        done.resolve();
+      }
+    },
+  );
+  const comparing = delayedTick(abort.signal);
+  await entered.promise;
+  assert.equal(await delayedTick(), "idle");
+  abort.abort();
+  assert.equal(await comparing, "unavailable");
+  proceed.resolve();
+  await done.promise;
   const observed = (await view()).catalog;
+  assert.equal(observed?.source, 12);
+  const marker = await root`select ctid::text,checked from workforce.comparison`;
   assert.equal(await push(12), "duplicate");
+  assert.deepEqual(await root`select ctid::text,checked from workforce.comparison`, marker);
   assert.deepEqual((await view()).catalog, observed);
   revision = 13;
   assert.equal(await scheduled(), "idle");
@@ -223,6 +298,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal(await ingest(db, new Uint8Array(), "notification"), "invalid");
   assert.deepEqual((await view()).catalog, mixed);
   const limit = async () => (await personal(db))?.offers.find((m) => m.id === "luna")?.context;
+  await verifyActive(1);
   assert.equal(await limit(), 128000);
   const one = await command(approve),
     two = await command(approve);
@@ -233,11 +309,28 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await request(await command(promote), owner)).status, 409);
   const staged = await preview(db);
   assert(staged);
-  const stagedView = observe(staged.candidate, staged.checked, Date.now(), 2);
-  assert(stagedView);
-  assert.deepEqual(await preflight(db, { ...stagedView, cli: null }), ["cli"]);
+  const stagedView = reading(staged.candidate, staged.checked, staged.at, 2);
+  const live = await sample(1);
+  assert.deepEqual(await recordReadback(db, { ...live, seen: { ...live.seen, cli: null } }), [
+    "cli",
+  ]);
+  assert.deepEqual(await preflight(db, stagedView), []);
   assert.equal((await request(await command(promote), owner)).status, 409);
-  assert.deepEqual(await preflight(db, { ...stagedView, paid: null }), ["paid"]);
+  await ingest(db, row(13), "poll");
+  assert.deepEqual(await recordReadback(db, live), []);
+  assert.equal(await limit(), 128000);
+  await root`insert into workforce.preflight(version,valid_until,mismatch) values(${staged.candidate.version - 1},1,'{}')`;
+  assert.equal((await request(await command(promote), owner)).status, 409);
+  assert(stagedView);
+  assert.deepEqual(
+    await preflight(db, { ...stagedView, seen: { ...stagedView.seen, cli: null } }),
+    ["cli"],
+  );
+  assert.equal((await request(await command(promote), owner)).status, 409);
+  assert.deepEqual(
+    await preflight(db, { ...stagedView, seen: { ...stagedView.seen, paid: null } }),
+    ["paid"],
+  );
   assert.equal((await view()).catalog?.publication?.canPromote, false);
   assert.deepEqual(await preflight(db, stagedView), []);
   assert.equal((await view()).catalog?.publication?.canPromote, true);
@@ -247,19 +340,27 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await request(candidate, owner)).status, 503);
   assert.equal((await personal(db))?.release, 1);
   await root`drop trigger interrupt_release on workforce.catalog`;
+  await root`drop function fail_promotion()`;
   assert.equal((await request(candidate, owner)).status, 200);
+  assert.deepEqual(await recordReadback(db, live), ["stale"]);
+  assert.equal(await personal(db), undefined);
+  const before = await verifyActive(2);
   assert.equal(await limit(), 256000);
-  const before = await snapshot(db, (s, checked) => observe(s, checked, Date.now(), 2));
-  assert(before);
-  assert.deepEqual(await recordReadback(db, { ...before, count: 0 }), ["count"]);
+  assert.deepEqual(await recordReadback(db, { ...before, seen: { ...before.seen, count: 0 } }), [
+    "count",
+  ]);
   assert.equal(await personal(db), undefined);
   await push(14);
   assert.equal((await view()).catalog?.publication?.waiting, true);
-  const delayed = await snapshot(db, (s) => s);
-  assert(delayed);
-  const stamp = (await view()).catalog?.checked;
-  assert(stamp);
-  assert.deepEqual(await recordReadback(db, observe(delayed, stamp, Date.now(), 2)), []);
+  const delayed = await sample(2);
+  assert.deepEqual(await recordReadback(db, { ...delayed, seen: { ...delayed.seen, cli: null } }), [
+    "cli",
+  ]);
+  assert.equal((await view()).catalog?.publication?.waiting, true);
+  assert.equal(await personal(db), undefined);
+  assert.deepEqual(await recordReadback(db, delayed), []);
+  assert.equal(await personal(db), undefined);
+  await verifyActive(3);
   const corrected = await personal(db);
   assert.equal(corrected?.release, 3);
   assert.equal(corrected.offers.find((m) => m.id === "luna")?.name, "GPT-6 Luna");
@@ -270,6 +371,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await view()).catalog?.limits.find((m) => m.id === "luna")?.context, 64000);
   assert.equal((await view()).catalog?.status, "rejected");
   assert.equal((await request(await command(approve), owner)).status, 409);
+  await verifyActive(4);
   assert.equal(await limit(), 64000);
   const caller = {
     scope: "opaque",
@@ -293,12 +395,21 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
     release: open.release,
     version: open.version,
   };
-  const start = (user: typeof caller | undefined, body: unknown) =>
-    snapshot(db, (s, checked) =>
-      calls.start(user, body, (intent) => resolve(s, checked, Date.now(), intent, "eu")),
+  const start = (user: Parameters<typeof calls.start>[0], body: unknown) =>
+    snapshot(db, (s, checked, at) =>
+      calls.start(user, body, (intent) => resolve(s, checked, at, intent, "eu")),
     );
   assert.equal(await start(undefined, requestModel), false);
+  for (const change of [
+    { operation: requestModel.attempt },
+    { plan: "pro" },
+    { funding: "included" },
+    { version: 0 },
+  ])
+    assert.equal(await start(caller, { ...requestModel, ...change }), false);
+  assert.equal(await start({ ...caller, extra: false }, requestModel), false);
   assert.equal(await start(caller, requestModel), true);
+  assert.equal(await start(caller, { ...requestModel, operation: crypto.randomUUID() }), false);
   assert.equal(await start(caller, requestModel), false);
   assert.equal(
     await start(caller, {
@@ -316,6 +427,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert(!startFrame.done);
   let units = startFrame.value.length;
   await push(16);
+  await verifyActive(5);
   const after = await personal(db);
   assert(after && !after.offers.some((m) => m.id === "flash"));
   const retry = { ...requestModel, operation: crypto.randomUUID(), attempt: crypto.randomUUID() };
@@ -330,13 +442,19 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const finish = (payer: string, amount = units) =>
     calls.finish({ ...caller, payer }, requestModel.operation, requestModel.attempt, amount);
   assert.equal(finish("other"), undefined);
-  assert.equal(finish(caller.payer)?.release, 3);
+  assert.equal(calls.finish(caller, crypto.randomUUID(), requestModel.attempt, units), undefined);
+  assert.equal(calls.finish(caller, requestModel.operation, crypto.randomUUID(), units), undefined);
+  const receipt = finish(caller.payer);
+  assert(receipt && !receipt.replay && receipt.release === 3);
+  assert.deepEqual(finish(caller.payer), { ...receipt, replay: true });
   assert.equal(finish(caller.payer)?.rate.revision, 1);
   assert.equal(finish(caller.payer, 4), undefined);
   assert.equal(calls.settled, 1);
-  const seen = await snapshot(db, (s, checked) => observe(s, checked, Date.now(), 5));
+  const seen = await sample(5);
   assert(seen);
-  assert.deepEqual(await recordReadback(db, { ...seen, cli: open }), ["cli"]);
+  assert.deepEqual(await recordReadback(db, { ...seen, seen: { ...seen.seen, cli: open } }), [
+    "cli",
+  ]);
   assert.deepEqual((await view()).catalog?.publication?.mismatch, ["cli"]);
   assert.deepEqual(await recordReadback(db, seen), []);
   const last = (await view()).catalog;

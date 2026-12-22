@@ -12,6 +12,8 @@ inference with local execution.
 | [Project structure](project-structure.md) | Find the private applications, packages, tests and proposed extensions. |
 | [P01 checks](roadmap/p01-evidence.md) | Reproduce the [private builds](runbooks/development-environment.md) and inspect failure and recovery evidence. |
 | [P02 checks](roadmap/p02-evidence.md#pr-2-merge-verification) | Inspect merged account, device and staff results and [what remains for integration](roadmap/tracking.md#p02). |
+| [P00-05 reconciliation](roadmap/p00-reconciliation.md) | Review the cross-project change list and the remaining decisions with Relavium. |
+| [P03 checks](roadmap/p03-evidence.md) | Rehearse private intake, approval, promotion, withdrawal and reader comparisons. |
 | [Technology evaluation](tech-stack.md) | Compare candidates and required evidence before adoption. |
 | [Decision records](decisions/README.md) | Separate accepted boundaries, pending choices and product amendments. |
 | [Reference contracts](reference/README.md) | Locate authority, rules, state transitions, units and errors. |

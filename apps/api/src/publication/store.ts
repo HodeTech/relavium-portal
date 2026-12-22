@@ -1,4 +1,4 @@
-import { desk } from "@portal/contracts/catalog";
+import { desk, freshnessMs } from "@portal/contracts/catalog";
 import type { StaffChange } from "@portal/contracts/staff";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -19,11 +19,15 @@ import {
 import { pending, receive, review, type State, state } from "./review.ts";
 import { verifiedSource } from "./source.ts";
 
-async function mismatch(db: DB) {
-  const [last] = await db.execute(
-    sql`select cardinality(mismatch)>0 as failed from workforce.readback order by sequence desc limit 1`,
+async function limits(db: DB) {
+  await db.execute(sql`set local lock_timeout='2s'`);
+  await db.execute(sql`set local statement_timeout='3s'`);
+}
+async function clock(db: DB) {
+  const [row] = await db.execute(
+    sql`select floor(extract(epoch from clock_timestamp())*1000)::float8 as now`,
   );
-  return last?.failed === true;
+  return z.int().parse(row?.now);
 }
 export async function head(db: DB) {
   const [entry] = await db.execute(
@@ -35,10 +39,16 @@ export async function head(db: DB) {
     effective: z.int().parse(entry.effective),
   };
 }
-export async function append(db: DB, next: State, actor: string, event: string) {
+export async function append(
+  db: DB,
+  next: State,
+  actor: string,
+  event: string,
+  operation?: string,
+) {
   const body = JSON.stringify(state.parse(next));
   await db.execute(
-    sql`insert into workforce.catalog(version,source,actor,event,body) values(${next.version},${next.source.revision},${actor},${event},${body})`,
+    sql`insert into workforce.catalog(version,source,actor,event,body,operation) values(${next.version},${next.source.revision},${actor},${event},${body},${operation ?? null})`,
   );
 }
 // Private push and pull share the same pins and serialized high-water mark.
@@ -48,15 +58,16 @@ export async function ingest(
   channel: "notification" | "poll",
   signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const item = verifiedSource(bytes);
   if (!item) return "invalid";
   return drizzle(database).transaction(async (db) => {
-    await db.execute(sql`set local lock_timeout='2s'`);
-    await db.execute(sql`set local statement_timeout='3s'`);
+    await limits(db);
     const [policy] = await db.execute(sql`select revision from workforce.policy for update`);
     signal?.throwIfAborted();
     const prior = (await head(db))?.current;
     const previous = prior?.source.revision ?? 0;
+    const now = await clock(db);
     const revision = item.source.revision;
     if (revision < previous) return "stale";
     if (revision === previous && channel === "notification") return "duplicate";
@@ -66,18 +77,16 @@ export async function ingest(
       );
       const authorityRevision = z.int().parse(policy?.revision);
       const received = receive(prior, item.source, authorityRevision);
-      const next =
-        received.status === "automatic" &&
-        prior?.active &&
-        prior.approved?.revision === prior.active.source &&
-        (await mismatch(db))
-          ? { ...received, deferred: prior.active.source }
-          : correct(prior, received, authorityRevision, Date.now());
+      const verified =
+        !prior?.active ||
+        received.status !== "automatic" ||
+        !(await inspected(db, prior, now, "readback")).issues.length;
+      const next = correct(prior, received, authorityRevision, now, verified);
       await append(db, next, "catalog", next.status === "automatic" ? "automatic" : channel);
     }
     const loss = previous ? Math.max(0, revision - previous - (channel === "poll" ? 0 : 1)) : 0;
     await db.execute(sql`insert into workforce.comparison as c(source,checked,missed)
- values(${revision},floor(extract(epoch from clock_timestamp())*1000),${loss})
+ values(${revision},${now},${loss})
  on conflict(singleton) do update set source=excluded.source,checked=excluded.checked,missed=c.missed+excluded.missed`);
     signal?.throwIfAborted();
     return revision === previous ? "duplicate" : "received";
@@ -105,32 +114,34 @@ export async function catalogView(db: DB, actor: string, owner: boolean, policy:
   const [comparison] = await db.execute(
     sql`select checked::float8,missed from workforce.comparison where source=${current.source.revision}`,
   );
-  const [last] = await db.execute(
-    sql`select version,floor(extract(epoch from checked)*1000)::float8 as compared,to_jsonb(mismatch) as issues from workforce.readback order by sequence desc limit 1`,
-  );
-  const now = Date.now();
+  const now = await clock(db);
   const checked = z.int().parse(comparison?.checked);
   const publication = summary(current, policy, checked, now);
-  const preflight = current.stage ? await inspected(db, current, now) : undefined;
-  const issues = z.array(z.string()).parse(last?.issues ?? []);
-  const problems = issues.length
-    ? issues
-    : (preflight?.issues ??
-      (!last
-        ? ["missing"]
-        : last.version !== current.version || !fresh(Number(last.compared), now)
-          ? ["stale"]
-          : []));
+  const active = current.active ? await inspected(db, current, now, "readback") : undefined;
+  const staged =
+    current.stage && access.publish ? await inspected(db, current, now, "preflight") : undefined;
+  const valid = Math.min(
+    validUntil(current, now),
+    checked + freshnessMs,
+    active?.at ? active.until : Infinity,
+    staged?.at ? staged.until : Infinity,
+  );
   return desk.parse({
     ...access,
     publication: publication
       ? {
           ...publication,
-          compared: (issues.length ? last?.compared : (preflight?.at ?? last?.compared)) ?? 0,
-          mismatch: problems,
+          staged: access.publish ? publication.staged : null,
+          stagedPaid: access.publish ? publication.stagedPaid : [],
+          compared: active?.at ?? 0,
+          mismatch: active?.issues ?? ["unpublished"],
+          preflight: staged?.issues ?? [],
+          validUntil: valid,
           canPromote:
-            !!preflight &&
-            problems.length === 0 &&
+            !!staged &&
+            valid > now &&
+            !active?.issues.length &&
+            !staged.issues.length &&
             !!publish(current, { kind: "promote" }, policy, checked, now),
         }
       : undefined,
@@ -183,18 +194,25 @@ export async function moderate(
     input.revision !== policy
   )
     return finish("conflict");
-  const approval = ["stage", "promote", "restore"].includes(input.decision.kind);
-  if (approval && !access.publish) return finish("denied");
+  const publication = ["stage", "promote", "restore", "discard"].includes(input.decision.kind);
+  if (
+    !access.publish &&
+    (publication || input.decision.kind === "suspend" || input.decision.kind === "resume")
+  )
+    return finish("denied");
+  const checked = publication ? await comparisonTime(db, current) : 0;
+  const now = await clock(db);
   if (
     input.decision.kind === "promote" &&
-    ((await mismatch(db)) || (await inspected(db, current, Date.now())).issues.length)
+    ((current.active && (await inspected(db, current, now, "readback")).issues.length) ||
+      (await inspected(db, current, now, "preflight")).issues.length)
   )
     return finish("conflict");
-  const next = approval
-    ? publish(current, input.decision, policy, await comparisonTime(db, current), Date.now())
-    : review(current, input.decision, actor, policy, Date.now());
+  const next = publication
+    ? publish(current, input.decision, policy, checked, now)
+    : review(current, input.decision, actor, policy, now);
   if (!next) return finish("conflict");
-  await append(db, next, actor, input.decision.kind);
+  await append(db, next, actor, input.decision.kind, input.operation);
   return finish("allowed");
 }
 
@@ -208,96 +226,122 @@ async function comparisonTime(db: DB, s: State) {
 export function configure(database: postgres.Sql, value: unknown) {
   const incoming = rules.parse(value);
   return drizzle(database).transaction(async (db) => {
+    await limits(db);
     await db.execute(sql`select revision from workforce.policy for update`);
     const s = (await head(db))?.current;
-    if (!s || incoming.revision <= (s.rules?.revision ?? 0)) return false;
-    await append(db, replaceRules(s, incoming, Date.now()), incoming.owner, "policy");
+    if (!s) throw new Error("Catalog source required");
+    if (incoming.revision <= (s.rules?.revision ?? 0)) return false;
+    await append(db, replaceRules(s, incoming, await clock(db)), incoming.owner, "policy");
     return true;
   });
 }
-export async function snapshot<T>(database: postgres.Sql, read: (s: State, checked: number) => T) {
+// A diagnostic read remains available during a hold. Only snapshot admits work.
+export async function inspect(database: postgres.Sql) {
   return drizzle(database).transaction(async (db) => {
-    await db.execute(sql`set local lock_timeout='2s'`);
+    await limits(db);
     await db.execute(sql`select revision from workforce.policy for share`);
     const s = (await head(db))?.current;
-    if (s) return read(s, (await mismatch(db)) ? 0 : await comparisonTime(db, s));
+    if (s?.active) return { s, checked: await comparisonTime(db, s), at: await clock(db) };
   });
 }
-export function personal(database: postgres.Sql) {
-  return snapshot(database, (s, checked) =>
-    checked ? accountView(s, "free", checked, Date.now()) : undefined,
-  );
-}
-
-export function recordReadback(database: postgres.Sql, observed: Observations) {
+export async function snapshot<T>(
+  database: postgres.Sql,
+  read: (s: State, checked: number, at: number, until: number) => T,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
   return drizzle(database).transaction(async (db) => {
-    await db.execute(sql`set local lock_timeout='2s'`);
-    await db.execute(sql`select revision from workforce.policy for update`);
+    if (signal) {
+      await db.execute(sql`set local statement_timeout='150ms'`);
+      await db.execute(sql`set local lock_timeout='120ms'`);
+    } else await limits(db);
+    signal?.throwIfAborted();
+    await db.execute(sql`select revision from workforce.policy for share`);
     const s = (await head(db))?.current;
-    if (!s?.active) return ["unpublished"];
-    const mismatch = compare(s, "free", await comparisonTime(db, s), Date.now(), observed);
-    await db.execute(
-      sql`insert into workforce.readback(version,mismatch) values(${s.version},array(select jsonb_array_elements_text(${JSON.stringify(mismatch)}::jsonb)))`,
-    );
-    if (!mismatch.length && s.deferred) {
-      const [staff] = await db.execute(sql`select revision from workforce.policy`);
-      const corrected = correct(
-        s,
-        { ...s, version: s.version + 1 },
-        z.int().parse(staff?.revision),
-        Date.now(),
-      );
-      if (corrected.active?.release !== s.active.release)
-        await append(db, corrected, "catalog", "automatic");
-    }
-    return mismatch;
+    if (!s?.active) return;
+    const checked = await comparisonTime(db, s);
+    const at = await clock(db);
+    const active = await inspected(db, s, at, "readback");
+    signal?.throwIfAborted();
+    if (!active.issues.length && fresh(checked, at)) return read(s, checked, at, active.until);
   });
 }
-
-async function inspected(db: DB, s: State, at: number) {
-  const [row] = await db.execute(
-    sql`select version,floor(extract(epoch from checked)*1000)::float8 as at,valid_until::float8 as expires,to_jsonb(mismatch) as issues from workforce.preflight order by sequence desc limit 1`,
+export function personal(database: postgres.Sql, signal?: AbortSignal) {
+  return snapshot(
+    database,
+    (s, checked, now, until) => {
+      const account = accountView(s, "free", checked, now);
+      if (account) return { ...account, validUntil: Math.min(account.validUntil, until) };
+    },
+    signal,
   );
-  if (!row) return { at: 0, issues: ["missing"] };
+}
+
+type Reading = { version: number; checked: number; seen: Observations };
+async function inspected(db: DB, s: State, at: number, kind: "readback" | "preflight") {
+  const table = kind === "readback" ? sql`workforce.readback` : sql`workforce.preflight`;
+  const [row] = await db.execute(
+    sql`select floor(extract(epoch from checked)*1000)::float8 as at,valid_until::float8 as expires,to_jsonb(mismatch) as issues from ${table} where version=${s.version} order by sequence desc limit 1`,
+  );
+  if (!row) return { at: 0, until: at, issues: ["missing"] };
   const time = z.int().parse(row.at);
+  const until = Math.min(time + freshnessMs, z.int().parse(row.expires));
   return {
     at: time,
-    issues:
-      row.version !== s.version || !fresh(time, at) || Number(row.expires) <= at
-        ? ["stale"]
-        : z.array(z.string()).parse(row.issues),
+    until,
+    issues: !fresh(time, at) || until <= at ? ["stale"] : z.array(z.string()).parse(row.issues),
   };
 }
 // A local comparison reads only the proposed release. No callback runs inside this transaction.
 export function preview(database: postgres.Sql) {
   return drizzle(database).transaction(async (db) => {
+    await limits(db);
     const [staff] = await db.execute(sql`select revision from workforce.policy for share`);
     const s = (await head(db))?.current;
     if (!s?.stage) return;
     const checked = await comparisonTime(db, s);
-    const candidate = publish(
-      s,
-      { kind: "promote" },
-      z.int().parse(staff?.revision),
-      checked,
-      Date.now(),
-    );
-    if (candidate) return { candidate, checked };
+    const at = await clock(db);
+    const candidate = publish(s, { kind: "promote" }, z.int().parse(staff?.revision), checked, at);
+    if (candidate) return { candidate, checked, at };
   });
 }
-export function preflight(database: postgres.Sql, observed: Observations) {
+function record(database: postgres.Sql, reading: Reading, staged: boolean) {
   return drizzle(database).transaction(async (db) => {
+    await limits(db);
     const [staff] = await db.execute(sql`select revision from workforce.policy for update`);
     const s = (await head(db))?.current;
-    if (!s?.stage) return;
+    if (!s || (staged ? !s.stage : !s.active)) return ["unpublished"];
     const checked = await comparisonTime(db, s);
-    const now = Date.now();
-    const candidate = publish(s, { kind: "promote" }, z.int().parse(staff?.revision), checked, now);
-    if (!candidate) return;
-    const issues = compare(candidate, "free", checked, now, observed);
+    const now = await clock(db);
+    const policy = z.int().parse(staff?.revision);
+    const candidate = staged ? publish(s, { kind: "promote" }, policy, checked, now) : s;
+    if (
+      !candidate ||
+      reading.version !== candidate.version ||
+      reading.checked > checked ||
+      !fresh(reading.checked, now)
+    )
+      return ["stale"];
+    // A successful poll of identical source bytes can advance checked during observation.
+    const mismatch = compare(candidate, "free", reading.checked, now, reading.seen);
+    const until = Math.min(validUntil(candidate, now), reading.checked + freshnessMs);
+    const table = staged ? sql`workforce.preflight` : sql`workforce.readback`;
     await db.execute(
-      sql`insert into workforce.preflight(version,valid_until,mismatch) values(${s.version},${validUntil(candidate, now)},array(select jsonb_array_elements_text(${JSON.stringify(issues)}::jsonb)))`,
+      sql`insert into ${table}(version,valid_until,mismatch) values(${s.version},${until},array(select jsonb_array_elements_text(${JSON.stringify(mismatch)}::jsonb)))`,
     );
-    return issues;
+    if (!staged && !mismatch.length && s.deferred) {
+      const corrected = correct(s, { ...s, version: s.version + 1 }, policy, now);
+      await append(
+        db,
+        corrected,
+        "catalog",
+        corrected.status === "automatic" ? "automatic" : "recheck",
+      );
+    }
+    return mismatch;
   });
 }
+export const recordReadback = (database: postgres.Sql, reading: Reading) =>
+  record(database, reading, false);
+export const preflight = (database: postgres.Sql, reading: Reading) =>
+  record(database, reading, true);

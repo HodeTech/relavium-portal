@@ -4,14 +4,14 @@ Start with the [merge verification](#pr-2-merge-verification) and [remaining evi
 
 ## PR 2 merge verification
 
-**2026-12-22 · Codex · P02-01 through P02-05 · [isolated individual pilot](entry-review.md#isolated-development).** [PR 2](https://github.com/HodeTech/relavium-portal/pull/2) merged at 00:31:11 UTC from `development` head `21d82850feb587e3045a698bc4ba0dbaa4c81cce` into [Master `cfd2c51`](https://github.com/HodeTech/relavium-portal/commit/cfd2c51c2ee145a8679b1dbe1e42485df4bd384f). Both revisions have Git tree `b751a645233140205309932c122bd7c37a5c02be`. The merge includes the [account and device reviews](#account-review-round-one), [customer design](#personal-context-and-organization-design-review), [mail preparation](#hodemail-preparation) and [PR corrections](p02-review.md).
+**2026-12-22 · Codex · P02-01 through P02-05 · [isolated individual pilot](entry-review.md#isolated-development).** [PR 2](https://github.com/HodeTech/relavium-portal/pull/2) merged at 00:31:11 UTC from `development` head `21d82850feb587e3045a698bc4ba0dbaa4c81cce` into [Master `cfd2c51`](https://github.com/HodeTech/relavium-portal/commit/cfd2c51c2ee145a8679b1dbe1e42485df4bd384f). Both revisions have Git tree `b751a645233140205309932c122bd7c37a5c02be`. The merge includes the [account reviews](#account-review-round-one), [device and staff reviews](#device-and-staff-review-round-one), [customer design](#personal-context-and-organization-design-review), [mail preparation](#hodemail-preparation) and [PR corrections](p02-review.md).
 
 | Check and environment | Observation | Verdict |
 | --- | --- | --- |
 | [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/50933397612) · Ubuntu x64 | Validation and packaging passed. Closing the second tab before advancing the device clock kept the browser suite within the original 240-second limit. All four EN/TR journeys completed. | PASS |
 | [PR SonarCloud](https://github.com/HodeTech/relavium-portal/runs/157231813305) · `21d8285` | Quality gate passed after the [empty chart correction](p02-review.md#review-of-bf0e0a1). | PASS |
 | [Master push](https://github.com/HodeTech/relavium-portal/actions/runs/50935781736) · Ubuntu x64 | The five applications, cold restore, built API, staff access, device and customer journeys at 320 and 1180 CSS pixels and static packaging passed. The Python suite reported 55 tests with one skip. Upload and deployment were skipped. | PASS |
-| [Master SonarCloud](https://github.com/HodeTech/relavium-portal/runs/157240028206) · `cfd2c51` | Quality gate passed. The summary still reports 129 new issues and 0.0% new-code coverage. | PASS |
+| [Master SonarCloud](https://github.com/HodeTech/relavium-portal/runs/157240028206) · `cfd2c51` | Quality gate passed. The summary still reports 129 new issues and 0.0% new-code coverage. PASS applies only to the configured gate. | PASS |
 | Clean merge · Darwin arm64 · Node 22.23.1, pnpm 10.34.10 | [Local CI](../runbooks/development-environment.md#reproduce-locally) and `pnpm check:preview` passed with a disposable database, synthetic identities, captured messages and offline Chromium. Both [pilot JSON files](p01-evidence.md#verified-implementation-and-digests) match the PR 1 digests. | PASS |
 | Static package · Darwin arm64 and Ubuntu x64 | All six file names and SHA-256 values below match the Master runner log. The archive digest is from the local [packager](../../infra/hetzner/test-deploy/package_preview.py). | PASS |
 | Documentation follow-up · local checkouts | Verified relative links and rendered the changed tables. All 34 cross-repository dependencies match the handoffs. The 116-task graph remains acyclic with and without conditional inputs. The decision index covers 136 questions and the 48 scenario numbers match the product record. | PASS |
@@ -113,7 +113,7 @@ Historical implementation baseline through 5542329. [PR 2](#pr-2-validation) als
 
 ## PR 2 validation
 
-**2026-12-21 · Codex · development.** Follow [PR 2](https://github.com/HodeTech/relavium-portal/pull/2) for the exact head and hosted checks. The handoff table above records an intermediate revision. The reviewed PR range is `116c7c0...571fd16`.
+**2026-12-21 · Codex · development.** Follow [PR 2](https://github.com/HodeTech/relavium-portal/pull/2) for the exact head and hosted checks. The handoff table above records an intermediate revision. The earlier review covered `116c7c0...571fd16`.
 
 | Check | Observation | Verdict |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ Historical implementation baseline through 5542329. [PR 2](#pr-2-validation) als
 
 ### Reviewed head at 571fd16
 
-**Rechecked 2026-12-22.** [Base to head](https://github.com/HodeTech/relavium-portal/compare/116c7c0...571fd16). The hosted results belong only to this head. The local runs used a separate checkout with the locked dependencies installed offline.
+**Intermediate head rechecked 2026-12-22.** [Base to head](https://github.com/HodeTech/relavium-portal/compare/116c7c0...571fd16). The hosted results belong only to this head. The local runs used a separate checkout with the locked dependencies installed offline.
 
 | Check | Observation | Verdict |
 | --- | --- | --- |

@@ -9,7 +9,8 @@ import { authority, codeMinutes, portal } from "./auth.ts";
 
 export interface LocalServices {
   database: postgres.Sql;
-  catalog?: () => Promise<unknown>;
+  catalog?: (signal: AbortSignal) => Promise<unknown>;
+  catalogDesk?: boolean;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
   // Synchronous test capture only. Never substitute network I/O here.
@@ -50,6 +51,32 @@ export async function claim(db: DB, event: string) {
 // Throw to roll back a partially provisioned identity on a concurrent conflict.
 export class IdentityConflict extends Error {}
 export class InactiveMember extends Error {}
+// Free inventory is the same for every rehearsal user. Fetch it before
+// acquiring identity locks and release it only inside an authorized view.
+const pendingCatalog = new WeakMap<LocalServices, number>();
+async function optionalInventory(services: LocalServices) {
+  const count = pendingCatalog.get(services) ?? 0;
+  if (!services.catalog || count >= 3) return;
+  const control = new AbortController();
+  const timer = setTimeout(() => control.abort(), 500);
+  pendingCatalog.set(services, count + 1);
+  try {
+    const read = Promise.resolve()
+      .then(() => services.catalog?.(control.signal))
+      .finally(() => pendingCatalog.set(services, (pendingCatalog.get(services) ?? 1) - 1));
+    return await Promise.race([
+      read,
+      new Promise<undefined>((resolve) => {
+        control.signal.onabort = () => resolve(undefined);
+      }),
+    ]);
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timer);
+    control.signal.onabort = null;
+  }
+}
 export function endpoint(
   services: LocalServices,
   origin: string,
@@ -59,6 +86,7 @@ export function endpoint(
     headers: Headers,
     body: unknown,
     services: LocalServices,
+    inventory?: unknown,
   ) => Promise<Response>,
 ) {
   const app = new Hono();
@@ -89,6 +117,14 @@ export function endpoint(
         ? customerAction.safeParse(body).data
         : undefined;
     const challenge = intent?.action === "send" || intent?.action === "verify" ? intent : undefined;
+    const inventory =
+      origin === portal &&
+      headers.get("cookie") &&
+      "action" in body &&
+      body.action === "view" &&
+      services.catalog
+        ? await optionalInventory(services)
+        : undefined;
     const response = await store.transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
@@ -108,7 +144,7 @@ export function endpoint(
         },
         challenge,
       );
-      const result = await handle(db, auth, headers, body, services);
+      const result = await handle(db, auth, headers, body, services, inventory);
       // Commit a consumed failed attempt even when the caller stops waiting.
       if (req.signal.aborted && result.ok) throw new Error("cancelled");
       return result;

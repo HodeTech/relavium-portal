@@ -9,24 +9,31 @@ export function reconciliation(
     running = false;
   return async function tick(stop?: AbortSignal) {
     if (stop?.aborted) return "idle";
-    const now = clock();
-    if (running || now < due || !Number.isSafeInteger(now)) return "idle";
+    if (running) return "idle";
     running = true;
-    due = now + 60_000;
     const controller = new AbortController();
-    const signal = stop ? AbortSignal.any([stop, controller.signal]) : controller.signal;
-    const timer = setTimeout(() => controller.abort(), timeout);
+    const cancel = () => controller.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const stopped = new Promise<undefined>((resolve) =>
-        signal.addEventListener("abort", () => resolve(undefined), { once: true }),
-      );
+      const now = clock();
+      if (now < due || !Number.isSafeInteger(now)) return "idle";
+      due = now + 60_000;
+      stop?.addEventListener("abort", cancel, { once: true });
+      timer = setTimeout(cancel, timeout);
+      const signal = controller.signal;
+      const stopped = new Promise<undefined>((resolve) => {
+        signal.onabort = () => resolve(undefined);
+      });
       const bytes = await Promise.race([read(signal), stopped]);
       if (!bytes || signal.aborted) return "unavailable";
-      return (await Promise.race([compare(bytes, signal), stopped])) ?? "unavailable";
+      const result = await Promise.race([compare(bytes, signal), stopped]);
+      return signal.aborted ? "unavailable" : (result ?? "unavailable");
     } catch {
       return "unavailable";
     } finally {
       clearTimeout(timer);
+      controller.signal.onabort = null;
+      stop?.removeEventListener("abort", cancel);
       running = false;
     }
   };

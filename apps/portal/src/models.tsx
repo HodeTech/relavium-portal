@@ -1,5 +1,5 @@
-import type { AccountInventory } from "@portal/contracts/catalog";
-import { useEffect, useState } from "react";
+import { type AccountInventory, freshnessMs } from "@portal/contracts/catalog";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./models.css";
 
 const ranks = {
@@ -23,7 +23,12 @@ export function Models({
 }: Readonly<{
   data: AccountInventory | undefined;
   tr: boolean;
-  refresh: () => Promise<unknown>;
+  refresh: (
+    body: undefined,
+    message: string,
+    read: boolean,
+    background: boolean,
+  ) => Promise<unknown>;
   skip: () => void;
   busy: boolean;
 }>) {
@@ -32,17 +37,28 @@ export function Models({
   const [included, setIncluded] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [offline, setOffline] = useState(!navigator.onLine);
-  const [invalid, setInvalid] = useState(false);
-  useEffect(() => {
-    if (invalid && !busy && !offline) {
+  const [invalid, setInvalid] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const current = useRef(0);
+  const check = useCallback(async () => {
+    if (!navigator.onLine || document.hidden || busy) return;
+    const run = ++current.current;
+    setLoading(true);
+    const result = await refresh(undefined, "", true, true);
+    if (current.current === run) {
+      setFailed(result === false);
+      setLoading(false);
       setInvalid(false);
-      void refresh();
+      setNow(Date.now());
     }
-  }, [invalid, busy, offline, refresh]);
+  }, [busy, refresh]);
   useEffect(() => {
-    const invalidate = () => setInvalid(true);
-    function check() {
-      if (navigator.onLine && !document.hidden && !busy) void refresh();
+    if (invalid && !offline) void check();
+  }, [invalid, offline, check]);
+  useEffect(() => {
+    function invalidate() {
+      setInvalid(true);
     }
     function connectivity() {
       setOffline(!navigator.onLine);
@@ -53,7 +69,7 @@ export function Models({
     window.addEventListener("offline", connectivity);
     const timer = setInterval(() => {
       setNow(Date.now());
-      check();
+      void check();
     }, 60000);
     return () => {
       clearInterval(timer);
@@ -61,11 +77,11 @@ export function Models({
       window.removeEventListener("online", connectivity);
       window.removeEventListener("offline", connectivity);
     };
-  }, [refresh, busy]);
-  const deadline = data ? Math.min(data.validUntil, data.checked + 300000) : 0;
+  }, [check]);
+  const deadline = data ? Math.min(data.validUntil, data.checked + freshnessMs) : 0;
   useEffect(() => {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) return;
+    if (remaining <= 0 || remaining > freshnessMs) return;
     const id = setTimeout(() => {
       setNow(Date.now());
       setInvalid(true);
@@ -73,7 +89,13 @@ export function Models({
     return () => clearTimeout(id);
   }, [deadline]);
   const age = data ? Math.max(0, Math.floor((now - data.checked) / 60000)) : 0;
-  const fresh = data?.fresh && !offline && !invalid && !busy && Date.now() < deadline && age < 5;
+  const fresh =
+    data?.fresh &&
+    !offline &&
+    !invalid &&
+    !failed &&
+    data.checked <= Date.now() &&
+    Date.now() < deadline;
   const index = tr ? 1 : 0;
   const number = (n: number) => n.toLocaleString(tr ? "tr-TR" : "en-US");
   const offers =
@@ -85,22 +107,17 @@ export function Models({
         ),
     ) ?? [];
   return (
-    <section className="model-list">
+    <section className="model-list" aria-busy={loading}>
       <p>
         {tr
-          ? "Modelleri keşfedin. Seçimi CLI’da yaparsınız. Burada kullanım başlamaz."
+          ? "Modelleri keşfedin. Seçimi CLI’da yaparsınız. Göz atmak kotanızı tüketmez."
           : "Explore models, then choose in the CLI. Browsing uses no allowance."}
       </p>
       <div className="model-toolbar">
         <small>
-          {data && (
-            <>
-              {tr ? "Sürüm" : "Release"} {data.release} · {age}{" "}
-              {tr ? "dk önce kontrol edildi" : "min since check"}
-            </>
-          )}
+          {data && <>{tr ? `${age} dk önce kontrol edildi` : `Checked ${age} min ago`}</>}
         </small>
-        <button type="button" disabled={busy || offline} onClick={() => void refresh()}>
+        <button type="button" disabled={busy || offline || loading} onClick={() => void check()}>
           {tr ? "Yenile" : "Refresh"}
         </button>
         <button type="button" disabled={busy} onClick={skip}>
@@ -115,21 +132,43 @@ export function Models({
         <button type="button" aria-pressed={included} onClick={() => setIncluded(!included)}>
           {tr ? "Yalnızca plana dahil" : "Included only"}
         </button>
-        <small role="status" hidden={!fresh}>
-          {offers.length} {tr ? "model" : "models"}
-        </small>
+        {fresh && (
+          <small role="status">
+            {offers.length} {tr || offers.length === 1 ? "model" : "models"}
+          </small>
+        )}
       </div>
-      {(busy || invalid) && !offline ? (
+      {offline ? (
+        <p role="status">
+          {tr
+            ? "Çevrimdışısınız. Bağlantı sağlandığında liste yenilenecek."
+            : "You’re offline. The list will refresh when you reconnect."}
+        </p>
+      ) : invalid ? (
         <p role="status">{tr ? "Güncellik kontrol ediliyor…" : "Checking availability…"}</p>
+      ) : failed || !data ? (
+        <p role="status">
+          {tr ? "Model listesi alınamadı. Tekrar deneyin." : "Could not load models. Try again."}
+        </p>
       ) : !fresh ? (
         <p role="status">
           {tr
-            ? "Güncel erişim doğrulanamadı. Bağlantı sağlandığında yenileyin."
-            : "Access could not be verified. Refresh when connected."}
+            ? "Model bilgileri güncel değil. Listeyi yenileyin."
+            : "Model information is out of date. Refresh the list."}
         </p>
       ) : (
         <>
-          {offers.length === 0 && <p>{tr ? "Eşleşen model yok." : "No matching models."}</p>}
+          {offers.length === 0 && (
+            <p>
+              {!data.offers.length
+                ? tr
+                  ? "Şu anda kullanılabilir model yok."
+                  : "No models are currently available."
+                : tr
+                  ? "Eşleşen model yok."
+                  : "No matching models."}
+            </p>
+          )}
           {offers.map((model) => (
             <details
               key={model.id}
@@ -159,8 +198,9 @@ export function Models({
                 </small>
               </summary>
               <p>
-                {model.developer} · {tr ? "Bağlam" : "Context"} {number(model.context)} ·{" "}
-                {tr ? "Çıktı" : "Output"} {number(model.output)}
+                {tr ? "Geliştirici" : "Developer"} {model.developer} · {tr ? "Bağlam" : "Context"}{" "}
+                {number(model.context)} {tr ? "belirteç" : "tokens"} · {tr ? "Çıktı" : "Output"}{" "}
+                {number(model.output)} {tr ? "belirteç" : "tokens"}
               </p>
               <p>
                 {Object.entries(capabilities)

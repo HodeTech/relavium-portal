@@ -128,19 +128,27 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     if (prior?.isConnected) prior.focus({ preventScroll: true });
     if (document.activeElement === document.body)
       document
-        .querySelector<HTMLElement>(user === undefined ? "main [data-retry]" : "main h1")
+        .querySelector<HTMLElement>(
+          user === undefined
+            ? "main [data-retry]"
+            : done && path === "staff"
+              ? "main .message"
+              : "main h1",
+        )
         ?.focus();
-  }, [busy, checking, user]);
+  }, [busy, checking, user, done, path]);
   const generation = useRef(0);
   const peers = useRef<BroadcastChannel | null>(null);
   const refresh = useCallback(
-    async (body?: Action, success = "", read = true): Promise<unknown> => {
+    async (body?: Action, success = "", read = true, background = false): Promise<unknown> => {
       const run = ++generation.current;
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body) priorFocus.current = active;
-      setBusy(true);
-      setError("");
-      setDone("");
+      if (!background) {
+        setBusy(true);
+        setError("");
+        setDone("");
+      }
       const current = () => generation.current === run;
       const apply = async () => {
         const value = decode(await send(path, { action: "view" }));
@@ -164,15 +172,21 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         }
         if (read) await apply();
         if (!current()) return;
-        setDone(success);
-        return result;
+        if (!background) setDone(success);
+        return background ? true : result;
       } catch (e) {
         if (!current()) return;
-        let reason = e instanceof Error ? e.message : "unavailable";
+        let reason =
+          e instanceof TypeError || e instanceof DOMException
+            ? "unavailable"
+            : e instanceof Error
+              ? e.message
+              : "unavailable";
         if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
           setError("delivery");
           return { unconfirmed: true };
         }
+        if (background && !body && reason === "unavailable") return false;
         if (reason === "session") {
           setUser(null);
           if (!body) return;
@@ -336,7 +350,7 @@ export function Frame({
           {staff ? (tr ? "Yönetim" : "Admin") : "Portal"} ·{" "}
           {tr ? "Yerel deneme" : "Local rehearsal"}
         </div>
-        <div className="message" role="status">
+        <div className="message" tabIndex={-1} role="status">
           {busy ? (tr ? "Kontrol ediliyor…" : "Checking…") : done}
         </div>
         {error && (

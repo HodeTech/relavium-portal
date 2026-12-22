@@ -1,9 +1,50 @@
-import type { Desk } from "@portal/contracts/catalog";
-import { useState } from "react";
+import { type Desk, freshnessMs } from "@portal/contracts/catalog";
+import { useEffect, useState } from "react";
 import type { DeskProps } from "./catalog.tsx";
 
 type Report = NonNullable<Desk["publication"]>;
+const descriptions: Record<string, string> = {
+  paid: "Paid plans",
+  portal: "Customer Portal",
+  cli: "CLI",
+  gateway: "Gateway",
+  detail: "Model details",
+  catalog: "Catalog",
+  families: "Model families",
+  search: "Search",
+  count: "Model count",
+  stale: "Out of date",
+  missing: "Not checked",
+  unpublished: "No active release",
+  unexpected: "Unexpected fields",
+  stream: "Streaming unsupported",
+  definition: "Definition mismatch",
+  excluded: "Data restriction",
+  quota: "Insufficient quota",
+  qualified: "Eligible",
+  expired: "Expired",
+  locality: "Region or data class",
+  commercial: "Commercial rights missing",
+  pricing: "Pricing unavailable",
+  training: "Training terms",
+  cache: "Cache measurement",
+  accounting: "Usage accounting",
+  retention: "Retention policy",
+  subprocessors: "Subprocessors",
+  approved: "Approval required",
+  residency: "Data residency",
+  features: "Required features",
+  disclosure: "Disclosure",
+  pilot: "Pilot eligibility",
+  metered: "Metering",
+  dpa: "Data processing agreement",
+  alternate: "Alternate only",
+  scheduled: "Scheduled",
+  ambiguous: "Multiple primary routes",
+};
 const comparisons: Record<string, string> = {
+  paid: "Ücretli planlar",
+  unexpected: "Beklenmeyen alanlar",
   missing: "Ölçüm yok",
   stale: "Güncel değil",
   catalog: "Katalog",
@@ -17,6 +58,9 @@ const comparisons: Record<string, string> = {
   unpublished: "Yayın yok",
 };
 const reasons: Record<string, string> = {
+  alternate: "Yalnızca alternatif",
+  scheduled: "Planlandı",
+  ambiguous: "Birden çok birincil dağıtım",
   stream: "Akış desteklenmiyor",
   definition: "Teknik tanım uyuşmuyor",
   excluded: "Veri kısıtı",
@@ -42,14 +86,27 @@ const reasons: Record<string, string> = {
 };
 export function Publication({ data, busy, tr, send, report: r }: DeskProps & { report: Report }) {
   const original = r.staged ?? r.selected;
-  const [included, setIncluded] = useState(() =>
+  const [chosen, setIncluded] = useState(() =>
     r.economical.filter((id) => !original || original.included.includes(id)),
   );
+  const included = chosen.filter((id) => r.economical.includes(id));
   const [picks, setPicks] = useState({
     free: original?.free ?? ["", "", ""],
     paid: original?.paid ?? ["", "", ""],
   });
-  const ready = r.fresh && data.status !== "pending" && data.status !== "rejected";
+  const [tick, setTick] = useState(0);
+  const now = Math.max(tick, Date.now());
+  const deadline = Math.min(data.checked + freshnessMs, r.validUntil);
+  useEffect(() => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || remaining > freshnessMs) return;
+    const timer = setTimeout(() => setTick(deadline), remaining);
+    return () => clearTimeout(timer);
+  }, [deadline]);
+  const current = r.fresh && data.checked <= now && now < deadline;
+  const describe = (key: string) =>
+    (tr ? comparisons : descriptions)[key] ?? (tr ? "Kontrol gerekli" : "Check required");
+  const ready = current && !r.waiting && data.status !== "pending" && data.status !== "rejected";
   const names = (id: string) => data.models.find((m) => m.id === id)?.name ?? id;
   const identify = (id: string) => `${names(id)} (${id})`;
   const valid =
@@ -69,36 +126,55 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
         {tr ? "Özel yayın" : "Private release"} · {r.release || "—"}
       </h2>
       <p>
-        {tr ? "Politika" : "Policy"} {r.policy} · {r.eligible.length}{" "}
-        {tr ? "uygun model" : "eligible models"} · {tr ? "Bekleyen inceleme" : "Pending review"}{" "}
-        {Number(data.status === "pending")}
+        {tr ? "Politika sürümü" : "Policy revision"} {r.policy} · {r.eligible.length}{" "}
+        {tr ? "uygun model" : r.eligible.length === 1 ? "eligible model" : "eligible models"}
       </p>
-      {!r.fresh && <p className="warn">{tr ? "Kaynak güncel değil" : "Source is stale"}</p>}
-      <p>
+      {!current && (
+        <p role="alert" className="warn">
+          {tr
+            ? "Güncel kontroller için görünümü yenileyin."
+            : "Refresh this view for current checks."}
+        </p>
+      )}
+      {!data.publish && (
+        <p>
+          {tr
+            ? "Yayın ve erişim yönetimi için yayınlama yetkisi gerekir."
+            : "Publishing and access changes require publish permission."}
+        </p>
+      )}
+      <p role="status">
         {tr ? "Okuyucu kontrolü" : "Reader comparison"} ·{" "}
         {r.compared ? new Date(r.compared).toLocaleString(tr ? "tr-TR" : "en-US") : "—"} ·{" "}
-        {r.mismatch.length
-          ? r.mismatch.map((k) => (tr ? (comparisons[k] ?? k) : k)).join(", ")
-          : tr
-            ? "Uyumlu"
-            : "Match"}
+        {r.mismatch.length ? r.mismatch.map(describe).join(", ") : tr ? "Uyumlu" : "Match"}
       </p>
       {r.waiting && (
         <p role="status">
           {tr ? "Ad düzeltmesi doğrulama bekliyor." : "Display correction awaiting verification."}
         </p>
       )}
-      {r.staged && !r.canPromote && (
-        <p className="warn">
-          {tr
-            ? "Yayın durduruldu. Uyuşmazlıkları giderin ve sürümü yeniden hazırlayın."
-            : "Release on hold. Resolve discrepancies and stage again."}
-        </p>
+      {r.staged && (
+        <>
+          <p role="status">
+            {tr ? "Yayın öncesi kontrol" : "Staged comparison"} ·{" "}
+            {r.preflight.length ? r.preflight.map(describe).join(", ") : tr ? "Uyumlu" : "Match"}
+          </p>
+          {(!r.canPromote || !current) && (
+            <p role="alert" className="warn">
+              {tr
+                ? "Yayın beklemede. Eksik veya eski kontrolleri yenileyin ve varsa uyuşmazlıkları giderin."
+                : "Release on hold. Refresh missing or stale checks and resolve any differences."}
+            </p>
+          )}
+          <button type="button" disabled={busy} onClick={() => send({ kind: "discard" })}>
+            {tr ? "Taslağı kaldır" : "Discard stage"}
+          </button>
+        </>
       )}
       {r.rolledBack && (
         <p>
           {tr
-            ? "Önceki seçimler yeni sürümle geri alındı."
+            ? "Önceki seçimler yeni bir sürüm olarak geri yüklendi."
             : "Previous choices restored as a new release."}
         </p>
       )}
@@ -107,15 +183,30 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
           {tr ? "Dağıtım incelemeleri" : "Deployment reviews"} ({r.entries.length})
         </summary>
         {r.entries.map((e) => (
-          <div key={e.family + e.deployment} className="catalog-change">
+          <div key={`${e.family}:${e.model}:${e.deployment}`} className="catalog-change">
             <strong>
               {e.family} · {e.model}
             </strong>{" "}
-            · {tr ? (reasons[e.reason] ?? e.reason) : e.reason}
+            ·{" "}
+            {(tr ? reasons : descriptions)[e.reason] ?? (tr ? "Kontrol gerekli" : "Check required")}
             <p>
               {tr ? "Geliştirici" : "Developer"} {e.developer} · {tr ? "Barındırma" : "Host"}{" "}
               {e.host} · {e.deployment}
             </p>
+            {e.evidence && (
+              <p>
+                {e.evidence.region.toUpperCase()} · {tr ? "Kanıt" : "Evidence"} {e.evidence.proof} ·{" "}
+                {tr ? "Fiyat sürümü" : "Price revision"} {e.evidence.rate ?? "—"} ·{" "}
+                {e.evidence.primary
+                  ? tr
+                    ? "Birincil"
+                    : "Primary"
+                  : tr
+                    ? "Alternatif"
+                    : "Alternate"}{" "}
+                {e.evidence.economical && "· Free"}
+              </p>
+            )}
             <small>
               {e.owner} · {format(e.at)} · {tr ? "Tekrar inceleme" : "Retest"} {format(e.retest)}
             </small>
@@ -238,9 +329,16 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
             </button>
           </details>
           {r.restore && (
-            <button type="button" disabled={busy} onClick={() => send({ kind: "restore" })}>
-              {tr ? "Önceki seçimleri hazırla" : "Stage previous choices"}
-            </button>
+            <>
+              <p>
+                {tr
+                  ? "Önceki seçimler etkinleştirilmeden önce güncel kısıtlarla yeniden kontrol edilir."
+                  : "Stage previous choices for review under current restrictions before activating."}
+              </p>
+              <button type="button" disabled={busy} onClick={() => send({ kind: "restore" })}>
+                {tr ? "Önceki seçimleri hazırla" : "Stage previous choices"}
+              </button>
+            </>
           )}
         </>
       )}

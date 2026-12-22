@@ -56,6 +56,7 @@ export function quote(rate: Tariff, input: unknown) {
   const total = (prices: z.infer<typeof dimensions>) =>
     usage.keyof().options.reduce((sum, key) => sum + counts[key] * prices[key], 0);
   return {
+    unit: "microUSD",
     revision: rate.revision,
     region: rate.region,
     provider: total(cost),

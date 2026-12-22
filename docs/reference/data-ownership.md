@@ -4,7 +4,7 @@
 
 Use this logical model for migration and contract review. [ADR-0009](../decisions/0009-private-recovery.md) and the [SQL migrations](../../packages/database/migrations) cover the isolated subset. See [storage evidence](../roadmap/p01-evidence.md#storage-and-environments) for restore and role tests and the [correction audit](operations.md#isolated-observation-profile) for traceability. Production types, retention and access require separate review.
 
-For the [P02 private profile](access-control.md#private-authority-profile), the identity and workforce schemas have distinct writers. Apply the [restore fence](../../packages/database/restore-access.sql) before resuming service. Keep the original payer and inactive issuer bindings, preserve the mail cooldown and invalidate verification, customer and staff sessions and outstanding device codes. Reconcile device revocations with the P01 registry. Compare the actual assignments, ownership and history to the [pre-restore digest](../../tests/fixtures/owners.ts).
+For the [P02 private profile](access-control.md#private-authority-profile) and [P03 publication journals](publication.md#private-publication), the identity and workforce schemas have distinct writers. Apply the [restore fence](../../packages/database/restore-access.sql) before resuming service. Keep the original payer and inactive issuer bindings, preserve the mail cooldown and invalidate verification, customer and staff sessions and outstanding device codes. Reconcile device revocations with the P01 registry. Compare the actual assignments, ownership and history to the [pre-restore digest](../../tests/fixtures/owners.ts).
 
 | Record family | Writer | Ownership and uniqueness | Recovery source |
 | --- | --- | --- | --- |

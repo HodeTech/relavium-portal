@@ -165,7 +165,7 @@ export async function staff(
         actor,
         owner,
         revision,
-        catalog: await catalogView(db, actor, owner, revision),
+        catalog: services.catalogDesk ? await catalogView(db, actor, owner, revision) : undefined,
         expires: login.session.expiresAt.getTime(),
         resources: owner
           ? list.map((item) => ({ ...item, permissions: capability.options }))
@@ -202,6 +202,7 @@ export async function staff(
     ).length
   )
     return refuse("conflict", 409);
-  if (input.action === "catalog") return moderate(db, input, actor, owner, revision);
+  if (input.action === "catalog")
+    return services.catalogDesk ? moderate(db, input, actor, owner, revision) : refuse();
   return authorize(db, input, actor, owner, revision);
 }

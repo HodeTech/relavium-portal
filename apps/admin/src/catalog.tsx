@@ -60,12 +60,32 @@ export type DeskProps = Readonly<{
   busy: boolean;
   send: (decision: Decision) => void;
 }>;
-export function Catalog({ data, tr, busy, send }: DeskProps) {
+export function Catalog({
+  data,
+  tr,
+  busy,
+  send,
+  scope,
+  needsReason,
+}: DeskProps & { scope: string; needsReason: boolean }) {
   const index = tr ? 1 : 0;
   const date = (at: number) => new Date(at).toLocaleString(tr ? "tr-TR" : "en-US");
   return (
     <div className="catalog-desk">
       <h2>{tr ? "Model incelemesi" : "Model review"}</h2>
+      <p>
+        <strong>
+          {tr ? "İşlem kapsamı" : "Action scope"} · {scope}
+        </strong>{" "}
+        · {data.resource}
+      </p>
+      {needsReason && (
+        <p>
+          {tr
+            ? "İşlem yapmak için yukarıdan bir gerekçe seçin."
+            : "Select a reason above to enable actions."}
+        </p>
+      )}
       <p>
         {tr ? "Özel deneme · Kaynak" : "Private rehearsal · Source"} {data.source} ·{" "}
         {labels[data.status][index]}
@@ -76,7 +96,7 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
       </p>
       <p>
         {tr ? "Son kontrol" : "Last checked"} {date(data.checked)} ·{" "}
-        {tr ? "Kaçırılan bildirim" : "Missed notifications"} {data.missed}
+        {tr ? "Toplam kaçırılan bildirim" : "Total missed notifications"} {data.missed}
       </p>
       {(data.withdrawn.length > 0 || data.suspended.length > 0) && (
         <p className="warn">
@@ -102,8 +122,10 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
         ))}
       {data.changes.map((change) => (
         <div key={change.id} className="catalog-change">
-          <strong>{change.after?.name ?? change.before?.name}</strong> ·{" "}
-          {labels[change.kind][index]}
+          <strong>
+            {change.after?.name ?? change.before?.name} · {change.id}
+          </strong>{" "}
+          · {labels[change.kind][index]}
           <Diff before={change.before} after={change.after} tr={tr} />
         </div>
       ))}
@@ -112,7 +134,7 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
         .map((limit) => (
           <p key={limit.id}>
             <small>
-              {limit.name} ·{" "}
+              {data.models.find((m) => m.id === limit.id)?.name ?? limit.name} ·{" "}
               {tr ? "Güvenli üst sınır (bağlam / çıktı)" : "Safety ceiling (context / output)"} ·{" "}
               {limit.context.toLocaleString(tr ? "tr-TR" : "en-US")} /{" "}
               {limit.output.toLocaleString(tr ? "tr-TR" : "en-US")}
@@ -133,7 +155,7 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
               disabled={busy}
               onClick={() => send({ kind: "approve" })}
             >
-              {tr ? "Sürümü onayla" : "Approve revision"} {data.source}
+              {tr ? `${data.source}. sürümü onayla` : `Approve revision ${data.source}`}
             </button>
             <button type="button" disabled={busy} onClick={() => send({ kind: "reject" })}>
               {tr ? "Reddet" : "Reject"}
@@ -151,7 +173,7 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
           report={data.publication}
         />
       )}
-      {data.review && (
+      {data.publish && (
         <details>
           <summary>{tr ? "Model erişimini yönet" : "Manage model access"}</summary>
           {data.models

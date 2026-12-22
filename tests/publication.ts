@@ -30,6 +30,8 @@ for (const patch of [
   { schema: "v2" },
   { provider: "relavium-other" },
   { revision: 1.1 },
+  { revision: 2 ** 40 },
+  { models: [] },
   { models: [...source.models, ...source.models] },
   { route: "external" },
   { models: [{ ...source.models[0], output: 10_000_001 }] },
@@ -53,6 +55,7 @@ const measured = {
   output: 2,
 };
 assert.deepEqual(quote(prior, measured), {
+  unit: "microUSD",
   revision: 1,
   region: "eu",
   provider: 128021,
@@ -84,8 +87,11 @@ for (const active of [accepted, corrected]) {
 const model = source.models[0];
 assert(model);
 for (const key of ["tools", "reasoning", "cache", "media", "stream"] as const) {
-  const next = { ...model, name: model.name.toUpperCase(), [key]: !model[key] };
-  assert.notEqual(differences(source, { ...source, models: [next] })[0]?.kind, "display");
+  const next: typeof model = { ...model, name: model.name.toUpperCase(), [key]: !model[key] };
+  assert.equal(
+    differences(source, { ...source, models: [next] })[0]?.kind,
+    model[key] ? "restriction" : "behavior",
+  );
 }
 
 import { reconciliation } from "../apps/worker/src/catalog.ts";
@@ -115,7 +121,7 @@ assert(reduced && retired);
 const initial = review(receive(undefined, source, 1), { kind: "approve" }, "staff", 1, 1);
 assert(initial);
 assert.equal(
-  receive(initial, mixed.source, 1).limits.find((m) => m.id === "luna")?.context,
+  receive(initial, mixed.source, 1).approved?.models.find((m) => m.id === "luna")?.context,
   128000,
 );
 const strict = receive(corrected, reduced.source, 1);
@@ -129,6 +135,10 @@ const withdrawn = receive(paused, retired.source, 1);
 assert.deepEqual(withdrawn.withdrawn, ["flash"]);
 assert.deepEqual(withdrawn.suspended, ["luna"]);
 
+assert.equal(quote({ ...prior, allowance: 3 }, measured).allowance, 384063);
+const regional = { ...prior, region: "us" as const };
+assert.deepEqual(basis([prior, regional], "us", 499), regional);
+assert.equal(basis([prior, { ...prior, revision: 3 }], "eu", 499), undefined);
 assert.equal(quote({ ...prior, region: "us" }, measured).region, "us");
 const slow = reconciliation(
   () => tickAt,
@@ -145,3 +155,33 @@ const slow = reconciliation(
 assert.equal(await slow(), "unavailable");
 tickAt += 60000;
 assert.equal(await slow(), "recovered");
+
+const failedClock = reconciliation(
+  () => {
+    throw new Error("clock unavailable");
+  },
+  async () => row(11),
+  async () => "unexpected",
+);
+assert.equal(await failedClock(), "unavailable");
+const stopRead = new AbortController();
+const started = Promise.withResolvers<void>();
+let comparisons = 0;
+const reading = reconciliation(
+  () => 0,
+  async (signal) => {
+    started.resolve();
+    return new Promise<Uint8Array>((resolve) => {
+      signal.onabort = () => resolve(row(11));
+    });
+  },
+  async () => {
+    comparisons++;
+    return "unexpected";
+  },
+);
+const pendingRead = reading(stopRead.signal);
+await started.promise;
+stopRead.abort();
+assert.equal(await pendingRead, "unavailable");
+assert.equal(comparisons, 0);

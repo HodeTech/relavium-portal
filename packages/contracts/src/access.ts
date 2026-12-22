@@ -28,6 +28,7 @@ export const accountView = z.strictObject({
   email: mailbox,
   scope: z.uuid(),
   plan: z.literal("Free"),
+  catalogEnabled: z.literal(true).optional(),
   inventory: accountInventory.refine((value) => value.plan === "free").optional(),
   language,
   currency,

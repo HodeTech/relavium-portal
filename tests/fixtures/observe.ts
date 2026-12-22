@@ -1,23 +1,28 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { accountView, publicView, resolve } from "../../apps/api/src/publication/release.ts";
+import { accountView, resolve } from "../../apps/api/src/publication/release.ts";
 import type { State } from "../../apps/api/src/publication/review.ts";
 import { streams } from "../../apps/gateway/src/catalog.ts";
-import { accountInventory, inventory } from "../../packages/contracts/src/catalog.ts";
+import {
+  accountInventory,
+  inventory,
+  type Plan,
+  plan as plans,
+} from "../../packages/contracts/src/catalog.ts";
 
 // Match a sibling-verified inventory to the local writer's independent version and clock.
-export function observe(s: State, checked: number, at: number, index?: number) {
+export function observe(s: State, checked: number, at: number, index: number) {
   const fixture = (kind: string) =>
     JSON.parse(
-      readFileSync(new URL(`./${kind}.ndjson`, import.meta.url), "utf8").split("\n")[index ?? -1] ??
+      readFileSync(new URL(`./${kind}.ndjson`, import.meta.url), "utf8").split("\n")[index] ??
         "null",
     );
-  const card = inventory.parse(index === undefined ? publicView(s, at) : fixture("public"));
+  const card = inventory.parse(fixture("public"));
   const catalog = { ...card, version: s.version };
   const active = s.active;
   assert(active);
   const { free, paid, included } = active.selection;
-  function account(plan: "free" | "pro") {
+  function account(plan: Plan) {
     const picks = plan === "free" ? free : paid;
     return accountInventory.parse({
       ...catalog,
@@ -31,8 +36,7 @@ export function observe(s: State, checked: number, at: number, index?: number) {
       })),
     });
   }
-  const choices =
-    index === undefined ? account("free") : accountInventory.parse(fixture("account"));
+  const choices = accountInventory.parse(fixture("account"));
   const cli = { ...choices, version: s.version, checked };
   const portal = accountView(s, "free", checked, at);
   assert(portal);
@@ -47,30 +51,36 @@ export function observe(s: State, checked: number, at: number, index?: number) {
   } as const;
   return {
     catalog,
-    paid: account("pro"),
+    paid: plans.options.slice(1).map(account),
     cli,
     portal,
     detail: card.offers,
     count: card.offers.length,
     search: card.offers.map((m) => m.id),
     families: [...new Set(card.offers.map((m) => m.family))].sort(),
-    gateway: cli.offers.map((m) => ({
-      id: m.id,
-      allowed: gateway.start(
-        owner,
-        {
-          operation: crypto.randomUUID(),
-          attempt: crypto.randomUUID(),
-          release: cli.release,
-          version: cli.version,
-          plan: cli.plan,
-          input: 1,
-          output: 1,
-          offer: m.id,
-          funding: m.access,
-        },
-        (cmd) => resolve(s, checked, at, cmd, "eu"),
-      ),
-    })),
+    gateway: plans.options.map((plan) =>
+      (plan === "free" ? cli : account(plan)).offers.map((m) => ({
+        id: m.id,
+        allowed: gateway.start(
+          { ...owner, plan },
+          {
+            operation: crypto.randomUUID(),
+            attempt: crypto.randomUUID(),
+            release: cli.release,
+            version: cli.version,
+            plan,
+            input: 1,
+            output: 1,
+            offer: m.id,
+            funding: m.access,
+          },
+          (cmd) => resolve(s, checked, at, cmd, "eu"),
+        ),
+      })),
+    ),
   };
+}
+
+export function reading(s: State, checked: number, at: number, index: number) {
+  return { version: s.version, checked, seen: observe(s, checked, at, index) };
 }

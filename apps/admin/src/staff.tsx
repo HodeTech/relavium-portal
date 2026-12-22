@@ -287,6 +287,11 @@ function Console({
       </label>
       {user.catalog && (
         <Catalog
+          scope={
+            user.resources.find((r) => r.id === user.catalog?.resource)?.label ??
+            user.catalog.resource
+          }
+          needsReason={!why}
           data={user.catalog}
           tr={tr}
           busy={busy || !why}

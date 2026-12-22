@@ -3,13 +3,21 @@ import { resolve } from "node:path";
 import postgres from "postgres";
 import { build } from "vite";
 import { deliverNotices, api as healthService } from "../apps/api/src/main.ts";
-import { personal, preflight, preview } from "../apps/api/src/publication/store.ts";
+import {
+  ingest,
+  inspect,
+  personal,
+  preflight,
+  preview,
+  recordReadback,
+} from "../apps/api/src/publication/store.ts";
 import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
 import { environment } from "../tests/environment.ts";
+import { row } from "../tests/fixtures/catalog.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
-import { observe } from "../tests/fixtures/observe.ts";
+import { reading } from "../tests/fixtures/observe.ts";
 import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
@@ -64,7 +72,23 @@ async function signalChange() {
 }
 const office = directory(staff);
 const { api, offer, messages, request, services } = lab(db);
-services.catalog = () => personal(staff);
+services.catalog = (signal) => personal(staff, signal);
+async function verifyInventory() {
+  const active = await inspect(staff);
+  assert(active?.s.active);
+  // After restore the final three frozen rows cover the withdrawal, publication and rollback.
+  assert.deepEqual(
+    await recordReadback(
+      staff,
+      reading(active.s, active.checked, active.at, active.s.active.release + 2),
+    ),
+    [],
+  );
+}
+async function renew() {
+  assert.equal(await ingest(staff, row(16), "poll"), "duplicate");
+  await verifyInventory();
+}
 function contentType(file) {
   if (file.endsWith(".css")) return "text/css";
   if (file.endsWith(".js")) return "application/javascript";
@@ -93,7 +117,15 @@ async function privateRequest(route, service, delivery) {
   });
   if (action === "catalog" && res.ok) {
     const staged = await preview(staff);
-    if (staged) await preflight(staff, observe(staged.candidate, staged.checked, Date.now()));
+    await verifyInventory();
+    if (staged)
+      assert.deepEqual(
+        await preflight(
+          staff,
+          reading(staged.candidate, staged.checked, staged.at, staged.candidate.active.release + 2),
+        ),
+        [],
+      );
     await signalChange();
   }
   if (action === "signout" && delivery.signout === "after") return route.abort();
@@ -103,6 +135,11 @@ async function privateRequest(route, service, delivery) {
   const cookies = res.headers.getSetCookie();
   if (cookies.length) headers["set-cookie"] = cookies.join("\n");
   if (action === "view") delivery.views++;
+  if (action === "view" && delivery.extraChoice && res.ok) {
+    const view = await res.json();
+    view.catalog.publication.economical.push("opus");
+    return route.fulfill({ headers, json: view });
+  }
   if (action === "view" && delivery.skew && res.ok) {
     const view = await res.json();
     return route.fulfill({ headers, json: { ...view, expires: Date.now() - 1000 } });
@@ -306,6 +343,7 @@ async function customer(browser, tr, width) {
   await button(models).tap();
   await heading(models);
   const search = page.getByLabel(tr ? "Model ara" : "Search models");
+  await page.locator(".model-list summary").first().waitFor();
   const resumeCatalog = await holdRead(delivery, signalChange);
   assert.equal(await page.locator(".model-list summary").count(), 0);
   resumeCatalog();
@@ -316,20 +354,37 @@ async function customer(browser, tr, width) {
     })
     .waitFor();
   await page.locator(".model-list summary").press("Enter");
+  await page.locator(".model-list summary").focus();
+  const resumeRead = await holdRead(delivery, () =>
+    page.evaluate(() => document.querySelector(".model-toolbar button").click()),
+  );
+  assert(await focused(page.locator(".model-list summary")));
+  resumeRead();
+  await page.locator('.model-list[aria-busy="false"]').waitFor();
+  assert(await focused(page.locator(".model-list summary")));
   await search.focus();
   await signalChange();
   await page.locator(".model-list details[open]").waitFor();
   assert(await focused(search));
   await fits();
+  delivery.readFailure = true;
+  await button(tr ? "Yenile" : "Refresh").tap();
+  await page.getByText(tr ? /Model listesi alınamadı/ : /Could not load models/).waitFor();
+  assert.equal(await page.locator(".model-list small[role=status]").count(), 0);
+  assert.equal(await search.inputValue(), "opus");
+  delivery.readFailure = false;
+  await button(tr ? "Yenile" : "Refresh").tap();
+  await page.locator(".model-list summary").waitFor();
+  assert.equal(await page.locator(".model-list small[role=status]").innerText(), "1 model");
   await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
   await page.getByText(tr ? "Eşleşen model yok." : "No matching models.").waitFor();
+  await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
+  await page.locator(".model-list summary").waitFor();
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { get: () => false, configurable: true });
     window.dispatchEvent(new Event("offline"));
   });
-  await page
-    .getByText(tr ? /Güncel erişim doğrulanamadı/ : /Access could not be verified/)
-    .waitFor();
+  await page.getByText(tr ? /Çevrimdışısınız/ : /You’re offline/).waitFor();
   const reconnect = await holdRead(delivery, () =>
     page.evaluate(() => {
       Object.defineProperty(navigator, "onLine", { get: () => true, configurable: true });
@@ -338,7 +393,7 @@ async function customer(browser, tr, width) {
   );
   assert.equal(await page.locator(".model-list summary").count(), 0);
   reconnect();
-  await search.waitFor();
+  await page.locator(".model-list summary").waitFor();
   await button(tr ? "Şimdilik atla" : "Skip for now").tap();
   await heading(usage);
   const theme = button(tr ? "Koyu tema" : "Dark theme");
@@ -749,6 +804,9 @@ async function adminBrowser(browser) {
   await owner.button("Türkçe").click();
   await owner.page.getByRole("heading", { name: "Model incelemesi" }).waitFor();
   await owner.page.getByText("64.000", { exact: true }).waitFor();
+  await owner.page.getByText("16. sürümü onayla").waitFor();
+  await owner.page.getByText(/İşlem kapsamı · Model catalog/).waitFor();
+  await owner.page.getByText(/Dağıtım incelemeleri/).click();
   await owner.fits();
   await owner.button("English").click();
   await owner.page.setViewportSize({ width: 1180, height: 850 });
@@ -758,6 +816,16 @@ async function adminBrowser(browser) {
   await owner.page.reload();
   await owner.page.getByText(/Source 16 · Approved/).waitFor();
   await reason.selectOption("access-review");
+  owner.delivery.extraChoice = true;
+  await owner.button("Refresh").click();
+  await owner.page.getByText("Edit recommendations", { exact: true }).click();
+  const transient = owner.page.locator(".catalog-desk").getByRole("checkbox", { name: /Opus/ });
+  await transient.check();
+  owner.delivery.extraChoice = false;
+  await owner.button("Refresh").click();
+  await transient.waitFor({ state: "detached" });
+  await owner.button("Stage release").click();
+  await owner.button("Discard stage").click();
   await owner.page.getByText("Edit recommendations", { exact: true }).click();
   await owner.button("Stage release").click();
   await owner.button("Activate private release").click();
@@ -891,11 +959,13 @@ async function adminBrowser(browser) {
   await owner.close();
 }
 try {
+  await renew();
   await withChromium(async (browser) => {
     await adminBrowser(browser);
     console.log("Staff access and live role changes passed");
     for (const width of [320, 1180]) {
       for (const tr of [true, false]) {
+        await renew();
         await customer(browser, tr, width);
         console.log("Account and device journey passed", tr ? "tr" : "en", width);
       }

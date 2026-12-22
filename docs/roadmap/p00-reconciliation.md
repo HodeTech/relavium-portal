@@ -35,3 +35,14 @@ The Relavium documentation and client owners should apply the following changes 
 - Relavium documentation owners should reconcile the deferred login reference in the [Phase 2 CLI plan](../../../Relavium/docs/roadmap/phases/phase-2-cli.md) alongside command help. Keep historical release records unchanged.
 
 **Return to P00-07.** Relavium records the accepted clauses, reviewers, affected live references and remaining decisions in R5-00. Until then, use only approved isolated inputs, keep disputed behavior disabled and hold real integration. P00-05 closes the inventory and handoff only.
+
+## Review record
+
+**2026-12-22 · Portal P00-05 · Codex independent decision and reader reviewers.** This is the decision inventory reviewed alongside the first P03 inputs.
+
+| Revision reviewed | Independent review | Disposition |
+| --- | --- | --- |
+| `125a40b` | Decision and contract reviewers, round one. A missing final frame, incompatible reservation assumptions and unpinned line endings could change the handoff. | `343c2c9` records provisional settlement and escalation to the Relavium owners, and pins LF for the shared examples. |
+| `343c2c9` | Fresh decision and reader reviewers, round two. The legacy counter scale and responsible schema owners needed explicit treatment. | `8d87e1b` adds the conversion, round-trip check and owner assignments above. |
+
+**PASS** for the reviewed list and assigned follow-up. R5-00 amendments, live prices and release approval remain outside the decision.

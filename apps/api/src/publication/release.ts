@@ -1,13 +1,17 @@
 import {
   accountInventory,
+  admission,
   card,
   type Decision,
+  freshnessMs,
   inventory,
   type Plan,
+  picks as ranks,
   type Selection,
+  selection,
   type Technical,
 } from "@portal/contracts/catalog";
-import { bind, bundle, type DataClass, entries, type Release } from "./qualification.ts";
+import { bind, bundle, type DataClass, entries } from "./qualification.ts";
 
 import { constrain, pending, type State } from "./review.ts";
 export const fresh = (checked: number, now: number) =>
@@ -15,7 +19,7 @@ export const fresh = (checked: number, now: number) =>
   Number.isSafeInteger(checked) &&
   checked > 0 &&
   checked <= now &&
-  now - checked < 300_000;
+  now - checked < freshnessMs;
 function available(s: State, m: Technical) {
   return !s.withdrawn.includes(m.id) && !s.suspended.includes(m.id) && !m.withdrawn;
 }
@@ -23,13 +27,14 @@ function eligible(s: State, at: number) {
   return s.rules
     ? bind(
         s.rules,
-        s.source.models.filter((m) => available(s, m)),
+        s.source.models.filter((m) => restricted(s, m)?.stream),
         at,
       )
     : [];
 }
 function prepare(s: State, staff: number, at: number, picks: Selection, restore: boolean) {
   if (
+    !selection.safeParse(picks).success ||
     !s.rules ||
     !s.decision ||
     s.approved?.revision !== s.source.revision ||
@@ -39,11 +44,7 @@ function prepare(s: State, staff: number, at: number, picks: Selection, restore:
     return;
   const bindings = eligible(s, at);
   const byId = new Map(bindings.map((b) => [b.model.id, b]));
-  if (
-    new Set(picks.included).size !== picks.included.length ||
-    picks.included.some((id) => !byId.get(id)?.route.economical)
-  )
-    return;
+  if (picks.included.some((id) => !byId.get(id)?.route.economical)) return;
   if (new Set(picks.included.map((id) => byId.get(id)?.model.developer)).size < 2) return;
   for (const audience of ["free", "paid"] as const) {
     const ids = picks[audience];
@@ -69,7 +70,10 @@ function activate(s: State, next: NonNullable<State["stage"]>, at: number): Stat
     denied: [],
     deferred: undefined,
     active: { ...next, release: (s.active?.release ?? 0) + 1, at },
-    limits: s.source.models,
+    limits: s.limits.map((cap) => {
+      const model = s.source.models.find((m) => m.id === cap.id);
+      return model ? constrain(model, cap) : cap;
+    }),
   };
 }
 export function publish(
@@ -79,7 +83,9 @@ export function publish(
   checked: number,
   at: number,
 ): State | undefined {
-  if (!fresh(checked, at)) return;
+  if (command.kind === "discard")
+    return s.stage ? { ...s, stage: undefined, version: s.version + 1 } : undefined;
+  if (!fresh(checked, at) || s.deferred) return;
   if (command.kind === "promote") {
     if (!s.stage) return;
     const current = prepare(s, staff, at, s.stage.selection, s.stage.restore);
@@ -97,27 +103,54 @@ export function publish(
   if (stage) return { ...s, stage, version: s.version + 1 };
 }
 // A correction cannot smuggle a different route, rate or audience into a release.
-export function correct(old: State | undefined, next: State, staff: number, at: number) {
+export function correct(
+  old: State | undefined,
+  next: State,
+  staff: number,
+  at: number,
+  verified = true,
+): State {
   const active = old?.active;
+  if (next.status !== "automatic" || !active) return next;
+  // Never rebuild the eligible set or clear holds for a name-only change.
+  const fallback: State = {
+    ...next,
+    approved: old.approved,
+    status: "pending",
+    deferred: undefined,
+  };
   if (
-    next.status !== "automatic" ||
-    !active ||
-    (old?.deferred ?? old?.approved?.revision) !== active.source
+    (old.deferred ?? old.approved?.revision) !== active.source ||
+    active.staff !== staff ||
+    active.policy !== next.rules?.revision ||
+    pending(next, staff) ||
+    next.stage
   )
-    return next;
-  const rebuilt = prepare(next, staff, at, active.selection, false);
-  if (!rebuilt || active.staff !== staff || rebuilt.policy !== active.policy) return next;
-  const withoutName = (b: Release["bindings"]) =>
-    b.map(({ model, ...rest }) => ({ ...rest, model: { ...model, name: "" } }));
-  if (
-    JSON.stringify(withoutName(active.bindings)) !== JSON.stringify(withoutName(rebuilt.bindings))
-  )
-    return next;
-  return { ...activate(next, rebuilt, at), limits: next.limits, version: next.version };
+    return fallback;
+  if (!verified) return { ...next, deferred: active.source };
+  const names = new Map(next.source.models.map((m) => [m.id, m.name]));
+  const bindings = active.bindings.map((b) => ({
+    ...b,
+    model: { ...b.model, name: names.get(b.model.id) ?? b.model.name },
+  }));
+  return {
+    ...next,
+    previous: active,
+    deferred: undefined,
+    active: {
+      ...active,
+      bindings,
+      at,
+      source: next.source.revision,
+      restore: false,
+      release: active.release + 1,
+    },
+  };
 }
 function restricted(s: State, m: Technical) {
   const limit = s.limits.find((item) => item.id === m.id);
-  return limit && available(s, m) ? constrain(m, limit) : undefined;
+  if (!available(s, m)) return;
+  return limit ? constrain(m, limit) : m;
 }
 export function live(s: State, now: number, data: DataClass = "eu") {
   const p = s.rules,
@@ -147,7 +180,7 @@ export function replaceRules(s: State, rules: NonNullable<State["rules"]>, now: 
 }
 export function validUntil(s: State, now: number) {
   const rules = s.rules;
-  if (!rules) return now;
+  if (!rules || now >= rules.retest) return now;
   const bounds = [
     rules.at,
     rules.retest,
@@ -157,7 +190,7 @@ export function validUntil(s: State, now: number) {
       ...r.rates.flatMap((rate) => [rate.starts, rate.ends]),
     ]),
   ];
-  return Math.min(...bounds.filter((bound) => bound > now), Number.MAX_SAFE_INTEGER);
+  return Math.min(...bounds.filter((bound) => bound > now), rules.retest);
 }
 export function publicView(s: State, now: number, data: DataClass = "eu") {
   if (!s.active) return;
@@ -172,7 +205,6 @@ export function publicView(s: State, now: number, data: DataClass = "eu") {
     offers,
   });
 }
-const ranks = ["speed", "everyday", "complex"];
 export function accountView(
   s: State,
   plan: Plan,
@@ -181,14 +213,14 @@ export function accountView(
   data: DataClass = "eu",
 ) {
   const projection = publicView(s, now, data);
-  if (!projection || !s.active) return;
+  if (!projection || !s.active || !Number.isSafeInteger(checked) || checked <= 0) return;
   const choices = s.active.selection;
   const picks = plan === "free" ? choices.free : choices.paid;
   return accountInventory.parse({
     ...projection,
     plan,
     checked,
-    fresh: fresh(checked, now),
+    fresh: fresh(checked, now) && now < projection.validUntil,
     offers: projection.offers.map((m) => ({
       ...m,
       access: plan === "free" && !choices.included.includes(m.id) ? "extra" : "included",
@@ -198,16 +230,15 @@ export function accountView(
 }
 export function summary(s: State, staff: number, checked: number, now: number) {
   if (!s.rules) return;
+  const bindings = eligible(s, now);
   return {
     release: s.active?.release ?? 0,
     checked,
     fresh: fresh(checked, now),
     policy: s.rules.revision,
     entries: entries(s.rules, s.source, now),
-    economical: eligible(s, now)
-      .filter((b) => b.route.economical)
-      .map((b) => b.model.id),
-    eligible: eligible(s, now).map((b) => b.model.id),
+    economical: bindings.filter((b) => b.route.economical).map((b) => b.model.id),
+    eligible: bindings.map((b) => b.model.id),
     waiting: Boolean(s.deferred),
     staged: s.stage?.staff === staff ? s.stage.selection : null,
     stagedPaid: s.stage?.staff === staff ? s.stage.bindings.map((b) => b.model.id) : [],
@@ -220,16 +251,9 @@ export function summary(s: State, staff: number, checked: number, now: number) {
   };
 }
 
-type Intent = {
-  offer: string;
-  plan: Plan;
-  input: number;
-  output: number;
-  funding: "included" | "extra";
-  version: number;
-  release: number;
-};
-export function resolve(s: State, checked: number, at: number, intent: Intent, data: DataClass) {
+export function resolve(s: State, checked: number, at: number, input: unknown, data: DataClass) {
+  const intent = admission.safeParse(input).data;
+  if (!intent) return;
   if (!fresh(checked, at) || s.version !== intent.version || s.active?.release !== intent.release)
     return;
   const binding = live(s, at, data).find((b) => b.model.id === intent.offer);

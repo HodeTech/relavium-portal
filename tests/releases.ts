@@ -5,16 +5,23 @@ import { bind, disposition, entries, families } from "../apps/api/src/publicatio
 import { compare, publicHealth } from "../apps/api/src/publication/readback.ts";
 import {
   accountView,
+  correct,
   live,
   publicView,
   publish,
   resolve,
 } from "../apps/api/src/publication/release.ts";
 import { receive, review } from "../apps/api/src/publication/review.ts";
-import { accountInventory, inventory, plan } from "../packages/contracts/src/catalog.ts";
+import {
+  accountInventory,
+  card,
+  selection as choicesContract,
+  inventory,
+  plan,
+} from "../packages/contracts/src/catalog.ts";
 import { deployments, instant, selection } from "./fixtures/deployments.ts";
 import { observe } from "./fixtures/observe.ts";
-import { approve, rehearsalReleases } from "./fixtures/releases.ts";
+import { promote as activate, approve, rehearsalReleases } from "./fixtures/releases.ts";
 
 function read(name: string, digest: string) {
   const raw = readFileSync(new URL(`./fixtures/${name}.ndjson`, import.meta.url), "utf8");
@@ -54,6 +61,13 @@ for (const [i, s] of Object.values(releases).entries()) {
     gateway: observe(s, instant, instant, i).gateway,
   };
   assert.deepEqual(compare(s, "free", instant, instant, seen), []);
+  assert.deepEqual(compare(s, "free", 0, instant, seen), ["stale"]);
+  const unexpected = { ...seen, other: true };
+  assert.deepEqual(compare(s, "free", instant, instant, unexpected), ["unexpected"]);
+  assert.deepEqual(publicHealth(s, instant, instant, { ...seen, families: [] }), {
+    reachable: true,
+    current: false,
+  });
   for (const k of Object.keys(seen))
     assert.deepEqual(compare(s, "free", instant, instant, { ...seen, [k]: null }), [k]);
   assert.deepEqual(publicHealth(s, instant, instant, seen), { reachable: true, current: true });
@@ -82,6 +96,10 @@ for (const [i, s] of Object.values(releases).entries()) {
       assert(resolve(s, instant, instant, intent, "eu"));
       for (const patch of [
         { version: version - 1 },
+        { plan: "invalid" },
+        { input: NaN },
+        { output: -1 },
+        { funding: "other" },
         { release: release - 1 },
         { input: model.context },
         { output: model.output + 1 },
@@ -145,6 +163,11 @@ const paused = review(staged, { kind: "suspend", id: "haiku" }, "owner", 1, inst
 assert(paused);
 assert.equal(publish(paused, promote, 1, instant, instant), undefined);
 for (const field of [
+  "metered",
+  "pilot",
+  "retention",
+  "subprocessors",
+  "approved",
   "noTraining",
   "dpa",
   "features",
@@ -161,6 +184,10 @@ for (const field of [
   assert(r);
   if (field === "quota") r.checks.quota = 0;
   else r.checks[field] = false;
+  assert.equal(
+    disposition(r, r.model, "eu", instant),
+    field === "noTraining" ? "training" : field === "cacheMeasured" ? "cache" : field,
+  );
   assert.equal(publish({ ...staged, rules }, promote, 1, instant, instant), undefined);
   const view = accountView({ ...fixed, rules }, "pro", instant, instant);
   assert(
@@ -175,7 +202,8 @@ const repeated = deployments();
 const original = repeated.routes.find((r) => r.model.id === "haiku" && r.primary);
 assert(original);
 repeated.routes.push({ ...original, id: "second" });
-assert(!live({ ...fixed, rules: repeated }, instant).some((b) => b.model.id === "haiku"));
+const overlapping = live({ ...fixed, rules: repeated }, instant);
+assert(overlapping.length > 0 && !overlapping.some((b) => b.model.id === "haiku"));
 for (const data of ["eu", "regulated"] as const)
   assert.equal(
     disposition(
@@ -216,7 +244,8 @@ const cut = receive(
   { ...later, models: later.models.map((m) => (m.id === "haiku" ? { ...m, stream: false } : m)) },
   1,
 );
-assert(!accountView(cut, "free", instant, instant)?.offers.some((m) => m.id === "haiku"));
+const visible = accountView(cut, "free", instant, instant);
+assert(visible && visible.offers.length > 0 && !visible.offers.some((m) => m.id === "haiku"));
 assert.equal(
   publish({ ...prepared, rules: { ...p, revision: 2 } }, stage, 1, instant, instant),
   undefined,
@@ -250,3 +279,143 @@ assert.equal(accountView(issued, "free", instant, instant)?.validUntil, instant 
 assert.equal(live(issued, instant + 100).length, 0);
 assert(!summary(issued, 1, instant, instant + 100)?.entries.some((e) => e.reason === "qualified"));
 assert.equal(publish(waiting, promote, 1, instant, instant + 100), undefined);
+
+// A display diff after a rejected reduction must not restore the original context.
+const capped = activate(approve(held));
+assert.equal(publicView(capped, instant)?.offers.find((m) => m.id === "luna")?.context, 64000);
+assert.equal(
+  accountView(capped, "pro", instant, instant)?.offers.find((m) => m.id === "luna")?.context,
+  64000,
+);
+const intent = {
+  offer: "luna",
+  input: 63999,
+  output: 1,
+  funding: "included",
+  plan: "free",
+  release: capped.active?.release,
+  version: capped.version,
+};
+assert(resolve(capped, instant, instant, intent, "eu"));
+assert.equal(resolve(capped, instant, instant, { ...intent, input: 64000 }, "eu"), undefined);
+const pausedActive = review(larger, { kind: "suspend", id: "haiku" }, "owner", 1, instant);
+assert(pausedActive);
+const renamed = receive(pausedActive, releases.corrected.source, 1);
+const deferred = correct(pausedActive, renamed, 1, instant, false);
+assert.equal(deferred.deferred, larger.active?.source);
+assert.equal(publish(deferred, stage, 1, instant, instant), undefined);
+const repeatedName = receive(deferred, later, 1);
+const heldAgain = correct(deferred, repeatedName, 1, instant, false);
+assert.equal(heldAgain.active?.release, 2);
+assert.equal(heldAgain.deferred, 13);
+for (const kind of ["approve", "reject"] as const) {
+  const updated = review(heldAgain, { kind }, "owner", 2, instant);
+  assert(updated && !updated.deferred);
+}
+const updated = correct(heldAgain, { ...heldAgain, version: heldAgain.version + 1 }, 1, instant);
+assert.equal(updated.active?.source, 17);
+assert.equal(updated.deferred, undefined);
+assert.deepEqual(updated.suspended, ["haiku"]);
+for (const s of [pausedActive, updated]) {
+  assert.equal(publicView(s, instant)?.offers.length, 5);
+  const view = accountView(s, "free", instant, instant);
+  assert(view && view.offers.length === 5 && !view.offers.some((m) => m.id === "haiku"));
+  assert.equal(
+    resolve(
+      s,
+      instant,
+      instant,
+      { ...intent, version: s.version, release: s.active?.release, offer: "haiku" },
+      "eu",
+    ),
+    undefined,
+  );
+}
+const resumed = review(updated, { kind: "resume", id: "haiku" }, "owner", 1, instant);
+assert(resumed && publicView(resumed, instant)?.offers.length === 6);
+assert.equal(live(resumed, instant).length, 6);
+
+// Rollback must actually change the picks, without restoring the retired offer.
+const changedPicks = { ...selection, free: [...selection.free].reverse() };
+const alternativeStage = publish(
+  prepared,
+  { kind: "stage", selection: changedPicks },
+  1,
+  instant,
+  instant,
+);
+assert(alternativeStage);
+assert.deepEqual(alternativeStage.active?.selection, selection);
+const changed = publish(alternativeStage, promote, 1, instant, instant);
+assert(changed);
+assert.deepEqual(changed.active?.selection, changedPicks);
+const recovered = activate(changed, true);
+assert.deepEqual(recovered.active?.selection, selection);
+assert.equal(recovered.active?.release, 5);
+assert.equal(live(recovered, instant).length, 5);
+assert(!live(recovered, instant).some((b) => b.model.id === "flash"));
+const priceChange = deployments();
+const price = priceChange.routes.find((r) => r.id === original.id)?.rates[0];
+assert(price);
+price.revision++;
+assert.equal(publish({ ...staged, rules: priceChange }, promote, 1, instant, instant), undefined);
+assert.equal(accountView(issued, "free", instant, instant + 100)?.fresh, false);
+assert.equal(publicView(issued, instant + 100)?.validUntil, instant + 100);
+assert(!card.safeParse({ ...cards[0]?.offers[0], context: 1, output: 2 }).success);
+assert(
+  !choicesContract.safeParse({ ...selection, included: [...selection.included, "luna"] }).success,
+);
+assert(!choicesContract.safeParse({ ...selection, free: ["opus", "haiku", "luna"] }).success);
+const qualified = board.find((e) => e.deployment === original.id);
+assert(qualified && qualified.reason === "qualified" && qualified.developer !== qualified.host);
+assert.deepEqual(qualified.evidence, {
+  primary: true,
+  region: "eu",
+  economical: true,
+  proof: "synthetic",
+  rate: 1,
+});
+const standby = { ...original, primary: false };
+assert.equal(disposition(standby, standby.model, "eu", instant), "alternate");
+assert.deepEqual(bind({ ...p, routes: [standby] }, [standby.model], instant), []);
+assert.equal(disposition(restricted, restricted.model, "general", instant), "qualified");
+for (const data of ["eu", "regulated"] as const) {
+  assert.equal(disposition(restricted, restricted.model, data, instant), "excluded");
+  assert.equal(
+    disposition(
+      { ...restricted, host: "deepseek-eu", model: original.model },
+      original.model,
+      data,
+      instant,
+    ),
+    "excluded",
+  );
+}
+
+// A later rate cannot mutate the in-flight receipt, even on a repeated finish.
+import { streams } from "../apps/gateway/src/catalog.ts";
+
+const calls = streams<{ revision: number }>();
+const access = {
+  device: "fixture",
+  scope: "private",
+  tenant: "personal",
+  payer: "owner",
+  extra: true,
+  plan: "free",
+} as const;
+const operation = crypto.randomUUID(),
+  attempt = crypto.randomUUID();
+const bound = { revision: 7 };
+assert(
+  calls.start(access, { ...intent, operation, attempt }, () => ({
+    rate: bound,
+    route: "local",
+    data: "eu",
+  })),
+);
+bound.revision = 8;
+const completed = calls.finish(access, operation, attempt, 1);
+assert(completed && completed.rate.revision === 7 && !completed.replay);
+assert.deepEqual(calls.finish(access, operation, attempt, 1), { ...completed, replay: true });
+assert.equal(calls.settled, 1);

@@ -75,7 +75,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     if (busy) return;
     drawer.current?.close();
     setPage(id);
-    if (id === "models" && navigator.onLine) void refresh();
+
     setDone("");
     setError("");
     if (id === area) heading.current?.focus();
@@ -170,7 +170,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
         {groups.map((items) => (
           <div key={items[0]}>
             {items
-              .filter((id) => id !== "models" || !sample)
+              .filter((id) => id !== "models" || (!sample && user.catalogEnabled))
               .map((id) => (
                 <button
                   type="button"
