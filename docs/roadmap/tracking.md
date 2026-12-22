@@ -62,15 +62,17 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P02
 
-**[Accounts, devices and staff access](p02-accounts.md)** · 5 tasks · [Isolated PR 2 follow-up](p02-review.md)
+**Isolated implementation complete · 5 of 5 · 2026-12-22.** [PR 2](https://github.com/HodeTech/relavium-portal/pull/2) merged into Master at `cfd2c51`. [Merge checks](p02-evidence.md#pr-2-merge-verification) cover the [review corrections](p02-review.md#review-of-bf0e0a1). The state column tracks full [task acceptance](p02-accounts.md#work-and-acceptance), including the direct inputs and [P00-07](entry-review.md#real-integration) before real connections.
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P02-01 Create and recover an account](p02-accounts.md#p02-01-create-and-recover-an-account) | P01-04, P01-05 | In progress | Codex · 2026-12-21 · [Account and restore](p02-evidence.md#handoff) · Portal · qualify issuers and [HodeMail login and recovery](p02-evidence.md#hodemail-preparation) |
-| [P02-02 Build localized onboarding](p02-accounts.md#p02-02-build-localized-onboarding) | P02-01 | In progress | Codex · 2026-12-21 · [EN/TR journeys](p02-evidence.md#handoff) · Portal · verify the supported client guide and completion source |
-| [P02-03 Provide device approval](p02-accounts.md#p02-03-provide-device-approval) | P02-01, P01-03 | In progress | Codex · 2026-12-21 · [Private grant](p02-evidence.md#handoff) · Portal · qualify the agreed device profile |
-| [P02-04 Manage sessions and sharing signals](p02-accounts.md#p02-04-manage-sessions-and-sharing-signals) | P02-03, P02-02 | In progress | Codex · 2026-12-21 · [Six clients](p02-evidence.md#handoff) · Portal · verify integrated limits and [HodeMail device notices](p02-evidence.md#hodemail-preparation) |
-| [P02-05 Separate staff privileges](p02-accounts.md#p02-05-separate-staff-privileges) | P02-01, P01-06 | In progress | Codex · 2026-12-21 · [Staff isolation](p02-evidence.md#handoff) · Portal · verify real staff authentication |
+**[Accounts, devices and staff access](p02-accounts.md)** · 5 tasks · Codex started all five on 2026-12-21.
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P02-01 Create and recover an account](p02-accounts.md#p02-01-create-and-recover-an-account) | P01-04, P01-05 | In progress | [Complete](p02-evidence.md#account-and-onboarding) | Portal · qualify GitHub and Google. Verify email sign-in and recovery with HodeMail. |
+| [P02-02 Build localized onboarding](p02-accounts.md#p02-02-build-localized-onboarding) | P02-01 | In progress | [Complete](p02-evidence.md#account-and-onboarding) | Portal and Relavium · check the shipped CLI guide and the switch to usage after the first successful Managed request. |
+| [P02-03 Provide device approval](p02-accounts.md#p02-03-provide-device-approval) | P02-01, P01-03 | In progress | [Complete](p02-evidence.md#device-and-staff-inputs) | Relavium and Portal · verify second-device approval, refusal, expiry, replay and host credential custody. |
+| [P02-04 Manage sessions and sharing signals](p02-accounts.md#p02-04-manage-sessions-and-sharing-signals) | P02-03, P02-02 | In progress | [Complete](p02-evidence.md#device-and-staff-inputs) | Portal and Relavium · verify shared limits and revocation on real calls, BYOK continuity and [HodeMail notices](handoffs.md#hodemail-in-parallel). |
+| [P02-05 Separate staff privileges](p02-accounts.md#p02-05-separate-staff-privileges) | P02-01, P01-06 | In progress | [Complete](p02-evidence.md#device-and-staff-inputs) | Portal · qualify staff sign-in, passkey recovery, grant withdrawal and audit against connected services. |
 
 ## P03
 
