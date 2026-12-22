@@ -419,3 +419,16 @@ const completed = calls.finish(access, operation, attempt, 1);
 assert(completed && completed.rate.revision === 7 && !completed.replay);
 assert.deepEqual(calls.finish(access, operation, attempt, 1), { ...completed, replay: true });
 assert.equal(calls.settled, 1);
+
+// Reducing output must not freeze an independently approved context increase.
+const combined = structuredClone(larger.source);
+const modified = combined.models.find((m) => m.id === "luna");
+const terms = deployments();
+const target = terms.routes.find((r) => r.model.id === "luna" && r.model.context === 256000);
+assert(modified && target);
+modified.output = 4096;
+target.model.output = 4096;
+const mixedApproval = approve({ ...receive(releases.initial, combined, 1), rules: terms });
+const adjusted = live(activate(mixedApproval), instant).find((b) => b.model.id === "luna");
+assert.equal(adjusted?.model.context, 256000);
+assert.equal(adjusted.model.output, 4096);

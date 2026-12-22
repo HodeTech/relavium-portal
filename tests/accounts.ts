@@ -89,10 +89,9 @@ async function identity() {
   assert.deepEqual((await account(browser)).inventory, empty);
   let stopped = false;
   services.catalog = async (signal) =>
-    new Promise((resolve) => {
+    new Promise(() => {
       signal.onabort = () => {
         stopped = true;
-        resolve(undefined);
       };
     });
   assert.equal((await account(browser)).inventory, undefined);

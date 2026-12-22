@@ -6,11 +6,18 @@ import {
   desk,
   modelId,
   type Technical,
-  technical,
 } from "@portal/contracts/catalog";
 import { z } from "zod";
 
 import { bundle, policy, release } from "./qualification.ts";
+
+const fields = ["tools", "reasoning", "cache", "media", "stream"] as const;
+const cap = z.strictObject({
+  id: modelId,
+  context: z.int().positive().optional(),
+  output: z.int().positive().optional(),
+  disabled: z.array(z.enum(fields)),
+});
 export const state = z.strictObject({
   version: z.int().positive(),
   denied: z.array(modelId).default([]),
@@ -33,10 +40,9 @@ export const state = z.strictObject({
   changes: desk.shape.changes,
   suspended: z.array(modelId),
   withdrawn: z.array(modelId),
-  limits: z.array(technical),
+  limits: z.array(cap),
 });
 export type State = z.infer<typeof state>;
-const fields = ["tools", "reasoning", "cache", "media", "stream"] as const;
 function classify(before: Technical | null, after: Technical | null): Difference["kind"] {
   if (!after || after.withdrawn) return "withdrawal";
   if (!before || before.withdrawn) return "addition";
@@ -67,13 +73,14 @@ export function differences(approved: Candidate | null, next: Candidate) {
   return result;
 }
 // A later proposal cannot lift a restriction on the active release.
-export function constrain(before: Technical, after: Technical) {
+export function constrain(before: Technical, limit: z.infer<typeof cap>) {
+  const context = Math.min(before.context, limit.context ?? before.context);
   const model = {
     ...before,
-    context: Math.min(before.context, after.context),
-    output: Math.min(before.output, after.output),
+    context,
+    output: Math.min(context, before.output, limit.output ?? before.output),
   };
-  for (const key of fields) model[key] &&= after[key];
+  for (const key of limit.disabled) model[key] = false;
   return model;
 }
 export function receive(current: State | undefined, source: Candidate, policy: number): State {
@@ -89,9 +96,16 @@ export function receive(current: State | undefined, source: Candidate, policy: n
     if (model.withdrawn) withdrawn.add(model.id);
     // The active binding already limits an unapproved increase. Retain actual
     // reductions separately so promotion cannot silently undo them.
-    if (old) limits.set(model.id, constrain(model, old));
-    else if (previous && classify(previous, model) === "restriction")
-      limits.set(model.id, constrain(model, previous));
+    if (!previous) continue;
+    const retained = { id: model.id, disabled: [] as z.infer<typeof cap>["disabled"], ...old };
+    for (const key of ["context", "output"] as const)
+      if (model[key] < previous[key])
+        retained[key] = Math.min(model[key], old?.[key] ?? model[key]);
+    retained.disabled = fields.filter(
+      (key) => old?.disabled.includes(key) || (previous[key] && !model[key]),
+    );
+    if (retained.context || retained.output || retained.disabled.length)
+      limits.set(model.id, retained);
   }
   const automatic =
     current?.decision?.policy === policy &&

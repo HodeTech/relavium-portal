@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { accountView, resolve } from "../../apps/api/src/publication/release.ts";
 import type { State } from "../../apps/api/src/publication/review.ts";
+import type { Capture } from "../../apps/api/src/publication/store.ts";
 import { streams } from "../../apps/gateway/src/catalog.ts";
 import {
   accountInventory,
@@ -81,6 +82,6 @@ export function observe(s: State, checked: number, at: number, index: number) {
   };
 }
 
-export function reading(s: State, checked: number, at: number, index: number) {
-  return { version: s.version, checked, seen: observe(s, checked, at, index) };
+export function reading({ candidate, sample, at }: Capture, index: number) {
+  return { ...sample, seen: observe(candidate, sample.checked, at, index) };
 }

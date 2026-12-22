@@ -20,8 +20,8 @@
   margin-top: 0.35rem;
 }
 .customer .model-toolbar button[aria-pressed="true"] {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
   background: var(--selected);
   border-color: var(--accent);
 }

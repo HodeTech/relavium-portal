@@ -16,7 +16,7 @@ import {
   summary,
   validUntil,
 } from "./release.ts";
-import { pending, receive, review, type State, state } from "./review.ts";
+import { constrain, pending, receive, review, type State, state } from "./review.ts";
 import { verifiedSource } from "./source.ts";
 
 async function limits(db: DB) {
@@ -157,7 +157,10 @@ export async function catalogView(db: DB, actor: string, owner: boolean, policy:
     suspended: current.suspended,
     withdrawn: current.withdrawn,
     models: current.source.models,
-    limits: current.limits,
+    limits: current.limits.flatMap((cap) => {
+      const model = current.source.models.find((m) => m.id === cap.id);
+      return model ? [constrain(model, cap)] : [];
+    }),
   });
 }
 type Command = Extract<StaffChange, { action: "catalog" }>;
@@ -241,7 +244,11 @@ export async function inspect(database: postgres.Sql) {
     await limits(db);
     await db.execute(sql`select revision from workforce.policy for share`);
     const s = (await head(db))?.current;
-    if (s?.active) return { s, checked: await comparisonTime(db, s), at: await clock(db) };
+    if (s?.active) {
+      const checked = await comparisonTime(db, s),
+        at = await clock(db);
+      return capture(db, s, s, checked, at, "readback");
+    }
   });
 }
 export async function snapshot<T>(
@@ -277,16 +284,31 @@ export function personal(database: postgres.Sql, signal?: AbortSignal) {
   );
 }
 
-type Reading = { version: number; checked: number; seen: Observations };
-async function inspected(db: DB, s: State, at: number, kind: "readback" | "preflight") {
+type Phase = "readback" | "preflight";
+type Sample = { version: number; checked: number; phase: Phase; previous: string };
+export type Capture = { candidate: State; at: number; sample: Sample };
+type Reading = Sample & { seen: Observations };
+async function capture(
+  db: DB,
+  head: State,
+  candidate: State,
+  checked: number,
+  at: number,
+  phase: Phase,
+): Promise<Capture> {
+  const { sequence } = await inspected(db, head, at, phase);
+  return { candidate, at, sample: { version: head.version, checked, phase, previous: sequence } };
+}
+async function inspected(db: DB, s: State, at: number, kind: Phase) {
   const table = kind === "readback" ? sql`workforce.readback` : sql`workforce.preflight`;
   const [row] = await db.execute(
-    sql`select floor(extract(epoch from checked)*1000)::float8 as at,valid_until::float8 as expires,to_jsonb(mismatch) as issues from ${table} where version=${s.version} order by sequence desc limit 1`,
+    sql`select sequence::text as sequence,floor(extract(epoch from checked)*1000)::float8 as at,valid_until::float8 as expires,to_jsonb(mismatch) as issues from ${table} where version=${s.version} order by sequence desc limit 1`,
   );
-  if (!row) return { at: 0, until: at, issues: ["missing"] };
+  if (!row) return { sequence: "0", at: 0, until: at, issues: ["missing"] };
   const time = z.int().parse(row.at);
   const until = Math.min(time + freshnessMs, z.int().parse(row.expires));
   return {
+    sequence: z.string().parse(row.sequence),
     at: time,
     until,
     issues: !fresh(time, at) || until <= at ? ["stale"] : z.array(z.string()).parse(row.issues),
@@ -302,7 +324,7 @@ export function preview(database: postgres.Sql) {
     const checked = await comparisonTime(db, s);
     const at = await clock(db);
     const candidate = publish(s, { kind: "promote" }, z.int().parse(staff?.revision), checked, at);
-    if (candidate) return { candidate, checked, at };
+    if (candidate) return capture(db, s, candidate, checked, at, "preflight");
   });
 }
 function record(database: postgres.Sql, reading: Reading, staged: boolean) {
@@ -317,7 +339,9 @@ function record(database: postgres.Sql, reading: Reading, staged: boolean) {
     const candidate = staged ? publish(s, { kind: "promote" }, policy, checked, now) : s;
     if (
       !candidate ||
-      reading.version !== candidate.version ||
+      reading.phase !== (staged ? "preflight" : "readback") ||
+      reading.version !== s.version ||
+      reading.previous !== (await inspected(db, s, now, reading.phase)).sequence ||
       reading.checked > checked ||
       !fresh(reading.checked, now)
     )

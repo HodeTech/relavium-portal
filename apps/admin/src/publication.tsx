@@ -73,7 +73,7 @@ const reasons: Record<string, string> = {
   pricing: "Fiyat",
   training: "Eğitim şartı",
   cache: "Önbellek",
-  accounting: "Ölçüm",
+  accounting: "Kullanım muhasebesi",
   retention: "Saklama",
   subprocessors: "Alt işleyenler",
   approved: "Onay",
@@ -143,7 +143,7 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
             : "Publishing and access changes require publish permission."}
         </p>
       )}
-      <p role="status">
+      <p role="status" className={r.mismatch.length ? "warn" : undefined}>
         {tr ? "Okuyucu kontrolü" : "Reader comparison"} ·{" "}
         {r.compared ? new Date(r.compared).toLocaleString(tr ? "tr-TR" : "en-US") : "—"} ·{" "}
         {r.mismatch.length ? r.mismatch.map(describe).join(", ") : tr ? "Uyumlu" : "Match"}

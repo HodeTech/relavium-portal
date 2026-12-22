@@ -37,7 +37,9 @@ export function Models({
   const [included, setIncluded] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [offline, setOffline] = useState(!navigator.onLine);
-  const [invalid, setInvalid] = useState(true);
+  const [revision, setRevision] = useState(1);
+  const [verified, setVerified] = useState(0);
+  const invalid = revision !== verified;
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const current = useRef(0);
@@ -49,16 +51,16 @@ export function Models({
     if (current.current === run) {
       setFailed(result === false);
       setLoading(false);
-      setInvalid(false);
+      setVerified(revision);
       setNow(Date.now());
     }
-  }, [busy, refresh]);
+  }, [busy, refresh, revision]);
   useEffect(() => {
     if (invalid && !offline) void check();
   }, [invalid, offline, check]);
   useEffect(() => {
     function invalidate() {
-      setInvalid(true);
+      setRevision((value) => value + 1);
     }
     function connectivity() {
       setOffline(!navigator.onLine);
@@ -84,7 +86,7 @@ export function Models({
     if (remaining <= 0 || remaining > freshnessMs) return;
     const id = setTimeout(() => {
       setNow(Date.now());
-      setInvalid(true);
+      setRevision((value) => value + 1);
     }, remaining);
     return () => clearTimeout(id);
   }, [deadline]);
@@ -96,6 +98,7 @@ export function Models({
     !failed &&
     data.checked <= Date.now() &&
     Date.now() < deadline;
+  const unavailable = !fresh && (offline || failed || (!invalid && !loading));
   const index = tr ? 1 : 0;
   const number = (n: number) => n.toLocaleString(tr ? "tr-TR" : "en-US");
   const offers =
@@ -127,9 +130,19 @@ export function Models({
       <div className="model-toolbar">
         <label>
           {tr ? "Model ara" : "Search models"}
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input
+            disabled={unavailable}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </label>
-        <button type="button" aria-pressed={included} onClick={() => setIncluded(!included)}>
+        <button
+          type="button"
+          disabled={unavailable}
+          aria-pressed={included}
+          onClick={() => setIncluded(!included)}
+        >
           {tr ? "Yalnızca plana dahil" : "Included only"}
         </button>
         {fresh && (

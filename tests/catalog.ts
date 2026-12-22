@@ -49,7 +49,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const sample = async (index: number) => {
     const entry = await inspect(db);
     assert(entry);
-    return reading(entry.s, entry.checked, entry.at, index);
+    return reading(entry, index);
   };
   const verifyActive = async (index: number) => {
     const measured = await sample(index);
@@ -209,7 +209,16 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   await act({ kind: "suspend", id: "luna" });
   assert.deepEqual((await view()).catalog?.suspended, ["luna"]);
   await act({ kind: "resume", id: "luna" });
-  assert.deepEqual(await recordReadback(db, { version: 0, checked: 0, seen: {} }), ["unpublished"]);
+  assert.deepEqual(
+    await recordReadback(db, {
+      phase: "readback",
+      previous: "0",
+      version: 0,
+      checked: 0,
+      seen: {},
+    }),
+    ["unpublished"],
+  );
   await act(stage);
   const promote = { kind: "promote" } as const;
   const obsolete = await command(promote);
@@ -220,10 +229,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await request(await command(promote), owner)).status, 409);
   const initialStage = await preview(db);
   assert(initialStage);
-  assert.deepEqual(
-    await preflight(db, reading(initialStage.candidate, initialStage.checked, initialStage.at, 0)),
-    [],
-  );
+  assert.deepEqual(await preflight(db, reading(initialStage, 0)), []);
   await act(promote);
   assert.equal(await personal(db), undefined);
   await verifyActive(0);
@@ -309,30 +315,37 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await request(await command(promote), owner)).status, 409);
   const staged = await preview(db);
   assert(staged);
-  const stagedView = reading(staged.candidate, staged.checked, staged.at, 2);
+  const stagedView = reading(staged, 2);
+  const nextStage = async () => {
+    const entry = await preview(db);
+    assert(entry);
+    return reading(entry, 2);
+  };
   const live = await sample(1);
   assert.deepEqual(await recordReadback(db, { ...live, seen: { ...live.seen, cli: null } }), [
     "cli",
   ]);
   assert.deepEqual(await preflight(db, stagedView), []);
   assert.equal((await request(await command(promote), owner)).status, 409);
+  const repair = await sample(1);
   await ingest(db, row(13), "poll");
-  assert.deepEqual(await recordReadback(db, live), []);
+  assert.deepEqual(await recordReadback(db, live), ["stale"]);
+  assert.deepEqual(await recordReadback(db, repair), []);
   assert.equal(await limit(), 128000);
   await root`insert into workforce.preflight(version,valid_until,mismatch) values(${staged.candidate.version - 1},1,'{}')`;
   assert.equal((await request(await command(promote), owner)).status, 409);
-  assert(stagedView);
-  assert.deepEqual(
-    await preflight(db, { ...stagedView, seen: { ...stagedView.seen, cli: null } }),
-    ["cli"],
-  );
+  const badCli = await nextStage();
+  assert.deepEqual(await preflight(db, { ...badCli, seen: { ...badCli.seen, cli: null } }), [
+    "cli",
+  ]);
   assert.equal((await request(await command(promote), owner)).status, 409);
-  assert.deepEqual(
-    await preflight(db, { ...stagedView, seen: { ...stagedView.seen, paid: null } }),
-    ["paid"],
-  );
+  const badPaid = await nextStage();
+  assert.deepEqual(await preflight(db, { ...badPaid, seen: { ...badPaid.seen, paid: null } }), [
+    "paid",
+  ]);
   assert.equal((await view()).catalog?.publication?.canPromote, false);
-  assert.deepEqual(await preflight(db, stagedView), []);
+  const checkedStage = await nextStage();
+  assert.deepEqual(await preflight(db, checkedStage), []);
   assert.equal((await view()).catalog?.publication?.canPromote, true);
   const candidate = await command(promote);
   await root`create function fail_promotion() returns trigger language plpgsql as $$ begin if new.event='promote' then raise exception 'building'; end if;return new;end $$`;
@@ -344,7 +357,10 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await request(candidate, owner)).status, 200);
   assert.deepEqual(await recordReadback(db, live), ["stale"]);
   assert.equal(await personal(db), undefined);
-  const before = await verifyActive(2);
+  assert.deepEqual(await recordReadback(db, checkedStage), ["stale"]);
+  assert.equal(await personal(db), undefined);
+  await verifyActive(2);
+  const before = await sample(2);
   assert.equal(await limit(), 256000);
   assert.deepEqual(await recordReadback(db, { ...before, seen: { ...before.seen, count: 0 } }), [
     "count",
@@ -358,7 +374,8 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   ]);
   assert.equal((await view()).catalog?.publication?.waiting, true);
   assert.equal(await personal(db), undefined);
-  assert.deepEqual(await recordReadback(db, delayed), []);
+  assert.deepEqual(await recordReadback(db, delayed), ["stale"]);
+  await verifyActive(2);
   assert.equal(await personal(db), undefined);
   await verifyActive(3);
   const corrected = await personal(db);
@@ -456,7 +473,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
     "cli",
   ]);
   assert.deepEqual((await view()).catalog?.publication?.mismatch, ["cli"]);
-  assert.deepEqual(await recordReadback(db, seen), []);
+  await verifyActive(5);
   const last = (await view()).catalog;
   assert.deepEqual(last?.publication?.mismatch, []);
   assert.equal(last?.status, "pending");

@@ -58,23 +58,21 @@ async function optionalInventory(services: LocalServices) {
   const count = pendingCatalog.get(services) ?? 0;
   if (!services.catalog || count >= 3) return;
   const control = new AbortController();
-  const timer = setTimeout(() => control.abort(), 500);
+  const expired = Promise.withResolvers<undefined>();
+  const timer = setTimeout(() => {
+    expired.resolve(undefined);
+    control.abort();
+  }, 500);
   pendingCatalog.set(services, count + 1);
   try {
     const read = Promise.resolve()
       .then(() => services.catalog?.(control.signal))
       .finally(() => pendingCatalog.set(services, (pendingCatalog.get(services) ?? 1) - 1));
-    return await Promise.race([
-      read,
-      new Promise<undefined>((resolve) => {
-        control.signal.onabort = () => resolve(undefined);
-      }),
-    ]);
+    return await Promise.race([read, expired.promise]);
   } catch {
     return;
   } finally {
     clearTimeout(timer);
-    control.signal.onabort = null;
   }
 }
 export function endpoint(

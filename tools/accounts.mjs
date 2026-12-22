@@ -75,13 +75,10 @@ const { api, offer, messages, request, services } = lab(db);
 services.catalog = (signal) => personal(staff, signal);
 async function verifyInventory() {
   const active = await inspect(staff);
-  assert(active?.s.active);
+  assert(active?.candidate.active);
   // After restore the final three frozen rows cover the withdrawal, publication and rollback.
   assert.deepEqual(
-    await recordReadback(
-      staff,
-      reading(active.s, active.checked, active.at, active.s.active.release + 2),
-    ),
+    await recordReadback(staff, reading(active, active.candidate.active.release + 2)),
     [],
   );
 }
@@ -115,15 +112,23 @@ async function privateRequest(route, service, delivery) {
     headers: await req.allHeaders(),
     body: req.postDataBuffer(),
   });
+  if (action === "view" && delivery.captured) {
+    const pending = delivery.captured;
+    delivery.captured = undefined;
+    pending.ready.resolve();
+    await pending.resume.promise;
+    const stale = await res.json();
+    delete stale.inventory;
+    await route.fulfill({ status: 200, json: stale });
+    pending.sent.resolve();
+    return;
+  }
   if (action === "catalog" && res.ok) {
     const staged = await preview(staff);
     await verifyInventory();
     if (staged)
       assert.deepEqual(
-        await preflight(
-          staff,
-          reading(staged.candidate, staged.checked, staged.at, staged.candidate.active.release + 2),
-        ),
+        await preflight(staff, reading(staged, staged.candidate.active.release + 2)),
         [],
       );
     await signalChange();
@@ -344,6 +349,24 @@ async function customer(browser, tr, width) {
   await heading(models);
   const search = page.getByLabel(tr ? "Model ara" : "Search models");
   await page.locator(".model-list summary").first().waitFor();
+  if (tr && width === 320) {
+    const captured = {
+      ready: Promise.withResolvers(),
+      resume: Promise.withResolvers(),
+      sent: Promise.withResolvers(),
+    };
+    delivery.captured = captured;
+    await signalChange();
+    await captured.ready.promise;
+    await signalChange();
+    await page.locator(".model-list summary").first().waitFor();
+    captured.resume.resolve();
+    await captured.sent.promise;
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    assert.equal(await page.locator(".model-list summary").count(), 5);
+  }
   const resumeCatalog = await holdRead(delivery, signalChange);
   assert.equal(await page.locator(".model-list summary").count(), 0);
   resumeCatalog();

@@ -12,27 +12,29 @@ export function reconciliation(
     if (running) return "idle";
     running = true;
     const controller = new AbortController();
-    const cancel = () => controller.abort();
+    const stopped = Promise.withResolvers<undefined>();
+    const cancel = () => {
+      stopped.resolve(undefined);
+      controller.abort();
+    };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const now = clock();
+      if (stop?.aborted) return "idle";
       if (now < due || !Number.isSafeInteger(now)) return "idle";
       due = now + 60_000;
       stop?.addEventListener("abort", cancel, { once: true });
       timer = setTimeout(cancel, timeout);
       const signal = controller.signal;
-      const stopped = new Promise<undefined>((resolve) => {
-        signal.onabort = () => resolve(undefined);
-      });
-      const bytes = await Promise.race([read(signal), stopped]);
+
+      const bytes = await Promise.race([read(signal), stopped.promise]);
       if (!bytes || signal.aborted) return "unavailable";
-      const result = await Promise.race([compare(bytes, signal), stopped]);
+      const result = await Promise.race([compare(bytes, signal), stopped.promise]);
       return signal.aborted ? "unavailable" : (result ?? "unavailable");
     } catch {
       return "unavailable";
     } finally {
       clearTimeout(timer);
-      controller.signal.onabort = null;
       stop?.removeEventListener("abort", cancel);
       running = false;
     }

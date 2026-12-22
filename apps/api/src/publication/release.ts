@@ -70,10 +70,8 @@ function activate(s: State, next: NonNullable<State["stage"]>, at: number): Stat
     denied: [],
     deferred: undefined,
     active: { ...next, release: (s.active?.release ?? 0) + 1, at },
-    limits: s.limits.map((cap) => {
-      const model = s.source.models.find((m) => m.id === cap.id);
-      return model ? constrain(model, cap) : cap;
-    }),
+    // Retained caps apply to every live read. Keep exact approved definitions for route matching.
+    limits: s.limits,
   };
 }
 export function publish(

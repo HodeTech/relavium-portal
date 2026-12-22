@@ -185,3 +185,17 @@ await started.promise;
 stopRead.abort();
 assert.equal(await pendingRead, "unavailable");
 assert.equal(comparisons, 0);
+
+const ignored = reconciliation(
+  () => 0,
+  async (signal) =>
+    new Promise<Uint8Array>(() => {
+      signal.onabort = () => {
+        comparisons++;
+      };
+    }),
+  async () => "unexpected",
+  10,
+);
+assert.equal(await ignored(), "unavailable");
+assert.equal(comparisons, 1);
