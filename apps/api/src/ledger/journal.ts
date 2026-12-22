@@ -75,13 +75,42 @@ function edit(b: Book, c: Input<"policy">, at: number) {
     p.fallback = d.enabled;
     p.monthly = d.monthlyUSD;
   }
+  if (d.control === "extra" && !d.enabled) b.revokedExtra = p.revision;
+  if (d.control === "fallback" && !d.enabled) b.revokedFallback = p.revision;
   p.at = at;
   p.revision++;
 }
-export function apply(b: Book, { input: c, at }: Event) {
+function economicKey(c: Event["input"]) {
+  switch (c.type) {
+    case "purchase":
+    case "grant":
+      return `${c.type}/${c.origin}`;
+    case "file":
+      return `file/${c.claim}`;
+    case "refund":
+      return `refund/${c.reference}`;
+    case "correct":
+      return `correct/${c.attempt}/${c.lot}`;
+    case "settle":
+      return `settle/${c.attempt}`;
+    default:
+      return null;
+  }
+}
+export function apply(b: Book, { input: c, at, id }: Event) {
   requireThat(at >= b.at, "clock");
   b.at = at;
   b.seq++;
+  const key = economicKey(c);
+  if (key) {
+    const prior = b.effects.get(key),
+      intent = JSON.stringify(c);
+    if (prior) {
+      requireThat(prior.intent === intent);
+      return { duplicateOf: prior.id };
+    }
+    b.effects.set(key, { intent, id });
+  }
   switch (c.type) {
     case "term":
     case "renew":
@@ -108,6 +137,7 @@ export function apply(b: Book, { input: c, at }: Event) {
         plan: a.plan,
         rate: a.rate.revision,
         maximum: a.maximum,
+        sentPolicy: a.sentPolicy,
         parts: a.parts,
         actual: a.actual,
         receipt: a.settlement?.receipt,

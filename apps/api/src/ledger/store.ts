@@ -34,12 +34,13 @@ export async function append(
     requireThat(prev.actor === actor && JSON.stringify(prev.input) === JSON.stringify(e.input));
     return false;
   }
-  const result = JSON.stringify(apply(book, e));
+  const outcome = apply(book, e);
+  const result = JSON.stringify(outcome);
   const body = JSON.stringify(e);
   await db.execute(
     sql`insert into metering.journal(scope,sequence,body,result) values(${scope},${book.seq},${body},${result})`,
   );
-  return true;
+  return !!outcome && !("duplicateOf" in outcome);
 }
 // Trusted private producers supply verified funding, route and delivery evidence.
 // The browser can only submit a scoped policy change via its authenticated service.
@@ -82,10 +83,6 @@ export function meter(client: postgres.Sql, cache: Mirror, clock: () => number) 
         const before = projection(history.book);
         const now = time.parse(clock());
         const old = c.type === "settle" ? history.book.attempts.get(c.attempt) : undefined;
-        if (old?.settlement && !history.prior.has(id)) {
-          requireThat(JSON.stringify(c) === JSON.stringify(old.settlement));
-          return { fresh: false, send: false, settlement: old.actual };
-        }
         if (!(await append(db, s, history, device ?? actor, id, c, now)))
           return { fresh: false, send: false, settlement: old?.actual };
         const after = projection(history.book);

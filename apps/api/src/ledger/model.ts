@@ -124,6 +124,7 @@ export type Attempt = {
   deadline: number;
   status: "reserved" | "unknown" | "sent" | "cancelled" | "void" | "settled";
   candidate?: number;
+  sentPolicy?: number;
   service?: number;
   actual?: Measurement;
   settlement?: Input<"settle">;
@@ -132,10 +133,13 @@ export function empty() {
   return {
     seq: 0,
     holdsRevision: 0,
+    revokedExtra: 0,
+    revokedFallback: 0,
     at: 0,
     term: undefined as Term | undefined,
     paused: undefined as { term: Term; since: number } | undefined,
     terms: new Set<string>(),
+    effects: new Map<string, { intent: string; id: string }>(),
     origins: new Set<string>(),
     proofs: new Set<string>(),
     rates: new Map<string, string>(),

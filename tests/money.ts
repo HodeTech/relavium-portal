@@ -162,7 +162,8 @@ function lots() {
     amountUSD: "1.000000",
   };
   x.write(fix);
-  assert.throws(() => x.write(fix));
+  x.write(fix);
+  assert.throws(() => x.write({ ...fix, amountUSD: "0.500000" }));
   assert.equal(x.book().lots.get("cash")?.restored, 10000000);
   assert.throws(() => x.write({ type: "file", lot: "cash", claim: "case" }), /consumed/);
   assert.throws(() => x.write({ type: "file", lot: "a", claim: "case" }), /lot/);
@@ -195,7 +196,8 @@ function refunds() {
     if (result === "abort") {
       s.write({ type: "cancel", ...target(r) }, epoch + 3);
       s.write(refund, epoch + 8 * day);
-      assert.throws(() => s.write(refund, epoch + 8 * day));
+      s.write(refund, epoch + 8 * day);
+      assert.throws(() => s.write({ ...refund, reference: "again" }, epoch + 8 * day));
     } else {
       if (result === "consumed") s.write(settle(r), epoch + 3);
       assert.throws(() => s.write(refund, epoch + 8 * day));
@@ -255,6 +257,26 @@ function regressions() {
 }
 export function examples() {
   regressions();
+  const x = simulation();
+  x.write(purchase());
+  x.write(enable);
+  const inc = request(device, "inc", 18750, epoch, "eligible", 2);
+  x.write(inc);
+  x.write({ type: "policy", expected: 2, change: { control: "daily", capUSD: "3.000000" } });
+  x.write(dispatch(inc));
+  x.write(settle(inc));
+  x.write(grant("gift", "promotion", 7, "1.000000"));
+  const gift = request(device, "gift", 10, epoch, "eligible", 3);
+  x.write(gift);
+  x.write({ type: "policy", expected: 3, change: { control: "daily", capUSD: null } });
+  x.write(dispatch(gift));
+  x.write(settle(gift));
+  const cash = request(device, "cash", 10, epoch, "manual", 4);
+  x.write(cash);
+  x.write({ type: "policy", expected: 4, change: { control: "extra", enabled: false } });
+  assert.throws(() => x.write(dispatch(cash)), /policy/);
+  x.write({ type: "policy", expected: 5, change: { control: "extra", enabled: true } });
+  assert.throws(() => x.write(dispatch(cash)), /policy/);
   prices();
   clocks();
   lots();

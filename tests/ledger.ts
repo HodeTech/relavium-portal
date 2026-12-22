@@ -87,6 +87,20 @@ async function races() {
   ]);
   assert.equal(race.filter((x) => x.status === "fulfilled").length, 1);
   const win = race[0]?.status === "fulfilled" ? r : q;
+  const failed = meter(
+    db,
+    {
+      ...cache,
+      get: async () => {
+        throw new Error("lost ack");
+      },
+    },
+    () => now,
+  );
+  await assert.rejects(failed.record(owner, "send", dispatch(win)), /lost ack/);
+  assert.equal((await a.inspect(owner)).attempts.get(win.attempt)?.status, "reserved");
+  await assert.rejects(a.record(owner, "send", dispatch(win)), /cache/);
+  await a.repair(owner);
   const sends = await Promise.all([
     a.record(owner, "send", dispatch(win)),
     b.record(owner, "send", dispatch(win)),
@@ -128,11 +142,11 @@ async function races() {
     verifiedOvercharge: "4.000000",
     amountUSD: "2.000000",
   };
-  const corrections = await Promise.allSettled([
+  const corrections = await Promise.all([
     correct.record(owner, "adjust", change),
     correct.record(owner, "repeat", change),
   ]);
-  assert.equal(corrections.filter((x) => x.status === "fulfilled").length, 1);
+  assert.equal(corrections.filter((x) => x.fresh).length, 1);
   assert.equal((await a.inspect(owner)).lots.get("cash")?.restored, 20000000);
   await assert.rejects(a.record(owner, "bill-different", settle(second)));
   assert.equal(periods(await a.inspect(owner), now).daily.paid, 60000000);
@@ -153,6 +167,11 @@ async function races() {
     a.record(owner, "more", request(one, "more", 1, now, "eligible", 2)),
     /pending/,
   );
+  const independent = request(one, "separate", 1, now, "manual", 2);
+  await b.record(owner, "other-funds", independent);
+  await b.record(owner, "send-other", dispatch(independent));
+  await b.record(owner, "other-result", settle(independent, 0));
+  assert.ok(windows(await a.inspect(owner), now).uncertain);
   const pro = await seed("pro");
   const [d, e] = await devices("pro");
   const aPro = service("pro", "gateway"),
@@ -191,6 +210,7 @@ async function restore() {
   assert.equal((await a.inspect(s)).operations.get("pending")?.status, "unknown");
   assert.equal((await root`select from identity.session`).length, 0);
   await root`update identity.member set active=false where principal='left'`;
+  await assert.rejects(b.record(s, "redelivery", settle(pending)));
   await b.record(s, "paid", settle(pending));
   await root`update identity.member set active=true where principal='left'`;
   const book = await a.inspect(s);

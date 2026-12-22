@@ -83,7 +83,13 @@ function submit(b: Book, a: Attempt, c: Input<"dispatch">, now: number) {
       price(b, r, now).revision === a.rate.revision,
     "route",
   );
-  requireThat(b.policy.revision === r.policy, "policy");
+  if (a.parts.some((p) => b.lots.get(p.lot)?.source === "purchased")) {
+    requireThat(
+      r.policy > b.revokedExtra && (r.route.mode !== "fallback" || r.policy > b.revokedFallback),
+      "policy",
+    );
+  }
+  a.sentPolicy = b.policy.revision;
   const parts = select(b, r, a.maximum, now, a);
   requireThat(JSON.stringify(parts) === JSON.stringify(a.parts), "payer");
   a.status = "unknown";

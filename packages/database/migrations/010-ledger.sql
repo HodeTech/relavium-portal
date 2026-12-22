@@ -19,7 +19,7 @@ ALTER TABLE metering.journal FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION metering.bound(target uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
  SET search_path=pg_catalog,pg_temp AS $$
  SELECT pilot.authorized(target,'p_gateway') OR pilot.authorized(target,'p_receipts')
- OR pilot.authorized(target,'p_correct') OR pilot.authorized(target,'p_account')
+ OR pilot.authorized(target,'p_worker') OR pilot.authorized(target,'p_correct') OR pilot.authorized(target,'p_account')
 $$;
 REVOKE ALL ON FUNCTION metering.bound(uuid) FROM PUBLIC;
 CREATE POLICY scoped ON metering.journal USING (metering.bound(scope));
@@ -29,7 +29,8 @@ DECLARE person text; purpose name;
 BEGIN
  purpose:=CASE
  WHEN action IN ('term','renew','pause','restore','policy') THEN 'p_account'
- WHEN action IN ('purchase','grant','file','refund') THEN 'p_receipts'
+ WHEN action='grant' THEN 'p_worker'
+ WHEN action IN ('purchase','file','refund') THEN 'p_receipts'
  WHEN action='correct' THEN 'p_correct'
  WHEN action IN ('inspect','repair','reserve','dispatch','sent','void','cancel','settle') THEN 'p_gateway'
  END;
@@ -58,8 +59,8 @@ END
 $$;
 CREATE TRIGGER writer BEFORE INSERT ON metering.journal FOR EACH ROW EXECUTE FUNCTION metering.check_writer();
 REVOKE ALL ON FUNCTION metering.check_writer(),metering.authorize(uuid,uuid,text) FROM PUBLIC;
-GRANT USAGE ON SCHEMA metering TO p_gateway,p_receipts,p_correct,p_account;
-GRANT EXECUTE ON FUNCTION metering.bound(uuid),metering.authorize(uuid,uuid,text) TO p_gateway,p_receipts,p_correct,p_account;
-GRANT SELECT,INSERT ON metering.journal TO p_gateway,p_receipts,p_correct,p_account;
+GRANT USAGE ON SCHEMA metering TO p_gateway,p_receipts,p_correct,p_account,p_worker;
+GRANT EXECUTE ON FUNCTION metering.bound(uuid),metering.authorize(uuid,uuid,text) TO p_gateway,p_receipts,p_correct,p_account,p_worker;
+GRANT SELECT,INSERT ON metering.journal TO p_gateway,p_receipts,p_correct,p_account,p_worker;
 END
 $migration$;

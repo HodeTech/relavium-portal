@@ -100,7 +100,7 @@ export function select(
   const w = windows(b, now, except);
   const { mode, freeUnavailable } = r.route;
   const fallback = mode === "fallback";
-  requireThat(!w.uncertain, "pending");
+  requireThat(mode === "manual" || !w.uncertain, "pending");
   if (mode === "eligible" && !w.exhausted) {
     requireThat(w.available >= provider, "smaller");
     return [];
