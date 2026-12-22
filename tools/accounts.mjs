@@ -397,6 +397,8 @@ async function customer(browser, tr, width) {
   }
   await peer.getByRole("heading", { name: setup, level: 1 }).waitFor();
   await heading(setup);
+  // Device tests advance the clock for the entire browser context.
+  await peer.close();
   await deviceBrowser(page, button, heading, fits, tr, `new${email}`, delivery, login);
   await page.context().clearCookies();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));

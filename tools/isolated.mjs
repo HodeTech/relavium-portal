@@ -113,6 +113,9 @@ async function withWriter(bin, dir, test, ...args) {
 function browser(file, ...args) {
   // The account suite runs staff and four customer journeys sequentially on one restored writer.
   const accounts = file === "tools/accounts.mjs";
+  const chrome = process.env.PORTAL_BROWSER === "chrome";
+  // Hosted Chrome took up to 63 seconds per journey. Keep individual action deadlines intact.
+  const accountTimeout = chrome ? 360_000 : 240_000;
   const browsers =
     process.env.PLAYWRIGHT_BROWSERS_PATH ||
     resolve(
@@ -131,11 +134,11 @@ function browser(file, ...args) {
       env: {
         ...env,
         PLAYWRIGHT_BROWSERS_PATH: browsers,
-        ...(process.env.PORTAL_BROWSER === "chrome" ? { PORTAL_BROWSER: "chrome" } : {}),
+        ...(chrome ? { PORTAL_BROWSER: "chrome" } : {}),
       },
       stdio: "inherit",
     },
-    accounts ? 240000 : 30000,
+    accounts ? accountTimeout : 30000,
   );
 }
 try {
