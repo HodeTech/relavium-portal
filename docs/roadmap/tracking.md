@@ -41,7 +41,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P00-03 Qualify provider rights](p00-entry-conditions.md#p00-03-qualify-provider-rights) | — | Owner review | — |
 | [P00-04 Document data and operating controls](p00-entry-conditions.md#p00-04-document-data-and-operating-controls) | P00-01, P00-03 | Planned | — |
 | [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Accepted | Codex · 2026-12-22 · [R5-00 handoff](p00-reconciliation.md) · two independent review rounds, shared amendments remain with Relavium |
-| [P00-06 Settle financial edge cases](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) | P00-01, P00-02, P00-05 | Planned | — |
+| [P00-06 Settle financial edge cases](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) | P00-01, P00-02, P00-05 | In progress | Codex · 2026-12-23 · [Owner decisions K1–K5](../decisions/0016-individual-pilot-policy.md) · Owner and Portal to verify seller scope, merchant terms and [signed examples](verification.md#individual-pilot-policy-checks). |
 | [P00-07 Check Product Phase 1 and R1](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) | P00-01, P00-02, P00-03, P00-04, P00-05, P00-06, R5-00 | Planned | — |
 | [P00-08 Authorize isolated development](p00-entry-conditions.md#p00-08-authorize-isolated-development) | — | Accepted | [Owner decision · 2026-12-19](../decisions/0007-isolated-development.md) · scope only |
 
@@ -100,11 +100,11 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Owner and Portal · close P00-06, replay signed examples and qualify binding deployment rates. |
 | [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · reconcile verified purchases, grant origins, adjustments and refund evidence with the approved posting rules. |
 | [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · verify approved anchors, calendar, renewals and F14 restoration with the accepted account service. |
-| [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · replay the signed precision, tie and shortfall examples before relying on funding decisions. |
+| [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · verify K3 posting order on exact ties, shortfall refusal and signed precision examples against the [policy comparison](p04-evidence.md#owner-policy-comparison). |
 | [P04-05 Reserve and settle once](p04-usage-ledger.md#p04-05-reserve-and-settle-once) | P04-04, P01-06 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · qualify durability, gateway status proofs, Redis failover and recovery under production constraints. |
 | [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · compare R5-11 and P08-01 with the same account and term. Replace payment examples at P06-06. |
 | [P04-07 Track Free costs and exceptions](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Portal · reconcile actual usage and late corrections and qualify operator notification delivery. |
-| [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · agree the R5-00 intervention and repeat the scenarios under the reviewed policy. |
+| [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · qualify [K6](p00-reconciliation.md#owner-direction-for-r5-00) limits, series isolation and recovery, then repeat the scenarios. |
 
 ## P05
 
@@ -230,7 +230,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [R5-00 Reconcile product decisions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) | P00-05 | Planned | — |
+| [R5-00 Reconcile product decisions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) | P00-05 | In progress | Codex · 2026-12-23 · [Owner direction and K6 handoff](p00-reconciliation.md#owner-direction-for-r5-00) · Relavium to reconcile shared clauses and qualify daily protection with Portal. |
 | [R5-01 Baseline the client and assign contracts](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts) | P00-08 | In progress | Codex · 2026-12-19 · [Source baseline and scope](p01-evidence.md#relavium-account-reader) · [Relavium · qualify the MVP tag and hosts](handoffs.md#resume-after-the-relavium-mvp) |
 | [R5-02 Define the official provider reader](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-02-define-the-official-provider-reader) | R5-01 | In progress | Codex · 2026-12-22 · Relavium · [isolated examples](p03-evidence.md) |
 | [R5-03 Resolve and persist model choices](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-03-resolve-and-persist-model-choices) | R5-02, P01-03 | Planned | — |

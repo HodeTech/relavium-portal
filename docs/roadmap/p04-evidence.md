@@ -54,6 +54,14 @@ Each step had a committed implementation, two independent rounds with fresh agen
 
 The documentation check covered local links and anchors, rendered tables, 116 tasks including conditional prerequisites, 34 cross-repository edges, 136 product mappings and 48 scenario numbers. The 13 skill entries and the compatibility entry resolved. These are structural checks only.
 
+## Owner policy comparison
+
+**2026-12-23 · Codex · Portal `cee324b` · Node 22.23.1 · isolated synthetic accounts.** After [K1–K6 approval](../decisions/0016-individual-pilot-policy.md), reran [money examples](../../tests/money.ts) and [limits](../../tests/limits.ts). Both passed for the original behavior. Compared the [new examples](verification.md#individual-pilot-policy-checks) with the existing writer. These observations preserve the original verdicts and identify the checks to repeat.
+
+- **P04-01/03.** January 31 clamped and returned to March 31 for 2027 and 2028. The [private account desk](../../apps/api/src/ledger/desks.ts) takes the identity creation time. Verify first membership activation independently. The current fixed units cannot represent the fractional K2 example.
+- **P04-04.** With $0.03 of included room, the writer refused a $0.05 maximum. After exhaustion a $0.02 grant plus $0.10 purchased succeeded and $0.09 purchased room refused the same request. [Equal timestamps](../../apps/api/src/ledger/funds.ts) still refused both a grant tie and a purchase tie. Verify durable posting order before accepting K3.
+- **P04-08.** Three $0.0001 attempts did not qualify for the explicit [fixture](../../apps/api/src/ledger/controls.ts) alone. With $0.0297 of unrelated activity, the same three references qualified on explicit submission. No automatic incident occurred. Portal and Relavium must repeat the scoped containment and recovery checks after R5-00.
+
 ## Workflow and handoff
 
 The previous review checklist missed an existing receipt crossing schema expansion and a partial grant crossing the smallest charge. Added both checks plus cache acknowledgement loss to [money review](../../.agents/skills/portal-review-money/SKILL.md) and placed the verified commands in the runbook. The implementation entry point and scope gates remain unchanged. As a scope check, a verified synthetic balance permits private scheduling exercises. A binding rate still waits for P00-06 and a real provider still needs P00-03 and P00-07.

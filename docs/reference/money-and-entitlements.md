@@ -15,15 +15,21 @@ For the isolated exercise see [charging and time](usage-ledger.md#charging-and-t
 | Campaign budget | USD value promised on redemption | Distinct from provider costs and accounting contribution. |
 | Postpaid exposure | Customer usage charges outstanding | Billing an accrued amount changes its classification once. It cannot double exposure. |
 
-Use exact decimal or scaled integer calculations. Keep input quantities, scale and rate revision. Do not round a monthly share of a prepaid term before applying the [transfer formula](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade). At P00-06 agree on scale, tie rules, processor conversion, anniversary, time zone and boundary instants. Preserve the difference between display rounding and financial posting.
+Keep exact quantities, currency, amount type, scale and tariff revision. Use scaled integers or exact decimals with exact fractions for divisions. Do not round a monthly share of a prepaid term before applying the [transfer formula](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade). Under [K2](../decisions/0016-individual-pilot-policy.md) round only the final USD charge or refund to cents, ties to even unless reviewed merchant terms require a different rule. Preserve the exact basis and rounding difference. Display estimates never govern posting or admission. Reject any lossy conversion for a strict budget. Keep provider tax outside the automatic markup calculation pending written treatment of non-recoverable tax. Verify scale, tax basis and processor conversion at P00-06.
+
+## Individual calendar
+
+[K1](../decisions/0016-individual-pilot-policy.md) uses server time in UTC to the second. Include the start and exclude the end. Show local reset times with the zone. Start Free weeks and months at the first verified personal membership activation. A sign-in, new device, purchase or return to Free cannot recreate that anchor. Preserve Free history separately from the [paid clock during refund review](commerce.md#subscription-refund-review).
+
+Derive monthly anniversaries from the original day and time of activation or subscription, including within an annual term. Clamp a missing day to month end, then restore it when available. Keep consecutive seven-day periods through ordinary renewal. The daily purchased limit resets at 00:00 UTC. The monthly automatic paid fallback limit resets at 00:00 UTC on the first day of the calendar month. Neither reset releases an uncertain hold.
 
 ## Individual admission
 
 - Resolve plan and active term under [questions 7–15 and 23](../analysis/private/product-decisions.md#715-and-23-individual-plans-and-usage-windows). A missing window has no cap. Zero remaining means exhausted. Zero used can mean a full allowance. Keep weekly anchors through ordinary monthly resets. Use the [F17 boundary](#five-hour-boundary). Preserve annual monthly boundaries.
 - Apply the [cost basis](../analysis/private/product-decisions.md#33-provider-budget-and-extra-usage-pricing) once. The subscription advantage is already in the approved amounts. Test the Plus five-hour ceiling without rounding to cents and the annual subscription with one month available.
-- Select eligible included capacity first. For an exhausted applicable limit apply eligible promotional and goodwill grants together by expiry, then by issue time. Purchased lots follow oldest purchase first only with explicit spending permission. Preserve per-source attribution through partial release, correction and report. Apply [Free off-list eligibility](../analysis/private/product-decisions.md#36-confirmation-for-models-outside-the-free-list) before choosing funds.
+- Select eligible included capacity first. For an exhausted applicable limit apply eligible promotional and goodwill grants together by expiry, then by issue time. Purchased lots follow oldest purchase first only with explicit spending permission. Under K3 break equal grant expiry and issue times, or equal purchase times, by the original durable posting order within that account. Preserve that order on replay. Refuse unresolved ties if the evidence is missing. Preserve per-source attribution through partial release, correction and report. Apply [Free off-list eligibility](../analysis/private/product-decisions.md#36-confirmation-for-models-outside-the-free-list) before choosing funds.
 - Reserve against all applicable windows and sources atomically within the authoritative accounting boundary. Protect the entire authorized amount before sending. Hold unresolved exposure across day changes, grant expiry, account changes and restarts. A release returns only the unused rights still valid under the original source terms. Preserve original timing for correction review.
-- A shortfall cannot silently split one request between included and paid rights. Resolve the permitted split and exact tie handling under P00-06 before relying on it. Offer a smaller authorized request or hold when the necessary terms are undefined.
+- When positive eligible included capacity cannot cover the authorized maximum, stop before dispatch. Offer a smaller request chosen by the customer or a wait. Do not combine included and balance funding or charge the whole call to a balance. A pending hold alone cannot establish exhaustion. Eligible grants and authorized purchases may still combine after confirmed exhaustion.
 
 ## Five-hour boundary
 
@@ -53,8 +59,18 @@ Use the [permission contract](service-contracts.md#spending-permissions) for upd
 | Individual optional daily cap | Purchased consumption including automatic fallback | Approved daily boundary. Buying funds changes no spend counter. |
 | Free paid fallback cap | Automatic paid alternatives only | Mandatory for fallback. Manual choice follows its own consent. |
 | Auto-recharge cap | Automatic purchases | Manual top-ups stay available. Recharge permission is separate from spend. |
-| Platform safety policy | Account exposure and reviewed anomaly evidence | Target affected work and explain restoration. No hidden daily plan quota. |
+| [Platform safety policy](#daily-protection) | Account exposure and reviewed anomaly evidence | Target affected work and explain restoration. No hidden daily plan quota. |
 | Free portfolio target | Included Free provider spending | Alert operations at the [monthly target](../analysis/private/product-decisions.md#82-monthly-free-budget-target). Keep enrollment and per-account rights unchanged. |
+
+### Daily protection
+
+**K6 · Individual pilot.** Before each send, evaluate daily provider exposure for the account across funding sources. Count confirmed cost by dispatch day plus all unresolved maximums once, including the proposed reservation. Keep pending exposure and active cases through rollover and recovery. Separately measure the implicated series using server-verified attempt identities, outcomes, timing and cost. Unrelated spending, a client label, high volume or a missing response alone cannot prove a loop.
+
+1. Warn once per incident. Require repeated attempts, the series' own cost evidence and independent evidence of stalled progress before holding new sends for that series. Preserve unrelated work. Escalate to account-wide Access review only on corroborated spread or recurrence after intervention.
+2. Show affected work, customer-visible exposure, reason, cancellation and support options without revealing procurement costs or content. Keep status, reconciliation, revocation, unrelated accounts and BYOK available even when notifications fail.
+3. Require an authorized platform operator to verify scope, current case and reason before reopening a suspended account. Distinguish a false alarm from a stopped loop. Clear matching unsent work for a stopped loop, reconcile prior sends and record the decision once. Reopening never resubmits work. Require explicit customer action and fresh admission to start again.
+
+The [shared review](../roadmap/p00-reconciliation.md#owner-direction-for-r5-00) must resolve limits, evidence and enforcement before operational use. Preserve the existing daily protection requirement.
 
 ## Organization cases
 

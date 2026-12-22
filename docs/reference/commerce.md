@@ -10,12 +10,26 @@ Capture owner, plan and billing cadence, economic value, campaign holds, taxes, 
 | --- | --- | --- |
 | Initial purchase | Start the selected paid term only after verified success | A duplicate grants no second allowance. Retain prior Free history. |
 | Immediate upgrade | Apply [decision 25](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) once. Preserve unstarted months and transferred paid value. | Protect old rights until success. Show both remaining fractions, credit, net payment, new windows and renewal. No extra processor proration. |
-| Scheduled change | Keep the term until the [effective date](../analysis/private/product-decisions.md#2427-subscription-changes-and-cancellation) | Confirm overlapping tier and cadence choices under P00-06. Never silently discard excess credit. |
+| Scheduled change | Keep the term until the [effective date](../analysis/private/product-decisions.md#2427-subscription-changes-and-cancellation) | Apply the [combined change rule](#combined-plan-changes). Preserve excess credit. |
 | Renewal | Notify under [decision 123](../analysis/private/product-decisions.md#123-individual-renewal-reminders). Use backup only after default failure with separate authorization. | Preserve a paid term through expiry. During retry apply Free and pause recharge. A late success within the window starts on successful payment. Isolate conflicting outcomes after closure. |
 | Cancellation | Stop renewal and remaining reminders. Allow withdrawal before expiry. | Turn off recharge at effective cancellation. Preserve purchases and history. |
 | Voluntary subscription refund | Use one preview for support and history. Confirmation freezes value and applies Free immediately. | Preserve a timely filing. [Customer withdrawal or denial](#subscription-refund-review) restores rights and lost time. Approval pays the confirmed amount once. Check [eligibility](../analysis/private/product-decisions.md#114-seven-day-subscription-refund-eligibility). |
 | Top-up refund | Protect the exact purchase lot during review. Check [complete non-use](../analysis/private/product-decisions.md#2831-refunds) against finalized usage, open holds and corrections. | A pending charge preserves the claim. Never issue cash while exposure remains unresolved. Disable recharge on refund of an automatic purchase. |
 | Correction or goodwill | Correct only verified error at its source or issue a separately authorized expiring grant. | Record the reason and original reference. A correction cannot exceed the error. Goodwill changes no purchase history. |
+
+## Combined plan changes
+
+Under [K4](../decisions/0016-individual-pilot-policy.md), any downgrade or annual-to-monthly change takes effect at term end, even with a simultaneous upgrade in the other dimension. Offer an immediate annual upgrade separately if requested. An upgrade from monthly to annual may start on verified payment. Show how the new quote affects pending changes. Require one current quote and one payment intent. Look up an unknown outcome before considering another order.
+
+Apply decision 25 to the discounted amount paid plus prior transferred paid value exactly once. Exclude grants and unrelated purchased balances. Never prorate twice. If credit exceeds the price, stop the immediate order and preserve rights. Never discard the difference, create funds or initiate a refund automatically. Hold zero-due orders until explicitly supported.
+
+## Purchases and timely filing
+
+[K5](../decisions/0016-individual-pilot-policy.md) keeps the [six shortcuts](../analysis/private/product-decisions.md#1822-extra-usage-and-top-ups) with $10 featured. Qualify custom manual purchases of $5–$200 inclusive with the merchant before offering them. Keep recharge consent and its monthly cap independent.
+
+For eligible voluntary claims measure 168 hours from verified successful payment, including the start and excluding the end, subject to written market and merchant confirmation. Preserve the billing owner's first explicit timely filing against the specific payment while usage is unresolved. A preview or support inquiry alone cannot file a claim. Protect the disputed purchase lot. Never pay out an uncertain amount or treat a reservation as consumption. A verified partial use makes that top-up ineligible for voluntary refund. Handle mandatory remedies separately.
+
+For subscriptions, preserve timeliness separately from the final confirmation below. Reconcile affected usage and refresh the amount for confirmation. Once confirmed, review delay cannot reduce the amount. Keep paid rights intact until confirmation. Verify how the merchant accounts for intervening usage and elapsed time at P00-06. Upgrades and withdrawal cannot open another seven-day window.
 
 ## Subscription refund review
 
