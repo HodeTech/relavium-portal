@@ -12,7 +12,13 @@ The [storage suite](../../tests/storage.ts) checks transactional rollback and lo
 
 The effect role owns the definer functions. Grant it to no login or group. The [membership checks](https://www.postgresql.org/docs/16/role-membership.html) matter even when RLS blocks direct writes. A login able to assume the owner role can change function definitions. Stop recovery on unexpected membership and review DDL against the approved migrations. Keep audit access limited to the scoped correction columns. Compare the signed original debit with the credit. Use the separate account login to cross-check the posting link.
 
-### Account restore
+### Private usage recovery
+
+Run [the ledger suite](development-environment.md#reproduce-locally) on an unchanged checkout. A stopped writer is copied with an unresolved send and a separate account under review. The [custodian](../../tools/fence.mjs) compares owners and the full private snapshot, including journal entries, cost attribution and intervention decisions. It then invalidates sessions and device access. Stop on mismatched bytes, unexpected owner or missing history. Retain the failed scratch directory privately until the writer has exited cleanly and the failure has been examined.
+
+[Reconcile each attempt](../reference/usage-ledger.md#held-and-uncertain-work) from its original scope. Confirm a late receipt can close prior exposure without allowing a new dispatch from an old device. The recovered Redis mirror starts empty. Require a deliberate scoped rebuild and verify a live incident still blocks new work. Check the previous alert month against the original dispatch, including settlements received later. Repeat on a fresh disposable writer after any failure. Never use these local repair fixtures on a connected target.
+
+## Account restore
 
 Run `pnpm build` and `pnpm test:accounts` from the same checkout. The launcher retains the stopped source, encrypted archive and recovered directory on a restore or validation failure. Keep that directory private. Do not start either application, publish the copy or reuse its sessions. Check shutdown, directory identity and the last successful comparison. Investigate the mismatch before removing the disposable evidence under the [local cleanup procedure](development-environment.md#reproduce-locally).
 

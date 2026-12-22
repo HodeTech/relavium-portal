@@ -91,18 +91,20 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P04
 
-**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks
+**Isolated implementation complete · 8 of 8 · 2026-12-22.** [Private checks](p04-evidence.md) cover artificial histories and an explicit safety fixture. Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p04-usage-ledger.md#phase-exit).
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | Codex · 2026-12-22 · [Synthetic rates](p03-evidence.md#intake-and-authority) · Portal to persist and replay the price basis per attempt. Binding terms require P00-06. |
-| [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
-| [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
-| [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
-| [P04-05 Reserve and settle once](p04-usage-ledger.md#p04-05-reserve-and-settle-once) | P04-04, P01-06 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
-| [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
-| [P04-07 Track Free costs and exceptions](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions) | P04-05, P02-05 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
-| [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | In progress | Codex · 2026-12-22 · [Isolated scope](../decisions/0015-isolated-ledger.md) |
+**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks · Codex started all eight on 2026-12-22.
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Owner and Portal · close P00-06, replay signed examples and qualify binding deployment rates. |
+| [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · reconcile verified purchases, grant origins, adjustments and refund evidence with the approved posting rules. |
+| [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · verify approved anchors, calendar, renewals and F14 restoration with the accepted account service. |
+| [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · replay the signed precision, tie and shortfall examples before relying on funding decisions. |
+| [P04-05 Reserve and settle once](p04-usage-ledger.md#p04-05-reserve-and-settle-once) | P04-04, P01-06 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · qualify durability, gateway status proofs, Redis failover and recovery under production constraints. |
+| [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · compare R5-11 and P08-01 with the same account and term. Replace payment examples at P06-06. |
+| [P04-07 Track Free costs and exceptions](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Portal · reconcile actual usage and late corrections and qualify operator notification delivery. |
+| [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · agree the R5-00 intervention and repeat the scenarios under the reviewed policy. |
 
 ## P05
 

@@ -26,6 +26,8 @@ For F17, return the server's current interval state and its reference for the se
 
 ## Spending permissions
 
+The isolated [usage-1 profile](usage-ledger.md#customer-and-host-views) adds the private owner `spending` action, the paired-device `limits` read and [threshold examples](usage-1.json). The separate [owner review](usage-ledger.md#operator-evidence) uses a staff `resolve` command. Neither route changes the frozen pilot examples.
+
 P01-03 defines a versioned read and separate actions to configure, enable, change or revoke each applicable control. Return the saved choice, effective state, reason, linked method reference where applicable, revision and effective instant. For limits include currency, period, reset instant, committed spend, pending exposure and remaining capacity. A disabled optional cap differs from a zero remainder. The CLI reads the authorized projection and can direct the owner to Portal. A selection, warning or retry grants no consent.
 
 | Individual control | Action and scope | Enforcement |

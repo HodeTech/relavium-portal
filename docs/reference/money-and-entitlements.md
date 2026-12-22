@@ -2,6 +2,8 @@
 
 **Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
 
+For the isolated exercise see [charging and time](usage-ledger.md#charging-and-time) and the [P04 results](../roadmap/p04-evidence.md).
+
 ## Dimensions
 
 | Quantity | Unit | Invariant |
