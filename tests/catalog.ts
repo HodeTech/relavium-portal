@@ -6,6 +6,8 @@ import {
   configure,
   ingest,
   personal,
+  preflight,
+  preview,
   recordReadback,
   snapshot,
 } from "../apps/api/src/publication/store.ts";
@@ -161,6 +163,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   await act({ kind: "suspend", id: "luna" });
   assert.deepEqual((await view()).catalog?.suspended, ["luna"]);
   await act({ kind: "resume", id: "luna" });
+  assert.deepEqual(await recordReadback(db, {}), ["unpublished"]);
   await act(stage);
   const promote = { kind: "promote" } as const;
   const obsolete = await command(promote);
@@ -168,6 +171,13 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await request(obsolete, owner)).status, 409);
   await act({ kind: "resume", id: "haiku" });
   await act(stage);
+  assert.equal((await request(await command(promote), owner)).status, 409);
+  const initialStage = await preview(db);
+  assert(initialStage);
+  assert.deepEqual(
+    await preflight(db, observe(initialStage.candidate, initialStage.checked, Date.now(), 0)),
+    [],
+  );
   await act(promote);
   assert.equal((await personal(db))?.offers.length, 5);
   assert.equal(await push(12), "received");
@@ -220,11 +230,17 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
 
   await act(stage);
-  const stagedView = await snapshot(db, (s, checked) => observe(s, checked, Date.now(), 1));
-  assert(stagedView);
-  assert.deepEqual(await recordReadback(db, { ...stagedView, cli: null }), ["cli"]);
   assert.equal((await request(await command(promote), owner)).status, 409);
-  assert.deepEqual(await recordReadback(db, stagedView), []);
+  const staged = await preview(db);
+  assert(staged);
+  const stagedView = observe(staged.candidate, staged.checked, Date.now(), 2);
+  assert(stagedView);
+  assert.deepEqual(await preflight(db, { ...stagedView, cli: null }), ["cli"]);
+  assert.equal((await request(await command(promote), owner)).status, 409);
+  assert.deepEqual(await preflight(db, { ...stagedView, paid: null }), ["paid"]);
+  assert.equal((await view()).catalog?.publication?.canPromote, false);
+  assert.deepEqual(await preflight(db, stagedView), []);
+  assert.equal((await view()).catalog?.publication?.canPromote, true);
   const candidate = await command(promote);
   await root`create function fail_promotion() returns trigger language plpgsql as $$ begin if new.event='promote' then raise exception 'building'; end if;return new;end $$`;
   await root`create trigger interrupt_release before insert on workforce.catalog for each row execute function fail_promotion()`;
@@ -233,7 +249,17 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   await root`drop trigger interrupt_release on workforce.catalog`;
   assert.equal((await request(candidate, owner)).status, 200);
   assert.equal(await limit(), 256000);
+  const before = await snapshot(db, (s, checked) => observe(s, checked, Date.now(), 2));
+  assert(before);
+  assert.deepEqual(await recordReadback(db, { ...before, count: 0 }), ["count"]);
+  assert.equal(await personal(db), undefined);
   await push(14);
+  assert.equal((await view()).catalog?.publication?.waiting, true);
+  const delayed = await snapshot(db, (s) => s);
+  assert(delayed);
+  const stamp = (await view()).catalog?.checked;
+  assert(stamp);
+  assert.deepEqual(await recordReadback(db, observe(delayed, stamp, Date.now(), 2)), []);
   const corrected = await personal(db);
   assert.equal(corrected?.release, 3);
   assert.equal(corrected.offers.find((m) => m.id === "luna")?.name, "GPT-6 Luna");
@@ -286,16 +312,23 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
     .provider({ parts: 3, result: "complete" })
     .body?.getReader();
   assert(upstream);
-  assert.equal((await upstream.read()).done, false);
+  const startFrame = await upstream.read();
+  assert(!startFrame.done);
+  let units = startFrame.value.length;
   await push(16);
   const after = await personal(db);
   assert(after && !after.offers.some((m) => m.id === "flash"));
   const retry = { ...requestModel, operation: crypto.randomUUID(), attempt: crypto.randomUUID() };
   assert.equal(await start(caller, retry), false);
   assert.equal(await start(caller, { ...retry, version: after.version }), false);
-  while (!(await upstream.read()).done) {}
-  const finish = (payer: string, units = 3) =>
-    calls.finish({ ...caller, payer }, requestModel.operation, requestModel.attempt, units);
+  for (;;) {
+    const frame = await upstream.read();
+    if (frame.done) break;
+    units += frame.value.length;
+  }
+  assert.equal(units, 3);
+  const finish = (payer: string, amount = units) =>
+    calls.finish({ ...caller, payer }, requestModel.operation, requestModel.attempt, amount);
   assert.equal(finish("other"), undefined);
   assert.equal(finish(caller.payer)?.release, 3);
   assert.equal(finish(caller.payer)?.rate.revision, 1);

@@ -83,6 +83,18 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
             ? "Uyumlu"
             : "Match"}
       </p>
+      {r.waiting && (
+        <p role="status">
+          {tr ? "Ad düzeltmesi doğrulama bekliyor." : "Display correction awaiting verification."}
+        </p>
+      )}
+      {r.staged && !r.canPromote && (
+        <p className="warn">
+          {tr
+            ? "Yayın durduruldu. Uyuşmazlıkları giderin ve sürümü yeniden hazırlayın."
+            : "Release on hold. Resolve discrepancies and stage again."}
+        </p>
+      )}
       {r.rolledBack && (
         <p>
           {tr
@@ -147,7 +159,7 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
               <button
                 className="primary"
                 type="button"
-                disabled={busy}
+                disabled={busy || !r.canPromote}
                 onClick={() => send({ kind: "promote" })}
               >
                 {tr ? "Özel sürümü etkinleştir" : "Activate private release"}

@@ -47,7 +47,11 @@ export const selection = z.strictObject({
   paid: three,
 });
 export type Selection = z.infer<typeof selection>;
-const identity = { release: z.int().positive(), version: z.int().positive() };
+const identity = {
+  validUntil: z.int().positive(),
+  release: z.int().positive(),
+  version: z.int().positive(),
+};
 export const card = definition.omit({ withdrawn: true, evidence: true });
 export type Card = z.infer<typeof card>;
 export const inventory = z.strictObject({ ...identity, offers: z.array(card) });
@@ -84,6 +88,8 @@ export const publication = z.strictObject({
   eligible: z.array(modelId),
   economical: z.array(modelId),
   staged: selection.nullable(),
+  canPromote: z.boolean(),
+  waiting: z.boolean(),
   stagedPaid: z.array(modelId),
   activePaid: z.array(modelId),
   selected: selection.nullable(),

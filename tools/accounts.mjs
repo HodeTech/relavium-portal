@@ -3,12 +3,13 @@ import { resolve } from "node:path";
 import postgres from "postgres";
 import { build } from "vite";
 import { deliverNotices, api as healthService } from "../apps/api/src/main.ts";
-import { personal } from "../apps/api/src/publication/store.ts";
+import { personal, preflight, preview } from "../apps/api/src/publication/store.ts";
 import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
 import { environment } from "../tests/environment.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
+import { observe } from "../tests/fixtures/observe.ts";
 import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
@@ -90,7 +91,11 @@ async function privateRequest(route, service, delivery) {
     headers: await req.allHeaders(),
     body: req.postDataBuffer(),
   });
-  if (action === "catalog" && res.ok) await signalChange();
+  if (action === "catalog" && res.ok) {
+    const staged = await preview(staff);
+    if (staged) await preflight(staff, observe(staged.candidate, staged.checked, Date.now()));
+    await signalChange();
+  }
   if (action === "signout" && delivery.signout === "after") return route.abort();
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
@@ -311,6 +316,10 @@ async function customer(browser, tr, width) {
     })
     .waitFor();
   await page.locator(".model-list summary").press("Enter");
+  await search.focus();
+  await signalChange();
+  await page.locator(".model-list details[open]").waitFor();
+  assert(await focused(search));
   await fits();
   await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
   await page.getByText(tr ? "Eşleşen model yok." : "No matching models.").waitFor();
@@ -327,7 +336,7 @@ async function customer(browser, tr, width) {
       window.dispatchEvent(new Event("online"));
     }),
   );
-  assert.equal(await search.count(), 0);
+  assert.equal(await page.locator(".model-list summary").count(), 0);
   reconnect();
   await search.waitFor();
   await button(tr ? "Şimdilik atla" : "Skip for now").tap();

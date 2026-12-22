@@ -13,6 +13,8 @@ import { z } from "zod";
 import { bundle, policy, release } from "./qualification.ts";
 export const state = z.strictObject({
   version: z.int().positive(),
+  denied: z.array(modelId).default([]),
+  deferred: z.int().positive().optional(),
   rules: policy.optional(),
   stage: bundle.optional(),
   active: release.optional(),
@@ -99,6 +101,8 @@ export function receive(current: State | undefined, source: Candidate, policy: n
   return {
     ...current,
     version: (current?.version ?? 0) + 1,
+    denied: current?.denied ?? [],
+    deferred: undefined,
     source,
     stage: undefined,
     approved: automatic ? source : approved,

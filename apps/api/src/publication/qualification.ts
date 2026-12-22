@@ -114,15 +114,18 @@ export function entries(p: Policy, source: Candidate, now: number) {
     family: r.model.family,
     owner: r.owner,
     at: r.at,
-    retest: r.until,
+    retest: Math.min(r.until, p.retest),
     developer: r.model.developer,
     host: r.host,
-    reason: disposition(
-      r,
-      source.models.find((m) => m.id === r.model.id),
-      "eu",
-      now,
-    ),
+    reason:
+      now < p.at || now >= p.retest
+        ? "expired"
+        : disposition(
+            r,
+            source.models.find((m) => m.id === r.model.id),
+            "eu",
+            now,
+          ),
   }));
   for (const family of new Set([...families, ...source.models.map((m) => m.family)])) {
     if (!routes.some((r) => r.family === family))

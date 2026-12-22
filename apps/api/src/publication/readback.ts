@@ -20,6 +20,7 @@ export function expected(s: State, plan: Plan, checked: number, at: number) {
   }));
   return {
     catalog,
+    paid: accountView(s, "pro", checked, at),
     count: offers.length,
     detail: offers,
     search: offers.map((m) => m.id),
@@ -45,6 +46,6 @@ export function publicHealth(s: State, checked: number, at: number, seen: Observ
   const issues = compare(s, "free", checked, at, { catalog, count, detail, search, families });
   return {
     reachable: catalog !== undefined && catalog !== null,
-    current: issues.every((k) => ["portal", "cli", "gateway"].includes(k)),
+    current: issues.every((k) => ["portal", "cli", "gateway", "paid"].includes(k)),
   };
 }

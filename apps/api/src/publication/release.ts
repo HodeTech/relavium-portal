@@ -11,7 +11,11 @@ import { bind, bundle, type DataClass, entries, type Release } from "./qualifica
 
 import { constrain, pending, type State } from "./review.ts";
 export const fresh = (checked: number, now: number) =>
-  Number.isSafeInteger(now) && checked <= now && now - checked < 300_000;
+  Number.isSafeInteger(now) &&
+  Number.isSafeInteger(checked) &&
+  checked > 0 &&
+  checked <= now &&
+  now - checked < 300_000;
 function available(s: State, m: Technical) {
   return !s.withdrawn.includes(m.id) && !s.suspended.includes(m.id) && !m.withdrawn;
 }
@@ -62,6 +66,8 @@ function activate(s: State, next: NonNullable<State["stage"]>, at: number): Stat
     version: s.version + 1,
     stage: undefined,
     previous: s.active,
+    denied: [],
+    deferred: undefined,
     active: { ...next, release: (s.active?.release ?? 0) + 1, at },
     limits: s.source.models,
   };
@@ -93,7 +99,11 @@ export function publish(
 // A correction cannot smuggle a different route, rate or audience into a release.
 export function correct(old: State | undefined, next: State, staff: number, at: number) {
   const active = old?.active;
-  if (next.status !== "automatic" || !active || old?.approved?.revision !== active.source)
+  if (
+    next.status !== "automatic" ||
+    !active ||
+    (old?.deferred ?? old?.approved?.revision) !== active.source
+  )
     return next;
   const rebuilt = prepare(next, staff, at, active.selection, false);
   if (!rebuilt || active.staff !== staff || rebuilt.policy !== active.policy) return next;
@@ -114,6 +124,7 @@ export function live(s: State, now: number, data: DataClass = "eu") {
     active = s.active;
   if (!active || !p || p.at > now || now >= p.retest || now < active.at) return [];
   return active.bindings.flatMap((b) => {
+    if (s.denied.includes(b.model.id)) return [];
     const model = restricted(s, b.model);
     const [binding] = bind(p, [b.model], now, data);
     if (
@@ -126,13 +137,40 @@ export function live(s: State, now: number, data: DataClass = "eu") {
     return [{ ...b, model }];
   });
 }
+// Do not restore an active binding merely because a later policy reintroduces it.
+export function replaceRules(s: State, rules: NonNullable<State["rules"]>, now: number): State {
+  const next = { ...s, rules, version: s.version + 1, stage: undefined, deferred: undefined };
+  const valid = new Set(live({ ...next, suspended: [] }, now).map((b) => b.model.id));
+  next.denied =
+    s.active?.bindings.filter((b) => !valid.has(b.model.id)).map((b) => b.model.id) ?? [];
+  return next;
+}
+export function validUntil(s: State, now: number) {
+  const rules = s.rules;
+  if (!rules) return now;
+  const bounds = [
+    rules.at,
+    rules.retest,
+    ...rules.routes.flatMap((r) => [
+      r.at,
+      r.until,
+      ...r.rates.flatMap((rate) => [rate.starts, rate.ends]),
+    ]),
+  ];
+  return Math.min(...bounds.filter((bound) => bound > now), Number.MAX_SAFE_INTEGER);
+}
 export function publicView(s: State, now: number, data: DataClass = "eu") {
   if (!s.active) return;
   const offers = live(s, now, data).map(({ model }) => {
     const { withdrawn: _, evidence: __, ...fields } = model;
     return card.parse(fields);
   });
-  return inventory.parse({ release: s.active.release, version: s.version, offers });
+  return inventory.parse({
+    validUntil: validUntil(s, now),
+    release: s.active.release,
+    version: s.version,
+    offers,
+  });
 }
 const ranks = ["speed", "everyday", "complex"];
 export function accountView(
@@ -170,6 +208,7 @@ export function summary(s: State, staff: number, checked: number, now: number) {
       .filter((b) => b.route.economical)
       .map((b) => b.model.id),
     eligible: eligible(s, now).map((b) => b.model.id),
+    waiting: Boolean(s.deferred),
     staged: s.stage?.staff === staff ? s.stage.selection : null,
     stagedPaid: s.stage?.staff === staff ? s.stage.bindings.map((b) => b.model.id) : [],
     activePaid: live(s, now).map((b) => b.model.id),

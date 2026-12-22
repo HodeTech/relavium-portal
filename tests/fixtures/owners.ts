@@ -29,6 +29,7 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "workforce.claims",
     "workforce.catalog_scope",
     "workforce.readback",
+    "workforce.preflight",
     "workforce.sources",
     "workforce.catalog",
     "workforce.comparison",

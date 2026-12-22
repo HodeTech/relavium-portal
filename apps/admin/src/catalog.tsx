@@ -87,8 +87,8 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
       {data.recheck && (
         <p className="warn">
           {tr
-            ? "Personel yetkileri değişti. Aynı teknik sürümü yeniden inceleyin."
-            : "Staff permissions changed. Review the same technical revision again."}
+            ? "İnceleme koşulları değişti. Aynı teknik sürümü yeniden inceleyin."
+            : "Review conditions changed. Review the same technical revision again."}
         </p>
       )}
       {data.recheck &&

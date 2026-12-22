@@ -27,6 +27,7 @@ export function Models({
   skip: () => void;
   busy: boolean;
 }>) {
+  const [expanded, setExpanded] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [included, setIncluded] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -61,8 +62,18 @@ export function Models({
       window.removeEventListener("offline", connectivity);
     };
   }, [refresh, busy]);
+  const deadline = data ? Math.min(data.validUntil, data.checked + 300000) : 0;
+  useEffect(() => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return;
+    const id = setTimeout(() => {
+      setNow(Date.now());
+      setInvalid(true);
+    }, remaining);
+    return () => clearTimeout(id);
+  }, [deadline]);
   const age = data ? Math.max(0, Math.floor((now - data.checked) / 60000)) : 0;
-  const fresh = data?.fresh && !offline && !invalid && !busy && age < 5;
+  const fresh = data?.fresh && !offline && !invalid && !busy && Date.now() < deadline && age < 5;
   const index = tr ? 1 : 0;
   const number = (n: number) => n.toLocaleString(tr ? "tr-TR" : "en-US");
   const offers =
@@ -96,7 +107,21 @@ export function Models({
           {tr ? "Şimdilik atla" : "Skip for now"}
         </button>
       </div>
-      {!fresh ? (
+      <div className="model-toolbar">
+        <label>
+          {tr ? "Model ara" : "Search models"}
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <button type="button" aria-pressed={included} onClick={() => setIncluded(!included)}>
+          {tr ? "Yalnızca plana dahil" : "Included only"}
+        </button>
+        <small role="status" hidden={!fresh}>
+          {offers.length} {tr ? "model" : "models"}
+        </small>
+      </div>
+      {(busy || invalid) && !offline ? (
+        <p role="status">{tr ? "Güncellik kontrol ediliyor…" : "Checking availability…"}</p>
+      ) : !fresh ? (
         <p role="status">
           {tr
             ? "Güncel erişim doğrulanamadı. Bağlantı sağlandığında yenileyin."
@@ -104,21 +129,22 @@ export function Models({
         </p>
       ) : (
         <>
-          <div className="model-toolbar">
-            <label>
-              {tr ? "Model ara" : "Search models"}
-              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
-            </label>
-            <button type="button" aria-pressed={included} onClick={() => setIncluded(!included)}>
-              {tr ? "Yalnızca plana dahil" : "Included only"}
-            </button>
-            <small role="status">
-              {offers.length} {tr ? "model" : "models"}
-            </small>
-          </div>
           {offers.length === 0 && <p>{tr ? "Eşleşen model yok." : "No matching models."}</p>}
           {offers.map((model) => (
-            <details key={model.id}>
+            <details
+              key={model.id}
+              open={expanded.includes(model.id)}
+              onToggle={(event) => {
+                const open = event.currentTarget.open;
+                setExpanded((ids) =>
+                  ids.includes(model.id) === open
+                    ? ids
+                    : open
+                      ? [...ids, model.id]
+                      : ids.filter((id) => id !== model.id),
+                );
+              }}
+            >
               <summary>
                 <strong>{model.name}</strong>{" "}
                 {model.pick && <span>{ranks[model.pick][index]}</span>}

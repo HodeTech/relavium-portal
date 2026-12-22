@@ -26,11 +26,11 @@ function read(name: string, digest: string) {
 }
 const cards = read(
   "public",
-  "60d7a3c3e54ce8f7563c12d4aababb1ae486c02bd1c5bc6f5be75b7bb153fb97",
+  "a4225f7d3d578c0e9358bd696c25c3dd52fb349b361aa9253644a46f891ef8ae",
 ).map((r) => inventory.parse(r));
 const choices = read(
   "account",
-  "7278d0c48ff1aa2d413cdfbee4ff8f2fddea3e1b3483970215cd6f6e24146f7c",
+  "1881fbfe3ca375a679d33c95b93a83bd65461f1650752221904413f8cacc8418",
 ).map((r) => accountInventory.parse(r));
 const releases = rehearsalReleases();
 const { larger, withdrawn, fixed, rollback } = releases;
@@ -50,6 +50,7 @@ for (const [i, s] of Object.values(releases).entries()) {
     count: offers.length,
     search: offers.map((m) => m.id),
     families: [...new Set(offers.map((m) => m.family))].sort(),
+    paid: observe(s, instant, instant, i).paid,
     gateway: observe(s, instant, instant, i).gateway,
   };
   assert.deepEqual(compare(s, "free", instant, instant, seen), []);
@@ -220,3 +221,32 @@ assert.equal(
   publish({ ...prepared, rules: { ...p, revision: 2 } }, stage, 1, instant, instant),
   undefined,
 );
+
+import { replaceRules, summary } from "../apps/api/src/publication/release.ts";
+
+// Restoring a right in policy alone cannot reactivate the prior route.
+const trimmed = deployments();
+trimmed.revision = 2;
+trimmed.routes = trimmed.routes.filter((r) => r.model.id !== "flash");
+const removed = replaceRules(larger, trimmed, instant);
+const restoredRights = replaceRules(removed, { ...deployments(), revision: 3 }, instant);
+assert(!live(restoredRights, instant).some((b) => b.model.id === "flash"));
+assert(live(restoredRights, instant).some((b) => b.model.id === "haiku"));
+assert.equal(publish(restoredRights, stage, 1, instant, instant), undefined);
+const reapproved = approve(restoredRights);
+const afterReview = publish(reapproved, stage, 1, instant, instant);
+assert(afterReview);
+const reopened = publish(afterReview, promote, 1, instant, instant);
+assert(reopened && live(reopened, instant).some((b) => b.model.id === "flash"));
+const expiring = deployments();
+expiring.retest = instant + 100;
+const nearing = approve({ ...prepared, rules: { ...expiring, revision: 7 } });
+const waiting = publish(nearing, stage, 1, instant, instant);
+assert(waiting);
+const issued = publish(waiting, promote, 1, instant, instant);
+assert(issued);
+assert.equal(publicView(issued, instant)?.validUntil, instant + 100);
+assert.equal(accountView(issued, "free", instant, instant)?.validUntil, instant + 100);
+assert.equal(live(issued, instant + 100).length, 0);
+assert(!summary(issued, 1, instant, instant + 100)?.entries.some((e) => e.reason === "qualified"));
+assert.equal(publish(waiting, promote, 1, instant, instant + 100), undefined);
