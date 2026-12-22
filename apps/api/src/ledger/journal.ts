@@ -33,6 +33,8 @@ function openFree(b: Book, id: string, anchor: number, months: number) {
   const prior = b.individual ? b.free : undefined;
   b.freeTerms.add(id);
   const start = b.individual ? (prior?.anchor ?? b.fixtureAnchor ?? anchor) : anchor;
+  if (!b.individual || start % 1000 || (prior && b.legacyClocks.has(prior.id)))
+    b.legacyClocks.add(id);
   b.free = { id, plan: "Free", anchor: start, months, paused: 0 };
   if (prior?.short !== undefined) b.free.short = prior.short;
   b.term = b.free;
@@ -41,8 +43,7 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
   if (c.type === "restore") {
     requireThat(b.paused?.term.id === c.term);
     b.term = b.paused.term;
-    const since = b.paused.since;
-    b.term.paused += (since % 1000 ? at : clock(b, at, b.term)) - since;
+    b.term.paused += clock(b, at, b.term) - b.paused.since;
     b.paused = undefined;
     return;
   }
@@ -57,8 +58,9 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
   }
   if (c.type === "renew") {
     const t = current(b);
+    const end = anniversary(t.anchor, t.months) + t.paused;
     requireThat(
-      t.plan !== "Free" && t.id === c.term && at === anniversary(t.anchor, t.months) + t.paused,
+      t.plan !== "Free" && t.id === c.term && at >= end && clock(b, at) === clock(b, end),
       "renewal",
     );
     t.months += c.months;
@@ -78,7 +80,7 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
     requireThat(
       c.anchor === at &&
         (!active
-          ? at > anniversary(old.anchor, old.months) + old.paused || old.plan !== c.plan
+          ? clock(b, at) > anniversary(old.anchor, old.months) + old.paused || old.plan !== c.plan
           : plans.options.indexOf(c.plan) > plans.options.indexOf(old.plan) ||
             (b.individual &&
               old.plan !== "Free" &&
@@ -97,7 +99,10 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
   once(b.terms, c.term);
   b.cadence = c.months;
   if (c.plan === "Free") openFree(b, c.term, anchor, c.months);
-  else b.term = { id: c.term, plan: c.plan, anchor, months: c.months, paused: 0 };
+  else {
+    if (!b.individual) b.legacyClocks.add(c.term);
+    b.term = { id: c.term, plan: c.plan, anchor, months: c.months, paused: 0 };
+  }
   requireThat(valid(current(b), at), "term");
 }
 function edit(b: Book, c: Input<"policy">, at: number) {

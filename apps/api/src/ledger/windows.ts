@@ -19,14 +19,10 @@ export const ceilings: Record<Plan, [number, number | null, number | null]> = {
   Ultra: [50000000, 25000000, null],
   Max: [100000000, null, null],
 };
-// Keep legacy fractional boundaries exact. New entitlement clocks use UTC
-// seconds. Dispatch timestamps, proof and tariff checks retain full precision.
+// Pin precision to the term, never to a late callback that sets its first
+// short interval. New clocks use UTC seconds. Keep raw dispatch times for proof.
 export function clock(b: Book, at: number, term?: Term) {
-  if (
-    !b.individual ||
-    (term && (term.anchor % 1000 || term.paused % 1000 || (term.short ?? 0) % 1000))
-  )
-    return at;
+  if (!b.individual || (term && b.legacyClocks.has(term.id))) return at;
   return at - (at % 1000);
 }
 export function anniversary(anchor: number, n: number) {

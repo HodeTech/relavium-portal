@@ -157,6 +157,7 @@ export function empty() {
     individual: false,
     free: undefined as Term | undefined,
     freeTerms: new Set<string>(),
+    legacyClocks: new Set<string>(),
     fixtureAnchor: undefined as number | undefined,
     cadence: 0,
     holdsRevision: 0,

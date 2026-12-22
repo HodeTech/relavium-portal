@@ -30,6 +30,17 @@ function activation() {
     const anchor = Date.UTC(year, 0, 31, 17, 59, 37);
     assert.equal(anniversary(anchor, 1), Date.UTC(year, 1, last, 17, 59, 37));
     assert.equal(anniversary(anchor, 2), Date.UTC(year, 2, 31, 17, 59, 37));
+    const calendar = simulation("Free", anchor);
+    for (const n of [1, 2]) {
+      const end = anniversary(anchor, n);
+      calendar.run(request(crypto.randomUUID(), `last-${n}`, 1, end - 1000), end - 1000);
+      const before = windows(calendar.book(), end - 1000);
+      assert.equal(before.monthly.used, 1);
+      assert.equal(before.monthly.reset, end);
+      const after = windows(calendar.book(), end);
+      assert.equal(after.monthly.used, 0);
+      assert.equal(after.five?.used, 1);
+    }
   }
   const s = simulation();
   const r = request(device, "late", 300);
@@ -87,6 +98,62 @@ function transitionHistory() {
   assert.equal(after.extraState, "allowed");
   assert.deepEqual(readLimits(after, scope, before), after);
   assert.throws(() => s.write({ type: "adopt" }), /rules/);
+}
+
+function pendingClock() {
+  for (const earlier of [true, false]) {
+    const s = simulation("Free", epoch, true);
+    const first = request(device, "first", 1);
+    s.write(first);
+    s.write(dispatch(first), epoch + 999);
+    s.switchRules();
+    const end = epoch + 999 + shortMs;
+    const next = request(device, "next", 18750, end);
+    s.write(next, end);
+    s.write(dispatch(next), end);
+    s.write(settle(earlier ? first : next), end + 1);
+    s.write(settle(earlier ? next : first), end + 2);
+    const w = windows(s.book(), end + 3);
+    assert.equal(w.five?.used, 18750);
+    assert.equal(w.five.reset, end + shortMs);
+    assert.throws(() => s.write(request(device, "third", 1, end + 3), end + 3), /insufficient/);
+
+    const paid = simulation("Plus", epoch, true);
+    paid.write(first);
+    paid.write(dispatch(first), epoch + 999);
+    paid.switchRules();
+    paid.write({ type: "pause", term: "start", free: "during" }, epoch + 1001);
+    if (earlier) paid.write(settle(first), epoch + 2000);
+    paid.write({ type: "restore", term: "start" }, epoch + 3999);
+    if (!earlier) paid.write(settle(first), epoch + 4000);
+    const restored = windows(paid.book(), epoch + 4000);
+    assert.equal(restored.five?.reset, end + 2998);
+    assert.equal(restored.weekly?.reset, epoch + 7 * day + 2998);
+    assert.equal(restored.monthly.reset, anniversary(epoch, 1) + 2998);
+  }
+}
+
+function renewalBoundary() {
+  const end = anniversary(epoch, 12);
+  for (const offset of [1, 999, 1000]) {
+    const s = simulation("Plus", epoch + 999);
+    s.run(request(device, "full", 875000, end - 1000), end - 1000);
+    const at = end + offset;
+    const fresh = () => s.write({ ...term("Plus", at), term: "next", months: 1 }, at);
+    const renew = () => s.write({ type: "renew", term: "start", months: 1 }, at);
+    if (offset === 1000) {
+      assert.throws(renew, /renewal/);
+      fresh();
+      assert.equal(s.book().term?.anchor, at);
+    } else {
+      assert.throws(fresh, /term/);
+      renew();
+      const w = windows(s.book(), at);
+      assert.equal(w.weekly?.used, 875000);
+      assert.equal(w.five?.remaining, 0);
+      assert.equal(w.monthly.used, 0);
+    }
+  }
 }
 
 function precision() {
@@ -148,6 +215,23 @@ function funding() {
     ]);
     assert.equal(replay(s.rows).book.lots.get("z")?.spent, 12000);
   }
+  for (const purchased of ["0.090000", "0.100000"]) {
+    const mix = simulation();
+    mix.run(request(device, "empty", 18750));
+    mix.write(grant("grant", "goodwill", 30, "0.020000"));
+    mix.write(purchase("cash", purchased));
+    mix.write(enable);
+    const run = () => mix.run(request(device, "mixed", 50000, epoch, "eligible", 2));
+    if (purchased === "0.090000") {
+      const before = mix.book();
+      assert.throws(run, /insufficient/);
+      assert.deepEqual(mix.book(), before);
+    } else
+      assert.deepEqual(run()?.parts, [
+        { lot: "grant", amount: 200000 },
+        { lot: "cash", amount: 1000000 },
+      ]);
+  }
   const s = simulation("Plus");
   s.run(request(device, "used", 845000));
   s.write(enable);
@@ -204,6 +288,43 @@ function filing() {
       assert.equal(s.book().lots.get("cash")?.refunded, "verified");
     }
   }
+}
+
+function observationBounds() {
+  for (const [profile, calls, unitCost] of [
+    ["sensitive", 5, 50000],
+    ["selective", 10, 100000],
+  ] as const) {
+    for (const delta of [-1, 0]) {
+      const s = simulation("Max");
+      for (let i = 0; i < calls; i++) {
+        const r = {
+          ...request(device, `edge-${i}`, unitCost + (i === 0 ? delta : 0)),
+          series: "edge",
+        };
+        s.write(r);
+        s.write(dispatch(r));
+        if (i === calls - 1) {
+          const pending = observe(s.book(), "edge", epoch);
+          assert.equal(pending[profile]?.candidate, false);
+          assert.equal(pending.account.held, unitCost);
+        }
+        s.write({ ...settle(r), outcome: "failure" });
+      }
+      const view = observe(s.book(), "edge", epoch);
+      assert.equal(view[profile]?.cost, calls * unitCost + delta);
+      assert.equal(view[profile]?.candidate, delta === 0);
+      assert.equal(s.book().incident, null);
+    }
+  }
+  const s = simulation("Max");
+  const r = { ...request(device, "one", 1000000), series: "expensive" };
+  s.write(r);
+  s.write(dispatch(r));
+  s.write({ ...settle(r), outcome: "failure" });
+  const view = observe(s.book(), "expensive", epoch);
+  assert.equal(view.sensitive?.candidate, false);
+  assert.equal(view.selective?.candidate, false);
 }
 
 function comparisons() {
@@ -264,9 +385,12 @@ export function individualSuite() {
   transitionHistory();
   activation();
   precision();
+  renewalBoundary();
+  pendingClock();
   exactRates();
   funding();
   cadence();
   filing();
+  observationBounds();
   comparisons();
 }

@@ -191,12 +191,19 @@ function lots() {
 function refunds() {
   for (const result of ["abort", "consumed", "pending"]) {
     const s = simulation();
+    // At 24 customer units per provider micro-USD, 40 grant units leave
+    // exactly $8 reserved and $2 consumed on the purchase after partial use.
+    s.run(request(device, "included", 18750));
+    s.write(grant("first", "goodwill", 30, "0.000004"));
     s.write(purchase("old", "20.000000"));
     s.write(enable);
     s.write(purchase("new", "20.000000", epoch + 1), epoch + 1);
-    const r = request(device, "hold", 3333333, epoch + 1, "manual", 2);
+    const r = request(device, "hold", 3333335, epoch + 1, "eligible", 2);
     s.write(r, epoch + 1);
-    assert.deepEqual(s.book().attempts.get(r.attempt)?.parts, [{ lot: "old", amount: 79999992 }]);
+    assert.deepEqual(s.book().attempts.get(r.attempt)?.parts, [
+      { lot: "first", amount: 40 },
+      { lot: "old", amount: 80000000 },
+    ]);
     if (result !== "abort") s.write(dispatch(r), epoch + 1);
     const claim = { lot: "old", claim: "file" };
     const filed = epoch + 7 * day - 1000;
@@ -210,10 +217,10 @@ function refunds() {
       assert.throws(() => s.write({ ...refund, reference: "again" }, epoch + 8 * day));
     } else {
       if (result === "consumed") {
-        s.write(settle(r, 833333), filed + 2000);
+        s.write(settle(r, 833335), filed + 2000);
         const old = s.book().lots.get("old");
         assert.ok(old);
-        assert.equal(old.amount - old.spent, 180000008);
+        assert.equal(old.amount - old.spent, 180000000);
         assert.equal(old.claim, undefined);
       } else {
         assert.equal(s.book().lots.get("old")?.claim, claim.claim);
