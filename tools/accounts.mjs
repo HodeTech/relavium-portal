@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import postgres from "postgres";
 import { build } from "vite";
 import { deliverNotices, api as healthService } from "../apps/api/src/main.ts";
+import { personal } from "../apps/api/src/publication/store.ts";
 import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
 import { environment } from "../tests/environment.ts";
@@ -54,6 +55,7 @@ const staff = connect("p_staff"),
   signals = connect("p_signal");
 const office = directory(staff);
 const { api, offer, messages, request, services } = lab(db);
+services.catalog = () => personal(staff);
 function contentType(file) {
   if (file.endsWith(".css")) return "text/css";
   if (file.endsWith(".js")) return "application/javascript";
@@ -103,6 +105,10 @@ async function workspace(browser, name, width) {
     serviceWorkers: "block",
     hasTouch: true,
   });
+  // Keep the context offline. Simulate reachability of the intercepted local service only.
+  await context.addInitScript(() =>
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true }),
+  );
   const faults = [];
   const delivery = { views: 0, signout: "normal", readyToSend: Promise.resolve() };
   const service = name === "admin" ? office.api : api;
@@ -277,6 +283,35 @@ async function customer(browser, tr, width) {
   });
   await fits();
   await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+  await openMenu(page);
+  const models = tr ? "Modeller" : "Models";
+  await button(models).tap();
+  await heading(models);
+  const search = page.getByLabel(tr ? "Model ara" : "Search models");
+  await search.fill("opus");
+  await page
+    .getByText(tr ? "Ek Kullanım · Onay gerekir" : "Extra Usage · Confirmation required", {
+      exact: true,
+    })
+    .waitFor();
+  await page.locator(".model-list summary").press("Enter");
+  await fits();
+  await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
+  await page.getByText(tr ? "Eşleşen model yok." : "No matching models.").waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { get: () => false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+  });
+  await page
+    .getByText(tr ? /Güncel erişim doğrulanamadı/ : /Access could not be verified/)
+    .waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { get: () => true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+  });
+  await search.waitFor();
+  await button(tr ? "Şimdilik atla" : "Skip for now").tap();
+  await heading(usage);
   const theme = button(tr ? "Koyu tema" : "Dark theme");
   await theme.tap();
   await button(tr ? "Açık tema" : "Light theme").tap();
@@ -693,6 +728,15 @@ async function adminBrowser(browser) {
   await owner.page.getByText("Catalog decision recorded.").waitFor();
   await owner.page.reload();
   await owner.page.getByText(/Source 16 · Approved/).waitFor();
+  await reason.selectOption("access-review");
+  await owner.page.getByText("Edit recommendations", { exact: true }).click();
+  await owner.button("Stage release").click();
+  await owner.button("Activate private release").click();
+  await owner.page.getByRole("heading", { name: "Private release · 4", exact: true }).waitFor();
+  await owner.button("Stage previous choices").click();
+  await owner.button("Activate private release").click();
+  await owner.page.getByRole("heading", { name: "Private release · 5", exact: true }).waitFor();
+  await owner.page.getByText("Previous choices restored as a new release.").waitFor();
   const pick = worker.page.getByLabel("İşlem gerekçesi");
   await pick.selectOption("case-review");
   assert.equal(await worker.button("İadeyi onayla").isEnabled(), false);

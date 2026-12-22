@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accountInventory } from "./catalog.ts";
 export const language = z.enum(["en", "tr"]);
 export type Language = z.infer<typeof language>;
 export const currency = z.enum(["USD", "EUR", "TRY", "GBP"]);
@@ -27,6 +28,7 @@ export const accountView = z.strictObject({
   email: mailbox,
   scope: z.uuid(),
   plan: z.literal("Free"),
+  inventory: accountInventory.optional(),
   language,
   currency,
   revision: z.int().positive(),

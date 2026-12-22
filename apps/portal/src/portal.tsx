@@ -4,11 +4,13 @@ import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "
 import { Account, SignIn } from "./account.tsx";
 import { Brand, Icon } from "./art.tsx";
 import { Devices, Warning } from "./devices.tsx";
+import { Models } from "./models.tsx";
 import { Guide, Info, Usage } from "./pages.tsx";
 import "./customer.css";
 
 const titles = {
   setup: ["Get started", "Başlangıç"],
+  models: ["Models", "Modeller"],
   usage: ["Usage", "Kullanım"],
   account: ["Account", "Hesap"],
   devices: ["CLI devices", "CLI cihazları"],
@@ -19,7 +21,7 @@ const titles = {
 } as const;
 export type Area = keyof typeof titles;
 const groups = [
-  ["usage", "devices", "setup"],
+  ["usage", "models", "devices", "setup"],
   ["plans", "billing", "account", "privacy"],
   ["support"],
 ] as const;
@@ -73,6 +75,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     if (busy) return;
     drawer.current?.close();
     setPage(id);
+    if (id === "models" && navigator.onLine) void refresh();
     setDone("");
     setError("");
     if (id === area) heading.current?.focus();
@@ -166,18 +169,20 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       <nav className="navigation" aria-label="Portal">
         {groups.map((items) => (
           <div key={items[0]}>
-            {items.map((id) => (
-              <button
-                type="button"
-                key={id}
-                disabled={busy}
-                aria-current={id === area ? "page" : undefined}
-                onClick={() => navigate(id)}
-              >
-                <Icon name={id} size={19} />
-                {titles[id][index]}
-              </button>
-            ))}
+            {items
+              .filter((id) => id !== "models" || !sample)
+              .map((id) => (
+                <button
+                  type="button"
+                  key={id}
+                  disabled={busy}
+                  aria-current={id === area ? "page" : undefined}
+                  onClick={() => navigate(id)}
+                >
+                  <Icon name={id} size={19} />
+                  {titles[id][index]}
+                </button>
+              ))}
           </div>
         ))}
       </nav>
@@ -262,6 +267,15 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                     <Account state={state} preferences={preferences} />
                   ) : area === "setup" ? (
                     <Guide tr={tr} busy={busy} navigate={navigate} />
+                  ) : area === "models" ? (
+                    <Models
+                      key={user.scope}
+                      tr={tr}
+                      data={user.inventory}
+                      refresh={refresh}
+                      busy={busy}
+                      skip={() => navigate("usage")}
+                    />
                   ) : area === "usage" ? (
                     <Usage
                       {...controls}

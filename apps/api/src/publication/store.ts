@@ -5,6 +5,9 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import type postgres from "postgres";
 import { z } from "zod";
 import { type DB, refuse, reply } from "../access/common.ts";
+import { policy as rules } from "./qualification.ts";
+import { compare, type Observations } from "./readback.ts";
+import { accountView, correct, publish, summary } from "./release.ts";
 import { pending, receive, review, type State, state } from "./review.ts";
 import { verifiedSource } from "./source.ts";
 
@@ -47,7 +50,13 @@ export async function ingest(
       await db.execute(
         sql`insert into workforce.sources(revision,raw,digest) values(${revision},${item.raw},${item.digest})`,
       );
-      const next = receive(prior, item.source, z.int().parse(policy?.revision));
+      const authorityRevision = z.int().parse(policy?.revision);
+      const next = correct(
+        prior,
+        receive(prior, item.source, authorityRevision),
+        authorityRevision,
+        Date.now(),
+      );
       await append(db, next, "catalog", next.status === "automatic" ? "automatic" : channel);
     }
     const loss = previous ? Math.max(0, revision - previous - (channel === "poll" ? 0 : 1)) : 0;
@@ -80,8 +89,24 @@ export async function catalogView(db: DB, actor: string, owner: boolean, policy:
   const [comparison] = await db.execute(
     sql`select checked::float8,missed from workforce.comparison where source=${current.source.revision}`,
   );
+  const [last] = await db.execute(
+    sql`select version,floor(extract(epoch from checked)*1000)::float8 as compared,to_jsonb(mismatch) as issues from workforce.readback order by sequence desc limit 1`,
+  );
+  const now = Date.now();
+  const publication = summary(current, policy, z.int().parse(comparison?.checked), now);
   return desk.parse({
     ...access,
+    publication: publication
+      ? {
+          ...publication,
+          compared: last?.compared ?? 0,
+          mismatch: !last
+            ? ["missing"]
+            : last.version !== current.version || now - Number(last.compared) >= 300000
+              ? ["stale"]
+              : last.issues,
+        }
+      : undefined,
     version: current.version,
     source: current.source.revision,
     approved: current.approved?.revision ?? 0,
@@ -131,8 +156,60 @@ export async function moderate(
     input.revision !== policy
   )
     return finish("conflict");
-  const next = review(current, input.decision, actor, policy, Date.now());
+  const approval = ["stage", "promote", "restore"].includes(input.decision.kind);
+  if (approval && !access.publish) return finish("denied");
+  const next = approval
+    ? publish(current, input.decision, policy, await comparisonTime(db, current), Date.now())
+    : review(current, input.decision, actor, policy, Date.now());
   if (!next) return finish("conflict");
   await append(db, next, actor, input.decision.kind);
   return finish("allowed");
+}
+
+async function comparisonTime(db: DB, s: State) {
+  const [entry] = await db.execute(
+    sql`select checked::float8 from workforce.comparison where source=${s.source.revision}`,
+  );
+  return z.int().parse(entry?.checked);
+}
+// The private fixture custodian supplies policy separately. No staff command accepts these bytes.
+export function configure(database: postgres.Sql, value: unknown) {
+  const incoming = rules.parse(value);
+  return drizzle(database).transaction(async (db) => {
+    await db.execute(sql`select revision from workforce.policy for update`);
+    const s = (await head(db))?.current;
+    if (!s || incoming.revision <= (s.rules?.revision ?? 0)) return false;
+    await append(
+      db,
+      { ...s, version: s.version + 1, rules: incoming, stage: undefined },
+      incoming.owner,
+      "policy",
+    );
+    return true;
+  });
+}
+export async function snapshot<T>(database: postgres.Sql, read: (s: State, checked: number) => T) {
+  return drizzle(database).transaction(async (db) => {
+    await db.execute(sql`set local lock_timeout='2s'`);
+    await db.execute(sql`select revision from workforce.policy for share`);
+    const s = (await head(db))?.current;
+    if (s) return read(s, await comparisonTime(db, s));
+  });
+}
+export function personal(database: postgres.Sql) {
+  return snapshot(database, (s, checked) => accountView(s, "free", checked, Date.now()));
+}
+
+export function recordReadback(database: postgres.Sql, observed: Observations) {
+  return drizzle(database).transaction(async (db) => {
+    await db.execute(sql`set local lock_timeout='2s'`);
+    await db.execute(sql`select revision from workforce.policy for update`);
+    const s = (await head(db))?.current;
+    if (!s) return;
+    const mismatch = compare(s, "free", await comparisonTime(db, s), Date.now(), observed);
+    await db.execute(
+      sql`insert into workforce.readback(version,mismatch) values(${s.version},array(select jsonb_array_elements_text(${JSON.stringify(mismatch)}::jsonb)))`,
+    );
+    return mismatch;
+  });
 }

@@ -210,6 +210,7 @@ export async function customer(
     return reply(
       accountView.parse({
         ...member,
+        inventory: member.plan === "Free" ? await services.catalog?.() : undefined,
         ...(await connected(db, id)),
         expires: login.session.expiresAt.getTime(),
         email: login.user.email,

@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import type postgres from "postgres";
-import { ingest } from "../apps/api/src/publication/store.ts";
+import type { Tariff } from "../apps/api/src/publication/rates.ts";
+import { expected } from "../apps/api/src/publication/readback.ts";
+import { resolve } from "../apps/api/src/publication/release.ts";
+import {
+  configure,
+  ingest,
+  personal,
+  recordReadback,
+  snapshot,
+} from "../apps/api/src/publication/store.ts";
+import { streams } from "../apps/gateway/src/catalog.ts";
 import { reconciliation, scheduleCatalog } from "../apps/worker/src/catalog.ts";
 import type { Decision } from "../packages/contracts/src/catalog.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
 import { row } from "./fixtures/catalog.ts";
+import { deployments, selection } from "./fixtures/deployments.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
+import { laboratory, rehearsal } from "./fixtures/lab.ts";
 import { directory } from "./fixtures/staff.ts";
 
 export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
@@ -61,6 +73,8 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const denied = await command(approve);
   assert.equal((await request({ ...denied, actor: "staff" }, employee)).status, 403);
   assert.equal((await request({ ...denied, resource: crypto.randomUUID() }, owner)).status, 403);
+  assert.equal(await configure(db, deployments()), true);
+  assert.equal(await configure(db, deployments()), false);
   const role = crypto.randomUUID();
   async function grant(enabled: boolean, permission = "catalog.review") {
     const payload = {
@@ -134,6 +148,8 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   ]);
   assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
   if (concurrent[0]?.status === 200) await act({ kind: "resume", id: "luna" }, employee);
+  const stage = { kind: "stage", selection } as const;
+  assert.equal((await request(await command(stage, employee), employee)).status, 403);
   const pause = await command({ kind: "suspend", id: "luna" }, employee);
   await grant(false);
   assert.equal((await request(pause, employee)).status, 403);
@@ -145,6 +161,15 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   await act({ kind: "suspend", id: "luna" });
   assert.deepEqual((await view()).catalog?.suspended, ["luna"]);
   await act({ kind: "resume", id: "luna" });
+  await act(stage);
+  const promote = { kind: "promote" } as const;
+  const obsolete = await command(promote);
+  await act({ kind: "suspend", id: "haiku" });
+  assert.equal((await request(obsolete, owner)).status, 409);
+  await act({ kind: "resume", id: "haiku" });
+  await act(stage);
+  await act(promote);
+  assert.equal((await personal(db))?.offers.length, 5);
   assert.equal(await push(12), "received");
   const stale = await command(approve);
   let now = 1000;
@@ -187,12 +212,26 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal(await push(12), "stale");
   assert.equal(await ingest(db, new Uint8Array(), "notification"), "invalid");
   assert.deepEqual((await view()).catalog, mixed);
+  const limit = async () => (await personal(db))?.offers.find((m) => m.id === "luna")?.context;
+  assert.equal(await limit(), 128000);
   const one = await command(approve),
     two = await command(approve);
   const results = await Promise.all([request(one, owner), request(two, owner)]);
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
 
+  await act(stage);
+  const candidate = await command(promote);
+  await root`create function fail_promotion() returns trigger language plpgsql as $$ begin if new.event='promote' then raise exception 'building'; end if;return new;end $$`;
+  await root`create trigger interrupt_release before insert on workforce.catalog for each row execute function fail_promotion()`;
+  assert.equal((await request(candidate, owner)).status, 503);
+  assert.equal((await personal(db))?.release, 1);
+  await root`drop trigger interrupt_release on workforce.catalog`;
+  assert.equal((await request(candidate, owner)).status, 200);
+  assert.equal(await limit(), 256000);
   await push(14);
+  const corrected = await personal(db);
+  assert.equal(corrected?.release, 3);
+  assert.equal(corrected.offers.find((m) => m.id === "luna")?.name, "GPT-6 Luna");
   assert.equal((await view()).catalog?.status, "automatic");
   await push(15);
   assert.equal((await view()).catalog?.changes[0]?.kind, "restriction");
@@ -200,8 +239,62 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await view()).catalog?.limits.find((m) => m.id === "luna")?.context, 64000);
   assert.equal((await view()).catalog?.status, "rejected");
   assert.equal((await request(await command(approve), owner)).status, 409);
+  assert.equal(await limit(), 64000);
+  const caller = {
+    scope: "opaque",
+    device: "host",
+    tenant: "personal",
+    payer: "fixture",
+    extra: true,
+    plan: "free",
+  } as const;
+  const calls = streams<Tariff>();
+  const open = await personal(db);
+  assert(open);
+  const requestModel = {
+    operation: crypto.randomUUID(),
+    attempt: crypto.randomUUID(),
+    plan: "free",
+    funding: "extra",
+    offer: "flash",
+    input: 100,
+    output: 30,
+    release: open.release,
+    version: open.version,
+  };
+  const start = (user: typeof caller | undefined, body: unknown) =>
+    snapshot(db, (s, checked) =>
+      calls.start(user, body, (intent) => resolve(s, checked, Date.now(), intent, "eu")),
+    );
+  assert.equal(await start(undefined, requestModel), false);
+  assert.equal(await start(caller, requestModel), true);
+  assert.equal(await start(caller, requestModel), false);
+  const upstream = laboratory(rehearsal)
+    .provider({ parts: 3, result: "complete" })
+    .body?.getReader();
+  assert(upstream);
+  assert.equal((await upstream.read()).done, false);
   await push(16);
+  const after = await personal(db);
+  assert(after && !after.offers.some((m) => m.id === "flash"));
+  const retry = { ...requestModel, operation: crypto.randomUUID(), attempt: crypto.randomUUID() };
+  assert.equal(await start(caller, retry), false);
+  assert.equal(await start(caller, { ...retry, version: after.version }), false);
+  while (!(await upstream.read()).done) {}
+  const finish = (payer: string, units = 3) =>
+    calls.finish({ ...caller, payer }, requestModel.operation, requestModel.attempt, units);
+  assert.equal(finish("other"), undefined);
+  assert.equal(finish(caller.payer)?.release, 3);
+  assert.equal(finish(caller.payer)?.rate.revision, 1);
+  assert.equal(finish(caller.payer, 4), undefined);
+  assert.equal(calls.settled, 1);
+  const seen = await snapshot(db, (s, checked) => expected(s, "free", checked, Date.now()));
+  assert(seen);
+  assert.deepEqual(await recordReadback(db, { ...seen, cli: open }), ["cli"]);
+  assert.deepEqual((await view()).catalog?.publication?.mismatch, ["cli"]);
+  assert.deepEqual(await recordReadback(db, seen), []);
   const last = (await view()).catalog;
+  assert.deepEqual(last?.publication?.mismatch, []);
   assert.equal(last?.status, "pending");
   assert.deepEqual(last?.withdrawn, ["flash"]);
   assert.equal(last?.approved, 14);

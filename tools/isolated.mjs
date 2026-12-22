@@ -160,6 +160,7 @@ try {
   } else if (process.argv[2] === "test") {
     await execute("tests/contracts.ts");
     await execute("tests/publication.ts");
+    await execute("tests/releases.ts");
     await execute("tests/ui.ts");
     await execute("tests/operations.ts");
     await execute("tests/status-profile.ts");

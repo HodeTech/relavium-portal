@@ -10,8 +10,13 @@ import {
 } from "@portal/contracts/catalog";
 import { z } from "zod";
 
+import { bundle, policy, release } from "./qualification.ts";
 export const state = z.strictObject({
   version: z.int().positive(),
+  rules: policy.optional(),
+  stage: bundle.optional(),
+  active: release.optional(),
+  previous: release.optional(),
   source: candidate,
   approved: candidate.nullable(),
   status: desk.shape.status,
@@ -85,6 +90,7 @@ export function receive(current: State | undefined, source: Candidate, policy: n
     ...current,
     version: (current?.version ?? 0) + 1,
     source,
+    stage: undefined,
     approved: automatic ? source : approved,
     decision: current?.decision ?? null,
     status: automatic ? "automatic" : "pending",
@@ -107,7 +113,7 @@ export function review(
   policy: number,
   at: number,
 ): State | undefined {
-  const next = { ...current, version: current.version + 1 };
+  const next = { ...current, stage: undefined, version: current.version + 1 };
   if (action.kind === "approve" || action.kind === "reject") {
     if (!pending(current, policy)) return;
     if (action.kind === "reject") return { ...next, status: "rejected" };

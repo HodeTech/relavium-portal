@@ -1,4 +1,5 @@
 import type { Decision, Desk, Technical } from "@portal/contracts/catalog";
+import { Publication } from "./publication.tsx";
 import "./catalog.css";
 
 const labels = {
@@ -139,6 +140,16 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
             </button>
           </div>
         </>
+      )}
+      {data.publication && (
+        <Publication
+          key={data.version}
+          data={data}
+          busy={busy}
+          send={send}
+          tr={tr}
+          report={data.publication}
+        />
       )}
       {data.review && (
         <details>

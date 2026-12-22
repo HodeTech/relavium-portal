@@ -9,6 +9,7 @@ import { authority, codeMinutes, portal } from "./auth.ts";
 
 export interface LocalServices {
   database: postgres.Sql;
+  catalog?: () => Promise<unknown>;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
   // Synchronous test capture only. Never substitute network I/O here.
