@@ -22,6 +22,8 @@ const route = o({
   release: z.int().positive(),
   region: tariff.shape.region,
   rates: z.array(tariff).min(1).max(16),
+  // Only the private ledger reader accepts explicitly scaled client examples.
+  rateUnit: z.literal("microCent").optional(),
   mode: z.enum(["eligible", "manual", "fallback"]),
   freeUnavailable: z.boolean(),
   cacheAllowed: z.boolean(),
@@ -35,7 +37,7 @@ export const command = z.discriminatedUnion("type", [
     plan: plans,
     anchor: time,
     months: z.union([kind(1), kind(12)]),
-    calendar: kind("utc-clamp-fixture"),
+    calendar: z.enum(["utc-clamp-fixture", "utc-activation-1"]),
   }),
   o({ type: kind("renew"), term: ref, months: z.union([kind(1), kind(12)]) }),
   o({ type: kind("pause"), term: ref, free: ref }),
@@ -151,6 +153,10 @@ export type Attempt = {
 export function empty() {
   return {
     seq: 0,
+    individual: false,
+    free: undefined as Term | undefined,
+    freeTerms: new Set<string>(),
+    cadence: 0,
     holdsRevision: 0,
     revokedExtra: 0,
     revokedFallback: 0,

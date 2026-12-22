@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { observe } from "../apps/api/src/ledger/controls.ts";
+import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
+import { day } from "../apps/api/src/ledger/model.ts";
+import { project } from "../apps/api/src/ledger/projection.ts";
+import { anniversary, shortMs, windows } from "../apps/api/src/ledger/windows.ts";
+import {
+  dispatch,
+  enable,
+  epoch,
+  grant,
+  purchase,
+  request,
+  settle,
+  term,
+} from "./fixtures/ledger.ts";
+import { simulation } from "./money.ts";
+
+const device = crypto.randomUUID(),
+  scope = crypto.randomUUID();
+
+function activation() {
+  for (const [year, last] of [
+    [2027, 28],
+    [2028, 29],
+  ] as const) {
+    const anchor = Date.UTC(year, 0, 31, 17, 59, 37);
+    assert.equal(anniversary(anchor, 1), Date.UTC(year, 1, last, 17, 59, 37));
+    assert.equal(anniversary(anchor, 2), Date.UTC(year, 2, 31, 17, 59, 37));
+  }
+  const s = simulation();
+  const r = request(device, "late", 300);
+  s.write(r);
+  s.write(dispatch(r));
+  s.write({ ...term("Plus", epoch + 1), term: "paid" }, epoch + 1);
+  s.write(settle(r), epoch + 2);
+  s.write({ type: "pause", term: "paid", free: "during" }, epoch + 3);
+  const w = windows(s.book(), epoch + 3);
+  assert.equal(w.five?.reset, epoch + shortMs);
+  assert.equal(w.weekly?.reset, epoch + 7 * day);
+  assert.equal(w.monthly.used, 300);
+  assert.equal(w.monthly.reset, anniversary(epoch, 1));
+  s.run(request(device, "another", 500, epoch + 4), epoch + 4);
+  s.write({ type: "restore", term: "paid" }, epoch + 5);
+  assert.equal(windows(s.book(), epoch + 5).monthly.used, 0);
+  s.write({ type: "pause", term: "paid", free: "again" }, epoch + 6);
+  assert.equal(windows(s.book(), epoch + 6).five?.used, 800);
+  s.write({ type: "restore", term: "paid" }, epoch + 7);
+  const end = anniversary(epoch + 1, 12) + 4;
+  s.write({ ...term("Free", end), term: "return" }, end);
+  assert.equal(s.book().term?.anchor, epoch);
+  assert.equal(windows(s.book(), end).monthly.used, 0);
+}
+
+function exactRates() {
+  const s = simulation("Max");
+  const r = request(device, "price", 25);
+  const [rate] = r.route.rates;
+  assert.ok(rate);
+  r.route.rateUnit = "microCent";
+  for (const prices of [rate.provider, rate.reference, rate.longContext]) {
+    for (const key of Object.keys(prices) as (keyof typeof prices)[]) prices[key] *= 100;
+  }
+  // 25 × 0.12 micro-USD is integral, but a one-unit partial completion is not.
+  rate.provider.input = 12;
+  assert.throws(() => s.write(r), /precision/);
+  rate.provider.input = 100;
+  rate.longContext.input = 101;
+  assert.throws(() => s.write(r), /precision/);
+  rate.longContext.input = 400;
+  rate.reference.media = 99;
+  assert.throws(() => s.write(r), /precision/);
+  rate.reference.media = 600;
+  assert.equal(s.run(r)?.provider, 25);
+  assert.throws(() => s.write(request(device, "changed", 25)), /revision/);
+  assert.throws(() => s.write({ ...r, route: { ...r.route, rateUnit: "cent" } }));
+}
+
+function funding() {
+  for (const grants of [true, false]) {
+    const s = simulation();
+    const first = grants ? grant("z", "promotion", 30, "0.001200") : purchase("z", "0.001200");
+    s.write(first);
+    s.write(grants ? grant("a", "goodwill", 30) : purchase("a"));
+    s.write(first);
+    s.write(enable);
+    s.run(request(device, "included", 18750, epoch, "eligible", 2));
+    assert.equal(project(s.book(), scope, epoch).next, grants ? "promotion" : "purchased");
+    assert.deepEqual(s.run(request(device, "both", 501, epoch, "eligible", 2))?.parts, [
+      { lot: "z", amount: 12000 },
+      { lot: "a", amount: 24 },
+    ]);
+    assert.equal(replay(s.rows).book.lots.get("z")?.spent, 12000);
+  }
+  const s = simulation("Plus");
+  s.run(request(device, "used", 845000));
+  s.write(enable);
+  s.write(purchase());
+  assert.throws(() => s.write(request(device, "big", 50000, epoch, "eligible", 2)), /smaller/);
+  assert.equal(s.book().lots.get("cash")?.spent, 0);
+  assert.equal(s.run(request(device, "fits", 30000, epoch, "eligible", 2))?.customer, 0);
+}
+
+function cadence() {
+  // Captured before individual-1. The old annual-to-monthly change must still replay.
+  const legacy = replay(
+    JSON.parse(readFileSync("tests/fixtures/ledger-before-policy.json", "utf8")),
+  );
+  assert.equal(legacy.book.term?.id, "higher");
+  const next = event.parse({
+    version: "ledger-1",
+    rules: "individual-1",
+    actor: "fixture",
+    at: epoch + 1001,
+    id: "fund",
+    input: purchase(),
+  });
+  apply(legacy.book, next);
+  assert.throws(() => apply(legacy.book, { ...next, rules: undefined }), /rules/);
+  const s = simulation("Plus");
+  const upgrade = { ...term("Pro", epoch + 1000), term: "higher", months: 1 };
+  assert.throws(() => s.write(upgrade, epoch + 1000), /cadence/);
+  const end = anniversary(epoch, 12);
+  s.write({ ...upgrade, anchor: end }, end);
+  assert.equal(s.book().term?.plan, "Pro");
+  const renew = anniversary(end, 1);
+  s.write({ type: "renew", term: "higher", months: 12 }, renew);
+  assert.throws(
+    () => s.write({ ...upgrade, anchor: renew + 1, plan: "Ultra", term: "other" }, renew + 1),
+    /cadence/,
+  );
+  const t = simulation("One");
+  t.write({ type: "renew", term: "start", months: 1 }, end);
+  t.write({ ...term("One", end + 1), term: "annual" }, end + 1);
+  assert.equal(t.book().term?.months, 12);
+}
+function filing() {
+  const cutoff = epoch + 168 * 3600000;
+  for (const delta of [-1000, 0, 1000]) {
+    const s = simulation();
+    s.write(purchase());
+    const claim = { lot: "cash", claim: "refund" };
+    const file = () => s.write({ type: "file", ...claim }, cutoff + delta);
+    if (delta >= 0) assert.throws(file);
+    else {
+      file();
+      s.write({ type: "refund", ...claim, reference: "verified" }, cutoff + day);
+      assert.equal(s.book().lots.get("cash")?.refunded, "verified");
+    }
+  }
+}
+
+function comparisons() {
+  const start = Date.UTC(2026, 10, 1, 23, 59, 59);
+  for (const outcome of ["success", "failure", "cancelled"] as const) {
+    const s = simulation("Max", start);
+    for (let i = 0; i < 10; i++) {
+      const r = {
+        ...request(i % 2 ? device : crypto.randomUUID(), `call-${i}`, 100000, start),
+        series: "sequence",
+      };
+      s.write(r);
+      s.write(dispatch(r));
+      s.write({ ...settle(r), outcome });
+      const view = observe(s.book(), "sequence", start);
+      assert.equal(view.sensitive?.candidate, outcome === "failure" && i >= 4);
+      assert.equal(view.selective?.candidate, outcome === "failure" && i >= 9);
+    }
+    const at = start + 1000;
+    const next = { ...request(device, "next", 100000, at), series: "sequence" };
+    s.write(next, at);
+    s.write(dispatch(next), at);
+    const last = s.rows.at(-1);
+    assert.ok(last);
+    const observed = JSON.parse(last.result).observation;
+    assert.equal(observed.sensitive.cost, 1000000);
+    assert.deepEqual(observed.account, { confirmed: 0, held: 100000, total: 100000 });
+    assert.equal(observed.selective.candidate, outcome === "failure");
+    assert.equal(s.book().incident, null);
+    assert.equal(observe(s.book(), "unrelated", at).sensitive?.cost, 0);
+    assert.equal(observe(s.book(), "sequence", start + 60000).sensitive?.attempts, 0);
+    assert.equal(observe(s.book(), "sequence", start + 120000).selective?.attempts, 0);
+  }
+  const s = simulation("Max");
+  s.run(request(device, "unrelated", 29700));
+  const evidence: string[] = [];
+  for (const id of ["one", "two", "three"]) {
+    const r = { ...request(device, id, 100), series: "same" };
+    s.run(r);
+    evidence.push(r.attempt);
+  }
+  const observed = observe(s.book(), "same", epoch);
+  assert.equal(observed.account.total, 30000);
+  assert.equal(observed.sensitive?.cost, 300);
+  assert.throws(
+    () =>
+      s.write({
+        type: "isolate",
+        profile: "runaway-fixture-1",
+        incident: crypto.randomUUID(),
+        loop: "same",
+        evidence,
+      }),
+    /exposure/,
+  );
+}
+export function individualSuite() {
+  activation();
+  exactRates();
+  funding();
+  cadence();
+  filing();
+  comparisons();
+}

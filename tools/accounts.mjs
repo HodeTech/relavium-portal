@@ -465,6 +465,7 @@ async function customer(browser, tr, width) {
       tr ? /İlk paket içi kullanımınızda başlayacak/ : /Starts with your first included request/,
     )
     .waitFor();
+  await page.getByText(tr ? /İsteği küçültebilir/ : /Try a smaller request/).waitFor();
   await fits();
   const confirmSpend = () => button(tr ? "Değişikliği onayla" : "Confirm change").click();
   const allow = button(tr ? "Ek Kullanımı aç" : "Enable Extra Usage");

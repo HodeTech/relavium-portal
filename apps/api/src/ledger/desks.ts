@@ -25,9 +25,8 @@ export async function personal(db: DB, owner: string, scope: string, sid: string
   const h = await history(db, scope, sid);
   const now = await instant(db);
   if (!h.book.term) {
-    // Opt-in private workspace only. Use an explicit, reproducible synthetic Free anchor.
     const [person] = await db.execute(
-      sql`select floor(extract(epoch from "createdAt")*1000)::float8 as anchor from identity.principal where id=${owner}`,
+      sql`select metering.activation(${scope},${sid})::float8 as anchor`,
     );
     const anchor = time.parse(person?.anchor);
     await append(
@@ -42,7 +41,7 @@ export async function personal(db: DB, owner: string, scope: string, sid: string
         plan: "Free",
         anchor,
         months: 1,
-        calendar: "utc-clamp-fixture",
+        calendar: "utc-activation-1",
       },
       now,
       sid,

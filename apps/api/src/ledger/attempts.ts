@@ -11,17 +11,36 @@ function peak(rate: Tariff, r: Input<"reserve">) {
   requireThat(maximum > 0, "empty");
   return maximum;
 }
+// A streaming operation may finish at any smaller quantity, including one unit.
+// Require a lossless conversion for every component before taking a hold.
+function normalizeRate(rate: Tariff) {
+  function convert(prices: Tariff["provider"]) {
+    const result = { ...prices };
+    for (const key of usage.keyof().options) result[key] = exact(prices[key] / 100);
+    return result;
+  }
+  return {
+    ...rate,
+    provider: convert(rate.provider),
+    reference: convert(rate.reference),
+    longContext: convert(rate.longContext),
+  };
+}
 function price(b: Book, r: Input<"reserve">, now: number) {
   const { rates, region, deployment, cacheAllowed } = r.route;
-  const rate = basis(rates, region, now);
-  requireThat(rate, "price");
+  const raw = basis(rates, region, now);
+  requireThat(raw, "price");
+  const scaled = r.route.rateUnit === "microCent";
+  requireThat(!scaled || b.individual, "rules");
+  const rate = scaled ? normalizeRate(raw) : raw;
   if (r.cache === "on") requireThat(cacheAllowed, "cache");
   if (r.maximum.cacheRead || r.maximum.cacheWrite)
     requireThat(cacheAllowed && r.cache === "on", "cache");
   const key = [deployment, region, rate.revision].join("/");
   const previous = b.rates.get(key);
-  requireThat(!previous || previous === JSON.stringify(rate), "revision");
-  b.rates.set(key, JSON.stringify(rate));
+  const definition = JSON.stringify(scaled ? [r.route.rateUnit, raw] : raw);
+  requireThat(!previous || previous === definition, "revision");
+  b.rates.set(key, definition);
   return rate;
 }
 function reserve(b: Book, c: Input<"reserve">, now: number) {
@@ -99,10 +118,11 @@ function submit(b: Book, a: Attempt, c: Input<"dispatch">, now: number) {
 }
 function sent(b: Book, a: Attempt) {
   requireThat(a.status === "unknown" && a.service !== undefined);
-  const t = b.paused?.term.id === a.term ? b.paused.term : current(b);
+  const free = b.individual && b.freeTerms.has(a.term) ? b.free : undefined;
+  const t = free ?? (b.paused?.term.id === a.term ? b.paused.term : current(b));
   if (
     included(a) &&
-    a.term === t.id &&
+    (free || a.term === t.id) &&
     ceilings[a.plan][2] &&
     shortStart(t, a.service) === undefined
   )

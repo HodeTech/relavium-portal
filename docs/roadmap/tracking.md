@@ -93,7 +93,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **Isolated implementation complete · 8 of 8 · 2026-12-22.** [Private checks](p04-evidence.md) cover artificial histories and an explicit safety fixture. Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p04-usage-ledger.md#phase-exit).
 
-**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks · Codex started all eight on 2026-12-22.
+**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks · Codex started all eight on 2026-12-22. On 2026-12-23 Codex started the [isolated K1–K6 follow-up](p04-evidence.md#owner-policy-comparison). The original delivery column refers to the 2026-12-22 rehearsal.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |

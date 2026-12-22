@@ -22,6 +22,7 @@ import {
 import { mirror } from "./fixtures/mirror.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { directory } from "./fixtures/staff.ts";
+import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
 
@@ -197,10 +198,15 @@ async function races() {
   }
   await right.record(other, "split-retry", settle(split));
   const funded = await seed("funded");
+  // Distinguish an earlier verified identity from membership activation.
+  await root`update identity.principal set "createdAt"='2022-01-01' where id='funded'`;
   await service("funded", "worker").record(funded, "opening", grant("bonus", "promotion", 2));
   await service("funded", "receipts").record(funded, "early", purchase());
   const prior = await a.inspect(owner);
   await root.unsafe(readFileSync("packages/database/migrations/011-limits.sql", "utf8")).simple();
+  await root
+    .unsafe(readFileSync("packages/database/migrations/012-activation.sql", "utf8"))
+    .simple();
   assert.deepEqual(await a.inspect(owner), prior);
   // The deterministic projection can be replayed without a second effect.
   await root`select metering.attribute(j) from metering.journal j where j.result::jsonb->>'status'='settled'`;
@@ -208,11 +214,47 @@ async function races() {
   pools.push(identity);
   const firstRead = () =>
     drizzle(identity).transaction((db) => personal(db, "funded", funded, "funded"));
-  const fundedView = await firstRead();
+  await assert.rejects(identity`select metering.activation(${funded},'right')`, { code: "42501" });
+  await assert.rejects(identity`select metering.enrolled_at(${funded},'funded')`, {
+    code: "42501",
+  });
+  const [activation] =
+    await root`select floor(extract(epoch from changed_at))::float8 * 1000 as anchor
+    from identity.history where reason='enroll' and target=${funded}`;
+  assert.ok(activation);
+  const spoof = JSON.stringify({
+    version: "ledger-1",
+    rules: "individual-1",
+    id: "wrong",
+    actor: "funded",
+    at: Date.now(),
+    input: { ...term(), calendar: "utc-activation-1" },
+  });
+  await assert.rejects(
+    identity`select metering.write_entry(${funded},'funded',3,${spoof},${JSON.stringify({ anchor: epoch })})`,
+    { code: "42501" },
+  );
+  const [fundedView, concurrent] = await Promise.all([firstRead(), firstRead()]);
+  assert.equal(concurrent.sequence, fundedView.sequence);
+  assert.equal(fundedView.effectiveAt, activation.anchor);
+  assert.equal(fundedView.windows.weekly?.reset, activation.anchor + 7 * 86400000);
+  assert.equal(fundedView.windows.five?.state, "first");
   assert.equal(fundedView.plan, "Free");
   assert.equal(fundedView.balances.purchased, 120000000);
   assert.equal(fundedView.sequence, 3);
   assert.equal((await firstRead()).sequence, 3);
+  const oldWriter = JSON.stringify({
+    version: "ledger-1",
+    id: "old",
+    actor: "funded",
+    at: Date.now(),
+    input: { type: "choice" },
+  });
+  await assert.rejects(
+    identity`select metering.write_entry(${funded},'funded',4,${oldWriter},'{}')`,
+    { code: "42501" },
+  );
+  await tiedReservations();
   now = Date.now() - 86400000;
   const pro = await seed("pro");
   const [d, e] = await devices("pro");
@@ -252,6 +294,31 @@ async function races() {
   await assert.rejects(aPro.record(pro, "normal", request(d, "normal", 1, now)), /review/);
   await root`insert into workforce.principal(id,name,email,owner,"emailVerified","createdAt","updatedAt")
  select x,x,x||'@staff.invalid',x='owner',true,now(),now() from unnest(array['owner','staff']) x`;
+}
+async function tiedReservations() {
+  const scope = await seed("tied");
+  const [one, two] = await devices("tied");
+  const account = service("tied", "account"),
+    receipts = service("tied", "receipts"),
+    gateway = service("tied", "gateway");
+  await account.record(scope, "open", term("Free", now));
+  await account.record(scope, "allow", enable);
+  for (const lot of ["z", "a"]) await receipts.record(scope, lot, purchase(lot, "0.120000", now));
+  await gateway.repair(scope);
+  const requests = [
+    request(one, "one", 50000, now, "manual", 2),
+    request(two, "two", 50000, now, "manual", 2),
+  ];
+  await Promise.all(requests.map((r) => gateway.record(scope, r.operation, r)));
+  const book = await gateway.inspect(scope);
+  assert.deepEqual(
+    Array.from(book.attempts.values(), (a) => a.parts[0]?.lot),
+    ["z", "a"],
+  );
+  await assert.rejects(
+    gateway.record(scope, "third", request(one, "extra", 1, now, "manual", 2)),
+    /insufficient/,
+  );
 }
 async function staffReview() {
   const staff = connect("p_staff");
@@ -349,6 +416,13 @@ async function staffReview() {
   }
 }
 async function restore() {
+  const [tied] = await root`select scope from identity.member where principal='tied'`;
+  assert.ok(tied);
+  const original = await service("tied", "gateway").inspect(String(tied.scope));
+  assert.deepEqual(
+    Array.from(original.attempts.values(), (a) => a.parts[0]?.lot),
+    ["z", "a"],
+  );
   const [row] = await root`select scope from identity.member where principal='left'`;
   assert.ok(row);
   const s = String(row.scope);
@@ -381,8 +455,9 @@ try {
   if (process.argv[2] === "seed") {
     examples();
     limitsSuite();
+    individualSuite();
     for (const file of readdirSync("packages/database/migrations").sort()) {
-      if (file === "011-limits.sql") continue;
+      if (file === "011-limits.sql" || file === "012-activation.sql") continue;
       await root.unsafe(readFileSync(`packages/database/migrations/${file}`, "utf8")).simple();
     }
     await races();

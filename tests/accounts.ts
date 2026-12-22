@@ -292,6 +292,7 @@ try {
       ["009-preflight", "workforce.catalog", "workforce.preflight"],
       ["010-ledger", "identity.member", "metering.journal"],
       ["011-limits", "metering.journal", "metering.ledger_month"],
+      ["012-activation", "identity.history", "identity.personal_activation"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;

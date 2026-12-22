@@ -1,7 +1,7 @@
 import { ref } from "@portal/contracts";
 import { z } from "zod";
 import { transition } from "./attempts.ts";
-import { allocation, intervene } from "./controls.ts";
+import { allocation, intervene, observe } from "./controls.ts";
 import { funds } from "./funds.ts";
 import {
   type Book,
@@ -19,12 +19,23 @@ import { anniversary, valid } from "./windows.ts";
 
 export const event = z.strictObject({
   version: z.literal("ledger-1"),
+  rules: z.literal("individual-1").optional(),
   id: ref,
   at: time,
   actor: z.string().min(1).max(128),
   input: command,
 });
 type Event = z.infer<typeof event>;
+// A return to Free has a new authority boundary but the same usage history.
+// Old receipts used independent Free terms. Preserve their original results.
+function openFree(b: Book, id: string, anchor: number, months: number) {
+  if (!b.individual) b.freeTerms.clear();
+  const prior = b.individual ? b.free : undefined;
+  b.freeTerms.add(id);
+  b.free = { id, plan: "Free", anchor: prior?.anchor ?? anchor, months, paused: 0 };
+  if (prior?.short !== undefined) b.free.short = prior.short;
+  b.term = b.free;
+}
 function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, at: number) {
   if (c.type === "restore") {
     requireThat(b.paused?.term.id === c.term);
@@ -39,7 +50,7 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
     requireThat(t.id === c.term && t.plan !== "Free" && valid(t, at));
     once(b.terms, c.free);
     b.paused = { term: t, since: at };
-    b.term = { id: c.free, plan: "Free", anchor: at, months: 1, paused: 0 };
+    openFree(b, c.free, at, 1);
     return;
   }
   if (c.type === "renew") {
@@ -49,22 +60,38 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
       "renewal",
     );
     t.months += c.months;
+    b.cadence = c.months;
     return;
   }
+  if (c.calendar === "utc-activation-1")
+    requireThat(
+      b.individual && !b.term && c.plan === "Free" && c.months === 1 && c.anchor % 1000 === 0,
+      "activation",
+    );
   if (b.term) {
     const old = b.term;
+    const active = valid(old, at);
+    if (b.individual && active && old.plan !== "Free" && b.cadence === 12)
+      requireThat(c.months === 12, "cadence");
     requireThat(
       c.anchor === at &&
-        (!valid(old, at)
+        (!active
           ? at > anniversary(old.anchor, old.months) + old.paused || old.plan !== c.plan
-          : plans.options.indexOf(c.plan) > plans.options.indexOf(old.plan)),
+          : plans.options.indexOf(c.plan) > plans.options.indexOf(old.plan) ||
+            (b.individual &&
+              old.plan !== "Free" &&
+              old.plan === c.plan &&
+              b.cadence === 1 &&
+              c.months === 12)),
       "term",
     );
   }
   if (!b.term && !b.policy.at) b.policy.at = c.anchor;
   once(b.terms, c.term);
-  b.term = { id: c.term, plan: c.plan, anchor: c.anchor, months: c.months, paused: 0 };
-  requireThat(valid(b.term, at), "term");
+  b.cadence = c.months;
+  if (c.plan === "Free") openFree(b, c.term, c.anchor, c.months);
+  else b.term = { id: c.term, plan: c.plan, anchor: c.anchor, months: c.months, paused: 0 };
+  requireThat(valid(current(b), at), "term");
 }
 function edit(b: Book, c: Input<"policy">, at: number) {
   const p = b.policy,
@@ -99,7 +126,9 @@ function economicKey(c: Event["input"]) {
       return null;
   }
 }
-export function apply(b: Book, { input: c, at, id }: Event) {
+export function apply(b: Book, { input: c, at, id, rules }: Event) {
+  requireThat(!b.individual || rules, "rules");
+  b.individual = rules === "individual-1";
   requireThat(at >= b.at, "clock");
   b.at = at;
   b.seq++;
@@ -146,6 +175,10 @@ export function apply(b: Book, { input: c, at, id }: Event) {
       return b.lots.get(c.lot);
     default: {
       if (c.type === "reserve" || c.type === "dispatch") requireThat(!b.incident, "review");
+      const observation =
+        b.individual && c.type === "dispatch"
+          ? observe(b, b.attempts.get(c.attempt)?.request.series, at)
+          : undefined;
       const a = transition(b, c, at);
       if (a.actual) allocation(b, a);
       b.holdsRevision = b.seq;
@@ -160,6 +193,7 @@ export function apply(b: Book, { input: c, at, id }: Event) {
         actual: a.actual,
         receipt: a.settlement?.receipt,
         outcome: a.settlement?.outcome,
+        observation,
       };
     }
   }

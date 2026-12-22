@@ -52,11 +52,13 @@ export function windows(b: Book, now: number, except?: Attempt) {
   const m = monthStart(t, at);
   const w = t.anchor + Math.floor((at - t.anchor) / (7 * day)) * 7 * day;
   const h = shortStart(t, at);
+  const sameHistory = (a: Attempt) =>
+    t.plan === "Free" ? b.freeTerms.has(a.term) : a.term === t.id;
   function window(limit: number, start: number | undefined, end: number | undefined) {
     let used = 0,
       held = 0;
     for (const a of b.attempts.values()) {
-      if (a === except || a.term !== t.id || !included(a)) continue;
+      if (a === except || !sameHistory(a) || !included(a)) continue;
       if (a.service !== undefined && (start === undefined || a.service < start)) continue;
       if (open(a)) held += a.maximum;
       else used += a.actual?.provider ?? 0;
@@ -71,7 +73,7 @@ export function windows(b: Book, now: number, except?: Attempt) {
   }
   const uncertain = Array.from(b.attempts.values()).find(
     (a) =>
-      a.term === t.id &&
+      sameHistory(a) &&
       a.status === "unknown" &&
       included(a) &&
       short &&

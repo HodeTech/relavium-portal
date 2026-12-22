@@ -23,6 +23,7 @@ function date(ms: number, tr: boolean) {
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     timeZoneName: "short",
   });
 }
@@ -138,6 +139,13 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
           {tr ? "Yenile" : "Refresh"}
         </button>
       </div>
+      {data.next === "included" && (
+        <small>
+          {tr
+            ? "Paket hakkınız isteğin tamamına yetmezse bakiyenizden otomatik kesinti yapılmaz. İsteği küçültebilir veya yenilenmeyi bekleyebilirsiniz."
+            : "If a request exceeds your remaining allowance, we won’t automatically charge the difference. Try a smaller request or wait for a reset."}
+        </small>
+      )}
       {data.extra &&
         (data.next === "goodwill" || data.next === "promotion" || data.next === "mixed") && (
           <p>

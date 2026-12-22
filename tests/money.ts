@@ -25,6 +25,7 @@ export function simulation(plan: Plan = "Free", start = epoch) {
     const b = book();
     const e = event.parse({
       version: "ledger-1",
+      rules: "individual-1",
       at,
       id: `event-${rows.length}`,
       actor: input && typeof input === "object" && "device" in input ? input.device : "fixture",

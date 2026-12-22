@@ -43,8 +43,12 @@ export async function portfolioLoad(
     await root.begin(async (tx) => {
       await tx`create role ${tx(principal)} in role p_gateway`;
       await tx`insert into pilot.authority(principal,scope,purpose) values(${principal},${scope},'p_gateway')`;
-      await tx`set local session authorization p_identity`;
-      await tx`select metering.write_entry(${scope},${principal},1,${opening.body.replace('"fixture"', JSON.stringify(principal))},${opening.result})`;
+      // Synthetic historical term. Only the scoped account producer may choose its clock.
+      const writer = `account_${principal}`;
+      await tx`create role ${tx(writer)} in role p_account`;
+      await tx`insert into pilot.authority(principal,scope,purpose) values(${writer},${scope},'p_account')`;
+      await tx`set local session authorization ${tx(writer)}`;
+      await tx`insert into metering.journal(scope,sequence,body,result) values(${scope},1,${opening.body.replace('"fixture"', JSON.stringify(writer))},${opening.result})`;
       await tx`set local session authorization ${tx(principal)}`;
       await tx`insert into metering.journal(scope,sequence,body,result)
      select ${scope},sequence, replace(replace(body,${pattern},${device}),'"fixture"',${JSON.stringify(principal)}),result

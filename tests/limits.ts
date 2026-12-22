@@ -41,13 +41,13 @@ function presentation() {
   assert.equal(project(small.book(), scope, epoch).next, "stop");
   small.write(purchase("more", "0.000001", epoch + 1), epoch + 1);
   small.write(purchase("last", "0.000001", epoch + 1), epoch + 1);
-  assert.equal(project(small.book(), scope, epoch + 1).next, "review");
+  assert.equal(project(small.book(), scope, epoch + 1).next, "purchased");
   const upgrade = simulation();
   const before = project(upgrade.book(), scope, epoch);
   upgrade.write({ ...term("Plus", epoch + 1), term: "upgrade" }, epoch + 1);
   const after = project(upgrade.book(), scope, epoch + 1);
   assert.deepEqual(readLimits(after, scope, before), after);
-  assert.equal(project(small.book(), scope, epoch + 1).extraReason, "order");
+  assert.equal(project(small.book(), scope, epoch + 1).extraReason, null);
   assert.equal(readLimits({ ...full, actions: ["continue"] }, scope), "unsupported");
   const expired = project(simulation("Plus").book(), scope, Date.UTC(2025, 0, 31, 9));
   assert.equal(expired.active, false);
@@ -220,7 +220,14 @@ function portfolioCheck() {
     for (let i = 0; i < 2500; i++) {
       const b = empty();
       const write = (input: Command, at: number) =>
-        apply(b, { input, actor: device, version: "ledger-1", at, id: `e-${b.seq}` });
+        apply(b, {
+          input,
+          actor: device,
+          version: "ledger-1",
+          rules: "individual-1",
+          at,
+          id: `e-${b.seq}`,
+        });
       write(term("Free", start), start);
       for (let week = 0; week < 4; week++) {
         let left = cost / 4;

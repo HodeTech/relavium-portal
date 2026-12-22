@@ -17,6 +17,10 @@
 | K5 · Purchases and refunds | Submit the [initial custom range and filing rules](../reference/commerce.md#purchases-and-timely-filing) for written verification. Preserve timely claims separately from amount confirmation. | Larger purchases increase exposure per dispute. Waiting to record a claim could lose a customer's deadline. |
 | K6 · Containment | Check daily account exposure before send. Require [separate evidence for the affected series](../reference/money-and-entitlements.md#daily-protection) and a reviewed route back to service. | A fixed plan cutoff can interrupt legitimate bursts. Alerts alone cannot bound a runaway job. |
 
+## Isolated implementation scope
+
+**2026-12-23 · Portal technical application under [ADR-0007](0007-isolated-development.md).** Preserve the original journal envelope and tag new decisions with `individual-1`. A strict older reader must stop on this addition. Use verified membership history for new personal openings and preserve existing clocks. Keep the tested posting units and refuse a rate if even a partial outcome cannot be represented. A change of posting scale would require new pricing, projection and reporting readers. Keep K6 comparisons observational, without a production trigger or automatic account action. Checkout and merchant decisions remain with P06 and P07.
+
 ## Consequences
 
 **Compatibility.** Keep [spending permissions](0003-spend-authority.md), F14 and F17 unchanged. Preserve the original account, tariff, term, clock, lot order and decision revision on replay. If a reader cannot represent an amount exactly or cannot prove an ordering, stop the affected new operation. Never infer new terms for historical receipts. Retain status lookup, revocation and correction against original evidence.

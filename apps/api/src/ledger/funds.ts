@@ -22,13 +22,24 @@ export function held(b: Book, lot: string, except?: Attempt) {
   return exact(sum);
 }
 export function ordered(b: Book, now: number, except?: Attempt) {
-  return Array.from(b.lots.values())
-    .filter(
-      (l) => !l.refunded && !l.claim && l.issued <= now && (l.expires === null || now < l.expires),
-    )
-    .map((l) => ({ ...l, free: exact(l.amount + l.restored - l.spent - held(b, l.id, except)) }))
-    .filter((l) => l.free > 0)
-    .sort((a, d) => (a.expires ?? Infinity) - (d.expires ?? Infinity) || a.issued - d.issued);
+  return (
+    Array.from(b.lots.values())
+      // replay() validates contiguous journal sequence. A lot enters this map
+      // once, at its original posting. A duplicate never moves it.
+      .map((lot, posting) => ({ ...lot, posting }))
+      .filter(
+        (l) =>
+          !l.refunded && !l.claim && l.issued <= now && (l.expires === null || now < l.expires),
+      )
+      .map((l) => ({ ...l, free: exact(l.amount + l.restored - l.spent - held(b, l.id, except)) }))
+      .filter((l) => l.free > 0)
+      .sort(
+        (a, d) =>
+          (a.expires ?? Infinity) - (d.expires ?? Infinity) ||
+          a.issued - d.issued ||
+          a.posting - d.posting,
+      )
+  );
 }
 function issue(b: Book, c: Input<"purchase" | "grant">, now: number) {
   const purchase = c.type === "purchase";
@@ -77,11 +88,12 @@ export function funds(
   l.refunded = c.reference;
 }
 
-export function allocate(lots: (Lot & { free: number })[], amount: number) {
+export function allocate(lots: (Lot & { free: number; posting: number })[], amount: number) {
   const parts: Part[] = [];
   for (const [i, l] of lots.entries()) {
     const next = lots[i + 1];
-    requireThat(!next || l.expires !== next.expires || l.issued !== next.issued, "tie");
+    if (next && l.expires === next.expires && l.issued === next.issued)
+      requireThat(l.posting < next.posting, "tie");
     const take = Math.min(l.free, amount);
     parts.push({ lot: l.id, amount: take });
     amount -= take;

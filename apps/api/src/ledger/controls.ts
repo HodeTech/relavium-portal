@@ -13,6 +13,40 @@ export function exposure(b: Book, now: number) {
   }
   return { held: exact(held), confirmed: exact(confirmed), total: exact(confirmed + held) };
 }
+// Shadow comparisons only. The reservation about to be sent already contributes
+// to daily exposure, but it cannot prove that an earlier call made no progress.
+export function observe(b: Book, series: string | undefined, now: number) {
+  const account = exposure(b, now);
+  if (!series) return { account };
+  function sample(duration: number, count: number, threshold: number) {
+    let attempts = 0,
+      cost = 0,
+      failures = 0;
+    for (const a of b.attempts.values()) {
+      if (
+        a.request.series !== series ||
+        a.candidate === undefined ||
+        a.candidate <= now - duration ||
+        a.candidate > now ||
+        (a.status !== "sent" && a.status !== "settled")
+      )
+        continue;
+      attempts++;
+      cost += a.actual?.provider ?? a.maximum;
+      if (a.settlement?.outcome === "failure") failures++;
+    }
+    // Only confirmed failures corroborate a stall in this synthetic profile.
+    // A successful, cancelled or unfinished attempt cannot stand in for one.
+    return {
+      attempts,
+      cost: exact(cost),
+      failures,
+      candidate: attempts >= count && cost >= threshold && attempts === failures,
+    };
+  }
+  return { account, sensitive: sample(60000, 5, 250000), selective: sample(120000, 10, 1000000) };
+}
+
 // Only the private evidence producer can request this scenario. The test
 // threshold and repeated series are not a production safety policy.
 export function intervene(b: Book, c: Input<"isolate" | "release">, at: number) {
@@ -31,6 +65,7 @@ export function intervene(b: Book, c: Input<"isolate" | "release">, at: number) 
   }
   const today = Math.floor(at / day) * day;
   requireThat(!b.incident && new Set(c.evidence).size === 3, "evidence");
+  let implicated = 0;
   for (const ref of c.evidence) {
     const a = b.attempts.get(ref);
     requireThat(
@@ -41,10 +76,12 @@ export function intervene(b: Book, c: Input<"isolate" | "release">, at: number) 
         (a.status === "sent" || a.status === "settled"),
       "evidence",
     );
+    implicated += a.actual?.provider ?? a.maximum;
     once(b.reviewed, ref);
   }
   const amount = exposure(b, at);
-  requireThat(amount.total >= 30000, "exposure");
+  // Keep legacy account-wide decisions replayable. New evidence must fund its own threshold.
+  requireThat((b.individual ? exact(implicated) : amount.total) >= 30000, "exposure");
   once(b.origins, `incident/${c.incident}`);
   b.incident = c.incident;
   b.isolatedLoop = c.loop;

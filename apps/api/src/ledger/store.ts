@@ -29,7 +29,14 @@ export async function append(
   sid?: string,
 ) {
   const { book, prior } = history;
-  const e = event.parse({ version: "ledger-1", actor, id, input: value, at: now });
+  const e = event.parse({
+    version: "ledger-1",
+    rules: "individual-1",
+    actor,
+    id,
+    input: value,
+    at: now,
+  });
   const prev = prior.get(e.id);
   if (prev) {
     requireThat(prev.actor === actor && JSON.stringify(prev.input) === JSON.stringify(e.input));
