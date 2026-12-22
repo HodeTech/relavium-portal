@@ -8,6 +8,10 @@ export const plans = z.enum(["Free", "One", "Plus", "Pro", "Ultra", "Max"]);
 export type Plan = z.infer<typeof plans>;
 const o = z.strictObject;
 const kind = z.literal;
+const adjustment = z
+  .string()
+  .regex(/^(0|[1-9]\d{0,6})\.\d{6,7}$/)
+  .refine((x) => units(x) > 0);
 const money = positive.refine((x) => x.length <= 14);
 export const preference = z.discriminatedUnion("control", [
   o({ control: kind("extra"), enabled: z.boolean() }),
@@ -35,6 +39,7 @@ export const command = z.discriminatedUnion("type", [
     months: z.union([kind(1), kind(12)]),
     calendar: kind("utc-clamp-fixture"),
   }),
+  o({ type: kind("renew"), term: ref, months: z.union([kind(1), kind(12)]) }),
   o({ type: kind("pause"), term: ref, free: ref }),
   o({ type: kind("restore"), term: ref }),
   o({
@@ -56,8 +61,8 @@ export const command = z.discriminatedUnion("type", [
     type: kind("correct"),
     lot: ref,
     attempt: ref,
-    verifiedOvercharge: money,
-    amountUSD: money,
+    verifiedOvercharge: adjustment,
+    amountUSD: adjustment,
     reason: kind("meter-error"),
   }),
   o({ type: kind("policy"), expected: z.int().positive(), change: preference }),
@@ -121,10 +126,12 @@ export type Attempt = {
   candidate?: number;
   service?: number;
   actual?: Measurement;
+  settlement?: Input<"settle">;
 };
 export function empty() {
   return {
     seq: 0,
+    holdsRevision: 0,
     at: 0,
     term: undefined as Term | undefined,
     paused: undefined as { term: Term; since: number } | undefined,
@@ -160,7 +167,7 @@ export function exact(n: number) {
   return n;
 }
 export function units(amount: string) {
-  return exact(Number(amount.replace(".", "")) * 10);
+  return exact(Number(amount.replace(".", "")) * (amount.at(-8) === "." ? 1 : 10));
 }
 export function open(a: Attempt) {
   return a.status === "reserved" || a.status === "unknown" || a.status === "sent";

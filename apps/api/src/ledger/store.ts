@@ -9,6 +9,7 @@ import { command, requireThat, time } from "./model.ts";
 
 export interface Mirror {
   get(key: string): Promise<string | null>;
+  replace(key: string, prior: string, next: string): Promise<boolean>;
   set(key: string, holds: string): Promise<void>;
 }
 export async function readBook(db: DB, scope: string) {
@@ -47,23 +48,25 @@ export function meter(client: postgres.Sql, cache: Mirror, clock: () => number) 
   async function locked<T>(
     owner: string,
     device: string | null,
-    fn: (db: DB, scope: string, key: string) => Promise<T>,
+    action: string,
+    fn: (db: DB, scope: string, key: string, actor: string) => Promise<T>,
   ) {
     const scope = z.uuid().toLowerCase().parse(owner);
     return store.transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
       const [row] = await db.execute(
-        sql`select metering.authorize(${scope},${device}) as permitted`,
+        sql`select session_user as actor,metering.authorize(${scope},${device},${action}) as permitted`,
       );
       requireThat(row?.permitted, "owner");
-      return fn(db, scope, `private:ledger-1:${scope}`);
+      return fn(db, scope, `private:ledger-1:${scope}`, z.string().parse(row.actor));
     });
   }
   return {
-    inspect: (owner: string) => locked(owner, null, async (db, s) => (await readBook(db, s)).book),
+    inspect: (owner: string) =>
+      locked(owner, null, "inspect", async (db, s) => (await readBook(db, s)).book),
     repair: (owner: string) =>
-      locked(owner, null, async (db, s, k) => {
+      locked(owner, null, "repair", async (db, s, k) => {
         const { book } = await readBook(db, s);
         const holds = projection(book);
         await cache.set(k, holds);
@@ -74,24 +77,28 @@ export function meter(client: postgres.Sql, cache: Mirror, clock: () => number) 
         c = command.parse(value);
       const submitting = c.type === "reserve" || c.type === "dispatch";
       const device = submitting ? c.device : null;
-      return locked(owner, device, async (db, s, k) => {
+      return locked(owner, device, c.type, async (db, s, k, actor) => {
         const history = await readBook(db, s);
         const before = projection(history.book);
         const now = time.parse(clock());
-        if (!(await append(db, s, history, device ?? "fixture", id, c, now)))
-          return { fresh: false, send: false };
+        const old = c.type === "settle" ? history.book.attempts.get(c.attempt) : undefined;
+        if (old?.settlement && !history.prior.has(id)) {
+          requireThat(JSON.stringify(c) === JSON.stringify(old.settlement));
+          return { fresh: false, send: false, settlement: old.actual };
+        }
+        if (!(await append(db, s, history, device ?? actor, id, c, now)))
+          return { fresh: false, send: false, settlement: old?.actual };
         const after = projection(history.book);
-        if (submitting) requireThat((await cache.get(k)) === before, "cache");
         if (before !== after) {
           try {
-            await cache.set(k, after);
+            requireThat(await cache.replace(k, before, after), "cache");
             requireThat((await cache.get(k)) === after, "cache");
           } catch (error) {
             if (submitting) throw error;
             // Durable outcomes can still close exposure. A stale mirror blocks new admissions.
           }
         }
-        return { fresh: true, send: c.type === "dispatch" };
+        return { fresh: true, send: c.type === "dispatch", settlement: old?.actual };
       });
     },
   };

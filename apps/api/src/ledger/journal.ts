@@ -10,10 +10,11 @@ import {
   type Input,
   once,
   open,
+  plans,
   requireThat,
   time,
 } from "./model.ts";
-import { valid } from "./windows.ts";
+import { anniversary, valid } from "./windows.ts";
 
 export const event = z.strictObject({
   version: z.literal("ledger-1"),
@@ -23,7 +24,7 @@ export const event = z.strictObject({
   input: command,
 });
 type Event = z.infer<typeof event>;
-function entitlement(b: Book, c: Input<"term" | "pause" | "restore">, at: number) {
+function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, at: number) {
   if (c.type === "restore") {
     requireThat(b.paused?.term.id === c.term);
     b.term = b.paused.term;
@@ -40,7 +41,25 @@ function entitlement(b: Book, c: Input<"term" | "pause" | "restore">, at: number
     b.term = { id: c.free, plan: "Free", anchor: at, months: 1, paused: 0 };
     return;
   }
-  requireThat(!b.term || !valid(b.term, at) || c.anchor === at);
+  if (c.type === "renew") {
+    const t = current(b);
+    requireThat(
+      t.plan !== "Free" && t.id === c.term && at === anniversary(t.anchor, t.months) + t.paused,
+      "renewal",
+    );
+    t.months += c.months;
+    return;
+  }
+  if (b.term) {
+    const old = b.term;
+    requireThat(
+      c.anchor === at &&
+        (!valid(old, at)
+          ? at > anniversary(old.anchor, old.months) + old.paused || old.plan !== c.plan
+          : plans.options.indexOf(c.plan) > plans.options.indexOf(old.plan)),
+      "term",
+    );
+  }
   once(b.terms, c.term);
   b.term = { id: c.term, plan: c.plan, anchor: c.anchor, months: c.months, paused: 0 };
   requireThat(valid(b.term, at), "term");
@@ -65,6 +84,7 @@ export function apply(b: Book, { input: c, at }: Event) {
   b.seq++;
   switch (c.type) {
     case "term":
+    case "renew":
     case "pause":
     case "restore":
       entitlement(b, c, at);
@@ -81,6 +101,7 @@ export function apply(b: Book, { input: c, at }: Event) {
       return b.lots.get(c.lot);
     default: {
       const a = transition(b, c, at);
+      b.holdsRevision = b.seq;
       return {
         status: a.status,
         term: a.term,
@@ -89,6 +110,8 @@ export function apply(b: Book, { input: c, at }: Event) {
         maximum: a.maximum,
         parts: a.parts,
         actual: a.actual,
+        receipt: a.settlement?.receipt,
+        outcome: a.settlement?.outcome,
       };
     }
   }
@@ -103,6 +126,7 @@ export function replay(rows: Entry[]) {
       !prior.has(e.id) && row.sequence === book.seq + 1 && row.body === JSON.stringify(e),
       "history",
     );
+    if ("device" in e.input) requireThat(e.actor === e.input.device, "actor");
     const result = apply(book, e);
     requireThat(JSON.stringify(result) === row.result, "history");
     prior.set(e.id, e);
@@ -110,7 +134,8 @@ export function replay(rows: Entry[]) {
   return { book, prior };
 }
 export function projection(b: Book) {
-  return JSON.stringify(
+  return JSON.stringify([
+    b.holdsRevision,
     Array.from(b.attempts.values())
       .filter(open)
       .map((a) => [
@@ -123,5 +148,5 @@ export function projection(b: Book) {
         a.parts,
         a.candidate ?? null,
       ]),
-  );
+  ]);
 }

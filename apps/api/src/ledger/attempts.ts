@@ -15,6 +15,7 @@ function price(b: Book, r: Input<"reserve">, now: number) {
   const { rates, region, deployment, cacheAllowed } = r.route;
   const rate = basis(rates, region, now);
   requireThat(rate, "price");
+  if (r.cache === "on") requireThat(cacheAllowed, "cache");
   if (r.maximum.cacheRead || r.maximum.cacheWrite)
     requireThat(cacheAllowed && r.cache === "on", "cache");
   const key = [deployment, region, rate.revision].join("/");
@@ -37,7 +38,12 @@ function reserve(b: Book, c: Input<"reserve">, now: number) {
     requireThat(
       JSON.stringify(c.maximum) === JSON.stringify(prev.request.maximum) &&
         c.maxUSD === prev.request.maxUSD &&
-        c.cache === prev.request.cache,
+        c.cache === prev.request.cache &&
+        c.route.model === prev.request.route.model &&
+        c.route.mode === prev.request.route.mode &&
+        c.route.deployment === prev.request.route.deployment &&
+        c.route.region === prev.request.route.region &&
+        prev.term === current(b).id,
       "intent",
     );
   } else requireThat(c.replaces === null);
@@ -46,6 +52,11 @@ function reserve(b: Book, c: Input<"reserve">, now: number) {
   const rate = price(b, c, now),
     maximum = peak(rate, c);
   const parts = select(b, c, maximum, now);
+  if (prev)
+    requireThat(
+      JSON.stringify(parts.map((p) => p.lot)) === JSON.stringify(prev.parts.map((p) => p.lot)),
+      "payer",
+    );
   const t = current(b);
   const a: Attempt = {
     request: c,
@@ -107,6 +118,7 @@ function settle(b: Book, a: Attempt, c: Input<"settle">) {
     customer: included(a) ? 0 : exact(provider * 24),
     parts: consume(b, a, provider),
   };
+  a.settlement = c;
   a.status = "settled";
 }
 export function transition(

@@ -27,7 +27,7 @@ export function simulation(plan: Plan = "Free", start = epoch) {
       version: "ledger-1",
       at,
       id: `event-${rows.length}`,
-      actor: "fixture",
+      actor: input && typeof input === "object" && "device" in input ? input.device : "fixture",
       input,
     });
     const result = JSON.stringify(apply(b, e));
@@ -202,7 +202,59 @@ function refunds() {
     }
   }
 }
+function regressions() {
+  const s = simulation();
+  s.write(purchase());
+  s.write(enable);
+  const r = request(device, "intent", 1, epoch, "eligible", 2);
+  assert.throws(() => s.write({ ...r, cache: "on" }), /cache/);
+  s.write(r);
+  s.write(dispatch(r));
+  s.write({ type: "void", ...target(r), proof: "abort" });
+  assert.throws(
+    () =>
+      s.write({
+        ...r,
+        attempt: "retry",
+        replaces: r.attempt,
+        route: { ...r.route, mode: "manual", model: "paid" },
+      }),
+    /intent/,
+  );
+  const cash = request(device, "micro", 1, epoch, "manual", 2);
+  s.run(cash);
+  s.write({
+    type: "correct",
+    reason: "meter-error",
+    lot: "cash",
+    attempt: cash.attempt,
+    verifiedOvercharge: "0.0000024",
+    amountUSD: "0.0000024",
+  });
+  assert.equal(s.book().lots.get("cash")?.restored, 24);
+  const plans = simulation("Plus");
+  const month = anniversary(epoch, 12);
+  plans.run(request(device, "end", 875000, month - 1), month - 1);
+  assert.throws(() => plans.write({ ...term("Plus", month), term: "reset" }, month));
+  plans.write({ type: "renew", term: "start", months: 1 }, month);
+  assert.equal(windows(plans.book(), month).weekly?.used, 875000);
+  assert.equal(windows(plans.book(), month).monthly.used, 0);
+  const later = anniversary(epoch, 13);
+  plans.write({ type: "renew", term: "start", months: 1 }, later);
+  assert.equal(windows(plans.book(), later).weekly?.reset, epoch + 399 * day);
+  const t = simulation();
+  t.run(request(device, "first", 1));
+  const last = request(device, "last", 1, epoch + shortMs - 1);
+  t.write(last, epoch + shortMs - 1);
+  t.write(dispatch(last), epoch + shortMs - 1);
+  t.run(request(device, "fresh", 1, epoch + shortMs), epoch + shortMs);
+  t.write(settle(last), epoch + shortMs + 1);
+  const w = windows(t.book(), epoch + shortMs + 1);
+  assert.equal(w.five?.used, 1);
+  assert.equal(w.monthly.used, 3);
+}
 export function examples() {
+  regressions();
   prices();
   clocks();
   lots();

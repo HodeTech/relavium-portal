@@ -70,7 +70,15 @@ export function windows(b: Book, now: number, except?: Attempt) {
     };
   }
   const uncertain = Array.from(b.attempts.values()).find(
-    (a) => a.term === t.id && a.status === "unknown" && included(a) && short && h === undefined,
+    (a) =>
+      a.term === t.id &&
+      a.status === "unknown" &&
+      included(a) &&
+      short &&
+      h === undefined &&
+      a.service !== undefined &&
+      a.service + shortMs > at &&
+      (t.short === undefined || a.service >= t.short + shortMs),
   );
   const monthly = window(month, anniversary(t.anchor, m), anniversary(t.anchor, m + 1));
   const weekly = week ? window(week, w, w + 7 * day) : null;

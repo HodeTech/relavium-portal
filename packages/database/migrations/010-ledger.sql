@@ -2,7 +2,7 @@ DO $migration$
 BEGIN
 SET LOCAL lock_timeout='2s';
 SET LOCAL search_path=pg_catalog,pg_temp;
-CREATE ROLE p_meter LOGIN;
+
 CREATE SCHEMA metering;
 CREATE TABLE metering.journal (
  scope uuid NOT NULL REFERENCES identity.member(scope),
@@ -14,23 +14,52 @@ CREATE TABLE metering.journal (
 CREATE TRIGGER keep_journal BEFORE UPDATE OR DELETE OR TRUNCATE ON metering.journal
  FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
 CREATE UNIQUE INDEX ledger_intent ON metering.journal(scope,(body::jsonb->>'id'));
-CREATE FUNCTION metering.authorize(target uuid, source_device uuid) RETURNS boolean
+ALTER TABLE metering.journal ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metering.journal FORCE ROW LEVEL SECURITY;
+CREATE FUNCTION metering.bound(target uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+ SET search_path=pg_catalog,pg_temp AS $$
+ SELECT pilot.authorized(target,'p_gateway') OR pilot.authorized(target,'p_receipts')
+ OR pilot.authorized(target,'p_correct') OR pilot.authorized(target,'p_account')
+$$;
+REVOKE ALL ON FUNCTION metering.bound(uuid) FROM PUBLIC;
+CREATE POLICY scoped ON metering.journal USING (metering.bound(scope));
+CREATE FUNCTION metering.authorize(target uuid, source_device uuid, action text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE person text;
+DECLARE person text; purpose name;
 BEGIN
- SELECT principal INTO person FROM identity.member WHERE scope=target AND active
+ purpose:=CASE
+ WHEN action IN ('term','renew','pause','restore','policy') THEN 'p_account'
+ WHEN action IN ('purchase','grant','file','refund') THEN 'p_receipts'
+ WHEN action='correct' THEN 'p_correct'
+ WHEN action IN ('inspect','repair','reserve','dispatch','sent','void','cancel','settle') THEN 'p_gateway'
+ END;
+ IF purpose IS NULL OR pilot.require_scope(purpose)<>target THEN RETURN false; END IF;
+ SELECT principal INTO person FROM identity.member WHERE scope=target
+   AND (active OR action IN ('inspect','repair','settle','void','sent','cancel'))
    AND (source_device IS NULL OR sharing<>'verify') FOR UPDATE;
  IF NOT FOUND THEN RETURN false; END IF;
- RETURN source_device IS NULL OR EXISTS (
+ IF source_device IS NULL THEN RETURN action NOT IN ('reserve','dispatch'); END IF;
+ RETURN EXISTS (
  SELECT FROM identity.connection c JOIN identity.session s ON c.session_id=s.id
  JOIN pilot.devices d ON d.device=c.device AND d.scope=target
  WHERE c.principal=person AND c.device=source_device AND d.active AND s."userId"=person AND s."expiresAt">clock_timestamp()
  FOR SHARE OF c,s,d);
 END
 $$;
-REVOKE ALL ON FUNCTION metering.authorize(uuid,uuid) FROM PUBLIC;
-GRANT USAGE ON SCHEMA metering TO p_meter;
-GRANT EXECUTE ON FUNCTION metering.authorize(uuid,uuid) TO p_meter;
-GRANT SELECT,INSERT ON metering.journal TO p_meter;
+CREATE FUNCTION metering.check_writer() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp AS $$
+DECLARE item jsonb:=NEW.body::jsonb; op text:=item#>>'{input,type}';
+BEGIN
+ IF op IS NULL OR op IN ('inspect','repair') OR NOT metering.authorize(NEW.scope,(item#>>'{input,device}')::uuid,op)
+ OR item->>'actor' IS DISTINCT FROM coalesce(item#>>'{input,device}',session_user::text)
+ THEN RAISE insufficient_privilege; END IF;
+ RETURN NEW;
+END
+$$;
+CREATE TRIGGER writer BEFORE INSERT ON metering.journal FOR EACH ROW EXECUTE FUNCTION metering.check_writer();
+REVOKE ALL ON FUNCTION metering.check_writer(),metering.authorize(uuid,uuid,text) FROM PUBLIC;
+GRANT USAGE ON SCHEMA metering TO p_gateway,p_receipts,p_correct,p_account;
+GRANT EXECUTE ON FUNCTION metering.bound(uuid),metering.authorize(uuid,uuid,text) TO p_gateway,p_receipts,p_correct,p_account;
+GRANT SELECT,INSERT ON metering.journal TO p_gateway,p_receipts,p_correct,p_account;
 END
 $migration$;

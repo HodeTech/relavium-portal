@@ -12,6 +12,11 @@ export async function mirror(dir?: string) {
       set: async (k: string, v: string) => {
         map.set(k, v);
       },
+      replace: async (k: string, before: string, next: string) => {
+        if (map.get(k) !== before) return false;
+        map.set(k, next);
+        return true;
+      },
       clear: () => map.clear(),
       close: async () => {},
     };
@@ -67,6 +72,15 @@ export async function mirror(dir?: string) {
       set: async (k: string, v: string) => {
         assert.equal(redis("SET", k, v), "OK");
       },
+      replace: async (k: string, before: string, next: string) =>
+        redis(
+          "EVAL",
+          "if redis.call('get',KEYS[1]) == ARGV[1] then redis.call('set',KEYS[1],ARGV[2]); return 1 end return 0",
+          "1",
+          k,
+          before,
+          next,
+        ) === "1",
       clear: () => assert.equal(redis("FLUSHDB"), "OK"),
       close,
     };

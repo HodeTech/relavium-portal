@@ -2,6 +2,7 @@ import {
   type Attempt,
   type Book,
   current,
+  Denied,
   day,
   exact,
   type Input,
@@ -59,9 +60,7 @@ export function funds(
       amount = units(c.amountUSD);
     const prev = b.corrections.get(key);
     const total = (prev?.total ?? 0) + amount;
-    requireThat(
-      charge && limit <= charge.amount && (!prev || prev.limit === limit) && total <= limit,
-    );
+    requireThat(charge && limit <= charge.amount && !prev && total <= limit);
     b.corrections.set(key, { limit, total });
     l.restored += amount;
     return;
@@ -88,10 +87,7 @@ function allocate(lots: (Lot & { free: number })[], amount: number) {
     amount -= take;
     if (!amount) return parts;
   }
-  throwInsufficient();
-}
-function throwInsufficient(): never {
-  requireThat(false, "insufficient");
+  throw new Denied("insufficient");
 }
 
 export function select(
