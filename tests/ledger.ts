@@ -176,11 +176,15 @@ async function races() {
   await b.record(owner, "send-other", dispatch(independent));
   await b.record(owner, "other-result", settle(independent, 0));
   assert.ok(windows(await a.inspect(owner), now).uncertain);
+  const prior = await a.inspect(owner);
+  await root.unsafe(readFileSync("packages/database/migrations/011-limits.sql", "utf8")).simple();
+  assert.deepEqual(await a.inspect(owner), prior);
+  now = Date.now() - 86400000;
   const pro = await seed("pro");
   const [d, e] = await devices("pro");
   const aPro = service("pro", "gateway"),
     bPro = service("pro", "gateway");
-  await service("pro", "account").record(pro, "plan", term("Pro"));
+  await service("pro", "account").record(pro, "plan", term("Pro", now));
   await aPro.repair(pro);
   const batch = Array.from({ length: 15 }, (_, i) =>
     request(i % 2 ? d : e, `burst-${i}`, 200000, now),
@@ -231,6 +235,8 @@ async function staffReview() {
     alert = view.budget?.incidents[0];
   assert.ok(alert);
   assert.equal(alert.atRisk, 3000000);
+  assert.equal(alert.pending, 3000000);
+  assert.equal(alert.evidence.length, 3);
   const [sid] = await root`select id from workforce.session where "userId"='owner'`;
   assert.ok(sid);
   const [item] =
@@ -239,6 +245,7 @@ async function staffReview() {
   assert.equal(item?.report.sums.free, 450000);
   const command = {
     action: "resolve",
+    decision: crypto.randomUUID(),
     revision: view.revision,
     actor: "owner",
     scope: alert.scope,
@@ -247,16 +254,33 @@ async function staffReview() {
   };
   assert.equal((await office.request(command, other)).status, 403);
   assert.equal(
-    (await office.request({ ...command, incident: crypto.randomUUID() }, owner)).status,
+    (
+      await office.request(
+        { ...command, decision: crypto.randomUUID(), incident: crypto.randomUUID() },
+        owner,
+      )
+    ).status,
     409,
   );
   const gateway = service("pro", "gateway");
+  now = Date.now();
+  const [fresh] =
+    await root`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values('restored','pro','restored',now()+interval '1 hour',now(),now()) returning id`;
+  assert.ok(fresh);
+  const [link] =
+    await root`insert into identity.connection(principal,label,challenge,proof,session_id) values('pro','pro',gen_random_uuid(),gen_random_uuid()::text::bytea,'restored') returning device`;
+  assert.ok(link);
+  const resume = request(String(link.device), "resume", 1, now);
   await gateway.repair(alert.scope);
+  await assert.rejects(gateway.record(alert.scope, "resume", resume), /review/);
   assert.equal((await gateway.inspect(alert.scope)).incident, alert.incident);
   assert.ok((await office.request(command, owner)).ok);
   assert.ok((await office.request(command, owner)).ok);
   assert.equal((await current()).budget?.incidents.length, 0);
   assert.equal((await gateway.inspect(alert.scope)).incident, null);
+  now = Date.now();
+  assert.equal((await gateway.record(alert.scope, "resume", resume)).fresh, true);
+  assert.equal((await root`select * from workforce.interventions`).length, 3);
 }
 async function restore() {
   const [row] = await root`select scope from identity.member where principal='left'`;
@@ -292,6 +316,7 @@ try {
     examples();
     limitsSuite();
     for (const file of readdirSync("packages/database/migrations").sort()) {
+      if (file === "011-limits.sql") continue;
       await root.unsafe(readFileSync(`packages/database/migrations/${file}`, "utf8")).simple();
     }
     await races();

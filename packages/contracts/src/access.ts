@@ -28,26 +28,30 @@ export const devicePage = z.strictObject({
     .max(devicePageSize),
   next: z.uuid().nullable(),
 });
-export const accountView = z.strictObject({
-  email: mailbox,
-  scope: z.uuid(),
-  plan: planName,
-  usage: limits.optional(),
-  catalogEnabled: z.literal(true).optional(),
-  inventory: accountInventory
-    .extend({ observedAt: z.int().positive() })
-    .refine((value) => value.plan === "free")
-    .optional(),
-  language,
-  currency,
-  revision: z.int().positive(),
-  linked: z.array(issuer).refine((ids) => new Set(ids).size === ids.length),
-  acknowledged: z.boolean(),
-  sharing: z.enum(["clear", "warn", "verify"]),
-  ...devicePage.shape,
-  success: z.boolean(),
-  expires: z.int().positive(),
-});
+export const accountView = z
+  .strictObject({
+    email: mailbox,
+    scope: z.uuid(),
+    plan: planName,
+    usage: limits.optional(),
+    catalogEnabled: z.literal(true).optional(),
+    inventory: accountInventory
+      .extend({ observedAt: z.int().positive() })
+      .refine((value) => value.plan === "free")
+      .optional(),
+    language,
+    currency,
+    revision: z.int().positive(),
+    linked: z.array(issuer).refine((ids) => new Set(ids).size === ids.length),
+    acknowledged: z.boolean(),
+    sharing: z.enum(["clear", "warn", "verify"]),
+    ...devicePage.shape,
+    success: z.boolean(),
+    expires: z.int().positive(),
+  })
+  .refine((x) =>
+    x.usage ? x.usage.scope === x.scope && x.usage.plan === x.plan : x.plan === "Free",
+  );
 export type AccountView = z.infer<typeof accountView>;
 const owned = { scope: z.uuid(), revision: z.int().positive() };
 export const customerAction = z.discriminatedUnion("action", [
@@ -66,7 +70,8 @@ export const customerAction = z.discriminatedUnion("action", [
     action: z.literal("spending"),
     version: z.literal("usage-1"),
     consent: z.literal("change-control"),
-    operation: z.uuid(),
+    term: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+    operation: z.uuid().toLowerCase(),
     expected: z.int().positive(),
     change: preference,
     ...owned,

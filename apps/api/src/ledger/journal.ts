@@ -61,6 +61,7 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
       "term",
     );
   }
+  if (!b.term && !b.policy.at) b.policy.at = c.anchor;
   once(b.terms, c.term);
   b.term = { id: c.term, plan: c.plan, anchor: c.anchor, months: c.months, paused: 0 };
   requireThat(valid(b.term, at), "term");
@@ -122,6 +123,17 @@ export function apply(b: Book, { input: c, at, id }: Event) {
     case "restore":
       entitlement(b, c, at);
       return current(b);
+    case "choice": {
+      const accepted =
+        b.term?.id === c.term &&
+        c.expected === b.policy.revision &&
+        c.revision === c.observed &&
+        (c.change.control !== "fallback" || b.term?.plan === "Free");
+      b.decisions.set(id, accepted);
+      const before = { ...b.policy };
+      if (accepted) edit(b, { type: "policy", change: c.change, expected: c.expected }, at);
+      return { accepted, before, after: b.policy };
+    }
     case "policy":
       edit(b, c, at);
       return b.policy;
@@ -135,6 +147,7 @@ export function apply(b: Book, { input: c, at, id }: Event) {
     default: {
       if (c.type === "reserve" || c.type === "dispatch") requireThat(!b.incident, "review");
       const a = transition(b, c, at);
+      if (a.actual) allocation(b, a);
       b.holdsRevision = b.seq;
       return {
         status: a.status,
@@ -145,7 +158,6 @@ export function apply(b: Book, { input: c, at, id }: Event) {
         sentPolicy: a.sentPolicy,
         parts: a.parts,
         actual: a.actual,
-        cost: allocation(b, a),
         receipt: a.settlement?.receipt,
         outcome: a.settlement?.outcome,
       };

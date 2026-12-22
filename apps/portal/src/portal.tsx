@@ -1,4 +1,4 @@
-import { type AccountView, accountView, currency } from "@portal/contracts/access";
+import { type AccountView, accountView, currency, readLimits } from "@portal/contracts/access";
 import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Account, SignIn } from "./account.tsx";
@@ -26,8 +26,15 @@ const groups = [
   ["plans", "billing", "account", "privacy"],
   ["support"],
 ] as const;
-function decode(data: unknown) {
-  return accountView.parse(data);
+function decode(data: unknown, prev?: AccountView) {
+  const v = accountView.parse(data);
+  if (
+    prev?.scope === v.scope &&
+    prev.usage &&
+    (!v.usage || typeof readLimits(v.usage, v.scope, prev.usage) === "string")
+  )
+    throw new Error("unavailable");
+  return v;
 }
 export type Workspace = ReturnType<typeof useWorkspace<AccountView>>;
 export function Portal() {
@@ -65,6 +72,18 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   }, [scope, checking]);
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
   const home = user?.success ? "usage" : "setup";
+  useLayoutEffect(() => {
+    const live = user?.usage;
+    if (!live || busy || checking) return;
+    const times = [
+      live.daily.reset,
+      live.monthly.reset,
+      ...Object.values(live.windows).map((w) => w?.reset ?? Infinity),
+    ];
+    const delay = Math.min(...times) - live.asOf - state.elapsed();
+    const timer = window.setTimeout(() => void refresh(), Math.max(200, delay));
+    return () => window.clearTimeout(timer);
+  }, [user, busy, checking, state.elapsed, refresh]);
   const area = currentPage ?? (location.pathname === "/device" ? "devices" : home);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
     heading.current = title;
@@ -293,7 +312,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                         sample?.activity ??
                         (user.usage && (
                           <Spending
-                            key={`${user.scope}-${user.usage.revision}-${user.revision}`}
+                            key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
                             user={user}
                             data={user.usage}
                             busy={busy}

@@ -312,6 +312,26 @@ function Console({
             {alerts[user.budget.alert][index]}{" "}
             {tr ? "Kayıt ve kullanım açık kalır." : "Sign-up and access remain open."}
           </p>
+          <p>
+            {tr ? "Abonelik" : "Subscription"} {usd(user.budget.sums.subscription, tr)} ·{" "}
+            {tr ? "Satın alınan" : "Purchased"} {usd(user.budget.sums.purchased, tr)} ·{" "}
+            {tr ? "Hediye" : "Goodwill"} {usd(user.budget.sums.goodwill, tr)} ·{" "}
+            {tr ? "Promosyon" : "Promotion"} {usd(user.budget.sums.promotion, tr)}
+          </p>
+          {user.budget.previous.map((m) => (
+            <p key={m.month}>
+              {m.month} · {usd(m.parts, tr)} ·{" "}
+              {
+                alerts[
+                  m.parts > 12000000000
+                    ? "exceeded"
+                    : m.parts === 12000000000
+                      ? "reached"
+                      : "approaching"
+                ][index]
+              }
+            </p>
+          ))}
           {user.budget.incidents.map((item) => (
             <section key={item.incident}>
               <h3>
@@ -319,7 +339,10 @@ function Console({
               </h3>
               <p>
                 {item.scope} · {tr ? "Olay anındaki risk" : "Exposure at review"}{" "}
-                {usd(item.atRisk * 24, tr)}
+                {usd(item.atRisk * 24, tr)} · {tr ? "Şu anda bekleyen" : "Currently held"}{" "}
+                {usd(item.pending * 24, tr)}
+                <br />
+                {tr ? "İlgili denemeler" : "Attempts"} · {item.evidence.join(", ")}
               </p>
               <p>
                 {tr
@@ -329,17 +352,19 @@ function Console({
               {(["false-positive", "loop-stopped"] as const).map((reason) => (
                 <button
                   disabled={busy}
+                  aria-label={`${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"} · ${item.scope}`}
                   key={reason}
                   type="button"
                   onClick={() => {
                     if (
                       window.confirm(
-                        `${tr ? "Erişimi yeniden aç" : "Restore access"} · ${item.incident}`,
+                        `${tr ? "Erişimi yeniden aç" : "Restore access"} · ${item.scope} · ${item.incident} · ${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"}`,
                       )
                     )
                       void refresh(
                         {
                           action: "resolve",
+                          decision: crypto.randomUUID(),
                           actor: user.actor,
                           revision: user.revision,
                           scope: item.scope,

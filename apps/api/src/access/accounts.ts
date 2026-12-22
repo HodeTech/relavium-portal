@@ -217,7 +217,8 @@ export async function customer(
         ...member,
         usage,
         plan: usage?.plan ?? member.plan,
-        catalogEnabled: services.catalog ? true : undefined,
+        catalogEnabled:
+          services.catalog && (usage?.plan ?? member.plan) === "Free" ? true : undefined,
         inventory:
           (usage?.plan ?? member.plan) === "Free"
             ? accountView.shape.inventory.safeParse(inventory).data
@@ -229,10 +230,12 @@ export async function customer(
       }),
     );
   }
-  if (!("scope" in input) || input.scope !== member.scope || input.revision !== member.revision)
-    return refuse("conflict", 409);
+  if (!("scope" in input) || input.scope !== member.scope) return refuse("conflict", 409);
   if (input.action === "spending")
-    return services.ledger ? spending(db, id, login.session.id, input) : refuse();
+    return services.ledger
+      ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
+      : refuse();
+  if (input.revision !== member.revision) return refuse("conflict", 409);
   if (input.action === "devices") return reply(await connected(db, id, input.after));
   if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
   if (input.action === "link") {

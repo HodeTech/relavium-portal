@@ -57,6 +57,13 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
             ? "Henüz başarılı istek yok"
             : "No successful requests yet"}
       </p>
+      {!data.active && (
+        <p role="status">
+          {tr
+            ? "Plan süresi sona erdi. Kullanım için güncel planı doğrulayın."
+            : "Plan expired. Verify the current plan before continuing."}
+        </p>
+      )}
       {(["five", "weekly", "monthly"] as const).map((key) => {
         const w = data.windows[key];
         if (!w) return null;
@@ -135,7 +142,7 @@ function summary(d: Limits["daily"], tr: boolean) {
         ? tr
           ? "Limit yok"
           : "No limit"
-        : `${(tr ? "Limit " : "Limit ") + decimal(d.limitUSD, tr)} USD`}{" "}
+        : `Limit ${decimal(d.limitUSD, tr)} USD`}{" "}
       · {tr ? "Harcanan" : "Spent"} {money(d.paid, tr)} · {tr ? "Bekleyen" : "Pending"}{" "}
       {money(d.pending, tr)}
       {d.remaining !== null && (
@@ -154,7 +161,9 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   const [daily, setDaily] = useState(decimal(data.daily.limitUSD ?? "", tr));
   const [monthly, setMonthly] = useState(decimal(data.monthly.limitUSD ?? "", tr));
   const [intent, setIntent] = useState<Change>();
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<"daily" | "fallback">();
+  const cashInput = useRef<HTMLInputElement>(null),
+    backupInput = useRef<HTMLInputElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
   const previous = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -162,8 +171,13 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   }, [intent]);
   function review(change: Change) {
     const parsed = preference.safeParse(change);
-    setError(!parsed.success);
-    if (!parsed.success) return;
+    setError(undefined);
+    if (!parsed.success) {
+      const daily = change.control === "daily";
+      setError(daily ? "daily" : "fallback");
+      (daily ? cashInput : backupInput).current?.focus();
+      return;
+    }
     previous.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setIntent(parsed.data);
@@ -181,6 +195,7 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
         consent: "change-control",
         scope: user.scope,
         revision: user.revision,
+        term: data.term,
         operation: crypto.randomUUID(),
         expected: data.revision,
         change,
@@ -205,14 +220,22 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
     <label>
       {dailyLimit ? label : tr ? "Aylık otomatik geçiş limiti" : "Monthly fallback limit"} (USD)
       <input
+        ref={dailyLimit ? cashInput : backupInput}
+        aria-invalid={error === (dailyLimit ? "daily" : "fallback")}
+        aria-describedby={error === (dailyLimit ? "daily" : "fallback") ? "limit-error" : undefined}
         inputMode="decimal"
         maxLength={14}
         value={dailyLimit ? daily : monthly}
         onChange={(e) => {
-          setError(false);
+          setError(undefined);
           (dailyLimit ? setDaily : setMonthly)(e.target.value);
         }}
       />
+      {error === (dailyLimit ? "daily" : "fallback") && (
+        <span role="alert" id="limit-error">
+          {tr ? "Sıfırdan büyük bir USD tutarı girin." : "Enter a USD amount greater than zero."}
+        </span>
+      )}
     </label>
   );
   return (
@@ -227,6 +250,13 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
         <legend>
           {extra} · {data.extra ? on : off}
         </legend>
+        {data.extraState === "blocked" && (
+          <p>
+            {tr
+              ? "Harcama duraklatıldı. Bakiyeyi, günlük limiti ve hesap durumunu kontrol edin."
+              : "Spending paused. Check your balance, daily limit and account status."}
+          </p>
+        )}
         <p>
           {tr
             ? "Önce paket, ardından uygun krediler kullanılır. Bu izin satın aldığınız bakiyeden harcamaya olanak verir. Otomatik yüklemeyi açmaz."
@@ -300,11 +330,6 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
           </>
         )}
       </fieldset>
-      {error && (
-        <p role="alert">
-          {tr ? "Sıfırdan büyük bir USD tutarı girin." : "Enter a USD amount greater than zero."}
-        </p>
-      )}
       {intent && (
         <div className="spend-review">
           <h3>{tr ? "Değişikliği inceleyin" : "Review change"}</h3>

@@ -194,9 +194,8 @@ export async function staff(
     );
   }
   if (input.action === "resolve") {
-    if (!services.ledger || !owner || input.actor !== actor) return refuse();
-    if (input.revision !== revision) return refuse("conflict", 409);
-    return resolve(db, actor, login.session.id, input);
+    if (!services.ledger) return refuse();
+    return resolve(db, actor, login.session.id, owner, revision, input);
   }
   if (input.action === "signin") return refuse("conflict", 409);
   // A staff operation has a single meaning across both journals under the policy lock.

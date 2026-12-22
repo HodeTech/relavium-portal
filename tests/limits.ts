@@ -33,6 +33,31 @@ function presentation() {
   assert.equal(near.windows.five?.notice, 80);
   assert.equal(full.windows.five?.notice, 100);
   assert.equal(full.next, "stop");
+  const small = simulation();
+  small.run(request(device, "empty", 18750));
+  small.write(enable);
+  small.write(purchase("tiny", "0.000001"));
+  assert.equal(project(small.book(), scope, epoch).next, "stop");
+  small.write(purchase("more", "0.000001", epoch + 1), epoch + 1);
+  small.write(purchase("last", "0.000001", epoch + 1), epoch + 1);
+  assert.equal(project(small.book(), scope, epoch + 1).next, "review");
+  const upgrade = simulation();
+  const before = project(upgrade.book(), scope, epoch);
+  upgrade.write({ ...term("Plus", epoch + 1), term: "upgrade" }, epoch + 1);
+  const after = project(upgrade.book(), scope, epoch + 1);
+  assert.deepEqual(readLimits(after, scope, before), after);
+  const expired = project(simulation("Plus").book(), scope, Date.UTC(2025, 0, 31, 9));
+  assert.equal(expired.active, false);
+  assert.equal(expired.windows.monthly, null);
+  assert.equal(
+    readLimits({ ...near, asOf: near.asOf + 1, extra: true, extraState: "blocked" }, scope, near),
+    "stale",
+  );
+  assert.equal(
+    readLimits({ ...near, daily: { ...near.daily, reset: near.asOf + 10 } }, scope),
+    "unsupported",
+  );
+  assert.equal(readLimits({ ...near, safety: "review" }, scope), "unsupported");
   assert.equal(full.extra, false);
   assert.equal(readLimits(near, scope, full), "stale");
   assert.equal(readLimits(full, crypto.randomUUID()), "denied");
@@ -118,7 +143,7 @@ function behavior() {
   assert.throws(() => s.write(next, epoch + day), /review/);
   const v = project(s.book(), scope, epoch + day);
   assert.equal(v.safety, "review");
-  assert.ok(v.actions.includes("byok"));
+  assert.deepEqual(v.actions, ["support"]);
   assert.equal(exposure(s.book(), epoch + day).held, 10000);
   s.write({ type: "release", incident: c.incident, reason: "false-positive" }, epoch + day);
   s.run(next, epoch + day);

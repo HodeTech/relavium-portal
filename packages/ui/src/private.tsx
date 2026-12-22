@@ -116,7 +116,7 @@ function viewTimer() {
 }
 export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
-  decode: (value: unknown) => T,
+  decode: (value: unknown, previous?: T) => T,
 ) {
   const [lang, setLang] = useState<Language>(() =>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
@@ -145,6 +145,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         )
         ?.focus();
   }, [busy, checking, user, done, path]);
+  const last = useRef<T | undefined>(undefined);
   const generation = useRef(0);
   const peers = useRef<BroadcastChannel | null>(null);
   const refresh = useCallback(
@@ -160,8 +161,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       const current = () => generation.current === run;
       const apply = async () => {
         const timer = viewTimer();
-        const value = decode(await send(path, { action: "view" }));
+        const raw = await send(path, { action: "view" });
         if (!current()) return;
+        const value = decode(raw, last.current);
+        last.current = value;
         setElapsed(() => timer);
         setUser(value);
         if (value.language) setLang(value.language);

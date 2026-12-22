@@ -1,7 +1,7 @@
 import { type Limits, limits } from "@portal/contracts/access";
 import { ordered } from "./funds.ts";
 import { type Book, current, requireThat } from "./model.ts";
-import { periods, windows } from "./windows.ts";
+import { periods, valid, windows } from "./windows.ts";
 
 type Interval = ReturnType<typeof windows>["monthly"];
 function interval(w: Interval, first: boolean): Limits["windows"]["monthly"] {
@@ -18,36 +18,55 @@ function interval(w: Interval, first: boolean): Limits["windows"]["monthly"] {
 export function project(b: Book, scope: string, now: number): Limits {
   requireThat(b.at <= now, "clock");
   const t = current(b),
-    w = windows(b, now),
+    w = valid(t, now) ? windows(b, now) : null,
     p = b.policy,
     totals = periods(b, now);
   const lots = ordered(b, now);
   const balances = { purchased: 0, promotion: 0, goodwill: 0 };
   for (const l of lots) balances[l.source] += l.free;
-  const extraState = !p.extra ? "disabled" : totals.daily.remaining === 0 ? "blocked" : "allowed";
+  const extraState = !p.extra
+    ? "disabled"
+    : !w || b.incident || (totals.daily.remaining ?? Infinity) < 24 || balances.purchased < 24
+      ? "blocked"
+      : "allowed";
   const fallbackState = !p.fallback
     ? "disabled"
-    : t.plan !== "Free" || extraState !== "allowed" || totals.monthly.remaining === 0
+    : t.plan !== "Free" ||
+        extraState !== "allowed" ||
+        (totals.monthly.remaining ?? 0) < 24 ||
+        !w ||
+        w.exhausted ||
+        w.uncertain
       ? "blocked"
       : "allowed";
   function next(): Limits["next"] {
-    if (b.incident) return "review";
+    if (b.incident || !w) return "review";
     if (w.uncertain) return "wait";
     if (!w.exhausted) return w.available > 0 ? "included" : "wait";
-    const [lot, other] = lots;
-    if (!lot || (lot.source === "purchased" && extraState !== "allowed")) return "stop";
-    if (other && other.issued === lot.issued && other.expires === lot.expires) return "review";
-    return lot.source;
+    // A provider micro-USD is the smallest possible nonzero charge.
+    let needed = 24;
+    for (const [index, lot] of lots.entries()) {
+      const following = lots[index + 1];
+      if (lot.source === "purchased" && !p.extra) return "stop";
+      if (following?.expires === lot.expires && following.issued === lot.issued) return "review";
+      if (lot.source === "purchased") {
+        if ((totals.daily.remaining ?? Infinity) < needed) return "stop";
+      }
+      needed -= lot.free;
+      if (needed <= 0) return lots[0]?.source ?? "stop";
+    }
+    return "stop";
   }
   const funding = next();
+  // Only the host can offer a compatible local BYOK connection.
   const actions =
     funding === "review"
-      ? ["support", "byok"]
+      ? ["support"]
       : funding === "wait"
-        ? ["wait", "byok"]
+        ? ["wait"]
         : funding === "stop"
-          ? ["wait", "review-spending", "plan", "byok"]
-          : ["continue", "byok"];
+          ? ["wait", "review-spending", ...(t.plan === "Max" ? [] : ["plan"])]
+          : ["continue"];
   return limits.parse({
     version: "usage-1",
     scope,
@@ -69,12 +88,15 @@ export function project(b: Book, scope: string, now: number): Limits {
     monthly: { limitUSD: p.monthly, ...totals.monthly },
     safety: b.incident ? "review" : "clear",
     balances,
-    windows: {
-      monthly: interval(w.monthly, false),
-      weekly: w.weekly && interval(w.weekly, false),
-      five: w.uncertain
-        ? { state: "uncertain", usedBps: null, reset: null, notice: null, pending: true }
-        : w.five && interval(w.five, t.short === undefined),
-    },
+    active: !!w,
+    windows: !w
+      ? { monthly: null, weekly: null, five: null }
+      : {
+          monthly: interval(w.monthly, false),
+          weekly: w.weekly && interval(w.weekly, false),
+          five: w.uncertain
+            ? { state: "uncertain", usedBps: null, reset: null, notice: null, pending: true }
+            : w.five && interval(w.five, t.short === undefined),
+        },
   });
 }

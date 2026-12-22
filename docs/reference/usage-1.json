@@ -29,10 +29,10 @@
         "notice": 80
       }
     },
+    "active": true,
     "next": "included",
     "actions": [
-      "continue",
-      "byok"
+      "continue"
     ],
     "unit": "tenthMicroUSD",
     "revision": 1,
@@ -93,12 +93,12 @@
         "notice": 100
       }
     },
+    "active": true,
     "next": "stop",
     "actions": [
       "wait",
       "review-spending",
-      "plan",
-      "byok"
+      "plan"
     ],
     "unit": "tenthMicroUSD",
     "revision": 1,

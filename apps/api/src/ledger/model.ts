@@ -65,15 +65,23 @@ export const command = z.discriminatedUnion("type", [
   }),
   o({
     type: kind("isolate"),
-    incident: z.uuid(),
+    incident: z.uuid().toLowerCase(),
     profile: kind("runaway-fixture-1"),
     loop: ref,
     evidence: z.array(ref).length(3),
   }),
   o({
     type: kind("release"),
-    incident: z.uuid(),
+    incident: z.uuid().toLowerCase(),
     reason: z.enum(["false-positive", "loop-stopped"]),
+  }),
+  o({
+    type: kind("choice"),
+    term: ref,
+    revision: z.int().positive(),
+    observed: z.int().nonnegative(),
+    expected: z.int().positive(),
+    change: preference,
   }),
   o({ type: kind("policy"), expected: z.int().positive(), change: preference }),
   o({
@@ -152,6 +160,7 @@ export function empty() {
     terms: new Set<string>(),
     incident: null as string | null,
     reviewed: new Set<string>(),
+    decisions: new Map<string, boolean>(),
     effects: new Map<string, { intent: string; id: string }>(),
     origins: new Set<string>(),
     proofs: new Set<string>(),

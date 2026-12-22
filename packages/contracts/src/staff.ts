@@ -48,8 +48,17 @@ export const costSums = z.strictObject({
   promotion: amount,
   goodwill: amount,
 });
+export const pastAlerts = z.array(
+  z.strictObject({ month: z.string().regex(/^\d{4}-\d{2}$/), parts: amount }),
+);
 export const cases = z.array(
-  z.strictObject({ scope: z.uuid(), incident: z.uuid(), atRisk: amount }),
+  z.strictObject({
+    scope: z.uuid(),
+    incident: z.uuid().toLowerCase(),
+    atRisk: amount,
+    pending: amount,
+    evidence: z.array(principal).length(3),
+  }),
 );
 const budget = z.strictObject({
   version: z.literal("portfolio-1"),
@@ -61,15 +70,17 @@ const budget = z.strictObject({
   sums: costSums,
   alert: z.enum(["normal", "approaching", "reached", "exceeded"]),
   incidents: cases,
+  previous: pastAlerts,
 });
 export const staffAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({
     action: z.literal("resolve"),
+    decision: z.uuid().toLowerCase(),
     actor: principal,
     revision: z.int().positive(),
     scope: z.uuid(),
-    incident: z.uuid(),
+    incident: z.uuid().toLowerCase(),
     reason: z.enum(["false-positive", "loop-stopped"]),
   }),
   z.strictObject({

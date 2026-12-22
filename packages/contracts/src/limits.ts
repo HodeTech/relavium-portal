@@ -46,7 +46,11 @@ const cap = o({
     : c.remaining === Math.max(0, Number(c.limitUSD.replace(".", "")) * 10 - c.paid - c.pending),
 );
 const state = z.enum(["allowed", "disabled", "blocked"]);
-const windows = o({ monthly: interval, weekly: interval.nullable(), five: interval.nullable() });
+const windows = o({
+  monthly: interval.nullable(),
+  weekly: interval.nullable(),
+  five: interval.nullable(),
+});
 const category = z.enum([
   "included",
   "goodwill",
@@ -64,6 +68,7 @@ export const limits = o({
   sequence: pos,
   asOf: pos,
   windows,
+  active: z.boolean(),
   next: category,
   actions: z
     .array(z.enum(["wait", "review-spending", "plan", "byok", "support", "continue"]))
@@ -82,32 +87,67 @@ export const limits = o({
   payments: z.literal("pilot-2-fixture"),
 }).refine((x) => {
   const w = x.windows;
+  const at = new Date(x.asOf);
   if (
-    (w.five === null) !== ["Ultra", "Max"].includes(x.plan) ||
-    (w.weekly === null) !== (x.plan === "Max")
+    x.daily.reset !== (Math.floor(x.asOf / 86400000) + 1) * 86400000 ||
+    x.monthly.reset !== Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)
   )
     return false;
-  if (!w.monthly.reset || (w.weekly && !w.weekly.reset)) return false;
+  if (x.safety === "review" && x.next !== "review") return false;
+  if (!x.active && (x.next !== "review" || w.monthly || w.weekly || w.five)) return false;
+  if (x.active) {
+    if (
+      (w.five === null) !== ["Ultra", "Max"].includes(x.plan) ||
+      (w.weekly === null) !== (x.plan === "Max")
+    )
+      return false;
+    if (!w.monthly?.reset || (w.weekly && !w.weekly.reset)) return false;
+  }
   if (
     x.effectiveAt > x.asOf ||
-    [w.five?.reset, w.weekly?.reset, w.monthly.reset, x.daily.reset, x.monthly.reset].some(
+    [w.five?.reset, w.weekly?.reset, w.monthly?.reset, x.daily.reset, x.monthly.reset].some(
       (v) => v != null && v <= x.asOf,
     )
   )
     return false;
   if (x.fallback && !x.monthly.limitUSD) return false;
-  if (x.extraState !== (!x.extra ? "disabled" : x.daily.remaining === 0 ? "blocked" : "allowed"))
+  if (
+    x.extraState !==
+    (!x.extra
+      ? "disabled"
+      : !x.active ||
+          x.safety === "review" ||
+          (x.daily.remaining ?? Infinity) < 24 ||
+          x.balances.purchased < 24
+        ? "blocked"
+        : "allowed")
+  )
     return false;
   if (
     x.fallbackState !==
     (!x.fallback
       ? "disabled"
-      : x.plan !== "Free" || x.extraState !== "allowed" || x.monthly.remaining === 0
+      : x.plan !== "Free" ||
+          x.extraState !== "allowed" ||
+          (x.monthly.remaining ?? 0) < 24 ||
+          !w.monthly ||
+          [w.monthly, w.weekly, w.five].some(
+            (v) => v?.state === "exhausted" || v?.state === "uncertain",
+          )
         ? "blocked"
         : "allowed")
   )
     return false;
-  return x.next !== "purchased" || x.extraState === "allowed";
+  const anyLimit = [w.monthly, w.weekly, w.five].some((v) => v?.state === "exhausted");
+  if (x.next === "included" && (anyLimit || w.five?.state === "uncertain")) return false;
+  if (["purchased", "promotion", "goodwill"].includes(x.next) && !anyLimit) return false;
+  if (x.next === "purchased" && x.extraState !== "allowed") return false;
+  if (
+    x.actions.includes("continue") !==
+    ["purchased", "promotion", "goodwill", "included"].includes(x.next)
+  )
+    return false;
+  return !(x.plan === "Max" && x.actions.includes("plan"));
 });
 export type Limits = z.infer<typeof limits>;
 export function readLimits(value: unknown, scope: string, previous?: Limits) {
@@ -115,6 +155,21 @@ export function readLimits(value: unknown, scope: string, previous?: Limits) {
   if (!result.success) return "unsupported";
   const l = result.data;
   if (l.scope !== scope || (previous && previous.scope !== scope)) return "denied";
+  const saved = (v: Limits) => [
+    v.extra,
+    v.fallback,
+    v.daily.limitUSD,
+    v.monthly.limitUSD,
+    v.effectiveAt,
+  ];
+  if (
+    previous &&
+    ((previous.revision === l.revision &&
+      JSON.stringify(saved(previous)) !== JSON.stringify(saved(l))) ||
+      (previous.sequence === l.sequence &&
+        (previous.revision !== l.revision || previous.plan !== l.plan || previous.term !== l.term)))
+  )
+    return "stale";
   if (
     previous &&
     (l.sequence < previous.sequence ||
