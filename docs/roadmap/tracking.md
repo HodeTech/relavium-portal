@@ -40,7 +40,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P00-02 Secure one payment agreement](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) | — | Owner review | — |
 | [P00-03 Qualify provider rights](p00-entry-conditions.md#p00-03-qualify-provider-rights) | — | Owner review | — |
 | [P00-04 Document data and operating controls](p00-entry-conditions.md#p00-04-document-data-and-operating-controls) | P00-01, P00-03 | Planned | — |
-| [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Planned | — |
+| [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Review | Codex · 2026-12-22 · [R5-00 change list](p00-reconciliation.md) · independent review pending |
 | [P00-06 Settle financial edge cases](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) | P00-01, P00-02, P00-05 | Planned | — |
 | [P00-07 Check Product Phase 1 and R1](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) | P00-01, P00-02, P00-03, P00-04, P00-05, P00-06, R5-00 | Planned | — |
 | [P00-08 Authorize isolated development](p00-entry-conditions.md#p00-08-authorize-isolated-development) | — | Accepted | [Owner decision · 2026-12-19](../decisions/0007-isolated-development.md) · scope only |
@@ -80,7 +80,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P03-01 Ingest verified candidates](p03-model-publication.md#p03-01-ingest-verified-candidates) | P01-04, R5-02 | Planned | — |
+| [P03-01 Ingest verified candidates](p03-model-publication.md#p03-01-ingest-verified-candidates) | P01-04, R5-02 | In progress | Codex · 2026-12-22 · [Isolated inputs](../decisions/0014-isolated-catalog.md) · verify R5-02 and storage before intake |
 | [P03-02 Separate editing from approval](p03-model-publication.md#p03-02-separate-editing-from-approval) | P03-01, P02-05, C5-06 | Planned | — |
 | [P03-03 Qualify deployments across families](p03-model-publication.md#p03-03-qualify-deployments-across-families) | P03-02, P04-01 | Planned | — |
 | [P03-04 Publish one immutable inventory](p03-model-publication.md#p03-04-publish-one-immutable-inventory) | P03-03 | Planned | — |
@@ -228,7 +228,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | --- | --- | --- | --- |
 | [R5-00 Reconcile product decisions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) | P00-05 | Planned | — |
 | [R5-01 Baseline the client and assign contracts](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts) | P00-08 | In progress | Codex · 2026-12-19 · [Source baseline and scope](p01-evidence.md#relavium-account-reader) · [Relavium · qualify the MVP tag and hosts](handoffs.md#resume-after-the-relavium-mvp) |
-| [R5-02 Define the official provider reader](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-02-define-the-official-provider-reader) | R5-01 | Planned | — |
+| [R5-02 Define the official provider reader](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-02-define-the-official-provider-reader) | R5-01 | In progress | Codex · 2026-12-22 · Relavium · [isolated examples](p03-evidence.md) |
 | [R5-03 Resolve and persist model choices](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-03-resolve-and-persist-model-choices) | R5-02, P01-03 | Planned | — |
 | [R5-04 Connect from Home and the CLI](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-04-connect-from-home-and-the-cli) | R5-01, P01-03 | Planned | — |
 | [R5-05 Keep sessions in host custody](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-05-keep-sessions-in-host-custody) | R5-04, P02-03 | Planned | — |
@@ -251,7 +251,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [C5-01 Freeze the compatibility baseline](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-01-freeze-the-compatibility-baseline) | P00-08 | Planned | — |
+| [C5-01 Freeze the compatibility baseline](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-01-freeze-the-compatibility-baseline) | P00-08 | In progress | Codex · 2026-12-22 · Catalog · [isolated examples](p03-evidence.md) |
 | [C5-02 Validate a dedicated official source](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-02-validate-a-dedicated-official-source) | C5-01, R5-02 | Planned | — |
 | [C5-03 Prepare the official profile](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-03-prepare-the-official-profile) | C5-02 | Planned | — |
 | [C5-04 Curate technical model candidates](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-04-curate-technical-model-candidates) | C5-03 | Planned | — |

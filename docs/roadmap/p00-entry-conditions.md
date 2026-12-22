@@ -46,6 +46,8 @@ Map account, support, payment, model and media data to processors, locations, re
 
 ### P00-05 Reconcile existing contracts and decisions
 
+Use the [reconciliation and R5-00 change list](p00-reconciliation.md) for the original references, owners and dispositions.
+
 Record the boundaries of the three repositories against the original Phase 5 plan and ADRs 0011–0017. Identify one canonical home per API, catalog contract and usage unit. Resolve earlier .com addresses, password login, implicit routing, paid overage, daily caps and dashboard rules against the approved decisions.
 
 **Acceptance.** A reviewed change list names the owner of each outdated reference and any required ADR. Preserve accepted ADR history. Send conflicts to [R5-00](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) and record the resolution before implementing the disputed behavior. Confirm the .ai destinations, explicit selection, funded spending and account reporting rules.

@@ -14,6 +14,8 @@ Follow the [ownership and synchronization design](../architecture/catalog-portal
 
 ## Work and acceptance
 
+Follow [ADR-0014](../decisions/0014-isolated-catalog.md) for the private exercise. Record isolated inputs and cross-reader checks separately from qualification of real deployments.
+
 ### P03-01 Ingest verified candidates
 
 **Depends on** [P01-04](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries), [R5-02](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-02-define-the-official-provider-reader).
