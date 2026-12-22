@@ -1,6 +1,6 @@
 # P01 evidence
 
-Each result describes its named revision and environment. Earlier reader coverage, UI states, ports and test totals are historical. Use the [latest comparison](#pr-1-compatibility-and-recovery) for the two subsequent reports and the [remaining acceptance criteria](#remaining-p01-acceptance) for release decisions.
+Each result describes its named revision and environment. Earlier reader coverage, UI states, ports and test totals are historical. Start with the [latest isolated checks](#isolated-foundation-follow-up), the [Helsinki probe](#helsinki-receiver-and-owner-probe), the [offline client comparison](#relavium-account-reader), the [Master merge verification](#pr-1-merge-verification), the [review disposition](#review-disposition) and the [remaining acceptance criteria](#remaining-p01-acceptance).
 
 **Initial isolated checks · 2026-12-19 · Codex · development · P00-08.** Clean documentation baseline `0346274`. Darwin arm64, Node 22.23.1. These checks used synthetic inputs without deployment or external integrations. Later [Helsinki operations](#cx33-retirement-and-test-approval) used separate owner authority. Recheck changed inputs at their consumers.
 
@@ -284,10 +284,11 @@ The [register](tracking.md#p01) accepts P01-01 and then P01-02 for isolated use.
 
 ### Remaining P01 acceptance
 
-- **P01-03** resumes [after the Relavium MVP](handoffs.md#resume-after-the-relavium-mvp). It needs Relavium's approval of the [R5-01 contract split and host range](#cli-baseline-comparison) and an offline demonstration of its reader consuming account and window examples. Use the corrected UptimeFinch reader pin for the local late-event comparison. Require agreement on the actual selected version before real exchange.
+- **P01-03** has a [verified offline client](#relavium-account-reader). Relavium still needs the [released MVP comparison](handoffs.md#resume-after-the-relavium-mvp), a supported version range and host approval. Check the selected version before any real exchange.
 - **P01-04** requires [review and fresh storage checks](handoffs.md#resume-after-the-relavium-mvp) immediately after P01-03 acceptance.
-- **P01-05** remains in progress. The [CX33 checks](#cx33-retirement-and-test-approval) passed. Before enabling publication, the infrastructure operator must [upgrade the dedicated receiver](../../infra/hetzner/test-deploy/README.md#portal-private-transport). After the reviewed merge and successful Master checks, require the [owner Actions probe](../runbooks/helsinki-preview.md#publish-to-helsinki-test) to verify both pointers and private origins. Publication remains disabled. Production allocation remains deferred. Once the owner confirms production deployment readiness and approves the [separate qualification scope](../runbooks/production-readiness.md), reconcile the preview with the [operating boundaries](../runbooks/private-environments.md), confirm actual sizing, costs, operator access, private routes and backup destinations, then demonstrate staging isolation and reversal under the appropriate authority.
-- **P01-06** awaits review of the local incident and delivery evidence and acceptance of P01-04 and P01-05. Keep independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#uptimefinch-acceptance).
+- **P01-05 · Helsinki.** The [upgrade and owner probe](#helsinki-receiver-and-owner-probe) passed. A changed Portal and Admin pair needs separate [owner approval](../runbooks/helsinki-preview.md#publish-to-helsinki-test), evidence of the served files and a verified rollback path.
+- **P01-05 · environment qualification.** [Option B](../decisions/0010-pilot-production.md) remains approved for design only. The infrastructure owner still needs an exact quote, approved access matrix and evidence of staging isolation and reversal. Keep paid allocation and installation deferred until deployment readiness and separate owner approval. Apply the [production readiness plan](../runbooks/production-readiness.md) and the [integration prerequisites](entry-review.md#real-integration) before any connected work.
+- **P01-06** has [isolated scheduler and traffic tests](#isolated-foundation-follow-up). Recheck the safeguards against the accepted P01-04 and P01-05 boundaries. Keep process supervision, independent external observation, subscriber delivery, capacity and site-loss qualification in [P10](verification.md#uptimefinch-acceptance).
 
 **Review prompt.** Review the changes since `e19d62c`. Check the actual workspace identity after a script swap and the source totals after repeated receipts. Confirm that stored history cannot reinstate a retired public family. Retain historical late-event results separately from the corrected reader.
 
@@ -453,3 +454,90 @@ d260896e0dfa4a42675247d747e2cff58a52c5db063b8b9e028ca8ad53b87a2c portal/index.ht
 ```
 
 **Review prompt.** Compare [the corrections](https://github.com/HodeTech/relavium-portal/compare/579091a...69243d8) with the original reader, the scoped correction audit and the tests around the minute boundary. Check how a missing PR title, an older successful run and a newer failed run affect eligibility. Require an operator-verified receiver and a separate owner probe before any publication.
+
+## PR 1 merge verification
+
+**2026-12-21 · Codex · P01-01 through P01-06 · isolated development.** [PR 1](https://github.com/HodeTech/relavium-portal/pull/1) merged at 12:07:05 UTC from `development` (`b2fefb6d6336009f6a2b8c45113f41ec978c4175`) into [Master](https://github.com/HodeTech/relavium-portal/commit/116c7c03b2562d3fe423a853c2713788f63de11f) (`116c7c03b2562d3fe423a853c2713788f63de11f`). The PR head and merge have the same Git tree. The [two independent review rounds](#two-independent-rounds) and [verified implementation](#verified-implementation-and-digests) apply to that content.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/50795391534) · Ubuntu x64 | The reviewed head passed validation and packaging. | PASS |
+| [PR SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156756278303) | Quality gate passed with zero annotations. | PASS |
+| [Master push](https://github.com/HodeTech/relavium-portal/actions/runs/50796999164) · Ubuntu x64 | Validation and packaging passed. The Python suite ran 55 tests with one installed-unit skip. Staged unit verification ran separately. The deployment job was skipped. | PASS |
+| [Master SonarCloud](https://github.com/HodeTech/relavium-portal/runs/156762055956) | Quality gate passed with zero annotations. | PASS |
+| Master · clean Darwin arm64 copy | Frozen offline installation, `pnpm run ci` and `pnpm run check:preview` passed. Five builds, 61 service examples, EN/TR previews, isolated rollback, 800 correction calls yielding 100 results and cold restore passed. | PASS |
+| Master · Darwin arm64 package | The [six file hashes](#verified-implementation-and-digests) matched the Master runner output. The normalized archive and both JSON contract digests matched the recorded values. | PASS |
+| Master · Darwin arm64 operator checks | 53 of 55 Python tests passed. Native Caddy and systemd checks were unavailable locally. Both SSH policy checks, actionlint and ShellCheck passed. | PASS |
+| Master · Darwin arm64 local receiver | `pnpm run test:status` matched the expected results for all four pinned UptimeFinch readers. The worker tests exercised readiness, a stalled probe, incident routing, clock recovery and missing acknowledgements. | PASS |
+| GitHub environment · read only | The sole deployment branch policy was `Master`. The Actions variable `HELSINKI_TEST_READY` was `probe`. No workflow dispatch was recorded for this merge at review time. | PASS |
+| Helsinki · receiver upgrade, owner probe and publication | No host change or release was part of merge verification. Follow the [operator procedure](../runbooks/helsinki-preview.md#publish-to-helsinki-test) against the then-current Master commit. | NOT RUN |
+
+Use the [register](tracking.md#p01) for full acceptance and the [remaining checks](#remaining-p01-acceptance) for the client, storage, environment and monitoring handoffs. For [P02-01](p02-accounts.md#p02-01-create-and-recover-an-account), these results cover only the exercised storage and isolation behaviors. Verify the required inputs again before using them. External identity, mail and payment services remain subject to [P00-07](entry-review.md#real-integration).
+
+## Relavium account reader
+
+**2026-12-21 · Codex · P00-08 · R5-01 and P01-03.** The owner brought the disconnected comparison forward during MVP review. [Relavium's baseline](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#isolated-client-baseline) and the [Portal ownership table](handoffs.md#cli-contract-ownership) agree for this exercise. The private pair is Portal [PR 1](#pr-1-merge-verification) with the [unchanged JSON digests](#verified-implementation-and-digests) and Relavium `785d85d55ea95e22d5a74821ee6bdee717d14fd4`. The comparison tool is pinned at Portal `f1df6d0351dc9a09856486662b65220fdf96454f`.
+
+| Check on macOS 27.0.1 arm64 · Node 22.23.1 | Result | Verdict |
+| --- | --- | --- |
+| Relavium · before `1b226ad7a`, initial reader `7734561a4` and corrected reader `785d85d55` | Clean local builds with the locked pnpm 9.12.3 workspace. Historical host comparison, with no preserved command for this exact three-revision selection, passed 43 library, 11 provider, 175 CLI and 3 workflow and chat tests on each revision. It filtered 45 provider and 315 command cases. See the [earlier baselines](#cli-baseline-comparison) separately. | PASS |
+| Relavium · account-free execution | In fresh homes the built CLI completed the local example with the same greeting, count 6, zero input and output tokens and zero cost. The entry file SHA-256 remained `f6412765d688191ef90438bea250f8bb30e8a43e4bfa097e5796ba5086e5e264`. The bundle input list excluded the offline reader. | PASS |
+| Relavium · workspace and focused verification | The initial reader passed the full lint, typecheck and test run with 28 successful tasks, 52,744 tests passed and 106 skipped. After correction, lint, typecheck, build, formatting, three planning checks, all 28 reader tests and the host comparison passed. | PASS |
+| [Private comparison](../runbooks/development-environment.md#reproduce-locally) · `sh tools/client-baseline.sh ../Relavium accounts` | The client read seven original accounts, eight current accounts and eight original errors from the exact pinned envelopes. Both versions preserved absent, unopened, active, exhausted and uncertain windows. The current reader retained the pause. Only current uncertainty yielded a scoped lookup target. Expired, foreign and mismatched inputs were refused. | PASS |
+| Portal · `dec751f` · `pnpm run ci` and `pnpm run test:status` | The service suite checked 61 examples including permissions, reversals, withdrawal history and replay. Isolated PostgreSQL passed migrations, role and tenant checks, retries, 800 correction calls and cold restore. The four pinned UptimeFinch comparisons matched expectations. | PASS |
+| Shipped MVP and operating systems | Await the actual tag, installed package, approved range, real credential store and host checks. A manifest marked 0.1.1 does not identify this source pair. No Managed connection or release was attempted. | NOT RUN |
+
+**Independent review.** Round one identified catalog-specific number spelling and an invalid error lifetime classified as stale. Two new regression tests failed before correction. The reader now validates integer values under the account schema and rejects impossible validity ranges before checking the clock. Fresh reviewers checked the corrected reader and isolation. The current [accounts command](../../tools/client-check.sh) replays the pinned envelopes and 28 reader tests. The separate hosts command uses 6697f305b, so it cannot reproduce the historical comparison on the reader commits. The final 232 tests and sample were repeated after the second review flagged the earlier evidence date.
+
+Only this exact pair supplies the isolated input. Follow the [release handoff](handoffs.md#resume-after-the-relavium-mvp) before closing R5-01 and P01-03. Repeat the P01-04 review immediately after P01-03 acceptance. No external integration follows from these results.
+
+## Helsinki receiver and owner probe
+
+**2026-12-21 · P01-05 · Codex · operator-authorized CX33 maintenance and one owner-approved probe.** [PR 1](https://github.com/HodeTech/relavium-portal/pull/1) merged into Master at `116c7c03b2562d3fe423a853c2713788f63de11f`. The [operator procedure](../../infra/hetzner/test-deploy/README.md#portal-private-transport) applies to the dedicated Portal listener only.
+
+| Check and environment | Observed result | Verdict |
+| --- | --- | --- |
+| Clean Master · Darwin arm64 | Frozen offline install, CI, preview and 53 of 55 Python checks passed. Caddy and systemd checks skipped locally. The workstation comparison found the expected Portal index difference from the selected release. | PASS |
+| CX33 · maintenance | With dispatch disabled, no running delivery and a separate recovery session, saved the `3a64211` files under root-only custody. Installed only the receiver, dedicated SSH policy and listener unit from the reviewed merge. Verified all three hashes, policy, service limits and unit. Restarted only that listener. Kept the operator backup and disarmed timed recovery after verification. | PASS |
+| CX33 · private access | Two local probes returned `portal ready ../1143552 previous=none`. Both private UI origins passed. Shared service processes, release links, keys and firewall were unchanged. After maintenance the preview slice reported 223,653,888 bytes and 35 tasks within 3 GiB and 192 tasks. | PASS |
+| [Owner probe](https://github.com/HodeTech/relavium-portal/actions/runs/50833653426) · GitHub Actions | Both jobs passed on the exact Master commit. Python ran 55 tests with one skip. Runner and workstation agreed on the [six candidate hashes and test.tar digest](#verified-implementation-and-digests). The runner verified the dedicated connection, new response format and HTTPS challenges. Readiness remained `probe`. | PASS |
+| Helsinki · served content | All six authenticated files still matched [1143552](../../tests/fixtures/preview-1143552.json) after the run. Portal and Admin returned 200 after the challenge. API and gateway remained reserved at 503 after authentication. Website, Catalog and the three UptimeFinch test hosts passed their expected checks. | PASS |
+| Application publication, production and external business integrations | Outside this approval. Keep the current pair selected. Do not replay the run. A new operation requires separate approval under [ADR-0011](../decisions/0011-portal-test-delivery.md). | NOT RUN |
+
+For receiver recovery, locate the operator's root-only 2026-12-21 backup, verify the saved set and restore all three files together under a separately authorized maintenance window. Validate the policy and unit and recheck the private listener without moving either application pointer. Keep readiness disabled if the legacy response returns.
+
+## Isolated foundation follow-up
+
+**2026-12-21 · Codex · development `5f515372143fe90a06e89e94828631c8cbc847ee` · P00-08 · Darwin arm64, Node 22.23.1 and Bun 1.5.0.** A clean rebuild with `pnpm run ci` and `pnpm run check:preview` verified the committed inputs. The [product naming decision](../product-scope.md#relavium-access) applies to the local UI. The [client adapter](handoffs.md#cli-contract-ownership) remains with Relavium.
+
+| Check and environment | Observed result | Verdict |
+| --- | --- | --- |
+| P01-04 · disposable PostgreSQL | [Storage rehearsal](../../tests/storage.ts) matched a private digest of all ten scoped tables before and after cold restore. Both owners reused the same external identifiers. The delivered purchase retained its invoice, funding, signed debit, linked correction and 125,000 micro-USD balance. Replaying the same receipt or outbox job changed no history. A conflicting amount failed. The pending owner received exactly one 1,000,000 micro-USD credit after restore. | PASS |
+| P01-05 · isolated staging rehearsal | The five builds passed CI. Built services refused live configuration and external callbacks. Checkout, callback and inference paths stayed unavailable. Portal and Admin retained their separate workspace identities with the new name in English and Turkish at 320 CSS pixels. | PASS |
+| P01-06 · isolated worker | [Controlled timers](../../tests/observation-runtime.ts) kept readiness responsive with a stuck account probe, rejected late readiness after stop and bounded a stalled delivery. The built host started and stopped the default timers. Three 20-attempt groups independently reported operational, down and degraded. Only the primary counts entered the local receiver. | PASS |
+| P01-06 · offline readers | `pnpm run test:status` reproduced the [four pinned results](../reference/uptimefinch.md#isolated-comparison-with-the-relavium-reader), including three historical 202 responses and the corrected 422 for a new event one millisecond late. | PASS |
+| Full P01 acceptance | See [remaining dependencies](#remaining-p01-acceptance) for the released client, subsequent storage review, infrastructure approval and integrated qualification. | BLOCKED |
+
+### First independent review
+
+**2026-12-21 · three Codex reviewers · `946190c..5f51537`.** The storage reviewer confirmed the scoped payment and restore assertions. Both the storage and experience reviewers requested an exact source pin. The experience reviewer identified ambiguous first-install instructions and the missing legacy lookup condition. Separate maintenance from provisioning, preserve static origin titles and keep lookup blocked without an authorized attempt ID.
+
+The runtime reviewer reproduced an incorrect healthy minute when a conflicting attempt arrived with an invalid series. The regression reproduced locally before correction. Check the identity across adjacent minutes even on malformed input. Include both UTC bounds on each retained private report. Keep a referenced shutdown deadline after cancelling both timers. The focused Node 22 harness had exited with an unsettled await while Bun completed. It now terminates on a stalled receiver.
+
+### Second independent review and final checks
+
+**2026-12-21 · three new Codex reviewers · `946190c..2f862c5`.** The runtime and scope reviewers identified the reverse arrival case. The malformed event could arrive first, lose its identity and leave a later conflicting minute healthy. Reproduced the missing rejection. Retain bounded rejected keys through close and report incomplete coverage on overflow. The delivery and scope reviewers found an assertion hidden by transport error handling. The built host now counts sink calls and asserts zero after shutdown. Clarified when the operator can enable a future job and distinguished the development name from the selected Helsinki pair.
+
+**Corrected implementation · `567aa181c10fd199047608e1b47450121cdd89ae` · same isolated workstation.** Use this revision for the checks below. Neither review round granted deployment permission.
+
+| Check | Observed result | Verdict |
+| --- | --- | --- |
+| `pnpm run ci` | Five applications built. Browser checks, 61 contract cases, staging separation, rollback, scope and restore passed. The 800 concurrent correction calls still produced 100 results. | PASS |
+| Worker · Bun and focused Node 22 harness | Both chronological directions and both arrival orders for malformed samples and unknown series produced incomplete empty exports. Rejected-key overflow stayed bounded. A UTC fault retained the previous window, recovery replaced it, and shutdown completed even with an unresponsive receiver. | PASS |
+| `pnpm run check:preview` and offline Chromium | Both manifests matched the clean commit. Portal and Admin in EN and TR had no horizontal overflow at 320, 360, 375, 390, 430, 768 and 1280 CSS pixels. At 320 the shorter header kept the language switch beside the product name. | PASS |
+| `sh tools/client-baseline.sh ../Relavium accounts` | Relavium `785d85d55` matched 7 original accounts, 8 refusals and 8 supplementary accounts. All 28 decoder tests passed. The shipped host comparison remains outstanding. | PASS |
+| `pnpm run test:status` | Repeated all four offline reader comparisons. Historical and corrected late-event behavior matched the recorded results. | PASS |
+| Workflow and register | Verified relative links and anchors in the changed documents and checked 116 tasks for cycles with and without conditional inputs. The existing implementation and verification procedures still apply. Recovery and timing regressions live with their tests. | PASS |
+| Publication and connected qualification | No new dispatch, production allocation, live inference, checkout or connected staging was part of these checks. | NOT RUN |
+
+**Review prompt.** Compare `946190c..567aa18`. Check the two restored owners before and after a retry, both arrival orders for conflicting attempts, the retained UTC window and the primary-only export. Compare development previews with the unchanged Helsinki release before considering any future publication.

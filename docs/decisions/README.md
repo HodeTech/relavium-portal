@@ -17,6 +17,8 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0009 | [Isolated storage and recovery](0009-private-recovery.md) | Accepted · local rehearsal only |
 | Portal ADR-0010 | [Place the production pilot on Hetzner](0010-pilot-production.md) | Accepted · Option B architecture only · no allocation |
 | Portal ADR-0011 | [Approve a specific Master revision for the Helsinki test](0011-portal-test-delivery.md) | Accepted · Portal test only |
+| Portal ADR-0012 | [Private account and device authority](0012-isolated-accounts.md) | Accepted · isolated P02 only · [amended 2026-12-22](0012-isolated-accounts.md#amendment-for-the-pr-2-review) |
+| Portal ADR-0013 | [Use HodeMail for product email](0013-hodemail.md) | Accepted · service choice and ownership only · no live binding |
 
 ## Approved product amendments
 

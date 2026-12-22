@@ -1,0 +1,119 @@
+import { customerAction, decodeObject, type Language } from "@portal/contracts";
+import { APIError } from "better-auth/api";
+import { sql } from "drizzle-orm";
+import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type postgres from "postgres";
+import { authority, codeMinutes, portal } from "./auth.ts";
+
+export interface LocalServices {
+  database: postgres.Sql;
+  // Private, in-process issuer. The browser cannot supply the assertion.
+  identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
+  // Synchronous test capture only. Never substitute network I/O here.
+  capture: (mail: LocalMail) => void;
+}
+// Business intents for the private rehearsal. HodeMail owns the eventual
+// template catalog. Recovery and device notices have no approved template yet.
+export type LocalMail = { to: string; language: Language } & (
+  | { purpose: "sign-in" | "recovery"; code: string; validMinutes: typeof codeMinutes; id?: never }
+  | {
+      purpose: "device-connected" | "device-disconnected";
+      id: string;
+      label: string;
+      deviceRef: string;
+      code?: never;
+    }
+);
+export type DB = PostgresJsDatabase;
+export type Auth = ReturnType<typeof authority>;
+export function reply(data: unknown, status = 200, cookies?: Response) {
+  const response = Response.json(data, { status, headers: { "cache-control": "no-store" } });
+  for (const value of cookies?.headers.getSetCookie() ?? [])
+    response.headers.append("set-cookie", value);
+  return response;
+}
+export function refuse(reason = "denied", status = 403) {
+  return reply({ error: reason }, status);
+}
+export async function claim(db: DB, event: string) {
+  return (
+    (
+      await db.execute(
+        sql`insert into identity.claims(event) values(${event}) on conflict do nothing`,
+      )
+    ).count === 1
+  );
+}
+// Throw to roll back a partially provisioned identity on a concurrent conflict.
+export class IdentityConflict extends Error {}
+export class InactiveMember extends Error {}
+export function endpoint(
+  services: LocalServices,
+  origin: string,
+  handle: (
+    db: DB,
+    auth: Auth,
+    headers: Headers,
+    body: unknown,
+    services: LocalServices,
+  ) => Promise<Response>,
+) {
+  const app = new Hono();
+  const store = drizzle(services.database);
+  const secret = crypto.randomUUID() + crypto.randomUUID();
+  app.onError((error) => {
+    if (error instanceof InactiveMember) return refuse();
+    if (error instanceof IdentityConflict) return refuse("conflict", 409);
+    if (error instanceof APIError && error.statusCode === 401) return refuse("session", 401);
+    if (error instanceof APIError && [400, 403].includes(error.statusCode)) return refuse();
+    return refuse("unavailable", 503);
+  });
+  app.use("*", bodyLimit({ maxSize: 8192, onError: () => refuse("invalid", 413) }));
+  app.post("/", async (c) => {
+    const req = c.req.raw;
+    if (
+      new URL(req.url).origin !== origin ||
+      req.headers.get("origin") !== origin ||
+      req.headers.get("content-type") !== "application/json"
+    )
+      return refuse();
+    const body = decodeObject(new Uint8Array(await req.arrayBuffer()));
+    if (!body || typeof body !== "object") return refuse("invalid", 400);
+    const headers = new Headers({ cookie: req.headers.get("cookie") ?? "", origin });
+    const mail: LocalMail[] = [];
+    const intent =
+      origin === portal && "action" in body && (body.action === "send" || body.action === "verify")
+        ? customerAction.safeParse(body).data
+        : undefined;
+    const challenge = intent?.action === "send" || intent?.action === "verify" ? intent : undefined;
+    const response = await store.transaction(async (db) => {
+      await db.execute(sql`set local lock_timeout='2s'`);
+      await db.execute(sql`set local statement_timeout='3s'`);
+      const auth = authority(
+        db,
+        origin,
+        secret,
+        (email, code) => {
+          if (intent?.action !== "send" || intent.email !== email) throw new Error("denied");
+          mail.push({
+            purpose: intent.recovery ? "recovery" : "sign-in",
+            to: email,
+            code,
+            validMinutes: codeMinutes,
+            language: intent.language,
+          });
+        },
+        challenge,
+      );
+      const result = await handle(db, auth, headers, body, services);
+      // Commit a consumed failed attempt even when the caller stops waiting.
+      if (req.signal.aborted && result.ok) throw new Error("cancelled");
+      return result;
+    });
+    if (response.ok) for (const message of mail) services.capture(message);
+    return response;
+  });
+  return app;
+}

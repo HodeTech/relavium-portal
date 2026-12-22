@@ -65,7 +65,8 @@ for (const app of ["api", "gateway", "worker"]) {
 await assert.rejects(loadServers(work), assert.AssertionError);
 assert.equal(globalThis.rollbackProbe, undefined);
 
-const [{ api, projectAccount }, { gateway, lookup }, { worker }] = await loadServers();
+const [{ api, projectAccount }, { gateway, lookup }, { worker, scheduleObservations }] =
+  await loadServers();
 
 for (const factory of [api, gateway, worker]) {
   for (const extra of [
@@ -77,6 +78,7 @@ for (const factory of [api, gateway, worker]) {
     assert.throws(() => factory({ ...config, ...extra }));
 }
 const account = api(config);
+assert.equal((await account.request("/private/v1/account", { method: "POST" })).status, 404);
 const stream = gateway(config);
 const task = worker(config);
 const fixtures = JSON.parse(readFileSync("docs/reference/pilot-1.json", "utf8"));
@@ -229,6 +231,34 @@ try {
       assert.equal((await app.request(path, { method: "POST" })).status, 404);
   }
   assert.notEqual(worker(rehearsal).config.namespace, task.config.namespace);
+  const host = new AbortController();
+  let deliveries = 0;
+  const runtime = scheduleObservations(
+    rehearsal,
+    Date.now,
+    {
+      environment: rehearsal.environment,
+      async accept() {
+        deliveries++;
+      },
+    },
+    {
+      signal: host.signal,
+      accounts: async () => true,
+      admission: async () => true,
+      gauges: () => ({ paymentLagMs: 0, reservationAgeMs: 0, releaseDrift: false }),
+    },
+  );
+  const services = [api(rehearsal, runtime.accounts), gateway(rehearsal, runtime.admission)];
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const app of services) assert.equal((await app.request("/health/ready")).status, 200);
+  } finally {
+    host.abort();
+    assert.ok(await runtime.stopped);
+  }
+  assert.equal(deliveries, 0);
+  for (const app of services) assert.equal((await app.request("/health/ready")).status, 503);
   assert.equal(external, 0);
 } finally {
   globalThis.fetch = fetchOutside;

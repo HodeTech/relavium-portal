@@ -25,7 +25,8 @@ At [P12-07](../roadmap/p12-enterprise.md#p12-07-accept-the-first-commercial-rele
 | --- | --- |
 | Managed model deployment | Is metered commercial use under the Relavium account permitted for this model, audience and route? Are tools, streaming, media, cache behavior, quotas, units and usage export observable? Can uncertain attempts be reconciled? |
 | Merchant | Are recurring USD charges, prepaid and non-expiring balances, automatic top-ups, grants, partial refunds, disputes and merchant responsibilities all covered? Which party retries? Is Link available for the approved combination? |
-| Identity and mail | What authenticates the intended recipient? How are revoked identities, bounce state and separate promotional consent handled? |
+| Identity | What authenticates the intended recipient? How are revoked identities and account recovery handled? |
+| [HodeMail](hodemail.md) | Which application, environment, sender, template revision and purpose are qualified? Verify data custody through underlying processors, idempotency, delivery gaps, bounce and complaint holds, campaign consent, inbound support handling and independent escalation. |
 | FX source | What is the quote timestamp and direction? When unavailable or stale, keep the authoritative USD price visible. |
 | [UptimeFinch](uptimefinch.md) | Can independent observers and publishers operate through a simultaneous hosting and Portal identity failure? Check DNS, consent, outside delivery, tenant boundaries, fallback access and revision evidence. |
 | Hosting and backups | Can custody, recovery location, administration and alert delivery be verified during loss of the main site? |

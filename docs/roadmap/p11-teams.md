@@ -8,7 +8,7 @@ First commercial release, after the public individual pilot. Reuse account, inve
 
 **Product decisions** [1–6](../analysis/private/product-decisions.md#16-product-customers-and-revenue), [39](../analysis/private/product-decisions.md#39-team-pricing-model), [40](../analysis/private/product-decisions.md#40-team-managed-seat-options), [41](../analysis/private/product-decisions.md#41-team-managed-monthly-prices), [42](../analysis/private/product-decisions.md#42-minimum-team-managed-seats), [43](../analysis/private/product-decisions.md#43-team-managed-annual-pricing), [44](../analysis/private/product-decisions.md#44-team-managed-pool-contributions), [45](../analysis/private/product-decisions.md#45-team-managed-pool-controls), [46](../analysis/private/product-decisions.md#46-team-managed-usage-windows), [47](../analysis/private/product-decisions.md#47-team-managed-weekly-limit), [48](../analysis/private/product-decisions.md#48-team-managed-five-hour-limit), [49](../analysis/private/product-decisions.md#49-team-managed-extra-usage), [50](../analysis/private/product-decisions.md#50-team-managed-extra-usage-pricing), [51](../analysis/private/product-decisions.md#51-team-balance-recharge), [78](../analysis/private/product-decisions.md#78-first-pilot-scope).
 
-**For this phase** [Workspace authority](../reference/access-control.md) · [Shared funding](../reference/money-and-entitlements.md) · [Test selection](../standards/testing.md)
+**For this phase** [Customer navigation proposal](../standards/customer-workspaces.md) · [Workspace authority](../reference/access-control.md) · [Shared funding](../reference/money-and-entitlements.md) · [Test selection](../standards/testing.md)
 
 ## Work and acceptance
 

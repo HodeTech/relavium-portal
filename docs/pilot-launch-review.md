@@ -352,7 +352,7 @@ Aylık KDV hariç sunucu fiyatları için [Hetzner tarife değişikliği](https:
 | --- | ---: |
 | [Backblaze B2](https://www.backblaze.com/cloud-storage/pricing) dış yedek, ortalama 1 TB | 6,95 $ |
 | [AWS KMS](https://aws.amazon.com/kms/pricing/) iki temel anahtar için 2 $ ve istekler ile rotasyona ayrılan 3 $ pay | 5,00 $ |
-| [Amazon SES Essentials](https://aws.amazon.com/ses/pricing/) 10.000 giden ileti, veri ve ek ücretler hariç | 1,60 $ |
+| [HodeMail](decisions/0013-hodemail.md) için geçici e-posta payı. Önceki [SES](https://aws.amazon.com/ses/pricing/) hesabından devralınan 10.000 ileti varsayımı. HodeMail bedeli henüz belirlenmedi. | 1,60 $ |
 | [UptimeFinch](#uptimefinch) için dış izleme, sayfa ve bildirim payı | 15,00 $ |
 | Küçük veri ve ek işlem giderleri için pay | 1,45 $ |
 | **Toplam** | **30,00 $** |

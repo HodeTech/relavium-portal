@@ -1,0 +1,357 @@
+import {
+  type CustomerAction,
+  customerAction,
+  customerReplies,
+  type Language,
+  workspaceError,
+} from "@portal/contracts/access";
+import { type StaffAction, staffAction, staffReplies } from "@portal/contracts/staff";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "./private.css";
+
+export function renderWorkspace(view: ReactNode, surface: "workspace" | "customer" = "workspace") {
+  const root = document.getElementById("root");
+  if (!root) return;
+  root.classList.add(surface);
+  createRoot(root, {
+    onUncaughtError: () => {
+      root.replaceChildren();
+      const p = document.createElement("p");
+      p.role = "alert";
+      p.textContent =
+        document.documentElement.lang === "tr" ? "Sayfayı yenileyin." : "Reload this page.";
+      root.append(p);
+    },
+  }).render(view);
+}
+const errors = {
+  device: [
+    "This request is unavailable. Check the account or start again in the CLI.",
+    "İstek kullanılamıyor. Hesabı kontrol edin veya CLI üzerinden yeniden başlatın.",
+  ],
+  throttled: [
+    "Too many checks. Wait a minute before trying again.",
+    "Çok fazla deneme yaptınız. Bir dakika bekleyin.",
+  ],
+  delivery: [
+    "Delivery is unconfirmed. Enter the code if received, or request a new one in 30 seconds.",
+    "Gönderim doğrulanamadı. Kod geldiyse girin veya 30 saniye sonra yenisini isteyin.",
+  ],
+  unavailable: [
+    "We couldn’t confirm the result. Refresh to check before trying again.",
+    "Sonucu doğrulayamadık. Tekrar denemeden önce sayfayı yenileyin.",
+  ],
+  denied: [
+    "Access denied. Check the account and try again.",
+    "Erişim reddedildi. Hesabı kontrol edip yeniden deneyin.",
+  ],
+  recent: [
+    "Sign out and back in to link a provider.",
+    "Hesap bağlamak için çıkış yapıp tekrar giriş yapın.",
+  ],
+  conflict: [
+    "Something changed. Review the latest details before continuing.",
+    "Bilgiler değişti. Devam etmeden önce güncel durumu inceleyin.",
+  ],
+  code: [
+    "That code is invalid or expired. Check your email or request another code.",
+    "Kod geçersiz veya süresi dolmuş. E-postanızı kontrol edin ya da yeni kod isteyin.",
+  ],
+  session: ["Your session ended. Sign in again.", "Oturumunuz sona erdi. Yeniden giriş yapın."],
+  wait: [
+    "Wait 30 seconds before requesting another code.",
+    "Yeni bir kod istemeden önce 30 saniye bekleyin.",
+  ],
+  link: [
+    "Sign in by email first. Then link this method in Account.",
+    "Önce e-posta ile giriş yapın. Ardından Hesap bölümünden bu yöntemi bağlayın.",
+  ],
+  invalid: ["Check your entries and try again.", "Bilgileri kontrol edip yeniden deneyin."],
+};
+export function notice(reason: string, lang: Language) {
+  const pair = Object.entries(errors).find(([key]) => key === reason)?.[1] ?? errors.unavailable;
+  return pair[lang === "tr" ? 1 : 0];
+}
+type Action = CustomerAction | StaffAction;
+async function send(path: "account" | "staff", body: Action) {
+  const command = path === "account" ? customerAction.safeParse(body) : staffAction.safeParse(body);
+  if (!command.success) throw new Error("invalid");
+  const response = await fetch(`/private/v1/${path}`, {
+    method: "POST",
+    cache: "no-store",
+    redirect: "error",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(command.data),
+    signal: AbortSignal.timeout(8000),
+  });
+  const data: unknown = await response.json();
+  if (!response.ok) throw new Error(workspaceError.safeParse(data).data?.error ?? "unavailable");
+  const input = command.data;
+  if (input.action === "view") return data;
+  const schema =
+    input.action === "save" ||
+    input.action === "assign" ||
+    input.action === "exercise" ||
+    input.action === "signin"
+      ? staffReplies[input.action]
+      : customerReplies[input.action];
+  const result = schema.safeParse(data);
+  if (
+    !result.success ||
+    (input.action === "decide" &&
+      !("approved" in result.data && result.data.approved === input.approve))
+  )
+    throw new Error("unavailable");
+  return result.data;
+}
+export function useWorkspace<T extends { language?: Language; expires: number }>(
+  path: "account" | "staff",
+  decode: (value: unknown) => T,
+) {
+  const [lang, setLang] = useState<Language>(() =>
+    new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
+  );
+  const [user, setUser] = useState<T | null>();
+  const [checking, setChecking] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const priorFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (busy || checking) return;
+    const prior = priorFocus.current;
+    priorFocus.current = null;
+    if (document.activeElement !== document.body) return;
+    if (prior?.isConnected) prior.focus({ preventScroll: true });
+    if (document.activeElement === document.body)
+      document
+        .querySelector<HTMLElement>(user === undefined ? "main [data-retry]" : "main h1")
+        ?.focus();
+  }, [busy, checking, user]);
+  const generation = useRef(0);
+  const peers = useRef<BroadcastChannel | null>(null);
+  const refresh = useCallback(
+    async (body?: Action, success = "", read = true): Promise<unknown> => {
+      const run = ++generation.current;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body) priorFocus.current = active;
+      setBusy(true);
+      setError("");
+      setDone("");
+      const current = () => generation.current === run;
+      const apply = async () => {
+        const value = decode(await send(path, { action: "view" }));
+        if (!current()) return;
+        setUser(value);
+        if (value.language) setLang(value.language);
+      };
+      let signedIn = false;
+      try {
+        const result = body ? await send(path, body) : undefined;
+        if (!current()) return;
+        // The shared cookie already changed, even if this tab's view cannot load.
+        if (
+          result &&
+          typeof result === "object" &&
+          "signedIn" in result &&
+          result.signedIn === true
+        ) {
+          signedIn = true;
+          peers.current?.postMessage("reset");
+        }
+        if (read) await apply();
+        if (!current()) return;
+        setDone(success);
+        return result;
+      } catch (e) {
+        if (!current()) return;
+        let reason = e instanceof Error ? e.message : "unavailable";
+        if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
+          setError("delivery");
+          return { unconfirmed: true };
+        }
+        if (reason === "session") {
+          setUser(null);
+          if (!body) return;
+        } else if (!body) setUser(undefined);
+        else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
+          try {
+            await apply();
+            if (current() && ["login", "verify", "signin"].includes(body.action)) {
+              if (!signedIn) peers.current?.postMessage("reset");
+              return;
+            }
+          } catch (readError) {
+            if (!current()) return;
+            const signedOut = readError instanceof Error && readError.message === "session";
+            setUser(signedOut ? null : undefined);
+            if (signedOut && body.action === "signout") return;
+            // A sign-in refusal is expected to leave the browser signed out.
+            if (!signedOut || !["login", "verify", "signin"].includes(body.action))
+              reason = signedOut ? "session" : "unavailable";
+          }
+        }
+        if (current()) setError(reason);
+      } finally {
+        if (current()) {
+          setBusy(false);
+          setChecking(false);
+        }
+      }
+    },
+    [path, decode],
+  );
+  useEffect(() => {
+    const update = () => {
+      void refresh();
+    };
+    const clear = () => {
+      generation.current++;
+      setUser(undefined);
+      setDone("");
+      setError("");
+      setBusy(true);
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) update();
+    };
+    update();
+    window.addEventListener("pagehide", clear);
+    window.addEventListener("pageshow", restore);
+    const channel = new BroadcastChannel(path);
+    peers.current = channel;
+    let timer: number | undefined;
+    channel.onmessage = (event) => {
+      clearTimeout(timer);
+
+      clear();
+      if (event.data === "reset") update();
+      else timer = window.setTimeout(update, 18000);
+    };
+    return () => {
+      clearTimeout(timer);
+      peers.current = null;
+      channel.close();
+      window.removeEventListener("pagehide", clear);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, [refresh, path]);
+  useEffect(() => {
+    if (!user) return;
+    const resume = () => {
+      if (!document.hidden && !busy) {
+        setChecking(true);
+        void refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", resume);
+    // A valid response can still look expired on a fast client clock.
+    const remaining = user.expires - Date.now();
+    const expiry = busy ? undefined : window.setTimeout(resume, remaining > 0 ? remaining : 30000);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      clearTimeout(expiry);
+    };
+  }, [refresh, user, busy]);
+  function signout() {
+    setUser(undefined);
+    peers.current?.postMessage("clear");
+    void refresh({ action: "signout" }, "", false)
+      .then((result) => {
+        if (result) setUser(null);
+      })
+      .finally(() => {
+        peers.current?.postMessage("reset");
+      });
+  }
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    const url = new URL(location.href);
+    if (url.searchParams.get("lang") !== lang) {
+      url.searchParams.set("lang", lang);
+      history.replaceState(history.state, "", url);
+    }
+    document.title = `Relavium Access · ${path === "account" ? "Portal" : lang === "en" ? "Admin" : "Yönetim"}`;
+  }, [lang, path]);
+  return { user, busy, checking, lang, setLang, error, setError, done, setDone, refresh, signout };
+}
+export function Frame({
+  lang,
+  checking,
+  staff = false,
+  user,
+  busy,
+  error,
+  done,
+  toggle,
+  signout,
+  children,
+}: Readonly<{
+  lang: Language;
+  checking: boolean;
+  staff?: boolean;
+  user: unknown;
+  busy: boolean;
+  error: string;
+  done: string;
+  toggle: () => void;
+  signout: (() => void) | undefined;
+  children: ReactNode;
+}>) {
+  const tr = lang === "tr";
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <svg width="26" height="26" aria-hidden="true" viewBox="0 0 28 28">
+            <path
+              fill="currentColor"
+              d="M2 3h14a9 9 0 0 1 2 17l7 6h-9L4 15h12a3 3 0 0 0 0-6H2zM2 20l7 6H2z"
+            />
+          </svg>
+          Relavium Access
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            disabled={busy}
+            lang={tr ? "en" : "tr"}
+            aria-description={tr ? "Switch language to English" : "Dili Türkçe yap"}
+            onClick={toggle}
+          >
+            {tr ? "English" : "Türkçe"}
+          </button>
+          {signout && (
+            <button type="button" disabled={busy} onClick={signout}>
+              {tr ? "Çıkış yap" : "Sign out"}
+            </button>
+          )}
+        </div>
+      </header>
+      <main>
+        <div className="bar">
+          {staff ? (tr ? "Yönetim" : "Admin") : "Portal"} ·{" "}
+          {tr ? "Yerel deneme" : "Local rehearsal"}
+        </div>
+        <div className="message" role="status">
+          {busy ? (tr ? "Kontrol ediliyor…" : "Checking…") : done}
+        </div>
+        {error && (
+          <p className="error" role="alert">
+            {notice(error, lang)}
+          </p>
+        )}
+        {error && !busy && user === undefined && (
+          <button data-retry type="button" onClick={() => location.reload()}>
+            {tr ? "Durumu kontrol et" : "Check status"}
+          </button>
+        )}
+        <div hidden={checking} aria-busy={busy}>
+          {children}
+        </div>
+      </main>
+    </>
+  );
+}

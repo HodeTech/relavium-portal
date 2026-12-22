@@ -129,7 +129,9 @@ function manifest(stage, name, metadata) {
     const bytes = readFileSync(file);
     if (
       ["portal", "admin", "prior"].includes(name) &&
-      (bytes.includes("PRIVATE_CANARY") || bytes.includes("staging-rehearsal"))
+      (bytes.includes("PRIVATE_CANARY") ||
+        bytes.includes("staging-rehearsal") ||
+        bytes.includes("/private/v1/"))
     )
       throw new Error("Server content in client");
     files[relative(stage, file)] = createHash("sha256").update(bytes).digest("hex");

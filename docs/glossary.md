@@ -7,6 +7,7 @@
 | Product Phase 2 / Build Phase 5 | Managed services belong to the second product stage. Build Phase 5 keeps execution local. P00–P13 group Portal delivery tasks. |
 | P00-08 / P00-07 | [Isolated development authority / real integration review](roadmap/entry-review.md). |
 | R1 / M6 | Written provider permission within the wider commercial and data review / joint public individual release decision. |
+| [Relavium Access](product-scope.md#relavium-access) | Customer name for Managed inference in both languages. The official provider is Relavium. |
 | BYOK | A local host uses a personal connection. A Portal subscription is unnecessary. |
 | Principal / device | An authenticated actor / one revocable client installation. More devices grant no additional capacity. |
 | Tenant / billing owner | The isolation boundary / the individual or organization whose rights and funds may be used. A staff role is separate. |

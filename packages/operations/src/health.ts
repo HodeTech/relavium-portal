@@ -5,7 +5,13 @@ type Probe = (signal: AbortSignal) => Promise<boolean>;
 // Refresh outside the HTTP handler. At most one uncooperative task can remain outstanding.
 export class Readiness {
   private checked: number | null = null;
-  private busy = false;
+  private stopped = false;
+  private active: AbortController | undefined;
+  stop() {
+    this.stopped = true;
+    this.checked = null;
+    this.active?.abort();
+  }
   private clockEpoch = 0;
   constructor(private readonly clock: () => number = () => performance.now()) {}
   private last = 0;
@@ -22,7 +28,7 @@ export class Readiness {
   }
   ready() {
     const now = this.sample();
-    if (this.checked === null) return false;
+    if (this.stopped || this.checked === null) return false;
     if (now - this.checked >= 15000) {
       this.checked = null;
       return false;
@@ -31,10 +37,10 @@ export class Readiness {
   }
   async refresh(check: Probe) {
     const start = this.sample();
-    if (!Number.isFinite(start) || this.busy) return false;
+    if (this.stopped || !Number.isFinite(start) || this.active) return false;
     const epoch = this.clockEpoch;
-    this.busy = true;
     const controller = new AbortController();
+    this.active = controller;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<false>((resolve) => {
       timer = setTimeout(() => {
@@ -43,16 +49,20 @@ export class Readiness {
       }, 250);
     });
     const result = Promise.resolve()
-      .then(() => check(controller.signal))
+      .then(() => (controller.signal.aborted ? false : check(controller.signal)))
       .catch(() => false)
       .finally(() => {
-        this.busy = false;
+        this.active = undefined;
       });
     try {
       const ok = await Promise.race([result, deadline]);
       const end = this.sample();
       this.checked =
-        epoch === this.clockEpoch && ok === true && end >= start && end - start <= 250
+        !this.stopped &&
+        epoch === this.clockEpoch &&
+        ok === true &&
+        end >= start &&
+        end - start <= 250
           ? start
           : null;
       return this.ready();

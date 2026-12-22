@@ -12,6 +12,14 @@ The [storage suite](../../tests/storage.ts) checks transactional rollback and lo
 
 The effect role owns the definer functions. Grant it to no login or group. The [membership checks](https://www.postgresql.org/docs/16/role-membership.html) matter even when RLS blocks direct writes. A login able to assume the owner role can change function definitions. Stop recovery on unexpected membership and review DDL against the approved migrations. Keep audit access limited to the scoped correction columns. Compare the signed original debit with the credit. Use the separate account login to cross-check the posting link.
 
+### Account restore
+
+Run `pnpm build` and `pnpm test:accounts` from the same checkout. The launcher retains the stopped source, encrypted archive and recovered directory on a restore or validation failure. Keep that directory private. Do not start either application, publish the copy or reuse its sessions. Check shutdown, directory identity and the last successful comparison. Investigate the mismatch before removing the disposable evidence under the [local cleanup procedure](development-environment.md#reproduce-locally).
+
+1. Before any application connections, the [custodian](../../tools/fence.mjs) verifies PostgreSQL's data directory against the independent restore destination. Compare the [private digests](../../tests/fixtures/owners.ts) including member state, retained links, history, claims, challenges, device state, allowances, notices, policy and assignments. Only the custodian may inspect transient state at this point.
+2. Apply the [access fence](../../packages/database/restore-access.sql) under exclusive locks. Expire all browser and staff sessions, verification rows and device challenges. Session deletion must retire each connection and queue one disconnect. Leave the cooldown timestamps and durable ownership records intact. Stop on lock timeout, any remaining proof or digest mismatch. Do not allow concurrent application writers during recovery.
+3. Verify idempotence, delivery order and fresh sign-in. The [built API check](../../tools/account-service.mjs) repeats invalidation on this isolated writer with fresh in-memory proofs and unchanged signing keys. Reject both cookies, the email code, device credential, pending request and unconsumed approval. No code or credential crosses the cold restart in a test report or fixture file.
+
 ## Baseline
 
 Record the latest verified backup, log coverage, key custodian, last committed financial checkpoint, active writer, event cursors and deployment revisions. Confirm that recovery does not rely entirely on the lost site. Include attached storage and the independent encrypted copy in the test.

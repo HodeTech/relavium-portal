@@ -68,7 +68,7 @@ Implement the independent read, change and revocation actions for automatic rech
 
 **Depends on** [P06-04](p06-checkout.md#p06-04-activate-individual-subscriptions), [P06-05](p06-checkout.md#p06-05-accept-manual-top-ups).
 
-Show the original plan or purchase, payment state and amount with the appropriate invoice or receipt. Provide authorized view and download plus an emailed link. Preserve the document issued for each historical profile.
+Show the original plan or purchase, payment state and amount with the appropriate invoice or receipt. Provide authorized view and download plus a [HodeMail](../reference/hodemail.md#coverage-and-producer-requests) link to the same protected document. Resolve duplicate ownership with the merchant before sending. Preserve the document issued for each historical profile.
 
 **Acceptance.** A changed profile cannot rewrite a past invoice. Cross-account document access is denied. Use synthetic retry, refund and expiry histories for projection checks. P07-07 compares the resulting records from integrated lifecycle tests.
 

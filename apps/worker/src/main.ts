@@ -1,6 +1,8 @@
 import { scope } from "@portal/config";
 import { notice, type Traffic } from "@portal/contracts";
-import { Exporter, Minute, terminalTime } from "@portal/operations";
+import { Exporter, Minute, primarySeries, terminalTime } from "@portal/operations";
+
+import { type Schedule, schedule } from "./schedule.ts";
 
 // Supplied by the private harness. A serialized service setting cannot install a sink.
 type Receiver = {
@@ -27,10 +29,12 @@ export function worker(input: unknown) {
       let following: Minute | undefined;
       let recoverAt: number | undefined;
       let rejected = 0;
-      function advance(slot: number) {
+      function advance(slot: number, lostIdentities = current?.lostIdentities) {
         if (following?.start === slot) return following;
         if (following) rejected += following.collected;
-        return new Minute(slot);
+        const minute = new Minute(slot);
+        if (lostIdentities && current && slot === current.start + 60000) minute.invalidate();
+        return minute;
       }
       function sample() {
         const now = exporter.sample();
@@ -101,28 +105,33 @@ export function worker(input: unknown) {
         }
         if (next <= current.start || (following && next < following.start)) return;
         const epoch = exporter.clockEpoch;
+        const lostIdentities = current.lostIdentities;
         const { internal, observation } = current.close(now, gauges);
         const queued = exporter.enqueue(observation);
         const after = exporter.sample();
         if (Number.isSafeInteger(after)) next = Math.max(next, Math.floor(after / 60000) * 60000);
         const missed = (next - current.start) / 60000 - 1;
-        current = advance(next);
+        current = advance(next, lostIdentities);
         if (missed > 0 || epoch !== exporter.clockEpoch) current.invalidate();
         following = undefined;
-        return { internal, missed, queued };
+        return { start: observation.start, end: observation.observed, internal, missed, queued };
+      }
+      function terminalFor(series: unknown, value: unknown) {
+        const slot = select(terminalTime(value));
+        const outcome = slot?.recordFor(series, value, slot === current ? following : current);
+        if (outcome === "rejected") rejected++;
+        return outcome === "collected";
       }
       return {
-        terminal(value: unknown) {
-          const slot = select(terminalTime(value));
-          const outcome = slot?.record(value, slot === current ? following : current);
-          if (outcome === "rejected") rejected++;
-          return outcome === "collected";
-        },
+        terminal: (value: unknown) => terminalFor(primarySeries, value),
+        terminalFor,
         capacityRefusal(ended: number, delay: number) {
-          const accepted = select(ended)?.capacityRefusal(delay);
+          const slot = select(ended);
+          const accepted = slot?.capacityRefusal(delay, slot === current ? following : current);
           if (accepted === false) rejected++;
           return accepted ?? false;
         },
+        unclosed: () => (current?.collected ?? 0) + (following?.collected ?? 0),
         nextBoundary: () => (current ? current.start + 60000 : undefined),
         finishIfDue,
         finish(gauges: unknown) {
@@ -137,4 +146,14 @@ export function worker(input: unknown) {
       };
     },
   };
+}
+
+// Explicit private host entry. Importing the worker never starts timers or transport.
+export function scheduleObservations(
+  input: unknown,
+  clock: () => number,
+  sink: Receiver,
+  options: Schedule,
+) {
+  return schedule(worker(input).observations(clock, sink), options);
 }

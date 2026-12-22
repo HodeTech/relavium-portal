@@ -16,6 +16,7 @@ const sample = z
   .refine(
     (x) => x.durationMs === undefined || x.firstMs === undefined || x.durationMs >= x.firstMs,
   );
+const identity = z.object({ scope: ref, attempt: ref });
 const time = z.object({ ended: z.int().positive() });
 export function terminalTime(input: unknown) {
   return time.safeParse(input).data?.ended;
@@ -41,9 +42,42 @@ function routeHealth(complete: boolean, n: number, failures: number) {
   return "operational";
 }
 
-// One collector per registered series and UTC minute. Attempt keys never leave this object.
+// Only the primary series has a pilot-1 export contract. The other synthetic
+// series exercise local route and operation isolation without accepting arbitrary labels.
+export const primarySeries = "route-a-stream";
+const series = z.enum([primarySeries, "route-b-stream", "route-a-image"]);
+type Series = z.infer<typeof series>;
+type Sample = z.infer<typeof sample>;
+
+function summarize(name: Series, samples: Sample[], complete: boolean) {
+  const totals = empty(),
+    queue: number[] = [],
+    first: number[] = [],
+    duration: number[] = [];
+  for (const event of samples) {
+    totals[event.result]++;
+    queue.push(event.queueMs);
+    if (event.firstMs !== undefined) first.push(event.firstMs);
+    if (event.durationMs !== undefined) duration.push(event.durationMs);
+  }
+  const n = eligible(totals);
+  return {
+    series: name,
+    totals,
+    eligible: n,
+    health: routeHealth(complete, n, n - totals.ok),
+    queueMs: distribution(queue),
+    firstMs: distribution(first),
+    durationMs: distribution(duration),
+  };
+}
+
+// Attempt identity spans all series and both open minutes. Never export the keys.
 export class Minute {
-  private readonly samples = new Map<string, z.infer<typeof sample>>();
+  private readonly samples = new Map<string, { name: Series; event: Sample }>();
+  private readonly rejectedKeys = new Set<string>();
+  private identitiesLost = false;
+  private readonly groups = new Map<Series, Sample[]>();
   private readonly refused: number[] = [];
   private refusalLoss = 0;
   private complete = true;
@@ -63,9 +97,12 @@ export class Minute {
   invalidate() {
     this.complete = false;
   }
-  capacityRefusal(delay: number) {
+  get lostIdentities() {
+    return this.identitiesLost;
+  }
+  capacityRefusal(delay: number, adjacent?: Minute) {
     if (this.closed) return false;
-    if (!ms.safeParse(delay).success || this.refused.length >= 10000) {
+    if (adjacent?.identitiesLost || !ms.safeParse(delay).success || this.refused.length >= 10000) {
       this.refusalLoss++;
       this.invalidate();
       return false;
@@ -77,34 +114,55 @@ export class Minute {
     return this.record(input, adjacent) === "collected";
   }
   record(input: unknown, adjacent?: Minute) {
+    return this.recordFor(primarySeries, input, adjacent);
+  }
+  private rejectIdentity(key: string, adjacent?: Minute) {
+    this.invalidate();
+    if (!this.samples.has(key) && !this.rejectedKeys.has(key)) {
+      if (this.rejectedKeys.size < 10000) this.rejectedKeys.add(key);
+      else {
+        // Never evict an earlier conflict to make room for an untrusted key.
+        this.identitiesLost = true;
+        adjacent?.invalidate();
+      }
+    }
+    return "rejected" as const;
+  }
+  recordFor(label: unknown, input: unknown, adjacent?: Minute) {
     if (this.closed) return "rejected";
     const parsed = sample.safeParse(input);
-    if (!parsed.success) {
-      this.complete = false;
-      return "rejected";
-    }
-    const event = parsed.data;
-    if (event.ended < this.start || event.ended >= this.start + 60000) {
-      this.complete = false;
-      return "rejected";
-    }
-    const key = `${event.scope}/${event.attempt}`;
-    if (adjacent?.samples.has(key)) {
-      adjacent.invalidate();
+    // Even a malformed sample can contradict a previously counted attempt.
+    const binding = parsed.success ? parsed.data : identity.safeParse(input).data;
+    if (!binding) {
       this.invalidate();
       return "rejected";
     }
+    const key = `${binding.scope}/${binding.attempt}`;
+    if (
+      adjacent &&
+      (adjacent.identitiesLost || adjacent.samples.has(key) || adjacent.rejectedKeys.has(key))
+    ) {
+      adjacent.invalidate();
+      return this.rejectIdentity(key, adjacent);
+    }
+    const name = series.safeParse(label).data;
+    if (!parsed.success || !name || this.rejectedKeys.has(key))
+      return this.rejectIdentity(key, adjacent);
+    const event = parsed.data;
+    if (event.ended < this.start || event.ended >= this.start + 60000)
+      return this.rejectIdentity(key, adjacent);
     const previous = this.samples.get(key);
     if (previous) {
-      if (JSON.stringify(previous) === JSON.stringify(event)) return "duplicate";
+      if (previous.name === name && JSON.stringify(previous.event) === JSON.stringify(event))
+        return "duplicate";
       this.invalidate();
       return "rejected";
     }
-    if (this.samples.size >= 10000) {
-      this.complete = false;
-      return "rejected";
-    }
-    this.samples.set(key, event);
+    const group = this.groups.get(name) ?? [];
+    if (group.length >= 10000) return this.rejectIdentity(key, adjacent);
+    group.push(event);
+    this.groups.set(name, group);
+    this.samples.set(key, { name, event });
     return "collected";
   }
   close(at: number, values: unknown) {
@@ -113,24 +171,20 @@ export class Minute {
     const g = gauge.safeParse(values);
 
     this.closed = true;
-    const totals = empty(),
-      queue: number[] = [],
-      first: number[] = [],
-      duration: number[] = [];
-    for (const event of this.samples.values()) {
-      totals[event.result]++;
-      queue.push(event.queueMs);
-      if (event.firstMs !== undefined) first.push(event.firstMs);
-      if (event.durationMs !== undefined) duration.push(event.durationMs);
+    const primary = summarize(primarySeries, this.groups.get(primarySeries) ?? [], this.complete);
+    const bySeries = [primary];
+    for (const [name, events] of this.groups) {
+      if (name !== primarySeries) bySeries.push(summarize(name, events, this.complete));
     }
+    this.groups.clear();
+    this.rejectedKeys.clear();
+    this.identitiesLost = false;
     this.samples.clear();
-    const n = eligible(totals);
-    const failures = n - totals.ok;
-    const health = routeHealth(this.complete, n, failures);
     const capacityRefusalMs = distribution(this.refused);
     this.refused.length = 0;
     const alerts = [];
-    if (capacityRefusalMs.n > 0 || health !== "operational") alerts.push("gateway");
+    if (capacityRefusalMs.n > 0 || bySeries.some((item) => item.health !== "operational"))
+      alerts.push("gateway");
     if (!g.success || g.data.paymentLagMs >= 300000 || g.data.reservationAgeMs >= 300000)
       alerts.push("reconciliation");
     if (!g.success || g.data.releaseDrift) alerts.push("publication");
@@ -140,18 +194,14 @@ export class Minute {
           ? g.data
           : { paymentLagMs: null, reservationAgeMs: null, releaseDrift: null }),
         gaugesAvailable: g.success,
-        health,
+        ...primary,
+        bySeries,
         alerts,
-        queueMs: distribution(queue),
         capacityRefusalMs,
         refusalLoss: this.refusalLoss,
-        firstMs: distribution(first),
-        durationMs: distribution(duration),
-        totals,
-        eligible: n,
         complete: this.complete,
       },
-      observation: bucket(this.start, this.complete ? totals : empty(), this.complete),
+      observation: bucket(this.start, this.complete ? primary.totals : empty(), this.complete),
     };
   }
 }

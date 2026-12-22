@@ -1,0 +1,355 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import postgres from "postgres";
+import { deliverNotices } from "../apps/api/src/main.ts";
+import { accountView } from "../packages/contracts/src/access.ts";
+import { deviceSuite } from "./devices.ts";
+import { environment } from "./environment.ts";
+import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
+import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
+import { staffSuite } from "./staff.ts";
+
+const config = environment();
+const connect = (username: string) =>
+  postgres({ host: config.socket, username, database: "postgres", max: 8, onnotice() {} });
+const root = connect("pilot"),
+  db = connect("p_identity"),
+  signals = connect("p_signal"),
+  staff = connect("p_staff");
+const { request, offer, messages, services, api } = lab(db);
+const a = "alice@example.invalid",
+  b = "bob@example.invalid";
+function cookie(res: Response) {
+  return sessionCookie(res, "customer");
+}
+const view = { action: "view" };
+async function account(session: string) {
+  const res = await request(view, session);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.has("set-cookie"), false);
+  return accountView.parse(await res.json());
+}
+async function send(email: string, recovery = false) {
+  const input = { action: "send", language: "tr", email, recovery };
+  const before = messages.length;
+  for (const extra of [
+    { sender: "accounts" },
+    { subject: "override" },
+    { template: "other" },
+    { locale: "en-US" },
+  ]) {
+    assert.equal((await request({ ...input, ...extra })).status, 400);
+  }
+  assert.equal(messages.length, before);
+  assert.equal((await request(input)).status, 200);
+  assert.equal((await request(input)).status, 429);
+  assert.equal(messages.length, before + 1);
+  const mail = messages.at(-1);
+  assert.ok(mail?.code && mail.to === email && mail.body.includes("5 dakika"));
+  assert.equal(mail.purpose, recovery ? "recovery" : "sign-in");
+  assert.ok(/^\d{6}$/.test(mail.code) && !mail.subject.includes(mail.code));
+  assert.equal(mail.validMinutes, 5);
+  return { ...input, action: "verify", otp: mail.code };
+}
+async function identity() {
+  assert.equal((await request(view, "", admin)).status, 403);
+  assert.equal((await request(view, "", "")).status, 403);
+  assert.equal((await request({ ...view, scope: "other" })).status, 400);
+  assert.equal((await request(view)).status, 401);
+  const direct = (body: string, type: string, signal?: AbortSignal) =>
+    api.request(`${portal}/private/v1/account`, {
+      method: "POST",
+      headers: { origin: portal, "content-type": type },
+      body,
+      signal: signal ?? null,
+    });
+  assert.equal((await direct("{}", "text/plain")).status, 403);
+  assert.equal((await direct(" ".repeat(8193), "application/json")).status, 413);
+  const verify = await send(a);
+  const aborted = AbortSignal.abort();
+  assert.equal((await direct(JSON.stringify(verify), "application/json", aborted)).status, 503);
+  const results = await Promise.all([request(verify), request(verify)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
+  const first = results.find((r) => r.ok);
+  assert.ok(first);
+  const browser = cookie(first);
+  assert.equal((await request(view, `${browser}x`)).status, 401);
+  const owner = await account(browser);
+  assert.equal(owner.language, "tr");
+  assert.equal(owner.currency, "USD");
+  assert.equal(owner.success, false);
+  const { revision, scope } = owner;
+  const login = { action: "login", issuer: "github", language: "en" };
+  offer(a, "one");
+  assert.equal((await request(login)).status, 409);
+  const link = { action: "link", issuer: "github", revision, scope };
+  for (const mismatch of [
+    { verified: false },
+    { audience: admin },
+    { nonce: crypto.randomUUID() },
+    { issuer: "google" },
+    { expires: Date.now() },
+  ]) {
+    offer(a, "one", mismatch);
+    assert.equal((await request(link, browser)).status, 403);
+  }
+  offer(b, "two");
+  assert.equal((await request(link, browser)).status, 403);
+  offer(a, "one");
+  assert.equal((await request(link, browser)).status, 200);
+  const relink = { ...link, revision: revision + 1 };
+  offer(a, "one");
+  assert.equal((await request(relink, browser)).status, 200);
+  assert.equal((await account(browser)).revision, revision + 1);
+  offer(a, "another");
+  assert.equal((await request(relink, browser)).status, 409);
+  const event = crypto.randomUUID();
+  offer(a, "one", { event });
+  const second = cookie(await request(login));
+  offer(a, "one", { event });
+  assert.equal((await request(login)).status, 403);
+  assert.equal((await account(second)).scope, scope);
+  offer(b, "one");
+  assert.equal((await request(login)).status, 403);
+  offer(b, "two");
+  const other = cookie(await request(login));
+  assert.notEqual((await account(other)).scope, scope);
+  const pref = {
+    action: "preferences",
+    language: "en",
+    currency: "TRY",
+    scope,
+    revision: revision + 1,
+  };
+  assert.equal((await request(pref, other)).status, 409);
+  assert.equal((await request(pref, browser)).status, 200);
+  assert.equal((await request(pref, second)).status, 409);
+  assert.equal((await account(second)).currency, "TRY");
+  offer(a, "three");
+  assert.equal(
+    (await request({ ...link, issuer: "google", revision: revision + 2 }, browser)).status,
+    200,
+  );
+  offer(a, "three");
+  assert.equal((await account(cookie(await request({ ...login, issuer: "google" })))).scope, scope);
+  await root`update identity.session set "createdAt"=now()-interval '6 minutes' where "userId"=(select principal from identity.member where scope=${scope})`;
+  assert.deepEqual(await (await request({ ...link, revision: revision + 3 }, browser)).json(), {
+    error: "recent",
+  });
+  const signout = await request({ action: "signout" }, second);
+  assert.equal(signout.status, 200);
+  assert.ok(
+    signout.headers
+      .getSetCookie()
+      .some((v) => v.startsWith("__Secure-customer.session_token=") && v.includes("Max-Age=0")),
+  );
+  assert.equal((await account(browser)).scope, scope);
+  assert.equal((await request(view, second)).status, 401);
+  await root`update identity.challenge set sent=sent-interval '1 minute' where email=${a}`;
+  const recover = await send(a, true);
+  assert.equal((await request({ ...recover, recovery: false })).status, 400);
+  const concurrent = await send(a);
+  const sibling = cookie(await request(concurrent));
+  const recovered = cookie(await request(recover));
+  assert.equal((await request(view, sibling)).status, 401);
+  assert.equal((await request(view, browser)).status, 401);
+  assert.equal((await account(recovered)).scope, scope);
+  assert.deepEqual((await account(recovered)).linked, []);
+  await root`update identity.session set "expiresAt"=now() where "userId"=(select id from identity.principal where email=${a})`;
+  assert.equal((await request(view, recovered)).status, 401);
+  const expired = await send("late@example.invalid");
+  await root`update identity.verification set "expiresAt"=clock_timestamp()-interval '1 second'`;
+  assert.equal((await request(expired)).status, 400);
+  const limit = await send("limit@example.invalid");
+  const wrong = limit.otp === "000000" ? "111111" : "000000";
+  assert.equal(
+    (await direct(JSON.stringify({ ...limit, otp: wrong }), "application/json", aborted)).status,
+    400,
+  );
+  for (let i = 0; i < 2; i++) assert.equal((await request({ ...limit, otp: wrong })).status, 400);
+  assert.equal((await request(limit)).status, 400);
+  offer("third@example.invalid", "three");
+  assert.equal((await request({ ...login, issuer: "google" })).status, 403);
+  offer(a, "three");
+  assert.equal((await request({ ...login, issuer: "google" })).status, 409);
+  offer("third@example.invalid", "four");
+  const third = cookie(await request({ ...login, issuer: "google" }));
+  const callback = crypto.randomUUID();
+  const calls = [lab(db), lab(db)].map((other) => {
+    other.offer(b, "two", { event: callback });
+    return other.request(login);
+  });
+  assert.deepEqual((await Promise.all(calls)).map((r) => r.status).sort(), [200, 403]);
+  const concurrentSend = { action: "send", language: "en", recovery: false, email: b };
+  const sends = await Promise.all([request(concurrentSend), request(concurrentSend)]);
+  assert.deepEqual(sends.map((r) => r.status).sort(), [200, 429]);
+  offer(b, "two");
+  const sessions = await Promise.all([
+    request(login),
+    request({ ...concurrentSend, action: "verify", otp: messages.at(-1)?.code }),
+  ]);
+  for (const res of sessions)
+    assert.equal((await account(cookie(res))).scope, (await account(other)).scope);
+  assert.equal((await account(third)).language, "en");
+  await root`update identity.member set active=false where scope=${(await account(third)).scope}`;
+  assert.equal((await request(view, third)).status, 401);
+  offer("third@example.invalid", "four");
+  assert.equal((await request({ ...login, issuer: "google" })).status, 403);
+  offer(b, "two");
+  assert.equal((await request(login, third)).status, 200);
+  assert.equal((await request(view, other, portal)).headers.get("cache-control"), "no-store");
+  await assert.rejects(db`select * from pilot.owners`, { code: "42501" });
+}
+async function permissions() {
+  const tables =
+    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce')`;
+  for (const [role, schema, fn] of [
+    ["p_identity", "identity", null],
+    ["p_staff", "workforce", null],
+    ["p_completion", null, "confirm_success"],
+    ["p_signal", null, "report"],
+  ] as const) {
+    const client = connect(role);
+    try {
+      for (const table of tables) {
+        if (table.schema === schema) continue;
+        const relation = client(`${table.schema}.${table.name}`);
+        await assert.rejects(client`select * from ${relation} limit 0`, { code: "42501" });
+      }
+      const extra =
+        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce')
+      and n.nspname is distinct from ${schema} and c.relkind='r' and
+      (has_table_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or
+      has_any_column_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`;
+      assert.equal(extra.length, 0);
+      const grants =
+        await root`select proname from pg_proc p join pg_namespace n on p.pronamespace=n.oid
+      where n.nspname='identity' and has_function_privilege(${role},p.oid,'EXECUTE')`;
+      assert.deepEqual(
+        grants.map((g) => g.proname),
+        fn ? [fn] : [],
+      );
+    } finally {
+      await client.end();
+    }
+  }
+}
+function migration(file: string, abort = false) {
+  return root.begin(async (tx) => {
+    await tx.unsafe(readFileSync(`packages/database/migrations/${file}.sql`, "utf8")).simple();
+    if (abort) throw new Error("interrupted");
+  });
+}
+try {
+  if (process.argv[2] === "seed") {
+    for (const file of ["001-scope", "002-expand", "003-audit"]) await migration(file);
+    for (const [file, lock, table] of [
+      ["004-identity", "pilot.owners", "identity.member"],
+      ["005-devices", "identity.member", "identity.connection"],
+      ["006-staff", "identity.principal", "workforce.policy"],
+    ] as const) {
+      await root.begin(async (tx) => {
+        await tx`lock table ${tx(lock)} in access exclusive mode`;
+        await assert.rejects(migration(file), { code: "55P03" });
+      });
+      assert.equal((await root`select to_regclass(${table}) as relation`)[0]?.relation, null);
+      await assert.rejects(migration(file, true), /interrupted/);
+      await migration(file);
+    }
+    await permissions();
+    await identity();
+    await staffSuite(root, db, staff);
+    await deviceSuite(db, root, signals);
+    await verifyOwners(root, true);
+    await send("pending@example.invalid");
+    assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
+    await verifySnapshot(root, true);
+  } else {
+    const journal = await staff`select * from workforce.audit order by sequence`;
+    assert.ok(journal.length > 0);
+    const disconnected = () =>
+      db`select device from identity.notice where not connected and not delivered and not suppressed`;
+    assert.equal((await disconnected()).length, 1);
+    const fence = readFileSync("packages/database/restore-access.sql", "utf8");
+    await root.unsafe(fence).simple();
+    assert.equal((await disconnected()).length, 1);
+    await deliverNotices(services);
+    await deliverNotices(services);
+    assert.deepEqual(
+      messages.map((m) => m.purpose),
+      ["device-connected", "device-disconnected"],
+    );
+    const refs = messages.map((m) => ("deviceRef" in m ? m.deviceRef : null));
+    assert.ok(refs[0] && refs[0] === refs[1]);
+    assert.equal((await disconnected()).length, 0);
+    assert.equal((await db`select from identity."deviceCode"`).length, 0);
+    assert.equal((await root`select from pilot.devices where active`).length, 0);
+    assert.equal((await staff`select from workforce.session`).length, 0);
+    assert.equal((await staff`select from workforce.assignment`).length, 1);
+    const [grant] = await root`select a.scope=r.scope as same from workforce.audit a
+     join workforce.resource r on a.target=r.id where actor='staff' and action='payment.read' and outcome='allowed'`;
+    assert.ok(grant?.same);
+    assert.deepEqual(await staff`select * from workforce.audit order by sequence`, journal);
+    await verifyOwners(root);
+    // Snapshot comparison already checked the original time. Pin the window for this test.
+    await root`update identity.challenge set sent=clock_timestamp() where email='pending@example.invalid'`;
+    assert.equal(
+      (
+        await request({
+          action: "send",
+          language: "en",
+          email: "pending@example.invalid",
+          recovery: false,
+        })
+      ).status,
+      429,
+    );
+    await root`update identity.challenge set sent=sent-interval '1 minute' where email=${a}`;
+    for (const table of ["verification", "session"])
+      assert.equal((await db`select from identity.${db(table)}`).length, 0);
+    assert.equal((await db`select from identity.member where not active`).length, 1);
+    assert.equal((await db`select from identity.account where not active`).length, 2);
+    await assert.rejects(db`select * from identity.history`, { code: "42501" });
+    await assert.rejects(root`delete from identity.history`, { code: "55000" });
+    const restored = cookie(await request(await send(a)));
+    const before = await account(restored);
+    assert.equal(
+      before.scope,
+      (
+        await db`select scope from identity.member join identity.principal on id=principal where email=${a}`
+      )[0]?.scope,
+    );
+    assert.deepEqual(before.linked, []);
+    offer(a, "three");
+    assert.equal(
+      (
+        await request(
+          { action: "link", issuer: "google", revision: before.revision, scope: before.scope },
+          restored,
+        )
+      ).status,
+      200,
+    );
+    assert.deepEqual((await account(restored)).linked, ["google"]);
+    const audit =
+      await root`select reason from identity.history join identity.principal on actor=id where email=${a} order by revision`;
+    assert.deepEqual(
+      audit.map((row) => row.reason),
+      ["enroll", "link", "link", "recover", "unlink", "unlink", "recover", "relink"],
+    );
+  }
+  await verifyOwners(root);
+  const [pair] =
+    await root`select count(*)::int as n,count(distinct billing_owner)::int as payers,count(distinct tenant)::int as tenants from identity.member join pilot.owners using(scope) where plan='Free'`;
+  assert.equal(pair?.n, 3);
+  assert.equal(pair?.payers, 3);
+  assert.equal(pair?.tenants, 3);
+  assert.equal((await root`select count(*)::int as n from pilot.owners`)[0]?.n, 3);
+  assert.equal((await root`select count(*)::int as n from pilot.postings`)[0]?.n, 0);
+  console.log("Private account, owner and session checks passed", process.argv[2]);
+} finally {
+  await staff.end();
+  await signals.end();
+  await db.end();
+  await root.end();
+}

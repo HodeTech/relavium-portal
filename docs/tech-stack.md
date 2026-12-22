@@ -14,10 +14,13 @@ Use the [original proposal](analysis/private/product-decisions.md#deployment-and
 | Operations | Docker Compose, Caddy, GitHub Actions, OpenTelemetry, Prometheus and Grafana | Separate release and rollback paths, redaction, isolated credentials, usable alerts |
 | Hosting | [Approved Hetzner Option B](decisions/0010-pilot-production.md) with FSN1 and HEL1, NBG1 in reserve, off-site encrypted copies and managed secret custody | Current quotes, permitted locations, real capacity and recovery measurements. Separate infrastructure from provider spending. |
 | Public service status | [UptimeFinch is selected](decisions/0006-uptimefinch.md). Its stack and host are evaluated in the separate HodeTech project. | [Joint evidence](roadmap/verification.md#uptimefinch-acceptance) for independence, scope, privacy, coverage, delivery and cost. |
-| External contracts | A single approved MoR, authorized models, mail and exchange rate sources | Dated capability records for each integration and a safe result on dependency failure |
+| Email | [HodeMail](decisions/0013-hodemail.md) for all product email. Capture synthetic intents in isolation. | [Per-purpose qualification](reference/hodemail.md) including sender, templates, delivery evidence and recovery |
+| External contracts | A single approved MoR, authorized models and exchange rate sources | Dated capability records for each integration and a safe result on dependency failure |
 
 ## Selection record
 
 For changes to the [P01-01](roadmap/p01-foundation.md#p01-01-test-the-stack-and-record-the-choices) selection, record version, support window, license, runtime and platform constraints, owner, alternatives, evidence and fallback in an ADR. Check installed tool documentation before changing build behavior. Validate release economics again at [P10](roadmap/p10-pilot-release.md).
 
 [ADR-0008](decisions/0008-isolated-toolchain.md) records the isolated subset and remaining evaluations. [Workspace pins](../package.json) and the [lockfile](../pnpm-lock.yaml) govern private builds. See [P01 evidence](roadmap/p01-evidence.md) before expanding that scope.
+
+[ADR-0012](decisions/0012-isolated-accounts.md) adds Better Auth 1.7.31 for [isolated individual accounts](roadmap/p02-evidence.md) only. The API owns the adapter. External identity, actual staff authenticators and organization lifecycle remain separate evaluations.

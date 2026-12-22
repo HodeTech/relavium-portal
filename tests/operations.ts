@@ -9,7 +9,10 @@ import { laboratory, rehearsal } from "./fixtures/lab.ts";
 import { observed } from "./fixtures/observed.ts";
 import { authority, Receiver } from "./fixtures/receiver.ts";
 
+import { checkObservationRuntime } from "./observation-runtime.ts";
+
 environment();
+await checkObservationRuntime();
 for (const key of ["payment", "mail", "identity", "provider", "status", "callback", "credential"]) {
   assert.throws(() => laboratory({ ...rehearsal, [key]: "live" }));
 }

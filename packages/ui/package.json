@@ -8,5 +8,8 @@
     "react-dom": "19.3.1",
     "@portal/contracts": "workspace:*"
   },
-  "exports": "./src/index.tsx"
+  "exports": {
+    ".": "./src/index.tsx",
+    "./private": "./src/private.tsx"
+  }
 }

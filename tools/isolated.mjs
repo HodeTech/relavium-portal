@@ -28,6 +28,7 @@ const env = {
   TZ: "UTC",
 };
 let safeToRemove = true;
+let recoveryPending = false;
 const { run, interrupted, dispose } = children(env);
 function execute(file, ...args) {
   return run(bun, ["--no-env-file", "--no-install", file, ...args]);
@@ -48,10 +49,11 @@ async function database(test) {
     "--auth-local=trust",
     "--auth-host=reject",
   ]);
-  if (test === "tests/storage.ts") {
+  if (test === "tests/storage.ts" || test === "tests/accounts.ts") {
     await withWriter(bin, dir, test, "seed");
     if (interrupted()) throw new Error("Interrupted before recovery");
     verifyRecoveryGuards(work, env);
+    recoveryPending = true;
     const restored = restore(work, env);
     await withWriter(bin, restored, test, "restore");
   } else await withWriter(bin, dir, test);
@@ -85,7 +87,14 @@ async function withWriter(bin, dir, test, ...args) {
       }),
     ]);
     if (interrupted()) throw new Error("Interrupted at startup");
+    if (args[0] === "restore") await execute("tools/fence.mjs", test);
     await execute(test, ...args);
+    if (args[0] === "restore" && test !== "tests/accounts.ts") recoveryPending = false;
+    if (test === "tests/accounts.ts" && args[0] === "restore") {
+      await execute("tools/account-service.mjs");
+      recoveryPending = false;
+      await browser("tools/accounts.mjs");
+    }
   } catch (error) {
     failure = error;
   } finally {
@@ -101,38 +110,42 @@ async function withWriter(bin, dir, test, ...args) {
   }
   if (failure) throw failure;
 }
+function browser(file, ...args) {
+  // The account suite runs staff and four customer journeys sequentially on one restored writer.
+  const accounts = file === "tools/accounts.mjs";
+  const browsers =
+    process.env.PLAYWRIGHT_BROWSERS_PATH ||
+    resolve(
+      process.env.HOME,
+      process.platform === "darwin"
+        ? "Library/Caches/ms-playwright"
+        : resolve(
+            process.env.XDG_CACHE_HOME || resolve(process.env.HOME, ".cache"),
+            "ms-playwright",
+          ),
+    );
+  return run(
+    process.execPath,
+    accounts ? ["--experimental-transform-types", file] : [file, ...args],
+    {
+      env: {
+        ...env,
+        PLAYWRIGHT_BROWSERS_PATH: browsers,
+        ...(process.env.PORTAL_BROWSER === "chrome" ? { PORTAL_BROWSER: "chrome" } : {}),
+      },
+      stdio: "inherit",
+    },
+    accounts ? 240000 : 30000,
+  );
+}
 try {
   await execute("tests/isolation.ts");
-  function browser(file, ...args) {
-    const browsers =
-      process.env.PLAYWRIGHT_BROWSERS_PATH ||
-      resolve(
-        process.env.HOME,
-        process.platform === "darwin"
-          ? "Library/Caches/ms-playwright"
-          : resolve(
-              process.env.XDG_CACHE_HOME || resolve(process.env.HOME, ".cache"),
-              "ms-playwright",
-            ),
-      );
-    return run(
-      process.execPath,
-      [file, ...args],
-      {
-        env: {
-          ...env,
-          PLAYWRIGHT_BROWSERS_PATH: browsers,
-          ...(process.env.PORTAL_BROWSER === "chrome" ? { PORTAL_BROWSER: "chrome" } : {}),
-        },
-        stdio: "inherit",
-      },
-      30000,
-    );
-  }
   if (process.argv[2] === "stack") {
     await database("tests/stack.ts");
     if (interrupted()) throw new Error("Interrupted during test");
     await browser("tools/web-probe.mjs");
+  } else if (process.argv[2] === "accounts") {
+    await database("tests/accounts.ts");
   } else if (process.argv[2] === "storage") {
     await database("tests/storage.ts");
   } else if (process.argv[2] === "preview") {
@@ -164,6 +177,6 @@ try {
   } else throw new Error("Unknown isolated check");
 } finally {
   dispose();
-  if (safeToRemove) rmSync(work, { recursive: true, force: true });
+  if (safeToRemove && !recoveryPending) rmSync(work, { recursive: true, force: true });
   else console.error("Retained isolated database for operator review", work);
 }

@@ -1,0 +1,33 @@
+# Portal ADR-0013 — Use HodeMail for product email
+
+**Accepted scope** Service choice and ownership · **Date** 2026-12-22
+
+**Decision owner** HodeTech project owner · **Recorded by** Codex for Relavium Portal
+
+**Authority** The [owner decision](../analysis/private/product-decisions.md#product-email) requires all HodeTech projects to use HodeMail for all email integrations. This record applies that direction to Portal and its handoffs. [ADR-0007](0007-isolated-development.md) and [ADR-0012](0012-isolated-accounts.md) still limit implementation to the private rehearsal.
+
+## Context
+
+Relavium needs account codes, device alerts, customer documents, lifecycle notices, support conversations and permission-based communications. These differ in sensitivity, expiry, urgency and recipient authority. Independent supplier integrations would duplicate sender custody, feedback handling and operational review. The [HodeMail pilot](https://github.com/HodeTech/HodeMail/tree/4e8769e141cc0029605d08d69b1ac1204ecb4c3f) has a limited local contract. A shared transport choice cannot establish coverage for every workflow.
+
+## Decision
+
+Use HodeMail as the sole email integration for Portal, including future inbound mail. Never connect Portal directly to a mail provider, SMTP relay, mailbox or inbound provider callback, including as a fallback. Use independently scoped server applications per product, purpose and environment. The [integration profile](../reference/hodemail.md) traces requirements, gaps, operational behavior and evidence to the producer. No application may reuse another product's credentials, recipient list or consent.
+
+Portal owns business intent, eligible recipients, language, access, consent, deadlines and the authoritative support thread. HodeMail owns approved sender profiles, template rendering, queuing, supplier routing, suppression and delivery evidence. Only the originating service can authorize the action mentioned in a message. A failed or delayed message never grants access, alters a payment or justifies a second dispatch.
+
+[UptimeFinch](0006-uptimefinch.md) retains independent observation, publication, subscriptions and communication decisions. Its email uses its own HodeMail scope. Mandatory seller or identity-provider communications outside Portal's control remain with that issuer. Reconcile mandatory notices before enabling overlapping mail. These exceptions grant no direct sender integration to Portal.
+
+## Alternatives considered
+
+| Option | Operation and cost | Privacy and compatibility |
+| --- | --- | --- |
+| Independent sender per project | Duplicates supplier work, incident handling and quota management | More credential holders and inconsistent suppression or template handling. Conflicts with the owner decision. |
+| Shared HodeMail with isolated applications | Reuses delivery operations with per-application cost and capacity review. Adds a shared failure domain. | Enforces explicit scopes and template releases. Requires separate evidence per message family and environment. |
+| Second direct sender during outages | Adds standby cost and a second retry authority | Risks double sends, stale codes and bypassed suppression. Excluded by the owner decision. |
+
+## Consequences
+
+The local account exercise continues to capture synthetic intents only. No new public API, supplier approval, allocation, credential, traffic or launch follows. HodeMail owns provider choices and provider cost. Track Portal's allocation once in [capacity review](../roadmap/p10-pilot-release.md#p10-02-measure-capacity-and-cost). Keep public status and independent non-email incident escalation available during mail outages.
+
+Pause the affected producer on incompatibility, reconcile admitted IDs and preserve suppression, deadlines and pending evidence. Resume only with a qualified compatible HodeMail revision. If no such path exists, keep the affected feature unavailable and hold any release that requires it. Revisit this decision if the owner changes service responsibility. See [delivery checks](../roadmap/verification.md#hodemail-acceptance).

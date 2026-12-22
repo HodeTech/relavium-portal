@@ -1,0 +1,234 @@
+body:has(.workspace) {
+  margin: 0;
+  background: #f4f7f6;
+  color: #162f31;
+  font:
+    1rem / 1.55 system-ui,
+    sans-serif;
+}
+.workspace * {
+  box-sizing: border-box;
+}
+.workspace header,
+.workspace .actions,
+.workspace .brand,
+.workspace nav {
+  display: flex;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.workspace header {
+  padding: 1rem max(5vw, calc(50% - 34rem));
+  background: white;
+  border-bottom: 1px solid #d0deda;
+  justify-content: space-between;
+}
+.workspace .brand {
+  font-size: 1.24rem;
+  font-weight: 720;
+  letter-spacing: -0.04em;
+}
+.workspace svg,
+.workspace .bar,
+.workspace small {
+  color: #046555;
+}
+.workspace main {
+  width: min(90%, 68rem);
+  margin: clamp(1.5rem, 5vh, 4rem) auto;
+  overflow-wrap: anywhere;
+}
+.workspace .bar {
+  font-weight: 650;
+  font-size: 0.9rem;
+}
+.workspace .message {
+  min-height: 1.65rem;
+  color: #06594a;
+}
+.workspace h1,
+.workspace h2 {
+  line-height: 1.18;
+  letter-spacing: -0.035em;
+  margin: 0.2em 0 0.55em;
+}
+.workspace h1 {
+  font-size: clamp(1.75rem, 4vw, 2.6rem);
+}
+.workspace h2 {
+  font-size: 1.22rem;
+}
+.workspace p {
+  max-width: 68ch;
+  margin: 0.6rem 0 1rem;
+}
+.workspace :is(input, select, button) {
+  font: inherit;
+  min-height: 44px;
+  border: 1px solid #839994;
+  border-radius: 0.6rem;
+  color: inherit;
+  max-width: 100%;
+  padding: 0.55rem 0.9rem;
+  background: white;
+}
+.workspace label {
+  display: grid;
+  gap: 0.4rem;
+  margin: 1rem 0;
+  font-weight: 600;
+}
+.workspace input,
+.workspace select {
+  min-width: 0;
+  font-weight: 400;
+  width: 100%;
+}
+.workspace button {
+  cursor: pointer;
+  font-weight: 550;
+}
+.workspace .primary,
+.workspace nav [aria-current] {
+  background: #086959;
+  color: white;
+  border-color: #086959;
+}
+.workspace .primary:enabled:hover {
+  background: #064c41;
+}
+.workspace .warn,
+.workspace .error {
+  color: #932e22;
+  background: #fff0e9;
+  border-color: #c56e5c;
+}
+.workspace .error {
+  padding: 1rem;
+  border-radius: 0.6rem;
+}
+.workspace :focus-visible {
+  outline: 3px solid #2357d7;
+  outline-offset: 3px;
+}
+.workspace section {
+  background: white;
+  border: 1px solid #d0deda;
+  padding: clamp(1rem, 3vw, 2rem);
+  border-radius: 1rem;
+  min-width: 0;
+}
+.workspace .login {
+  width: min(100%, 30rem);
+  margin: 1rem auto;
+  box-shadow: 0 12px 45px #073a2e0a;
+}
+.workspace :where(.login) button {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+.workspace .login .actions {
+  margin-top: 1.2rem;
+  border-top: 1px solid #d0deda;
+  padding-top: 0.6rem;
+}
+.workspace .layout {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) minmax(0, 3fr);
+  gap: 1.5rem;
+  margin-top: 1.6rem;
+}
+.workspace nav {
+  align-content: flex-start;
+}
+.workspace nav button {
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+}
+.workspace button:where(:enabled:hover):not(.primary, [aria-current]) {
+  background: #e9f5f1;
+}
+.workspace :is(input, select):disabled {
+  background-color: #edf2f1;
+  color: #526463;
+  cursor: not-allowed;
+}
+.workspace button:disabled {
+  cursor: not-allowed;
+  opacity: 0.66;
+}
+.workspace ol {
+  padding-left: 1.7rem;
+}
+.workspace li {
+  padding: 0.6rem 0.25rem;
+}
+.workspace .device-list {
+  list-style: none;
+  padding: 0;
+}
+.workspace .device-list li {
+  border-top: 1px solid #d0deda;
+  padding: 1rem 0;
+}
+.workspace li::marker {
+  color: #076452;
+  font-weight: bold;
+}
+.workspace code {
+  display: block;
+  padding: 0.75rem;
+  background: #edf5f2;
+  border-radius: 0.6rem;
+  margin: 0.5rem 0;
+  color: #035347;
+  font-size: 1rem;
+}
+.workspace fieldset {
+  min-width: 0;
+  margin: 1.3rem 0;
+  border: 1px solid #d0deda;
+  border-radius: 0.7rem;
+}
+@media (max-width: 46rem) {
+  .workspace .layout {
+    display: block;
+  }
+  .workspace nav {
+    gap: 0.2rem;
+    margin-bottom: 1rem;
+  }
+  .workspace nav button {
+    width: auto;
+    padding: 0.4rem 0.6rem;
+  }
+}
+.workspace label.permission {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0.15rem 0;
+}
+.workspace .permission input {
+  flex: none;
+  width: 1.3rem;
+  height: 1.3rem;
+  min-height: 1.3rem;
+  padding: 0;
+  border: 0;
+  background: initial;
+  accent-color: #086959;
+  margin: 0 0.5rem 0 0;
+}
+
+.workspace hr {
+  border: none;
+  border-top: 1px solid #d0deda;
+  margin: 2rem 0;
+}
+.workspace section + section {
+  margin-top: 1rem;
+}

@@ -1,0 +1,283 @@
+import { type AccountView, accountView, currency } from "@portal/contracts/access";
+import { notice, useWorkspace } from "@portal/ui/private";
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Account, SignIn } from "./account.tsx";
+import { Brand, Icon } from "./art.tsx";
+import { Devices, Warning } from "./devices.tsx";
+import { Guide, Info, Usage } from "./pages.tsx";
+import "./customer.css";
+
+const titles = {
+  setup: ["Get started", "Başlangıç"],
+  usage: ["Usage", "Kullanım"],
+  account: ["Account", "Hesap"],
+  devices: ["CLI devices", "CLI cihazları"],
+  plans: ["Plans", "Planlar"],
+  billing: ["Billing", "Faturalandırma"],
+  privacy: ["Privacy", "Gizlilik"],
+  support: ["Support", "Destek"],
+} as const;
+export type Area = keyof typeof titles;
+const groups = [
+  ["usage", "devices", "setup"],
+  ["plans", "billing", "account", "privacy"],
+  ["support"],
+] as const;
+function decode(data: unknown) {
+  return accountView.parse(data);
+}
+export type Workspace = ReturnType<typeof useWorkspace<AccountView>>;
+export function Portal() {
+  const state = useWorkspace("account", decode);
+  return <Customer state={state} />;
+}
+
+type Sample = Readonly<{ asOf: number; summary: ReactNode; activity: ReactNode; enter: ReactNode }>;
+export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?: Sample }>) {
+  const { user, lang, busy, checking, error, done, setLang, setError, setDone, refresh } = state;
+  const [page, setPage] = useState<Area>();
+  const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const tr = lang === "tr";
+  const index = tr ? 1 : 0;
+  const scope = user?.scope;
+  const prior = useRef(scope);
+  useLayoutEffect(() => {
+    if (prior.current !== scope) setPage(undefined);
+    prior.current = scope;
+  }, [scope]);
+  useLayoutEffect(() => {
+    const button = menuButton.current;
+    if (!button || !scope || checking) return;
+    const observer = new ResizeObserver(() => {
+      if (!button.offsetWidth && drawer.current?.open) {
+        drawer.current.close();
+        heading.current?.focus();
+      }
+    });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [scope, checking]);
+  const area =
+    page ?? (location.pathname === "/device" ? "devices" : user?.success ? "usage" : "setup");
+  const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
+    heading.current = title;
+    if (title) {
+      title.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  }, []);
+  function navigate(id: Area) {
+    if (busy) return;
+    drawer.current?.close();
+    setPage(id);
+    setDone("");
+    setError("");
+    if (id === area) heading.current?.focus();
+  }
+  function preferences(language: "tr" | "en", code: string) {
+    if (!user) return;
+    void refresh(
+      {
+        action: "preferences",
+        scope: user.scope,
+        revision: user.revision,
+        language,
+        currency: currency.parse(code),
+      },
+      language === "tr" ? "Tercihler kaydedildi." : "Preferences saved.",
+    );
+  }
+  function toggle() {
+    const next = tr ? "en" : "tr";
+    if (user) preferences(next, user.currency);
+    else {
+      setDone("");
+      setLang(next);
+    }
+  }
+  const menu = tr ? "Menü" : "Menu";
+  const signout = tr ? "Çıkış yap" : "Sign out";
+  const theme = dark ? (tr ? "Açık tema" : "Light theme") : tr ? "Koyu tema" : "Dark theme";
+  const actions = (
+    <div className="tools">
+      <span className="environment">
+        {sample ? (tr ? "Örnek veriler" : "Sample data") : tr ? "Yerel deneme" : "Local rehearsal"}
+        {sample && (
+          <time dateTime={new Date(sample.asOf).toISOString()}>
+            ·{" "}
+            {new Date(sample.asOf).toLocaleTimeString(lang, {
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23",
+            })}
+          </time>
+        )}
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        lang={tr ? "en" : "tr"}
+        onClick={toggle}
+        aria-label={tr ? "English" : "Türkçe"}
+        aria-description={tr ? "Switch language to English" : "Dili Türkçe yap"}
+      >
+        <Icon name="language" />
+        <span>{tr ? "English" : "Türkçe"}</span>
+      </button>
+      <button
+        type="button"
+        aria-label={theme}
+        title={theme}
+        className="icon"
+        onClick={() => setDark(!dark)}
+      >
+        <Icon name={dark ? "sun" : "moon"} />
+      </button>
+      {user && !checking && (
+        <button
+          type="button"
+          className="icon"
+          aria-label={signout}
+          title={signout}
+          disabled={busy}
+          onClick={state.signout}
+        >
+          <Icon name="exit" />
+        </button>
+      )}
+    </div>
+  );
+  const navigation = user && (
+    <>
+      <div className="rail-head">
+        <Brand />
+        <button
+          className="mobile icon"
+          type="button"
+          onClick={() => drawer.current?.close()}
+          aria-label={tr ? "Menüyü kapat" : "Close menu"}
+        >
+          <Icon name="close" />
+        </button>
+      </div>
+      <nav className="navigation" aria-label="Portal">
+        {groups.map((items) => (
+          <div key={items[0]}>
+            {items.map((id) => (
+              <button
+                type="button"
+                key={id}
+                disabled={busy}
+                aria-current={id === area ? "page" : undefined}
+                onClick={() => navigate(id)}
+              >
+                <Icon name={id} size={19} />
+                {titles[id][index]}
+              </button>
+            ))}
+          </div>
+        ))}
+      </nav>
+    </>
+  );
+  const controls = user && { user, busy, refresh };
+  return (
+    <div className={dark ? "surface dark" : "surface"}>
+      <header className={user && !checking ? "compact-head" : undefined}>
+        <div className="mast">
+          {user && !checking && (
+            <button
+              type="button"
+              className="mobile icon"
+              aria-label={menu}
+              ref={menuButton}
+              aria-haspopup="dialog"
+              onClick={() => drawer.current?.showModal()}
+            >
+              <Icon name="menu" size={21} />
+            </button>
+          )}
+          <Brand />
+          {actions}
+        </div>
+      </header>
+      <div className={user && !checking ? "shell" : "guest"}>
+        {user && !checking && (
+          <>
+            <aside className="rail">
+              {navigation}
+              {actions}
+            </aside>
+            <dialog aria-label={menu} ref={drawer} className="drawer">
+              <div>{navigation}</div>
+            </dialog>
+          </>
+        )}
+        <div className="body">
+          <main>
+            <div className="message" role="status">
+              {busy ? (tr ? "Kontrol ediliyor…" : "Checking…") : done}
+            </div>
+            {error && (
+              <div>
+                <div role="alert" id="account-error">
+                  {notice(error, lang)}
+                </div>
+                {!busy && user === undefined && (
+                  <button data-retry type="button" onClick={() => location.reload()}>
+                    {tr ? "Durumu kontrol et" : "Check status"}
+                  </button>
+                )}
+              </div>
+            )}
+            <div hidden={checking} aria-busy={busy}>
+              {user === null && (
+                <>
+                  {sample?.enter}
+                  <SignIn state={state} offline={Boolean(sample)} />
+                </>
+              )}
+              {user && controls && (
+                <>
+                  <div className="page-title">
+                    <h1 tabIndex={-1} key={`${scope}-${area}`} ref={focusTitle}>
+                      {titles[area][index]}
+                    </h1>
+                    {area !== "account" && (
+                      <div className="owner">
+                        <span>{user.email}</span>
+                        <b>
+                          {tr ? "Bireysel" : "Personal"} · {user.plan}
+                        </b>
+                      </div>
+                    )}
+                  </div>
+                  <Warning {...controls} />
+                  {area === "devices" ? (
+                    <Devices offline={Boolean(sample)} key={user.scope} {...controls} />
+                  ) : area === "account" ? (
+                    <Account state={state} preferences={preferences} />
+                  ) : area === "setup" ? (
+                    <Guide tr={tr} busy={busy} navigate={navigate} />
+                  ) : area === "usage" ? (
+                    <Usage
+                      {...controls}
+                      navigate={navigate}
+                      summary={sample?.summary}
+                      activity={sample?.activity}
+                    />
+                  ) : (
+                    <Info area={area} tr={tr} busy={busy} navigate={navigate} />
+                  )}
+                </>
+              )}
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+  );
+}

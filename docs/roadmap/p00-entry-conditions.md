@@ -40,6 +40,8 @@ Map account, support, payment, model and media data to processors, locations, re
 
 **Acceptance.** Record reviewer approval, required disclosures and exceptions per market. Verify that local history stays local and that the description of provider retention matches each route.
 
+**HodeMail check.** Map [message families](../reference/hodemail.md#coverage-and-producer-requests) to approved recipients, sender domains, processors, retention periods, jurisdictions and incident owners. Include identity proofs, feedback, suppression, support content and campaign consent.
+
 **UptimeFinch check.** Document the [UptimeFinch boundary](../reference/uptimefinch.md) for aggregated signals, public notices and separate subscriber consent. Record any unresolved processing conditions before sharing real data.
 
 ### P00-05 Reconcile existing contracts and decisions

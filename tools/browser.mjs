@@ -137,7 +137,9 @@ async function confirmOrigin(page, name, lang, revision) {
   const workspace = name === "portal" ? "Portal" : { en: "Admin", tr: "Yönetim" }[lang];
   assert.equal(await page.locator("html").getAttribute("lang"), lang);
   assert.equal(await page.locator("h1").innerText(), heading, "Wrong rendered preview");
-  assert.equal(await page.title(), `Relavium · ${workspace} · ${heading}`);
+  assert.equal(await page.locator("header strong").innerText(), "Relavium Access");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  assert.equal(await page.title(), `Relavium Access · ${workspace} · ${heading}`);
   assert.equal(await page.locator("main .overline").innerText(), `${area} · ${t.preview}`);
   assert.equal(await page.getByRole("contentinfo").innerText(), `${t.foot} · ${revision}`);
   const button = page.getByRole("button", { name: action, exact: true });

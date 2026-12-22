@@ -1,8 +1,11 @@
 import type { WindowState } from "@portal/contracts";
 import { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { PortalMark } from "./portal-mark.tsx";
 import { asOf, plans, samples } from "./samples.ts";
 import "./style.css";
+
+export { PortalMark };
 
 type Screen = "portal" | "admin";
 type Language = "en" | "tr";
@@ -101,6 +104,8 @@ function WindowMessage({ lang, sample }: Readonly<{ lang: Language; sample: Wind
     </>
   );
 }
+const product = "Relavium Access";
+
 function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: string }>) {
   const [lang, setLang] = useState<Language>(() =>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
@@ -112,7 +117,7 @@ function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: stri
     const priorTitle = document.title;
     document.documentElement.lang = lang;
     const workspace = screen === "portal" ? "Portal" : { en: "Admin", tr: "Yönetim" }[lang];
-    document.title = `Relavium · ${workspace} · ${t.title[screen]}`;
+    document.title = `${product} · ${workspace} · ${t.title[screen]}`;
     return () => {
       document.documentElement.lang = priorLang;
       document.title = priorTitle;
@@ -138,13 +143,17 @@ function Preview({ screen, revision }: Readonly<{ screen: Screen; revision: stri
     <>
       <header>
         <strong>
-          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M2 3h14a9 9 0 0 1 2 17l7 6h-9L4 15h12a3 3 0 0 0 0-6H2zM2 20l7 6H2z"
-            />
-          </svg>
-          Relavium
+          {screen === "portal" ? (
+            <PortalMark />
+          ) : (
+            <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M2 3h14a9 9 0 0 1 2 17l7 6h-9L4 15h12a3 3 0 0 0 0-6H2zM2 20l7 6H2z"
+              />
+            </svg>
+          )}
+          {product}
         </strong>
         <button
           type="button"

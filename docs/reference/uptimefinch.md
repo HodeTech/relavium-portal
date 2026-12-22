@@ -16,6 +16,8 @@ The [UptimeFinch handoff](../../../UptimeFinch/docs/integrations/relavium.md) wa
 | Incident communication | Relavium responders investigate. The independently authenticated communications owner approves narrative, corrections, maintenance and subscriber notices. | UptimeFinch publishes verified updates under its [editorial](../../../UptimeFinch/docs/reference/states.md) and [delivery](../../../UptimeFinch/docs/reference/delivery.md) proposals. A staff or support session conveys no publishing rights. |
 | Customer actions | Portal and local hosts retain their normal authority. | Public status cannot authorize a purchase, resend, fallback, route change, refund or account access. Use authenticated operation lookup for an uncertain request. |
 
+UptimeFinch owns subscriber delivery through its own [HodeMail](hodemail.md#coverage-and-producer-requests) scope. Portal sends no subscriber list and cannot send on its behalf. Rehearse an unavailable HodeMail service while status publishing and independent non-email escalation remain usable.
+
 ### Independent checks
 
 The study considered checks every 30–60 seconds. Start joint tests with two vetted locations observing each approved critical target every minute, as proposed in M1. Verify actual infrastructure diversity. Test a missing observer separately from a failing target. Check the status page itself from another independent service. Reprice any additional checks before activation. The [secondary probe example](../pilot-launch-review.md#uptimefinch) illustrates cost only.

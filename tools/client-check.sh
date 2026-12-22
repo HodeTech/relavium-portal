@@ -10,14 +10,16 @@ mode=${2:-baseline}
 case "$mode" in
   baseline|prior-hosts) revision=e18cd3bce9b49dc265990871873f51ece4a564a5 ;;
   hosts) revision=6697f305b25e1919f30a2c1959aed935dd80c136 ;;
-  *) echo "Expected baseline, prior-hosts or hosts" >&2; exit 2 ;;
+  accounts) revision=785d85d55ea95e22d5a74821ee6bdee717d14fd4 ;;
+  *) echo "Expected baseline, prior-hosts, hosts or accounts" >&2; exit 2 ;;
 esac
 echo "Isolated Relavium CLI source $revision"
 
 work=$(cd -P "$HOME" && pwd -P)
 mkdir "$work/home" "$work/tmp"
 GIT_ALLOW_PROTOCOL="" GIT_NO_LAZY_FETCH=1 /usr/bin/git --no-replace-objects -C "$client" archive "$revision" > "$work/source.tar"
-extractor="$PWD/tools/unpack-source.py"
+portal="$PWD"
+extractor="$portal/tools/unpack-source.py"
 (cd "$work" && python3 -I "$extractor")
 cd -P "$work/src"
 test "$(node -v)" = v22.23.1
@@ -37,6 +39,16 @@ for(const name of ['shared','llm','core','db','mcp','authoring']){
   if(!path.startsWith(realpathSync('../../packages')+'/')) throw Error('Unpinned module')
 }
 JS
+if [ "$mode" = accounts ]; then
+  # Compile the isolated reader outside the distribution. It has no CLI command.
+  local_pnpm exec tsc --target es2022 --module nodenext --skipLibCheck --strict \
+    --outDir isolated --rootDir src src/managed/account.ts
+  env -i HOME="$work/home" TMPDIR="$work/tmp" PATH="$PATH" CI=1 \
+    node "$portal/tools/client-accounts.mjs" "$work/src/apps/cli/isolated/managed/account.js"
+  env -i HOME="$work/home" TMPDIR="$work/tmp" PATH="$PATH" CI=1 \
+    node_modules/.bin/vitest run --no-cache src/managed/account.test.ts
+  exit 0
+fi
 for unit in packages/llm apps/cli; do
   cd "$work/src/$unit"
   if [ "$unit" = packages/llm ]; then
