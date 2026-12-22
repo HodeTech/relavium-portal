@@ -29,6 +29,7 @@ export async function ingest(
   database: postgres.Sql,
   bytes: Uint8Array,
   channel: "notification" | "poll",
+  signal?: AbortSignal,
 ) {
   const item = verifiedSource(bytes);
   if (!item) return "invalid";
@@ -36,6 +37,7 @@ export async function ingest(
     await db.execute(sql`set local lock_timeout='2s'`);
     await db.execute(sql`set local statement_timeout='3s'`);
     const [policy] = await db.execute(sql`select revision from workforce.policy for update`);
+    signal?.throwIfAborted();
     const prior = (await head(db))?.current;
     const previous = prior?.source.revision ?? 0;
     const revision = item.source.revision;
@@ -52,6 +54,7 @@ export async function ingest(
     await db.execute(sql`insert into workforce.comparison as c(source,checked,missed)
  values(${revision},floor(extract(epoch from clock_timestamp())*1000),${loss})
  on conflict(singleton) do update set source=excluded.source,checked=excluded.checked,missed=c.missed+excluded.missed`);
+    signal?.throwIfAborted();
     return revision === previous ? "duplicate" : "received";
   });
 }
@@ -70,7 +73,7 @@ async function authority(db: DB, actor: string, owner: boolean) {
 }
 export async function catalogView(db: DB, actor: string, owner: boolean, policy: number) {
   const access = await authority(db, actor, owner);
-  if (!access || (!access.review && !access.publish)) return;
+  if (!access?.review) return;
   const entry = await head(db);
   if (!entry) return;
   const { current, effective } = entry;
@@ -91,6 +94,7 @@ export async function catalogView(db: DB, actor: string, owner: boolean, policy:
     suspended: current.suspended,
     withdrawn: current.withdrawn,
     models: current.source.models,
+    limits: current.limits,
   });
 }
 type Command = Extract<StaffChange, { action: "catalog" }>;

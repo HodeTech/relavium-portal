@@ -57,6 +57,7 @@ export function quote(rate: Tariff, input: unknown) {
     usage.keyof().options.reduce((sum, key) => sum + counts[key] * prices[key], 0);
   return {
     revision: rate.revision,
+    region: rate.region,
     provider: total(cost),
     reference: total(rate.reference),
     allowance: total(cost) * rate.allowance,

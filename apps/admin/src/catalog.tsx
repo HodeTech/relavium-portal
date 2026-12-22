@@ -106,6 +106,18 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
           <Diff before={change.before} after={change.after} tr={tr} />
         </div>
       ))}
+      {data.limits
+        .filter((m) => !data.withdrawn.includes(m.id) && !data.suspended.includes(m.id))
+        .map((limit) => (
+          <p key={limit.id}>
+            <small>
+              {limit.name} ·{" "}
+              {tr ? "Güvenli üst sınır (bağlam / çıktı)" : "Safety ceiling (context / output)"} ·{" "}
+              {limit.context.toLocaleString(tr ? "tr-TR" : "en-US")} /{" "}
+              {limit.output.toLocaleString(tr ? "tr-TR" : "en-US")}
+            </small>
+          </p>
+        ))}
       {data.review && data.status === "pending" && (
         <>
           <p>

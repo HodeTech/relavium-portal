@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type postgres from "postgres";
 import { ingest } from "../apps/api/src/publication/store.ts";
-import { reconciliation } from "../apps/worker/src/catalog.ts";
+import { reconciliation, scheduleCatalog } from "../apps/worker/src/catalog.ts";
 import type { Decision } from "../packages/contracts/src/catalog.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
 import { row } from "./fixtures/catalog.ts";
@@ -62,7 +62,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await request({ ...denied, actor: "staff" }, employee)).status, 403);
   assert.equal((await request({ ...denied, resource: crypto.randomUUID() }, owner)).status, 403);
   const role = crypto.randomUUID();
-  async function grant(enabled: boolean) {
+  async function grant(enabled: boolean, permission = "catalog.review") {
     const payload = {
       actor: "owner",
       revision: (await view()).revision,
@@ -76,7 +76,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
             {
               ...payload,
               action: "save",
-              role: { id: role, label: "Model editors", permissions: ["catalog.review"] },
+              role: { id: role, label: "Model editors", permissions: [permission] },
             },
             owner,
           )
@@ -103,6 +103,13 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
       200,
     );
   }
+  await grant(true, "catalog.publish");
+  assert.equal((await view(employee)).catalog, undefined);
+  assert.equal(
+    (await request({ ...(await command(approve)), actor: "staff" }, employee)).status,
+    403,
+  );
+  await grant(false);
   await grant(true);
   assert.equal((await view(employee)).catalog?.publish, false);
   const exercise = (input: Awaited<ReturnType<typeof command>>) => ({
@@ -145,16 +152,29 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const tick = reconciliation(
     () => now,
     async () => row(revision),
-    (bytes) => ingest(db, bytes, "poll"),
+    (bytes, signal) => ingest(db, bytes, "poll", signal),
   );
-  assert.equal(await tick(), "duplicate");
+  const stop = new AbortController();
+  let scheduled: () => Promise<string> = async () => "unset";
+  let cancelled = false;
+  assert.equal(
+    await scheduleCatalog(tick, stop.signal, (run) => {
+      scheduled = run;
+      return () => {
+        cancelled = true;
+      };
+    }),
+    "duplicate",
+  );
   const observed = (await view()).catalog;
   assert.equal(await push(12), "duplicate");
   assert.deepEqual((await view()).catalog, observed);
   revision = 13;
-  assert.equal(await tick(), "idle");
+  assert.equal(await scheduled(), "idle");
   now += 60000;
-  assert.equal(await tick(), "received");
+  assert.equal(await scheduled(), "received");
+  stop.abort();
+  assert(cancelled);
   assert.equal((await request(stale, owner)).status, 409);
   const mixed = (await view()).catalog;
   assert.equal(mixed?.approved, 11);
@@ -177,6 +197,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   await push(15);
   assert.equal((await view()).catalog?.changes[0]?.kind, "restriction");
   await act({ kind: "reject" });
+  assert.equal((await view()).catalog?.limits.find((m) => m.id === "luna")?.context, 64000);
   assert.equal((await view()).catalog?.status, "rejected");
   assert.equal((await request(await command(approve), owner)).status, 409);
   await push(16);

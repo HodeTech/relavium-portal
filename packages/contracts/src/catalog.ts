@@ -60,5 +60,6 @@ export const desk = z.strictObject({
   suspended: z.array(modelId),
   withdrawn: z.array(modelId),
   models: z.array(technical),
+  limits: z.array(technical),
 });
 export type Desk = z.infer<typeof desk>;

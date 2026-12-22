@@ -54,6 +54,7 @@ const measured = {
 };
 assert.deepEqual(quote(prior, measured), {
   revision: 1,
+  region: "eu",
   provider: 128021,
   reference: 767971,
   allowance: 128021,
@@ -127,3 +128,20 @@ assert(paused);
 const withdrawn = receive(paused, retired.source, 1);
 assert.deepEqual(withdrawn.withdrawn, ["flash"]);
 assert.deepEqual(withdrawn.suspended, ["luna"]);
+
+assert.equal(quote({ ...prior, region: "us" }, measured).region, "us");
+const slow = reconciliation(
+  () => tickAt,
+  async () => row(11),
+  async (_bytes, signal) => {
+    if (tickAt < 180000)
+      return new Promise<string>((_, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("cancelled"))),
+      );
+    return "recovered";
+  },
+  10,
+);
+assert.equal(await slow(), "unavailable");
+tickAt += 60000;
+assert.equal(await slow(), "recovered");
