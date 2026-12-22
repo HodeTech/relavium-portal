@@ -6,16 +6,16 @@
 
 ## Where to resume
 
-Start with the [PR 2 merge verification](p02-evidence.md#pr-2-merge-verification) and [remaining integration checks](tracking.md#p02). The account, onboarding, device, session and staff journeys use synthetic inputs. [Team and Enterprise examples](p02-evidence.md#personal-context-and-organization-design-review) remain design studies for P11 and P12.
+[PR 3](p03-evidence.md#pr-3-merge-verification) brings the six private model publication paths into Master. Reuse the [pinned reader examples](p03-evidence.md#releases-and-readback) for regression and the [P02 account inputs](p02-evidence.md#pr-2-merge-verification) for personal ownership. See [P03 remaining checks](tracking.md#p03) before connecting any reader.
 
-1. **[P00-05](p00-reconciliation.md) is accepted as a reviewed change list.** Relavium owns the shared R5-00 amendments. Preserve the historical ADRs until their owner accepts the changes.
-2. **[P03 private publication](p03-evidence.md) covers the six isolated paths.** Use the same offline feeds for regression. The official client and publisher deployments and external routes remain open. The static previews do not serve the private workspaces.
-3. **Continue [P04-01](p04-usage-ledger.md#p04-01-version-the-price-basis) in isolation.** Extend the versioned synthetic examples to the full ledger and window cases. Keep binding prices behind P00-06. Follow the [register](tracking.md#p04) for the funding and window prerequisites.
+1. **Continue [P04-01](p04-usage-ledger.md#p04-01-version-the-price-basis) in isolation.** Start with the [synthetic rates and known totals](p03-evidence.md#intake-and-authority). Record the exact price basis on each attempt. Replay a cached and a long-context request across a tariff change. Verify the earlier charge stays fixed and missing or ambiguous prices block new paid work. Keep binding prices behind P00-06.
+2. **Use that result for [funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) and [usage windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows).** Keep purchases and grants distinct. Check the first included dispatch across devices. Both inputs feed funding selection before reservation and settlement. Use the [P04 register](tracking.md#p04) for order and prerequisites.
+3. **Keep the outstanding handoffs visible.** Relavium owns R5-00 amendments from the [P00-05 change list](p00-reconciliation.md). [P02 integration checks](tracking.md#p02) cover real identities and devices. [Team and Enterprise examples](p02-evidence.md#personal-context-and-organization-design-review) remain design studies for P11 and P12.
 
 ## Operational and client follow-up
 
 - **Relavium compatibility.** When the MVP ships, [qualify the released client](handoffs.md#resume-after-the-relavium-mvp) for R5-01 and P01-03. Repeat the P01-04 review and storage checks immediately after P01-03 acceptance. Reassess P01-06 when P01-04 and P01-05 are accepted.
-- **Helsinki test · P01-05.** Master `cfd2c51` produced a [verified static pair](p02-evidence.md#pr-2-preview-digests). The [last host check](p01-evidence.md#helsinki-receiver-and-owner-probe) recorded `1143552`. Keep readiness at `probe`. Check the served files and follow the [owner dispatch procedure](../runbooks/helsinki-preview.md#publish-to-helsinki-test) for any publication. The private account flows remain local.
+- **Helsinki test · P01-05.** Master `bc1d928` produced the [same six static files](p03-evidence.md#pr-3-merge-verification) as PR 2. The [last host check](p01-evidence.md#helsinki-receiver-and-owner-probe) recorded `1143552`. Keep readiness at `probe`. Check the served files and follow the [owner dispatch procedure](../runbooks/helsinki-preview.md#publish-to-helsinki-test) for any publication. The private account and publication workspaces remain local.
 
 The owner can pursue company formation, merchant acceptance and written provider rights in parallel using the [owner checkpoints](entry-review.md#owner-checkpoints). Verify [F14 and F17](verification.md#approved-product-amendments) and resolve the remaining financial cases at P00-06. Leave [open decisions](../decisions/README.md) open until reviewed.
 

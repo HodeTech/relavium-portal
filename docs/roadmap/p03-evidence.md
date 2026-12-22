@@ -2,6 +2,25 @@
 
 **2026-12-22 · Codex · development · [ADR-0014](../decisions/0014-isolated-catalog.md) · [register](tracking.md#p03).** All identifiers, model examples, route rights and prices in these exercises are synthetic. No real installation, user traffic, endpoint, provider account or money. The [P00-05 inventory](p00-reconciliation.md) remains separate from shared acceptance.
 
+Start with [PR 3 merge verification](#pr-3-merge-verification) and the [remaining evidence by task](tracking.md#p03). Earlier checks below apply to the named revisions.
+
+## PR 3 merge verification
+
+**2026-12-22 · Codex · P00-05 and P03-01 through P03-06 · [isolated individual pilot](entry-review.md#isolated-development).** [PR 3](https://github.com/HodeTech/relavium-portal/pull/3) merged at 09:57:34 UTC from `development` head `015a8cafeab043e141a4f9c06d6ba5713e8f48e9` into [Master `bc1d928`](https://github.com/HodeTech/relavium-portal/commit/bc1d9288a16ee849d06f4e9734dfc663f50fd5fe). Both revisions have Git tree `dba28b4c8cdf8879ab362a12b0b93eb618784720`. All eight review threads were resolved, including the [retained limits](https://github.com/HodeTech/relavium-portal/pull/3#discussion_r5015079323) and [clock difference](https://github.com/HodeTech/relavium-portal/pull/3#discussion_r5015083071) checks.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/51023219332) · Ubuntu x64 | Validation and packaging passed. CodeRabbit completed successfully. The [PR quality gate](https://github.com/HodeTech/relavium-portal/runs/157528716827) passed with 16 issues reported. | PASS |
+| [Master push](https://github.com/HodeTech/relavium-portal/actions/runs/51028060535) · Ubuntu x64 | The five applications, storage recovery, staff and customer journeys and static packaging passed. The receiver suite reported 55 tests with one skip. Upload and deployment were skipped. | PASS |
+| [Master SonarCloud](https://github.com/HodeTech/relavium-portal/runs/157545391569) | The configured gate passed. The Master analysis reports 142 issues on its new-code baseline, 0 security hotspots and 0.0% new-code coverage. This analysis uses a different scope from the PR. | PASS |
+| Clean merge · Darwin arm64 · Node 22.23.1, pnpm 10.34.10 | `pnpm run ci` and `pnpm check:preview` passed. The [reader matrix](#releases-and-readback) covers eight snapshots and six plans. The browser suite exercised English and Turkish at 320 and 1180 CSS pixels. | PASS |
+| Static previews | All six file names and SHA-256 values match on Darwin and Ubuntu. The files and locally generated archive match the [PR 2 digests](p02-evidence.md#pr-2-preview-digests). The private model desk and customer inventory run only in the isolated harness. | PASS |
+| Documentation · local checkouts | Checked relative links, anchors and rendered tables. All 34 cross-repository dependencies match the handoffs. The 116-task graph is acyclic with and without conditional inputs. The mapping covers 136 product decisions and all 48 walkthrough numbers. | PASS |
+| Helsinki publication | No manual dispatch or host readback for this review. The package comparison establishes build equivalence only. | NOT RUN |
+| Connected phase exit | The [four-reader release](p03-model-publication.md#phase-exit) still requires qualified routes, publisher and client evidence, real entitlements and gateway results under [P00-07](entry-review.md#real-integration). | BLOCKED |
+
+The [P00-05 decision inventory](p00-reconciliation.md#review-record) is accepted. Relavium owns R5-00 amendments. Reuse the [rate examples](#intake-and-authority) for [P04-01](p04-usage-ledger.md#p04-01-version-the-price-basis) in isolation. Keep the price revision attached to each attempt when replaying old charges. Binding financial rules require P00-06.
+
 ## Input compatibility
 
 Portal `125a40b` and corrections `343c2c9` · two independent rounds of decision and reader review. Review included conflicting rows, concatenated content and stale CLI reads. Use the committed suites below for repeatable evidence. P00-05 revisions cover legacy meter scales, request identity and interrupted settlement. Reuse [P01 storage](p01-evidence.md) and [P02 owner and staff inputs](p02-evidence.md) only in the same private harness. Repeat after any schema, authority or reader change.
@@ -98,4 +117,4 @@ Two independent review rounds covered the publication writer and both workspaces
 
 **Follow-up on [the six automated comments](https://github.com/HodeTech/relavium-portal/pull/3#pullrequestreview-6456895211).** Portal `10c3557` · PASS for clean local CI, both previews, GitHub validation and SonarCloud. The next revision retains the operator rollback target through a capitalization change, hides a failed list through retry and uses the database time sample on both private screens. Exercise a one-hour offset in either direction and a delayed retry in [the browser harness](../../tools/accounts.mjs). The [runbook](../runbooks/model-publication.md#initialize-a-fresh-rehearsal) distinguishes a missing stage from a failed measurement. An uncooperative reader stays bounded. Check a replacement and late settlement in [account tests](../../tests/accounts.ts).
 
-Follow-up Portal inputs · `ccbbf0d85caa09d92ba7c0ebf119a6e7ca089eb509ce389e8d00ff3dfbb59349`. Replay `pnpm run ci` and `pnpm check:preview` on the matching clean revision. Verify the exact commit and result in the linked PR checks. This change affects only the paired private readers. CLI and Catalog examples remain byte-identical.
+Follow-up Portal inputs at `015a8ca` · `ccbbf0d85caa09d92ba7c0ebf119a6e7ca089eb509ce389e8d00ff3dfbb59349`. Replay `pnpm run ci` and `pnpm check:preview` on the matching clean revision. Verify the exact commit and result in the linked PR checks. This change affects only the paired private readers. CLI and Catalog examples remain byte-identical.

@@ -8,7 +8,7 @@ Use [Relavium](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.m
 
 ## Private publication handoff
 
-Use [P03 evidence](p03-evidence.md) for the exact offline R5-02 and C5 inputs, the two projection digests and the reader comparison. These examples do not ship a client adapter, signed setup update or live Catalog page. Retain the producer and consumer prerequisites below.
+Use [PR 3 merge evidence](p03-evidence.md#pr-3-merge-verification) for the Portal baseline and [pinned reader inputs](p03-evidence.md#releases-and-readback) for the exact offline R5-02 and C5 examples, projection digests and reader comparison. These examples do not ship a client adapter, signed setup update or live Catalog page. Retain the producer and consumer prerequisites below.
 
 ## CLI contract ownership
 

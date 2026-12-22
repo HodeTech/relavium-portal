@@ -76,16 +76,18 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P03
 
-**[Managed model publication](p03-model-publication.md)** · 6 tasks
+**Isolated implementation complete · 6 of 6 · 2026-12-22.** [PR 3](https://github.com/HodeTech/relavium-portal/pull/3) merged into Master at `bc1d928`. See [merge verification](p03-evidence.md#pr-3-merge-verification) and [review corrections](p03-evidence.md#pr-3-review). Full acceptance requires the direct inputs, [integration prerequisites](#additional-prerequisites) and [phase exit](p03-model-publication.md#phase-exit).
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P03-01 Ingest verified candidates](p03-model-publication.md#p03-01-ingest-verified-candidates) | P01-04, R5-02 | In progress | Codex · 2026-12-22 · [Private intake](p03-evidence.md#intake-and-authority) · Catalog and Portal to qualify the live path |
-| [P03-02 Separate editing from approval](p03-model-publication.md#p03-02-separate-editing-from-approval) | P03-01, P02-05, C5-06 | In progress | Codex · 2026-12-22 · [Private desk](p03-evidence.md#intake-and-authority) · Portal to recheck connected staff grants |
-| [P03-03 Qualify deployments across families](p03-model-publication.md#p03-03-qualify-deployments-across-families) | P03-02, P04-01 | In progress | Codex · 2026-12-22 · [Isolated qualification](p03-evidence.md#releases-and-readback) · owner and Portal to obtain P00-03 and P00-07 |
-| [P03-04 Publish one immutable inventory](p03-model-publication.md#p03-04-publish-one-immutable-inventory) | P03-03 | In progress | Codex · 2026-12-22 · [Isolated promotion](p03-evidence.md#releases-and-readback) · Portal to qualify the publisher |
-| [P03-05 Apply eligibility and recommendations](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations) | P03-04, P02-01 | In progress | Codex · 2026-12-22 · [Isolated choices](p03-evidence.md#releases-and-readback) · Portal to verify live entitlements |
-| [P03-06 Compare public and account results](p03-model-publication.md#p03-06-compare-public-and-account-results) | P03-05, C5-08, R5-07, P05-03 | In progress | Codex · 2026-12-22 · [Isolated comparison](p03-evidence.md#releases-and-readback) · joint connected readback pending |
+**[Managed model publication](p03-model-publication.md)** · 6 tasks · Codex started all six on 2026-12-22.
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P03-01 Ingest verified candidates](p03-model-publication.md#p03-01-ingest-verified-candidates) | P01-04, R5-02 | In progress | [Complete](p03-evidence.md#intake-and-authority) | Catalog and Portal · verify authenticated delivery, replay and recovery of missed notifications with the official reader. |
+| [P03-02 Separate editing from approval](p03-model-publication.md#p03-02-separate-editing-from-approval) | P03-01, P02-05, C5-06 | In progress | [Complete](p03-evidence.md#intake-and-authority) | Portal · verify current staff permissions, withdrawal and approval history with connected identities and candidates. |
+| [P03-03 Qualify deployments across families](p03-model-publication.md#p03-03-qualify-deployments-across-families) | P03-02, P04-01 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Owner and Portal · establish P00-03 rights and P00-07 clearance, then qualify each route, region, price and usage record. |
+| [P03-04 Publish one immutable inventory](p03-model-publication.md#p03-04-publish-one-immutable-inventory) | P03-03 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Portal and Catalog · verify the publisher, authorized promotion after P03-05 validation and recovery with restrictions intact. |
+| [P03-05 Apply eligibility and recommendations](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations) | P03-04, P02-01 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Portal and Relavium · verify real membership, Free and paid choices and CLI selection against current terms. |
+| [P03-06 Compare public and account results](p03-model-publication.md#p03-06-compare-public-and-account-results) | P03-05, C5-08, R5-07, P05-03 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Catalog, Portal and Relavium · compare one connected release across four readers and verify withdrawal during an admitted call. |
 
 ## P04
 
@@ -93,7 +95,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | Codex · 2026-12-22 · [Isolated rate examples only](p03-evidence.md#intake-and-authority) · Portal to qualify binding terms after P00-06 |
+| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | Codex · 2026-12-22 · [Synthetic rates](p03-evidence.md#intake-and-authority) · Portal to persist and replay the price basis per attempt. Binding terms require P00-06. |
 | [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | Planned | — |
 | [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | Planned | — |
 | [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | Planned | — |
