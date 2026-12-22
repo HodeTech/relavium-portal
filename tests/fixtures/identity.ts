@@ -9,10 +9,10 @@ export function sessionCookie(res: Response, audience: "staff" | "customer") {
   assert.equal(res.status, 200);
   const [pair = "", ...attributes] = (res.headers.getSetCookie()[0] ?? "").split(";");
   assert.ok(pair.startsWith(`__Secure-${audience}.session_token=`));
-  const flags = attributes.map((value) => value.trim().toLowerCase());
+  const flags = new Set(attributes.map((value) => value.trim().toLowerCase()));
   const age = audience === "staff" ? 900 : 3600;
   for (const flag of ["httponly", "secure", "samesite=strict", `max-age=${age}`])
-    assert.ok(flags.includes(flag), `Missing cookie attribute ${flag}`);
+    assert.ok(flags.has(flag), `Missing cookie attribute ${flag}`);
   return pair;
 }
 

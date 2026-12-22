@@ -4,6 +4,17 @@ import type { Report } from "./report.tsx";
 
 type Bucket = { at: number; label: string; count: number; amounts: number[] };
 
+const summaryLabels = {
+  hourly: {
+    en: { average: "Hourly average", peak: "Peak hour" },
+    tr: { average: "Saatlik ortalama", peak: "En yoğun saat" },
+  },
+  daily: {
+    en: { average: "Daily average", peak: "Peak day" },
+    tr: { average: "Günlük ortalama", peak: "En yoğun gün" },
+  },
+};
+
 // Calendar days can have more or fewer than 24 hours. Stop at the sample
 // instant and keep offset changes visible when a local hour repeats.
 function buckets(report: Report, asOf: number): Bucket[] {
@@ -56,6 +67,7 @@ export function ReportChart({
   const series = buckets(report, asOf);
   const first = series[0];
   if (!first) return <p>{tr ? "Bu dönem için veri yok." : "No data for this period."}</p>;
+  const labels = summaryLabels[hourly ? "hourly" : "daily"][lang];
   const max = series.reduce((best, item) => (item.count > best.count ? item : best), first);
   const hourlyLabel = tr
     ? `${max.label} için saatlik istekleri göster`
@@ -69,21 +81,11 @@ export function ReportChart({
           <b>{rows.length.toLocaleString(lang)}</b>
         </div>
         <div>
-          <small>
-            {hourly
-              ? tr
-                ? "Saatlik ortalama"
-                : "Hourly average"
-              : tr
-                ? "Günlük ortalama"
-                : "Daily average"}
-          </small>
+          <small>{labels.average}</small>
           <b>{average}</b>
         </div>
         <div>
-          <small>
-            {hourly ? (tr ? "En yoğun saat" : "Peak hour") : tr ? "En yoğun gün" : "Peak day"}
-          </small>
+          <small>{labels.peak}</small>
           <b>{max.count ? max.count : "—"}</b>
           {max.count > 0 &&
             (hourly ? (

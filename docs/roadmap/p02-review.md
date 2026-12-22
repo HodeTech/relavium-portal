@@ -55,6 +55,7 @@ Node 22.23.1, pnpm 10.34.10, Bun 1.5.0, disposable PostgreSQL 16.16 and offline 
 | Check | Observation | Verdict |
 | --- | --- | --- |
 | SonarCloud · bf0e0a1 | New-code reliability missed the threshold. | FAIL |
+| SonarCloud · 839b7aa | The [quality gate passed](https://github.com/HodeTech/relavium-portal/runs/157221802184) with no remaining bug. Two new maintainability findings prompted a follow-up to simplify the bilingual chart labels and check cookie attributes with a set. | PASS |
 | Restore · bf0e0a1 · disposable copy | Reactivating a retained inactive issuer before the [custodian check](../../tools/fence.mjs) blocked reopening. The existing [snapshot](../../tests/fixtures/owners.ts) includes every account column. The separate owner comparison remains stable across an explicit re-link. | PASS |
 | Charts · cf415e5 · local | [Empty EN/TR charts](../../tests/ui.ts) omit the slider and average. In the [offline preview](../../tools/check-customer-preview.mjs) all 66 requests stayed on September 6 in Santiago despite the skipped midnight. Hourly counts matched daily totals. | PASS |
 | Operations · cf415e5 · local | [Regression checks](../../tests/observation-runtime.ts) reject a repeated conflicting key after its neighbor closes and invalidate a successor first created at close after overflow. | PASS |
