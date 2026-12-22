@@ -140,9 +140,14 @@ async function privateRequest(route, service, delivery) {
   const cookies = res.headers.getSetCookie();
   if (cookies.length) headers["set-cookie"] = cookies.join("\n");
   if (action === "view") delivery.views++;
-  if (action === "view" && delivery.extraChoice && res.ok) {
+  if (action === "view" && (delivery.clockOffset || delivery.extraChoice) && res.ok) {
     const view = await res.json();
-    view.catalog.publication.economical.push("opus");
+    const report = view.catalog?.publication ?? view.inventory;
+    assert(report);
+    for (const field of ["checked", "observedAt", "validUntil"])
+      report[field] += delivery.clockOffset ?? 0;
+    if (view.catalog) view.catalog.checked += delivery.clockOffset ?? 0;
+    if (delivery.extraChoice) report.economical.push("opus");
     return route.fulfill({ headers, json: view });
   }
   if (action === "view" && delivery.skew && res.ok) {
@@ -345,10 +350,12 @@ async function customer(browser, tr, width) {
   await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
   await openMenu(page);
   const models = tr ? "Modeller" : "Models";
+  delivery.clockOffset = tr ? 3600000 : -3600000;
   await button(models).tap();
   await heading(models);
   const search = page.getByLabel(tr ? "Model ara" : "Search models");
   await page.locator(".model-list summary").first().waitFor();
+  delivery.clockOffset = 0;
   if (tr && width === 320) {
     const captured = {
       ready: Promise.withResolvers(),
@@ -396,7 +403,10 @@ async function customer(browser, tr, width) {
   assert.equal(await page.locator(".model-toolbar output").count(), 0);
   assert.equal(await search.inputValue(), "opus");
   delivery.readFailure = false;
-  await button(tr ? "Yenile" : "Refresh").tap();
+  const finishRetry = await holdRead(delivery, () => button(tr ? "Yenile" : "Refresh").tap());
+  assert.equal(await page.locator(".model-list summary").count(), 0);
+  assert.equal(await page.locator(".model-toolbar output").count(), 0);
+  finishRetry();
   await page.locator(".model-list summary").waitFor();
   assert.equal(await page.locator(".model-toolbar output").innerText(), "1 model");
   await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
@@ -840,11 +850,13 @@ async function adminBrowser(browser) {
   await owner.page.reload();
   await owner.page.getByText(/Source 16 · Approved/).waitFor();
   await reason.selectOption("access-review");
+  owner.delivery.clockOffset = 3600000;
   owner.delivery.extraChoice = true;
   await owner.button("Refresh").click();
   await owner.page.getByText("Edit recommendations", { exact: true }).click();
   const transient = owner.page.locator(".catalog-desk").getByRole("checkbox", { name: /Opus/ });
   await transient.check();
+  owner.delivery.clockOffset = 0;
   owner.delivery.extraChoice = false;
   await owner.button("Refresh").click();
   await transient.waitFor({ state: "detached" });

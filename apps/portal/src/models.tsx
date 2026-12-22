@@ -1,4 +1,5 @@
-import { type AccountInventory, freshnessMs } from "@portal/contracts/catalog";
+import type { AccountView } from "@portal/contracts/access";
+import { freshnessMs } from "@portal/contracts/catalog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./models.css";
 
@@ -15,7 +16,8 @@ const capabilities = {
   cache: ["Caching", "Önbellek"],
 };
 type Props = Readonly<{
-  data: AccountInventory | undefined;
+  data: AccountView["inventory"];
+  elapsed: () => number;
   tr: boolean;
   refresh: (
     body: undefined,
@@ -52,8 +54,12 @@ const accessLabels = {
   extra: ["Extra Usage · Confirmation required", "Ek Kullanım · Onay gerekir"],
 };
 
-function useAvailability({ data, busy, refresh }: Pick<Props, "data" | "busy" | "refresh">) {
-  const [now, setNow] = useState(Date.now);
+function useAvailability({
+  data,
+  busy,
+  refresh,
+  elapsed,
+}: Pick<Props, "data" | "busy" | "refresh" | "elapsed">) {
   const [offline, setOffline] = useState(!navigator.onLine);
   const [revision, setRevision] = useState(1);
   const [verified, setVerified] = useState(0);
@@ -65,14 +71,12 @@ function useAvailability({ data, busy, refresh }: Pick<Props, "data" | "busy" | 
     if (!navigator.onLine || document.hidden || busy) return;
     const run = ++current.current;
     setLoading(true);
-    setFailed(false);
     const result = await refresh(undefined, "", true, true);
     if (current.current === run) {
       setLoading(false);
       if (result === undefined) return;
       setFailed(result !== true);
       if (result === true) setVerified(revision);
-      setNow(Date.now());
     }
   }, [busy, refresh, revision]);
   useEffect(() => {
@@ -90,7 +94,6 @@ function useAvailability({ data, busy, refresh }: Pick<Props, "data" | "busy" | 
     window.addEventListener("online", connectivity);
     window.addEventListener("offline", connectivity);
     const timer = setInterval(() => {
-      setNow(Date.now());
       void check();
     }, 60000);
     return () => {
@@ -100,24 +103,26 @@ function useAvailability({ data, busy, refresh }: Pick<Props, "data" | "busy" | 
       window.removeEventListener("offline", connectivity);
     };
   }, [check]);
-  const deadline = data ? Math.min(data.validUntil, data.checked + freshnessMs) : 0;
+  const lifetime = data
+    ? Math.min(data.validUntil, data.checked + freshnessMs) - data.observedAt
+    : 0;
   useEffect(() => {
-    const remaining = deadline - Date.now();
+    const remaining = lifetime - elapsed();
     if (remaining <= 0 || remaining > freshnessMs) return;
     const id = setTimeout(() => {
-      setNow(Date.now());
       setRevision((value) => value + 1);
     }, remaining);
     return () => clearTimeout(id);
-  }, [deadline]);
-  const age = data ? Math.max(0, Math.floor((now - data.checked) / 60000)) : 0;
+  }, [lifetime, elapsed]);
+  const passed = elapsed();
+  const age = data ? Math.max(0, Math.floor((data.observedAt + passed - data.checked) / 60000)) : 0;
   const fresh =
     data?.fresh &&
     !offline &&
     !invalid &&
     !failed &&
-    data.checked <= Date.now() &&
-    Date.now() < deadline;
+    data.checked <= data.observedAt &&
+    passed < lifetime;
   const unavailable = !fresh && (offline || failed || (!invalid && !loading));
 
   return {
@@ -130,12 +135,13 @@ function useAvailability({ data, busy, refresh }: Pick<Props, "data" | "busy" | 
     status: availability(offline, failed, invalid, !data),
   };
 }
-export function Models({ data, tr, refresh, skip, busy }: Props) {
+export function Models({ data, tr, refresh, skip, busy, elapsed }: Props) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [included, setIncluded] = useState(false);
   const { age, check, loading, fresh, offline, unavailable, status } = useAvailability({
     data,
+    elapsed,
     busy,
     refresh,
   });

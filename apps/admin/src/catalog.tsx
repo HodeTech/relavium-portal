@@ -57,12 +57,14 @@ function Diff({
 }
 export type DeskProps = Readonly<{
   data: Desk;
+  elapsed: () => number;
   tr: boolean;
   busy: boolean;
   send: (decision: Decision) => void;
 }>;
 export function Catalog({
   data,
+  elapsed,
   tr,
   busy,
   send,
@@ -171,6 +173,7 @@ export function Catalog({
       {data.publication && (
         <Publication
           key={data.version}
+          elapsed={elapsed}
           data={data}
           busy={busy}
           send={send}

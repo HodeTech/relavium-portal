@@ -129,7 +129,7 @@ export function correct(
   }));
   return {
     ...next,
-    previous: active,
+    // A name correction preserves the last operator-selected rollback target.
     deferred: undefined,
     active: {
       ...active,

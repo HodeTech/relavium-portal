@@ -82,22 +82,32 @@ async function identity() {
     version: 1,
     offers: [],
     checked: 1,
+    observedAt: 1,
     fresh: true,
     validUntil: 2,
   };
   services.catalog = () => Promise.resolve(empty);
   assert.deepEqual((await account(browser)).inventory, empty);
-  let stopped = false;
-  services.catalog = (signal) =>
-    new Promise(() => {
-      signal.onabort = () => {
-        stopped = true;
-      };
-    });
-  assert.equal((await account(browser)).inventory, undefined);
-  assert(stopped);
+  let stopped = 0;
+  const late = Promise.withResolvers<unknown>();
+  const stalled = (signal: AbortSignal) => {
+    signal.onabort = () => {
+      stopped++;
+    };
+    return late.promise;
+  };
+  services.catalog = stalled;
+  for (let i = 0; i < 4; i++) assert.equal((await account(browser)).inventory, undefined);
+  assert.equal(stopped, 3);
+  services.catalog = () => Promise.resolve(empty);
+  assert.deepEqual((await account(browser)).inventory, empty);
+  late.resolve({ ...empty, release: 2 });
+  assert.deepEqual((await account(browser)).inventory, empty);
+  services.catalog = stalled;
+  assert.equal((await account(browser)).inventory?.release, 2);
   for (const callback of [
     () => Promise.reject(new Error("catalog unavailable")),
+    () => Promise.resolve({ ...empty, observedAt: undefined }),
     () => Promise.resolve({ ...empty, plan: "pro" }),
     () => Promise.resolve({ bad: true }),
   ]) {

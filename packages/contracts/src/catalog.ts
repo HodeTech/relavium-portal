@@ -129,6 +129,7 @@ export const qualification = z.strictObject({
   retest: z.int().positive(),
 });
 export const publication = z.strictObject({
+  observedAt: z.int().positive(),
   release: z.int().nonnegative(),
   checked: z.int().positive(),
   fresh: z.boolean(),

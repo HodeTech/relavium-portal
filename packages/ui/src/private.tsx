@@ -107,6 +107,12 @@ async function send(path: "account" | "staff", body: Action) {
     throw new Error("unavailable");
   return result.data;
 }
+// Start before sending so a slow response can only shorten a server deadline.
+function viewTimer() {
+  const start = performance.now();
+  const wall = Date.now();
+  return () => Math.max(performance.now() - start, Date.now() - wall);
+}
 export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
   decode: (value: unknown) => T,
@@ -115,6 +121,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
   );
   const [user, setUser] = useState<T | null>();
+  const [elapsed, setElapsed] = useState(viewTimer);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -151,8 +158,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       }
       const current = () => generation.current === run;
       const apply = async () => {
+        const timer = viewTimer();
         const value = decode(await send(path, { action: "view" }));
         if (!current()) return;
+        setElapsed(() => timer);
         setUser(value);
         if (value.language) setLang(value.language);
       };
@@ -290,7 +299,20 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     }
     document.title = `Relavium Access · ${path === "account" ? "Portal" : lang === "en" ? "Admin" : "Yönetim"}`;
   }, [lang, path]);
-  return { user, busy, checking, lang, setLang, error, setError, done, setDone, refresh, signout };
+  return {
+    user,
+    elapsed,
+    busy,
+    checking,
+    lang,
+    setLang,
+    error,
+    setError,
+    done,
+    setDone,
+    refresh,
+    signout,
+  };
 }
 export function Frame({
   lang,

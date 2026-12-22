@@ -84,18 +84,17 @@ const reasons: Record<string, string> = {
   metered: "Ölçüm",
   dpa: "Veri işleme sözleşmesi",
 };
-type Props = DeskProps & { report: Report };
-export function Publication({ data, busy, tr, send, report: r }: Props) {
-  const [tick, setTick] = useState(0);
-  const now = Math.max(tick, Date.now());
-  const deadline = Math.min(data.checked + freshnessMs, r.validUntil);
+type Props = DeskProps & Readonly<{ report: Report }>;
+export function Publication({ data, elapsed, busy, tr, send, report: r }: Props) {
+  const [expired, setExpired] = useState<Report>();
+  const lifetime = Math.min(data.checked + freshnessMs, r.validUntil) - r.observedAt;
   useEffect(() => {
-    const remaining = deadline - Date.now();
+    const remaining = lifetime - elapsed();
     if (remaining <= 0 || remaining > freshnessMs) return;
-    const timer = setTimeout(() => setTick(deadline), remaining);
+    const timer = setTimeout(() => setExpired(r), remaining);
     return () => clearTimeout(timer);
-  }, [deadline]);
-  const current = r.fresh && data.checked <= now && now < deadline;
+  }, [elapsed, lifetime, r]);
+  const current = r.fresh && expired !== r && elapsed() < lifetime;
   const describe = (key: string) =>
     (tr ? comparisons : descriptions)[key] ?? (tr ? "Kontrol gerekli" : "Check required");
   const eligible = r.eligible.length === 1 ? "eligible model" : "eligible models";
@@ -205,9 +204,9 @@ function Deployments({ tr, report: r }: Pick<Props, "tr" | "report">) {
     </details>
   );
 }
-function Editor({ data, busy, tr, send, report: r }: Props) {
+function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
   const original = r.staged ?? r.selected;
-  const [chosen, setIncluded] = useState(() =>
+  const [chosen, setChosen] = useState(() =>
     r.economical.filter((id) => !original || original.included.includes(id)),
   );
   const included = chosen.filter((id) => r.economical.includes(id));
@@ -285,7 +284,7 @@ function Editor({ data, busy, tr, send, report: r }: Props) {
                 type="checkbox"
                 checked={included.includes(id)}
                 onChange={() =>
-                  setIncluded(
+                  setChosen(
                     included.includes(id) ? included.filter((i) => i !== id) : [...included, id],
                   )
                 }

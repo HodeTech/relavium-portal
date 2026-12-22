@@ -155,6 +155,7 @@ async function report(db: DB, current: State, policy: number, checked: number, p
   );
   return {
     ...publication,
+    observedAt: now,
     staged: publisher ? publication.staged : null,
     stagedPaid: publisher ? publication.stagedPaid : [],
     compared: active?.at ?? 0,
@@ -284,7 +285,8 @@ export function personal(database: postgres.Sql, signal?: AbortSignal) {
     database,
     (s, checked, now, until) => {
       const account = accountView(s, "free", checked, now);
-      if (account) return { ...account, validUntil: Math.min(account.validUntil, until) };
+      if (account)
+        return { ...account, observedAt: now, validUntil: Math.min(account.validUntil, until) };
     },
     signal,
   );

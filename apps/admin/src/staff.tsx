@@ -232,6 +232,7 @@ function decode(data: unknown) {
 }
 function Console({
   user,
+  elapsed,
   tr,
   busy,
   refresh,
@@ -241,6 +242,7 @@ function Console({
   tr: boolean;
   busy: boolean;
   refresh: (body?: StaffAction, message?: string) => Promise<unknown>;
+  elapsed: () => number;
   clearStatus: () => void;
 }>) {
   const [why, setWhy] = useState("");
@@ -287,6 +289,7 @@ function Console({
       </label>
       {user.catalog && (
         <Catalog
+          elapsed={elapsed}
           scope={
             user.resources.find((r) => r.id === user.catalog?.resource)?.label ??
             user.catalog.resource
@@ -378,6 +381,7 @@ export function Admin() {
       )}
       {user && (
         <Console
+          elapsed={state.elapsed}
           key={`${user.actor}-${user.revision}`}
           user={user}
           tr={tr}

@@ -29,7 +29,10 @@ export const accountView = z.strictObject({
   scope: z.uuid(),
   plan: z.literal("Free"),
   catalogEnabled: z.literal(true).optional(),
-  inventory: accountInventory.refine((value) => value.plan === "free").optional(),
+  inventory: accountInventory
+    .extend({ observedAt: z.int().positive() })
+    .refine((value) => value.plan === "free")
+    .optional(),
   language,
   currency,
   revision: z.int().positive(),

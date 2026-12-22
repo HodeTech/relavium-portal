@@ -53,21 +53,24 @@ export class IdentityConflict extends Error {}
 export class InactiveMember extends Error {}
 // Free inventory is the same for every rehearsal user. Fetch it before
 // acquiring identity locks and release it only inside an authorized view.
-const pendingCatalog = new WeakMap<LocalServices, number>();
-async function optionalInventory(services: LocalServices) {
-  const count = pendingCatalog.get(services) ?? 0;
-  if (!services.catalog || count >= 3) return;
+// Bound actual work even when a reader ignores abort. A replacement reader
+// starts with its own capacity, independent of the retired reader's promises.
+type CatalogReader = NonNullable<LocalServices["catalog"]>;
+const pendingCatalog = new WeakMap<CatalogReader, number>();
+async function optionalInventory(readCatalog: CatalogReader) {
+  const count = pendingCatalog.get(readCatalog) ?? 0;
+  if (count >= 3) return;
   const control = new AbortController();
   const expired = Promise.withResolvers<undefined>();
   const timer = setTimeout(() => {
     expired.resolve(undefined);
     control.abort();
   }, 500);
-  pendingCatalog.set(services, count + 1);
+  pendingCatalog.set(readCatalog, count + 1);
   try {
     const read = Promise.resolve()
-      .then(() => services.catalog?.(control.signal))
-      .finally(() => pendingCatalog.set(services, (pendingCatalog.get(services) ?? 1) - 1));
+      .then(() => readCatalog(control.signal))
+      .finally(() => pendingCatalog.set(readCatalog, (pendingCatalog.get(readCatalog) ?? 1) - 1));
     return await Promise.race([read, expired.promise]);
   } catch {
     return;
@@ -121,7 +124,7 @@ export function endpoint(
       "action" in body &&
       body.action === "view" &&
       services.catalog
-        ? await optionalInventory(services)
+        ? await optionalInventory(services.catalog)
         : undefined;
     const response = await store.transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);

@@ -33,6 +33,11 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
     employee = await login("staff");
   const view = async (cookie = owner) =>
     staffView.parse(await (await request({ action: "view" }, cookie)).json());
+  // Compare the durable desk independently of the clock sampled on every read.
+  const deskState = (desk: Awaited<ReturnType<typeof view>>["catalog"]) =>
+    desk?.publication
+      ? { ...desk, publication: { ...desk.publication, observedAt: undefined } }
+      : desk;
   const push = (n: number) => ingest(db, row(n), "notification");
   await assert.rejects(configure(db, deployments()), /source required/);
   await assert.rejects(
@@ -244,6 +249,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const [deadline] =
     await root`select valid_until::float8 as expires from workforce.readback where version=${served.version} order by sequence desc limit 1`;
   assert.equal(served.validUntil, deadline?.expires);
+  assert(served.checked <= served.observedAt && served.observedAt < served.validUntil);
   assert.equal(await push(12), "received");
   const stale = await command(approve);
   let now = 1000;
@@ -294,7 +300,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const marker = await root`select ctid::text,checked from workforce.comparison`;
   assert.equal(await push(12), "duplicate");
   assert.deepEqual(await root`select ctid::text,checked from workforce.comparison`, marker);
-  assert.deepEqual((await view()).catalog, observed);
+  assert.deepEqual(deskState((await view()).catalog), deskState(observed));
   revision = 13;
   assert.equal(await scheduled(), "idle");
   now += 60000;
@@ -312,7 +318,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal(luna?.after?.context, 256000);
   assert.equal(await push(12), "stale");
   assert.equal(await ingest(db, new Uint8Array(), "notification"), "invalid");
-  assert.deepEqual((await view()).catalog, mixed);
+  assert.deepEqual(deskState((await view()).catalog), deskState(mixed));
   const limit = async () => (await personal(db))?.offers.find((m) => m.id === "luna")?.context;
   await verifyActive(1);
   assert.equal(await limit(), 128000);
@@ -493,7 +499,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.deepEqual(last?.withdrawn, ["flash"]);
   assert.equal(last?.approved, 14);
   assert.equal(await push(14), "stale");
-  assert.deepEqual((await view()).catalog, last);
+  assert.deepEqual(deskState((await view()).catalog), deskState(last));
   assert.equal((await db`select from workforce.sources`).length, 6);
   console.log(
     "Verified immutable feed, review race, restricted grants, periodic repair and withdrawal",

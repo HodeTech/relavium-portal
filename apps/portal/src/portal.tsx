@@ -63,9 +63,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     return () => observer.disconnect();
   }, [scope, checking]);
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
-  const area =
-    currentPage ??
-    (location.pathname === "/device" ? "devices" : user?.success ? "usage" : "setup");
+  const home = user?.success ? "usage" : "setup";
+  const area = currentPage ?? (location.pathname === "/device" ? "devices" : home);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
     heading.current = title;
     if (title) {
@@ -274,6 +273,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       key={user.scope}
                       tr={tr}
                       data={user.inventory}
+                      elapsed={state.elapsed}
                       refresh={refresh}
                       busy={busy}
                       skip={() => navigate("usage")}
