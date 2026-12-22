@@ -173,6 +173,7 @@ export async function customer(
   headers: Headers,
   body: unknown,
   services: LocalServices,
+  inventory?: unknown,
 ) {
   const parsed = customerAction.safeParse(body);
   if (!parsed.success) return refuse("invalid", 400);
@@ -210,6 +211,11 @@ export async function customer(
     return reply(
       accountView.parse({
         ...member,
+        catalogEnabled: services.catalog ? true : undefined,
+        inventory:
+          member.plan === "Free"
+            ? accountView.shape.inventory.safeParse(inventory).data
+            : undefined,
         ...(await connected(db, id)),
         expires: login.session.expiresAt.getTime(),
         email: login.user.email,

@@ -94,6 +94,7 @@ async function send(path: "account" | "staff", body: Action) {
     input.action === "save" ||
     input.action === "assign" ||
     input.action === "exercise" ||
+    input.action === "catalog" ||
     input.action === "signin"
       ? staffReplies[input.action]
       : customerReplies[input.action];
@@ -106,6 +107,12 @@ async function send(path: "account" | "staff", body: Action) {
     throw new Error("unavailable");
   return result.data;
 }
+// Start before sending so a slow response can only shorten a server deadline.
+function viewTimer() {
+  const start = performance.now();
+  const wall = Date.now();
+  return () => Math.max(performance.now() - start, Date.now() - wall);
+}
 export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
   decode: (value: unknown) => T,
@@ -114,6 +121,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
   );
   const [user, setUser] = useState<T | null>();
+  const [elapsed, setElapsed] = useState(viewTimer);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -127,23 +135,33 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     if (prior?.isConnected) prior.focus({ preventScroll: true });
     if (document.activeElement === document.body)
       document
-        .querySelector<HTMLElement>(user === undefined ? "main [data-retry]" : "main h1")
+        .querySelector<HTMLElement>(
+          user === undefined
+            ? "main [data-retry]"
+            : done && path === "staff"
+              ? "main .message"
+              : "main h1",
+        )
         ?.focus();
-  }, [busy, checking, user]);
+  }, [busy, checking, user, done, path]);
   const generation = useRef(0);
   const peers = useRef<BroadcastChannel | null>(null);
   const refresh = useCallback(
-    async (body?: Action, success = "", read = true): Promise<unknown> => {
+    async (body?: Action, success = "", read = true, background = false): Promise<unknown> => {
       const run = ++generation.current;
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body) priorFocus.current = active;
-      setBusy(true);
-      setError("");
-      setDone("");
+      if (!background) {
+        setBusy(true);
+        setError("");
+        setDone("");
+      }
       const current = () => generation.current === run;
       const apply = async () => {
+        const timer = viewTimer();
         const value = decode(await send(path, { action: "view" }));
         if (!current()) return;
+        setElapsed(() => timer);
         setUser(value);
         if (value.language) setLang(value.language);
       };
@@ -163,15 +181,21 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         }
         if (read) await apply();
         if (!current()) return;
-        setDone(success);
-        return result;
+        if (!background) setDone(success);
+        return background ? true : result;
       } catch (e) {
         if (!current()) return;
-        let reason = e instanceof Error ? e.message : "unavailable";
+        let reason =
+          e instanceof TypeError || e instanceof DOMException
+            ? "unavailable"
+            : e instanceof Error
+              ? e.message
+              : "unavailable";
         if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
           setError("delivery");
           return { unconfirmed: true };
         }
+        if (background && !body && reason === "unavailable") return false;
         if (reason === "session") {
           setUser(null);
           if (!body) return;
@@ -275,7 +299,20 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     }
     document.title = `Relavium Access · ${path === "account" ? "Portal" : lang === "en" ? "Admin" : "Yönetim"}`;
   }, [lang, path]);
-  return { user, busy, checking, lang, setLang, error, setError, done, setDone, refresh, signout };
+  return {
+    user,
+    elapsed,
+    busy,
+    checking,
+    lang,
+    setLang,
+    error,
+    setError,
+    done,
+    setDone,
+    refresh,
+    signout,
+  };
 }
 export function Frame({
   lang,
@@ -335,7 +372,7 @@ export function Frame({
           {staff ? (tr ? "Yönetim" : "Admin") : "Portal"} ·{" "}
           {tr ? "Yerel deneme" : "Local rehearsal"}
         </div>
-        <div className="message" role="status">
+        <div className="message" tabIndex={-1} role="status">
           {busy ? (tr ? "Kontrol ediliyor…" : "Checking…") : done}
         </div>
         {error && (

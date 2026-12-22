@@ -10,6 +10,8 @@ import {
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useRef, useState } from "react";
 
+import { Catalog } from "./catalog.tsx";
+
 const labels = {
   "catalog.review": ["Review catalog", "Kataloğu incele"],
   "catalog.publish": ["Publish catalog", "Kataloğu yayınla"],
@@ -230,6 +232,7 @@ function decode(data: unknown) {
 }
 function Console({
   user,
+  elapsed,
   tr,
   busy,
   refresh,
@@ -239,6 +242,7 @@ function Console({
   tr: boolean;
   busy: boolean;
   refresh: (body?: StaffAction, message?: string) => Promise<unknown>;
+  elapsed: () => number;
   clearStatus: () => void;
 }>) {
   const [why, setWhy] = useState("");
@@ -283,6 +287,38 @@ function Console({
           ))}
         </select>
       </label>
+      {user.catalog && (
+        <Catalog
+          elapsed={elapsed}
+          scope={
+            user.resources.find((r) => r.id === user.catalog?.resource)?.label ??
+            user.catalog.resource
+          }
+          needsReason={!why}
+          data={user.catalog}
+          tr={tr}
+          busy={busy || !why}
+          send={(decision) => {
+            const result = reason.safeParse(why);
+            if (!result.success || !user.catalog) return;
+            const { resource, source, version } = user.catalog;
+            void refresh(
+              {
+                action: "catalog",
+                actor: user.actor,
+                operation: crypto.randomUUID(),
+                reason: result.data,
+                revision: user.revision,
+                resource,
+                source,
+                version,
+                decision,
+              },
+              tr ? "Katalog kararı kaydedildi." : "Catalog decision recorded.",
+            );
+          }}
+        />
+      )}
       {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}
       <h2>{tr ? "İzin kontrolü" : "Check a permission"}</h2>
       <p>
@@ -345,6 +381,7 @@ export function Admin() {
       )}
       {user && (
         <Console
+          elapsed={state.elapsed}
           key={`${user.actor}-${user.revision}`}
           user={user}
           tr={tr}

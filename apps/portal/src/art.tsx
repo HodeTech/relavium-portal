@@ -3,6 +3,7 @@ import { PortalMark } from "@portal/ui";
 const paths = {
   setup:
     "M14 5a12 12 0 0 1 7-2 12 12 0 0 1-2 7l-8 8-5-5zM9 10H4l-2 4 5 1m7 0v5l-4 2-1-5M5 18l-2 3 3-1M16 8h.1",
+  models: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   usage: "M4 19v-6m6 6V5m6 14V9m5 10V3",
   devices: "M3 5h18v13H3zM1 20h22M7 9l2 2-2 2m5 0h4",
   plans: "m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",

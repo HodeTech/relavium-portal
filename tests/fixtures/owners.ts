@@ -22,10 +22,18 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "identity.notice",
     "identity.allowance",
     "identity.observations",
+    "pilot.owners",
     "pilot.devices",
     "workforce.principal",
     "workforce.session",
     "workforce.claims",
+    "workforce.catalog_scope",
+    "workforce.readback",
+    "workforce.preflight",
+    "workforce.sources",
+    "workforce.catalog",
+    "workforce.comparison",
+    "workforce.reviews",
   ]) {
     const rows = await db`select to_jsonb(t)::text as item from ${db(table)} t order by 1`;
     digest.update(JSON.stringify([table, rows.map((r) => r.item)]));

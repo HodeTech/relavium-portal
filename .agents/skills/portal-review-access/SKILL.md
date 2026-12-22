@@ -15,6 +15,8 @@ For [spending permissions](../../../docs/reference/service-contracts.md#spending
 
 For [F14](../../../docs/reference/commerce.md#subscription-refund-review), exercise the personal billing owner's pending withdrawal. Refuse a support agent acting as the owner, a second tenant, a stale case revision and a customer attempting payout approval. Check that withdrawal cannot restore revoked spending authority or grant payment consent.
 
+Where multiple journals record staff changes, reuse one operation across action types in both orders and concurrently. Verify one durable decision per actor and operation.
+
 Trace credentials, model payloads, media and payment details through [data handling](../../../docs/standards/security-and-privacy.md), including logs and recovery. Repeat local identifiers across owners. Verify that private metrics count each scoped attempt once and that exported aggregates contain no owner identifiers. Verify the decision remains attributable without storing sensitive input.
 
 Report evidence, uncertainty and required containment privately under [security reporting](../../../SECURITY.md). Limit review to the requested material and authorized environment.

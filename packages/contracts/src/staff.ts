@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { decision, desk } from "./catalog.ts";
 export const capability = z.enum([
   "catalog.review",
   "catalog.publish",
@@ -16,7 +17,7 @@ export const capability = z.enum([
 export const reason = z.enum(["access-review", "case-review", "training"]);
 const principal = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 export const role = z.strictObject({
-  id: z.uuid(),
+  id: z.uuid().toLowerCase(),
   label: z
     .string()
     .trim()
@@ -28,10 +29,27 @@ export const role = z.strictObject({
     .max(capability.options.length)
     .refine((items) => new Set(items).size === items.length),
 });
-const assignment = { staff: principal, role: z.uuid(), resource: z.uuid() };
-const change = { actor: principal, revision: z.int().positive(), operation: z.uuid(), reason };
+const assignment = {
+  staff: principal,
+  role: z.uuid().toLowerCase(),
+  resource: z.uuid().toLowerCase(),
+};
+const change = {
+  actor: principal,
+  revision: z.int().positive().max(2147483647),
+  operation: z.uuid().toLowerCase(),
+  reason,
+};
 export const staffAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("view") }),
+  z.strictObject({
+    action: z.literal("catalog"),
+    ...change,
+    resource: z.uuid().toLowerCase(),
+    version: z.int().positive().max(2147483647),
+    source: z.int().positive().max(2147483647),
+    decision,
+  }),
   z.strictObject({ action: z.literal("signin") }),
   z.strictObject({ action: z.literal("signout") }),
   z.strictObject({ action: z.literal("save"), ...change, role }),
@@ -39,31 +57,37 @@ export const staffAction = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("exercise"),
     ...change,
-    resource: z.uuid(),
+    resource: z.uuid().toLowerCase(),
     permission: capability,
   }),
 ]);
 export const staffView = z.strictObject({
+  catalog: desk.optional(),
   actor: principal,
   owner: z.boolean(),
-  revision: z.int().positive(),
+  revision: z.int().positive().max(2147483647),
   expires: z.int().positive(),
   staff: z.array(z.strictObject({ id: principal, active: z.boolean() })),
   roles: z.array(role),
   assignments: z.array(z.strictObject(assignment)),
   resources: z.array(
-    z.strictObject({ id: z.uuid(), label: z.string(), permissions: z.array(capability) }),
+    z.strictObject({
+      id: z.uuid().toLowerCase(),
+      label: z.string(),
+      permissions: z.array(capability),
+    }),
   ),
 });
 export type StaffView = z.infer<typeof staffView>;
 const recorded = z.union([
   z.strictObject({ recorded: z.literal(true), outcome: z.literal("allowed") }),
-  z.strictObject({ outcome: z.literal("allowed"), revision: z.int().positive() }),
+  z.strictObject({ outcome: z.literal("allowed"), revision: z.int().positive().max(2147483647) }),
 ]);
 export const staffReplies = {
   view: staffView,
   signin: z.strictObject({ signedIn: z.literal(true) }),
   signout: z.strictObject({ signedOut: z.literal(true) }),
+  catalog: recorded,
   save: recorded,
   exercise: recorded,
   assign: recorded,

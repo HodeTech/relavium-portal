@@ -9,6 +9,8 @@ import { authority, codeMinutes, portal } from "./auth.ts";
 
 export interface LocalServices {
   database: postgres.Sql;
+  catalog?: (signal: AbortSignal) => Promise<unknown>;
+  catalogDesk?: boolean;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
   // Synchronous test capture only. Never substitute network I/O here.
@@ -49,6 +51,33 @@ export async function claim(db: DB, event: string) {
 // Throw to roll back a partially provisioned identity on a concurrent conflict.
 export class IdentityConflict extends Error {}
 export class InactiveMember extends Error {}
+// Free inventory is the same for every rehearsal user. Fetch it before
+// acquiring identity locks and release it only inside an authorized view.
+// Bound actual work even when a reader ignores abort. A replacement reader
+// starts with its own capacity, independent of the retired reader's promises.
+type CatalogReader = NonNullable<LocalServices["catalog"]>;
+const pendingCatalog = new WeakMap<CatalogReader, number>();
+async function optionalInventory(readCatalog: CatalogReader) {
+  const count = pendingCatalog.get(readCatalog) ?? 0;
+  if (count >= 3) return;
+  const control = new AbortController();
+  const expired = Promise.withResolvers<undefined>();
+  const timer = setTimeout(() => {
+    expired.resolve(undefined);
+    control.abort();
+  }, 500);
+  pendingCatalog.set(readCatalog, count + 1);
+  try {
+    const read = Promise.resolve()
+      .then(() => readCatalog(control.signal))
+      .finally(() => pendingCatalog.set(readCatalog, (pendingCatalog.get(readCatalog) ?? 1) - 1));
+    return await Promise.race([read, expired.promise]);
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 export function endpoint(
   services: LocalServices,
   origin: string,
@@ -58,6 +87,7 @@ export function endpoint(
     headers: Headers,
     body: unknown,
     services: LocalServices,
+    inventory?: unknown,
   ) => Promise<Response>,
 ) {
   const app = new Hono();
@@ -88,6 +118,14 @@ export function endpoint(
         ? customerAction.safeParse(body).data
         : undefined;
     const challenge = intent?.action === "send" || intent?.action === "verify" ? intent : undefined;
+    const inventory =
+      origin === portal &&
+      headers.get("cookie") &&
+      "action" in body &&
+      body.action === "view" &&
+      services.catalog
+        ? await optionalInventory(services.catalog)
+        : undefined;
     const response = await store.transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
@@ -107,7 +145,7 @@ export function endpoint(
         },
         challenge,
       );
-      const result = await handle(db, auth, headers, body, services);
+      const result = await handle(db, auth, headers, body, services, inventory);
       // Commit a consumed failed attempt even when the caller stops waiting.
       if (req.signal.aborted && result.ok) throw new Error("cancelled");
       return result;

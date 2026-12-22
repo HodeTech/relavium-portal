@@ -58,6 +58,7 @@ function Review() {
     document.documentElement.lang = lang;
   }, [lang]);
   const state: Workspace = {
+    elapsed: () => 0,
     lang,
     setLang,
     user,

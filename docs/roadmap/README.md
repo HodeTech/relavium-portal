@@ -6,7 +6,7 @@
 
 This is the coordination point for Managed inference. The first public milestone is an individual connecting the CLI to `portal.relavium.ai`, choosing a model, running locally and seeing the same usage and purchase rights on every device. Local BYOK works without a Relavium account. The first commercial release adds Team and Enterprise.
 
-**Current boundary.** [Option A](../decisions/0007-isolated-development.md) authorizes isolated development of the individual pilot. Resume from [current work](current.md) and the [P01 evidence](p01-evidence.md). The project owner handles [company formation, merchant agreement and provider permissions](entry-review.md#owner-checkpoints) in parallel. [UptimeFinch](handoffs.md#uptimefinch-in-parallel) follows its own HodeTech roadmap. No actual integration, purchase, deployment or launch follows from this authorization.
+**Current boundary.** [Option A](../decisions/0007-isolated-development.md) authorizes isolated development of the individual pilot. Resume from [current work](current.md), the [P00-05 handoff](p00-reconciliation.md), [P03 reader checks](p03-evidence.md), [P02 merge checks](p02-evidence.md#pr-2-merge-verification) and [remaining P01 inputs](p01-evidence.md#remaining-p01-acceptance). The project owner handles [company formation, merchant agreement and provider permissions](entry-review.md#owner-checkpoints) in parallel. [UptimeFinch](handoffs.md#uptimefinch-in-parallel) follows its own HodeTech roadmap. No actual integration, purchase, deployment or launch follows from this authorization.
 
 [Current work](current.md) · [Review actions](review-actions.md) · [Technical references](../reference/README.md) · [Development standards](../standards/README.md)
 

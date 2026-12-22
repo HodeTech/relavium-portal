@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { deliverNotices } from "../apps/api/src/main.ts";
 import { accountView } from "../packages/contracts/src/access.ts";
+import { catalogSuite } from "./catalog.ts";
 import { deviceSuite } from "./devices.ts";
 import { environment } from "./environment.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
@@ -75,6 +76,45 @@ async function identity() {
   const browser = cookie(first);
   assert.equal((await request(view, `${browser}x`)).status, 401);
   const owner = await account(browser);
+  const empty = {
+    plan: "free",
+    release: 1,
+    version: 1,
+    offers: [],
+    checked: 1,
+    observedAt: 1,
+    fresh: true,
+    validUntil: 2,
+  };
+  services.catalog = () => Promise.resolve(empty);
+  assert.deepEqual((await account(browser)).inventory, empty);
+  let stopped = 0;
+  const late = Promise.withResolvers<unknown>();
+  const stalled = (signal: AbortSignal) => {
+    signal.onabort = () => {
+      stopped++;
+    };
+    return late.promise;
+  };
+  services.catalog = stalled;
+  for (let i = 0; i < 4; i++) assert.equal((await account(browser)).inventory, undefined);
+  assert.equal(stopped, 3);
+  services.catalog = () => Promise.resolve(empty);
+  assert.deepEqual((await account(browser)).inventory, empty);
+  late.resolve({ ...empty, release: 2 });
+  assert.deepEqual((await account(browser)).inventory, empty);
+  services.catalog = stalled;
+  assert.equal((await account(browser)).inventory?.release, 2);
+  for (const callback of [
+    () => Promise.reject(new Error("catalog unavailable")),
+    () => Promise.resolve({ ...empty, observedAt: undefined }),
+    () => Promise.resolve({ ...empty, plan: "pro" }),
+    () => Promise.resolve({ bad: true }),
+  ]) {
+    services.catalog = callback;
+    assert.deepEqual(await account(browser), { ...owner, catalogEnabled: true });
+  }
+  delete services.catalog;
   assert.equal(owner.language, "tr");
   assert.equal(owner.currency, "USD");
   assert.equal(owner.success, false);
@@ -247,6 +287,9 @@ try {
       ["004-identity", "pilot.owners", "identity.member"],
       ["005-devices", "identity.member", "identity.connection"],
       ["006-staff", "identity.principal", "workforce.policy"],
+      ["007-catalog", "workforce.resource", "workforce.catalog_scope"],
+      ["008-readback", "workforce.catalog", "workforce.readback"],
+      ["009-preflight", "workforce.catalog", "workforce.preflight"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
@@ -259,6 +302,7 @@ try {
     await permissions();
     await identity();
     await staffSuite(root, db, staff);
+    await catalogSuite(root, staff);
     await deviceSuite(db, root, signals);
     await verifyOwners(root, true);
     await send("pending@example.invalid");
@@ -344,7 +388,13 @@ try {
   assert.equal(pair?.n, 3);
   assert.equal(pair?.payers, 3);
   assert.equal(pair?.tenants, 3);
-  assert.equal((await root`select count(*)::int as n from pilot.owners`)[0]?.n, 3);
+  assert.equal((await root`select count(*)::int as n from pilot.owners`)[0]?.n, 4);
+  assert.equal(
+    (
+      await root`select from pilot.owners o join workforce.resource r using(scope) join workforce.catalog_scope c on c.resource=r.id left join identity.member m using(scope) where o.owner_ref='catalog' and m.principal is null`
+    ).length,
+    1,
+  );
   assert.equal((await root`select count(*)::int as n from pilot.postings`)[0]?.n, 0);
   console.log("Private account, owner and session checks passed", process.argv[2]);
 } finally {
