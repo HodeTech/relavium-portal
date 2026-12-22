@@ -44,6 +44,8 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   assert.equal((await request(view, `${owner}x`)).status, 401);
   assert.equal((await request(view, owner)).headers.has("set-cookie"), false);
   const initial = await read();
+  assert.ok(initial.budget);
+  assert.equal((await read(worker)).budget, undefined);
   const [one, two] = initial.resources;
   assert.ok(one && two);
   const id = crypto.randomUUID();

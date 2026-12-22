@@ -8,6 +8,7 @@ import {
 } from "@portal/contracts";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { personal, spending } from "../ledger/desks.ts";
 import { codeMinutes, portal } from "./auth.ts";
 import {
   type Auth,
@@ -205,15 +206,20 @@ export async function customer(
   )
     return refuse("session", 401);
   if (input.action === "view") {
+    const usage = services.ledger
+      ? await personal(db, id, z.uuid().parse(member.scope), login.session.id)
+      : undefined;
     const links = await db.execute(
       sql`select "providerId" from identity.account where "userId"=${id} and active order by 1`,
     );
     return reply(
       accountView.parse({
         ...member,
+        usage,
+        plan: usage?.plan ?? member.plan,
         catalogEnabled: services.catalog ? true : undefined,
         inventory:
-          member.plan === "Free"
+          (usage?.plan ?? member.plan) === "Free"
             ? accountView.shape.inventory.safeParse(inventory).data
             : undefined,
         ...(await connected(db, id)),
@@ -225,6 +231,8 @@ export async function customer(
   }
   if (!("scope" in input) || input.scope !== member.scope || input.revision !== member.revision)
     return refuse("conflict", 409);
+  if (input.action === "spending")
+    return services.ledger ? spending(db, id, login.session.id, input) : refuse();
   if (input.action === "devices") return reply(await connected(db, id, input.after));
   if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
   if (input.action === "link") {

@@ -72,6 +72,7 @@ async function signalChange() {
 }
 const office = directory(staff);
 const { api, offer, messages, request, services } = lab(db);
+services.ledger = true;
 services.catalog = (signal) => personal(staff, signal);
 async function verifyInventory() {
   const active = await inspect(staff);
@@ -442,9 +443,34 @@ async function customer(browser, tr, width) {
   );
   await page.getByText(tr ? /Henüz başarılı istek yok/ : /No successful requests yet/).waitFor();
   await page
-    .getByText(tr ? /sıfırlama zamanları mevcut değil/ : /reset times are unavailable/)
+    .getByText(
+      tr ? /İlk paket içi kullanımınızda başlayacak/ : /Starts with your first included request/,
+    )
     .waitFor();
-  await button(tr ? "Kuruluma git" : "Open setup").tap();
+  await fits();
+  const confirmSpend = () => button(tr ? "Değişikliği onayla" : "Confirm change").click();
+  const allow = button(tr ? "Ek Kullanımı aç" : "Enable Extra Usage");
+  await allow.focus();
+  await page.keyboard.press("Enter");
+  await button(tr ? "Vazgeç" : "Cancel").click();
+  await allow.tap();
+  await confirmSpend();
+  await button(tr ? "Ek Kullanımı kapat" : "Disable Extra Usage").waitFor();
+  await page.getByLabel(tr ? "Günlük limit (USD)" : "Daily limit (USD)").fill(tr ? "2,75" : "2.75");
+  await button(tr ? "Limiti düzenle" : "Set daily limit").tap();
+  await confirmSpend();
+  await button(tr ? "Günlük limiti kaldır" : "Remove daily limit").waitFor();
+  await button(tr ? "Limitle etkinleştir" : "Enable with limit").click();
+  await page.getByRole("alert").waitFor();
+  await page
+    .getByLabel(tr ? "Aylık otomatik geçiş limiti (USD)" : "Monthly fallback limit (USD)")
+    .fill("4");
+  await button(tr ? "Limitle etkinleştir" : "Enable with limit").click();
+  await confirmSpend();
+  await button(tr ? "Aylık limiti değiştir" : "Update monthly limit").waitFor();
+  await fits();
+  await openMenu(page);
+  await button(setup).tap();
   await heading(setup);
   for (const name of tr
     ? ["Planlar", "Faturalandırma", "Gizlilik", "Destek", "Hesap"]
@@ -505,6 +531,8 @@ async function customer(browser, tr, width) {
     .getByText(tr ? "İlk istek başarılı" : "First request succeeded", { exact: true })
     .waitFor();
   assert.equal(await page.getByRole("slider").count(), 0);
+  await button(tr ? "Aylık limiti değiştir" : "Update monthly limit").waitFor();
+  assert.equal(await page.locator("meter").count(), 3);
   await fits();
   await peer.reload();
   await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();

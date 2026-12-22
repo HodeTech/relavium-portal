@@ -26,6 +26,7 @@ export async function append(
   id: string,
   value: unknown,
   now: number,
+  sid?: string,
 ) {
   const { book, prior } = history;
   const e = event.parse({ version: "ledger-1", actor, id, input: value, at: now });
@@ -37,9 +38,14 @@ export async function append(
   const outcome = apply(book, e);
   const result = JSON.stringify(outcome);
   const body = JSON.stringify(e);
-  await db.execute(
-    sql`insert into metering.journal(scope,sequence,body,result) values(${scope},${book.seq},${body},${result})`,
-  );
+  if (sid !== undefined)
+    await db.execute(
+      sql`select metering.write_entry(${scope},${sid},${book.seq},${body},${result})`,
+    );
+  else
+    await db.execute(
+      sql`insert into metering.journal(scope,sequence,body,result) values(${scope},${book.seq},${body},${result})`,
+    );
   return !!outcome && !("duplicateOf" in outcome);
 }
 // Trusted private producers supply verified funding, route and delivery evidence.

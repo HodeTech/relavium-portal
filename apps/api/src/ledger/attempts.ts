@@ -39,6 +39,7 @@ function reserve(b: Book, c: Input<"reserve">, now: number) {
       JSON.stringify(c.maximum) === JSON.stringify(prev.request.maximum) &&
         c.maxUSD === prev.request.maxUSD &&
         c.cache === prev.request.cache &&
+        c.series === prev.request.series &&
         c.route.model === prev.request.route.model &&
         c.route.mode === prev.request.route.mode &&
         c.route.deployment === prev.request.route.deployment &&

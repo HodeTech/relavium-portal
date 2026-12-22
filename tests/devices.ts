@@ -180,6 +180,46 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   );
   assert.ok(access);
   assert.deepEqual(waits, [5, 5, 10, 20]);
+  services.ledger = true;
+  const personal = await view();
+  assert.ok(personal.usage);
+  const inspect = () => host({ action: "limits", version: "usage-1", scope, token: access });
+  const { asOf, ...initialUsage } = personal.usage;
+  const linked = await (await inspect()).json();
+  assert.deepEqual({ ...linked, asOf }, personal.usage);
+  assert.equal(
+    (
+      await host({
+        action: "limits",
+        version: "usage-1",
+        scope: crypto.randomUUID(),
+        token: access,
+      })
+    ).status,
+    403,
+  );
+  const change = {
+    action: "spending",
+    version: "usage-1",
+    consent: "change-control",
+    expected: 1,
+    revision: personal.revision,
+    scope,
+    operation: crypto.randomUUID(),
+    change: { control: "extra", enabled: true },
+  };
+  assert.equal((await request(change, other)).status, 409);
+  const stale = { ...change, operation: crypto.randomUUID() };
+  const writes = await Promise.all([request(change, owner), request(change, owner)]);
+  assert.ok(writes.every((x) => x.ok));
+  assert.equal((await request(stale, owner)).status, 409);
+  assert.equal(
+    (await request({ ...change, change: { control: "extra", enabled: false } }, owner)).status,
+    409,
+  );
+  assert.equal((await (await inspect()).json()).extra, true);
+  assert.equal((await view()).usage?.revision, initialUsage.revision + 1);
+  delete services.ledger;
   tokens.push(access);
   let failures = 0;
   assert.equal(

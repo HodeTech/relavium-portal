@@ -12,6 +12,19 @@ import { useRef, useState } from "react";
 
 import { Catalog } from "./catalog.tsx";
 
+const alerts = {
+  normal: ["Below target.", "Hedefin altında."],
+  approaching: ["Approaching target.", "Hedefe yaklaşıldı."],
+  reached: ["Target reached.", "Hedefe ulaşıldı."],
+  exceeded: ["Target exceeded.", "Hedef aşıldı."],
+};
+function usd(parts: number, tr: boolean) {
+  return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 6,
+  }).format(parts / 24000000);
+}
 const labels = {
   "catalog.review": ["Review catalog", "Kataloğu incele"],
   "catalog.publish": ["Publish catalog", "Kataloğu yayınla"],
@@ -287,6 +300,69 @@ function Console({
           ))}
         </select>
       </label>
+      {user.budget && (
+        <section>
+          <h2>{tr ? "Free maliyeti" : "Free costs"}</h2>
+          <p>
+            {tr ? "Bu ay" : "This month"} · {usd(user.budget.sums.free, tr)} /{" "}
+            {usd(user.budget.target, tr)} · {tr ? "Ay sonu tahmini" : "Projected"}{" "}
+            {usd(user.budget.projected, tr)}
+          </p>
+          <p role="status">
+            {alerts[user.budget.alert][index]}{" "}
+            {tr ? "Kayıt ve kullanım açık kalır." : "Sign-up and access remain open."}
+          </p>
+          {user.budget.incidents.map((item) => (
+            <section key={item.incident}>
+              <h3>
+                {tr ? "Tekrarlanan istekler" : "Repeated requests"} · {item.incident}
+              </h3>
+              <p>
+                {item.scope} · {tr ? "Olay anındaki risk" : "Exposure at review"}{" "}
+                {usd(item.atRisk * 24, tr)}
+              </p>
+              <p>
+                {tr
+                  ? "İstekleri ve bekleyen işlemleri doğrulayın. Onay bu hesabı yeniden açar."
+                  : "Verify requests and outstanding work. Confirmation resumes this account."}
+              </p>
+              {(["false-positive", "loop-stopped"] as const).map((reason) => (
+                <button
+                  disabled={busy}
+                  key={reason}
+                  type="button"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `${tr ? "Erişimi yeniden aç" : "Restore access"} · ${item.incident}`,
+                      )
+                    )
+                      void refresh(
+                        {
+                          action: "resolve",
+                          actor: user.actor,
+                          revision: user.revision,
+                          scope: item.scope,
+                          incident: item.incident,
+                          reason,
+                        },
+                        tr ? "İnceleme tamamlandı." : "Review completed.",
+                      );
+                  }}
+                >
+                  {reason === "false-positive"
+                    ? tr
+                      ? "Yanlış alarm"
+                      : "False positive"
+                    : tr
+                      ? "Döngü durduruldu"
+                      : "Loop stopped"}
+                </button>
+              ))}
+            </section>
+          ))}
+        </section>
+      )}
       {user.catalog && (
         <Catalog
           elapsed={elapsed}

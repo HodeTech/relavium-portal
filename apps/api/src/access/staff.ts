@@ -1,6 +1,7 @@
 import { capability, type StaffChange, staffAction, staffView } from "@portal/contracts/staff";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { report, resolve } from "../ledger/desks.ts";
 import { catalogView, moderate } from "../publication/store.ts";
 import { admin } from "./auth.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
@@ -165,6 +166,7 @@ export async function staff(
         actor,
         owner,
         revision,
+        budget: owner && services.ledger ? await report(db, login.session.id) : undefined,
         catalog: services.catalogDesk ? await catalogView(db, actor, owner, revision) : undefined,
         expires: login.session.expiresAt.getTime(),
         resources: owner
@@ -190,6 +192,11 @@ export async function staff(
           : [],
       }),
     );
+  }
+  if (input.action === "resolve") {
+    if (!services.ledger || !owner || input.actor !== actor) return refuse();
+    if (input.revision !== revision) return refuse("conflict", 409);
+    return resolve(db, actor, login.session.id, input);
   }
   if (input.action === "signin") return refuse("conflict", 409);
   // A staff operation has a single meaning across both journals under the policy lock.

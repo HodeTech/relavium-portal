@@ -29,7 +29,7 @@ DECLARE person text; purpose name;
 BEGIN
  purpose:=CASE
  WHEN action IN ('term','renew','pause','restore','policy') THEN 'p_account'
- WHEN action='grant' THEN 'p_worker'
+ WHEN action IN ('grant','isolate') THEN 'p_worker'
  WHEN action IN ('purchase','file','refund') THEN 'p_receipts'
  WHEN action='correct' THEN 'p_correct'
  WHEN action IN ('inspect','repair','reserve','dispatch','sent','void','cancel','settle') THEN 'p_gateway'
@@ -51,6 +51,9 @@ CREATE FUNCTION metering.check_writer() RETURNS trigger LANGUAGE plpgsql SECURIT
 SET search_path=pg_catalog,pg_temp AS $$
 DECLARE item jsonb:=NEW.body::jsonb; op text:=item#>>'{input,type}';
 BEGIN
+ -- Only the authenticated routines in 011 can write from the private desks.
+ IF (session_user='p_identity' AND op IN ('policy','term'))
+    OR (session_user='p_staff' AND op='release') THEN RETURN NEW; END IF;
  IF op IS NULL OR op IN ('inspect','repair') OR NOT metering.authorize(NEW.scope,(item#>>'{input,device}')::uuid,op)
  OR item->>'actor' IS DISTINCT FROM coalesce(item#>>'{input,device}',session_user::text)
  THEN RAISE insufficient_privilege; END IF;

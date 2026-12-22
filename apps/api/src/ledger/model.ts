@@ -1,10 +1,13 @@
+import { planName as plans, preference } from "@portal/contracts/access";
+
+export { plans };
+
 import { positive, ref } from "@portal/contracts";
 import { z } from "zod";
 import { type Tariff, tariff, usage } from "../publication/rates.ts";
 
 export const day = 86_400_000;
 export const time = z.int().positive().max(4_000_000_000_000);
-export const plans = z.enum(["Free", "One", "Plus", "Pro", "Ultra", "Max"]);
 export type Plan = z.infer<typeof plans>;
 const o = z.strictObject;
 const kind = z.literal;
@@ -13,11 +16,6 @@ const adjustment = z
   .regex(/^(0|[1-9]\d{0,6})\.\d{6,7}$/)
   .refine((x) => units(x) > 0);
 const money = positive.refine((x) => x.length <= 14);
-export const preference = z.discriminatedUnion("control", [
-  o({ control: kind("extra"), enabled: z.boolean() }),
-  o({ control: kind("daily"), capUSD: money.nullable() }),
-  o({ control: kind("fallback"), enabled: z.boolean(), monthlyUSD: money.nullable() }),
-]);
 const route = o({
   model: ref,
   deployment: ref,
@@ -65,9 +63,22 @@ export const command = z.discriminatedUnion("type", [
     amountUSD: adjustment,
     reason: kind("meter-error"),
   }),
+  o({
+    type: kind("isolate"),
+    incident: z.uuid(),
+    profile: kind("runaway-fixture-1"),
+    loop: ref,
+    evidence: z.array(ref).length(3),
+  }),
+  o({
+    type: kind("release"),
+    incident: z.uuid(),
+    reason: z.enum(["false-positive", "loop-stopped"]),
+  }),
   o({ type: kind("policy"), expected: z.int().positive(), change: preference }),
   o({
     type: kind("reserve"),
+    series: ref.optional(),
     ...attempt,
     device: z.uuid(),
     route,
@@ -139,6 +150,8 @@ export function empty() {
     term: undefined as Term | undefined,
     paused: undefined as { term: Term; since: number } | undefined,
     terms: new Set<string>(),
+    incident: null as string | null,
+    reviewed: new Set<string>(),
     effects: new Map<string, { intent: string; id: string }>(),
     origins: new Set<string>(),
     proofs: new Set<string>(),

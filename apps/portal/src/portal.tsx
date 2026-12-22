@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "
 import { Account, SignIn } from "./account.tsx";
 import { Brand, Icon } from "./art.tsx";
 import { Devices, Warning } from "./devices.tsx";
+import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
 import { Guide, Info, Usage } from "./pages.tsx";
 import "./customer.css";
@@ -282,8 +283,24 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                     <Usage
                       {...controls}
                       navigate={navigate}
-                      summary={sample?.summary}
-                      activity={sample?.activity}
+                      summary={
+                        sample?.summary ??
+                        (user.usage && (
+                          <Allowances user={user} data={user.usage} busy={busy} refresh={refresh} />
+                        ))
+                      }
+                      activity={
+                        sample?.activity ??
+                        (user.usage && (
+                          <Spending
+                            key={`${user.scope}-${user.usage.revision}-${user.revision}`}
+                            user={user}
+                            data={user.usage}
+                            busy={busy}
+                            refresh={refresh}
+                          />
+                        ))
+                      }
                     />
                   ) : (
                     <Info area={area} tr={tr} busy={busy} navigate={navigate} />

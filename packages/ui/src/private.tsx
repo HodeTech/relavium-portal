@@ -91,6 +91,7 @@ async function send(path: "account" | "staff", body: Action) {
   const input = command.data;
   if (input.action === "view") return data;
   const schema =
+    input.action === "resolve" ||
     input.action === "save" ||
     input.action === "assign" ||
     input.action === "exercise" ||
@@ -179,6 +180,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           signedIn = true;
           peers.current?.postMessage("reset");
         }
+        if (body?.action === "spending") peers.current?.postMessage("reset");
         if (read) await apply();
         if (!current()) return;
         if (!background) setDone(success);

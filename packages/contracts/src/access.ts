@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { limits, planName, preference } from "./limits.ts";
+
+export { type Limits, limits, planName, preference, readLimits } from "./limits.ts";
+
 import { accountInventory } from "./catalog.ts";
 export const language = z.enum(["en", "tr"]);
 export type Language = z.infer<typeof language>;
@@ -27,7 +31,8 @@ export const devicePage = z.strictObject({
 export const accountView = z.strictObject({
   email: mailbox,
   scope: z.uuid(),
-  plan: z.literal("Free"),
+  plan: planName,
+  usage: limits.optional(),
   catalogEnabled: z.literal(true).optional(),
   inventory: accountInventory
     .extend({ observedAt: z.int().positive() })
@@ -57,6 +62,15 @@ export const customerAction = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("login"), issuer, language }),
   z.strictObject({ action: z.literal("link"), issuer, ...owned }),
+  z.strictObject({
+    action: z.literal("spending"),
+    version: z.literal("usage-1"),
+    consent: z.literal("change-control"),
+    operation: z.uuid(),
+    expected: z.int().positive(),
+    change: preference,
+    ...owned,
+  }),
   z.strictObject({ action: z.literal("preferences"), currency, language, ...owned }),
   z.strictObject({
     action: z.literal("review"),
@@ -105,6 +119,7 @@ export const customerReplies = {
   verify: signedIn,
   send: z.strictObject({ sent: z.literal(true) }),
   link: z.strictObject({ linked: z.literal(true) }),
+  spending: z.strictObject({ saved: z.literal(true), revision: z.int().positive() }),
   preferences: z.strictObject({ saved: z.literal(true) }),
   review,
   devices: devicePage,
@@ -132,6 +147,12 @@ export const hostAction = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("cancel"), ...proof }),
   z.strictObject({ action: z.literal("rotate"), ...token }),
+  z.strictObject({
+    action: z.literal("limits"),
+    ...token,
+    scope: z.uuid(),
+    version: z.literal("usage-1"),
+  }),
   z.strictObject({ action: z.literal("check"), ...token }),
   z.strictObject({
     action: z.literal("admit"),

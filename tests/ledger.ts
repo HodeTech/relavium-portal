@@ -3,7 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import postgres from "postgres";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
+import { staffView } from "../packages/contracts/src/staff.ts";
 import { environment } from "./environment.ts";
+import { sessionCookie } from "./fixtures/identity.ts";
 import {
   dispatch,
   enable,
@@ -16,6 +18,8 @@ import {
 } from "./fixtures/ledger.ts";
 import { mirror } from "./fixtures/mirror.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
+import { directory } from "./fixtures/staff.ts";
+import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
 
 const { socket } = environment();
@@ -43,7 +47,7 @@ async function seed(person: string) {
     await root`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values(${id},${person},${id},now()+interval '1 hour',now(),now())`;
     await root`insert into identity.connection(principal,label,challenge,proof,session_id) values(${person},'sample',gen_random_uuid(),gen_random_uuid()::text::bytea,${id})`;
   }
-  for (const purpose of ["gateway", "account", "receipts", "correct"]) {
+  for (const purpose of ["gateway", "account", "receipts", "correct", "worker"]) {
     const login = `${person}_${purpose}`,
       role = `p_${purpose}`;
     await root`create role ${root(login)} login in role ${root(role)}`;
@@ -181,6 +185,7 @@ async function races() {
   const batch = Array.from({ length: 15 }, (_, i) =>
     request(i % 2 ? d : e, `burst-${i}`, 200000, now),
   );
+  for (const r of batch) r.series = "unattended";
   await Promise.all(batch.map((r) => aPro.record(pro, r.operation, r)));
   const [lead, ...rest] = batch;
   assert.ok(lead);
@@ -197,6 +202,61 @@ async function races() {
   assert.equal(group.five?.held, 3000000);
   assert.equal(group.five?.reset, now + 18000000);
   await assert.rejects(aPro.record(pro, "excess", request(d, "overspend", 500001, now)), /smaller/);
+  const alert = {
+    type: "isolate",
+    incident: crypto.randomUUID(),
+    profile: "runaway-fixture-1",
+    loop: "unattended",
+    evidence: batch.slice(0, 3).map((x) => x.attempt),
+  };
+  await assert.rejects(aPro.record(pro, "watch", alert));
+  await service("pro", "worker").record(pro, "watch", alert);
+  await assert.rejects(aPro.record(pro, "normal", request(d, "normal", 1, now)), /review/);
+  await root`insert into workforce.principal(id,name,email,owner,"emailVerified","createdAt","updatedAt")
+ select x,x,x||'@staff.invalid',x='owner',true,now(),now() from unnest(array['owner','staff']) x`;
+}
+async function staffReview() {
+  const staff = connect("p_staff");
+  pools.push(staff);
+  const office = directory(staff, undefined, false);
+  async function session(who: string) {
+    office.verify(who);
+    return sessionCookie(await office.request({ action: "signin" }), "staff");
+  }
+  const owner = await session("owner"),
+    other = await session("staff");
+  const current = async () =>
+    staffView.parse(await (await office.request({ action: "view" }, owner)).json());
+  const view = await current(),
+    alert = view.budget?.incidents[0];
+  assert.ok(alert);
+  assert.equal(alert.atRisk, 3000000);
+  const [sid] = await root`select id from workforce.session where "userId"='owner'`;
+  assert.ok(sid);
+  const [item] =
+    await staff`select metering.report(${sid.id},${epoch},${epoch + 86400000}) as report`;
+  assert.equal(item?.report.sums.purchased, 60000000);
+  assert.equal(item?.report.sums.free, 450000);
+  const command = {
+    action: "resolve",
+    revision: view.revision,
+    actor: "owner",
+    scope: alert.scope,
+    incident: alert.incident,
+    reason: "false-positive",
+  };
+  assert.equal((await office.request(command, other)).status, 403);
+  assert.equal(
+    (await office.request({ ...command, incident: crypto.randomUUID() }, owner)).status,
+    409,
+  );
+  const gateway = service("pro", "gateway");
+  await gateway.repair(alert.scope);
+  assert.equal((await gateway.inspect(alert.scope)).incident, alert.incident);
+  assert.ok((await office.request(command, owner)).ok);
+  assert.ok((await office.request(command, owner)).ok);
+  assert.equal((await current()).budget?.incidents.length, 0);
+  assert.equal((await gateway.inspect(alert.scope)).incident, null);
 }
 async function restore() {
   const [row] = await root`select scope from identity.member where principal='left'`;
@@ -230,13 +290,17 @@ async function restore() {
 try {
   if (process.argv[2] === "seed") {
     examples();
+    limitsSuite();
     for (const file of readdirSync("packages/database/migrations").sort()) {
       await root.unsafe(readFileSync(`packages/database/migrations/${file}`, "utf8")).simple();
     }
     await races();
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
-  } else await restore();
+  } else {
+    await restore();
+    await staffReview();
+  }
   console.log(
     "Private usage journal passed",
     process.argv[2],

@@ -1,6 +1,7 @@
 import { ref } from "@portal/contracts";
 import { z } from "zod";
 import { transition } from "./attempts.ts";
+import { allocation, intervene } from "./controls.ts";
 import { funds } from "./funds.ts";
 import {
   type Book,
@@ -112,6 +113,9 @@ export function apply(b: Book, { input: c, at, id }: Event) {
     b.effects.set(key, { intent, id });
   }
   switch (c.type) {
+    case "isolate":
+    case "release":
+      return intervene(b, c, at);
     case "term":
     case "renew":
     case "pause":
@@ -129,6 +133,7 @@ export function apply(b: Book, { input: c, at, id }: Event) {
       funds(b, c, at);
       return b.lots.get(c.lot);
     default: {
+      if (c.type === "reserve" || c.type === "dispatch") requireThat(!b.incident, "review");
       const a = transition(b, c, at);
       b.holdsRevision = b.seq;
       return {
@@ -140,6 +145,7 @@ export function apply(b: Book, { input: c, at, id }: Event) {
         sentPolicy: a.sentPolicy,
         parts: a.parts,
         actual: a.actual,
+        cost: allocation(b, a),
         receipt: a.settlement?.receipt,
         outcome: a.settlement?.outcome,
       };
