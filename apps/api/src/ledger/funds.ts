@@ -26,7 +26,7 @@ export function ordered(b: Book, now: number, except?: Attempt) {
     Array.from(b.lots.values())
       // replay() validates contiguous journal sequence. A lot enters this map
       // once, at its original posting. A duplicate never moves it.
-      .map((lot, posting) => ({ ...lot, posting }))
+      .map((lot, posting) => ({ ...lot, posting: b.individual ? posting : 0 }))
       .filter(
         (l) =>
           !l.refunded && !l.claim && l.issued <= now && (l.expires === null || now < l.expires),

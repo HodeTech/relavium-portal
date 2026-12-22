@@ -16,7 +16,7 @@ import {
 import { syntheticRate } from "./fixtures/rates.ts";
 
 const device = crypto.randomUUID();
-export function simulation(plan: Plan = "Free", start = epoch) {
+export function simulation(plan: Plan = "Free", start = epoch, legacy = false) {
   const rows: Entry[] = [];
   function book() {
     return replay(rows).book;
@@ -25,7 +25,7 @@ export function simulation(plan: Plan = "Free", start = epoch) {
     const b = book();
     const e = event.parse({
       version: "ledger-1",
-      rules: "individual-1",
+      ...(legacy ? {} : { rules: "individual-1" }),
       at,
       id: `event-${rows.length}`,
       actor: input && typeof input === "object" && "device" in input ? input.device : "fixture",
@@ -41,7 +41,15 @@ export function simulation(plan: Plan = "Free", start = epoch) {
     return book().attempts.get(r.attempt)?.actual;
   }
   write(term(plan, start));
-  return { book, write, run, rows };
+  return {
+    book,
+    write,
+    run,
+    rows,
+    switchRules: () => {
+      legacy = false;
+    },
+  };
 }
 function prices() {
   const s = simulation("Max");
@@ -191,16 +199,25 @@ function refunds() {
     assert.deepEqual(s.book().attempts.get(r.attempt)?.parts, [{ lot: "old", amount: 79999992 }]);
     if (result !== "abort") s.write(dispatch(r), epoch + 1);
     const claim = { lot: "old", claim: "file" };
-    s.write({ type: "file", ...claim }, epoch + 2);
+    const filed = epoch + 7 * day - 1000;
+    s.write({ type: "file", ...claim }, filed);
     const refund = { type: "refund", ...claim, reference: "refund" };
-    assert.throws(() => s.write(refund, epoch + 2));
+    assert.throws(() => s.write(refund, filed));
     if (result === "abort") {
-      s.write({ type: "cancel", ...target(r) }, epoch + 3);
+      s.write({ type: "cancel", ...target(r) }, filed + 2000);
       s.write(refund, epoch + 8 * day);
       s.write(refund, epoch + 8 * day);
       assert.throws(() => s.write({ ...refund, reference: "again" }, epoch + 8 * day));
     } else {
-      if (result === "consumed") s.write(settle(r), epoch + 3);
+      if (result === "consumed") {
+        s.write(settle(r, 833333), filed + 2000);
+        const old = s.book().lots.get("old");
+        assert.ok(old);
+        assert.equal(old.amount - old.spent, 180000008);
+        assert.equal(old.claim, undefined);
+      } else {
+        assert.equal(s.book().lots.get("old")?.claim, claim.claim);
+      }
       assert.throws(() => s.write(refund, epoch + 8 * day));
     }
   }

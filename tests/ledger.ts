@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { personal } from "../apps/api/src/ledger/desks.ts";
+import { event } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
@@ -204,14 +205,45 @@ async function races() {
   await service("funded", "receipts").record(funded, "early", purchase());
   const prior = await a.inspect(owner);
   await root.unsafe(readFileSync("packages/database/migrations/011-limits.sql", "utf8")).simple();
+  const identity = connect("p_identity");
+  pools.push(identity);
+  const legacy = await seed("legacy");
+  const anchor = epoch + 999;
+  const opening = event.parse({
+    version: "ledger-1",
+    id: "opening",
+    actor: "legacy",
+    at: anchor,
+    input: { ...term("Free", anchor), term: "personal", months: 1 },
+  });
+  const receipt = JSON.stringify({ id: "personal", plan: "Free", anchor, months: 1, paused: 0 });
+  await identity`select metering.write_entry(${legacy},'legacy',1,${JSON.stringify(opening)},${receipt})`;
   await root
     .unsafe(readFileSync("packages/database/migrations/012-activation.sql", "utf8"))
     .simple();
   assert.deepEqual(await a.inspect(owner), prior);
   // The deterministic projection can be replayed without a second effect.
   await root`select metering.attribute(j) from metering.journal j where j.result::jsonb->>'status'='settled'`;
-  const identity = connect("p_identity");
-  pools.push(identity);
+  const readOld = () =>
+    drizzle(identity).transaction((db) => personal(db, "legacy", legacy, "legacy"));
+  const [old, otherRead] = await Promise.all([readOld(), readOld()]);
+  assert.equal(old.sequence, 2);
+  assert.equal(otherRead.sequence, old.sequence);
+  assert.equal(old.effectiveAt, anchor);
+  const [unchanged] =
+    await root`select body,result from metering.journal where scope=${legacy} and sequence=1`;
+  assert.equal(unchanged?.body, JSON.stringify(opening));
+  assert.equal(unchanged?.result, receipt);
+  const again = JSON.stringify({
+    ...opening,
+    rules: "individual-1",
+    id: "second",
+    input: { type: "adopt" },
+  });
+  await assert.rejects(
+    identity`select metering.write_entry(${legacy},'legacy',3,${again},'{"rules":"individual-1"}')`,
+    { code: "42501" },
+  );
   const firstRead = () =>
     drizzle(identity).transaction((db) => personal(db, "funded", funded, "funded"));
   await assert.rejects(identity`select metering.activation(${funded},'right')`, { code: "42501" });
@@ -280,7 +312,7 @@ async function races() {
   );
   const group = windows(await aPro.inspect(pro), now);
   assert.equal(group.five?.held, 3000000);
-  assert.equal(group.five?.reset, now + 18000000);
+  assert.equal(group.five?.reset, now - (now % 1000) + 18000000);
   await assert.rejects(aPro.record(pro, "excess", request(d, "overspend", 500001, now)), /smaller/);
   const alert = {
     type: "isolate",

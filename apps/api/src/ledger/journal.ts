@@ -15,7 +15,7 @@ import {
   requireThat,
   time,
 } from "./model.ts";
-import { anniversary, valid } from "./windows.ts";
+import { anniversary, clock, valid } from "./windows.ts";
 
 export const event = z.strictObject({
   version: z.literal("ledger-1"),
@@ -32,7 +32,8 @@ function openFree(b: Book, id: string, anchor: number, months: number) {
   if (!b.individual) b.freeTerms.clear();
   const prior = b.individual ? b.free : undefined;
   b.freeTerms.add(id);
-  b.free = { id, plan: "Free", anchor: prior?.anchor ?? anchor, months, paused: 0 };
+  const start = b.individual ? (prior?.anchor ?? b.fixtureAnchor ?? anchor) : anchor;
+  b.free = { id, plan: "Free", anchor: start, months, paused: 0 };
   if (prior?.short !== undefined) b.free.short = prior.short;
   b.term = b.free;
 }
@@ -40,7 +41,8 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
   if (c.type === "restore") {
     requireThat(b.paused?.term.id === c.term);
     b.term = b.paused.term;
-    b.term.paused += at - b.paused.since;
+    const since = b.paused.since;
+    b.term.paused += (since % 1000 ? at : clock(b, at, b.term)) - since;
     b.paused = undefined;
     return;
   }
@@ -49,7 +51,7 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
     const t = current(b);
     requireThat(t.id === c.term && t.plan !== "Free" && valid(t, at));
     once(b.terms, c.free);
-    b.paused = { term: t, since: at };
+    b.paused = { term: t, since: clock(b, at, t) };
     openFree(b, c.free, at, 1);
     return;
   }
@@ -86,11 +88,16 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
       "term",
     );
   }
-  if (!b.term && !b.policy.at) b.policy.at = c.anchor;
+  const anchor = clock(b, c.anchor);
+  if (!b.term) {
+    if (!b.policy.at) b.policy.at = anchor;
+    // A paid-first synthetic history supplies its activation with the fixture.
+    if (c.calendar === "utc-clamp-fixture") b.fixtureAnchor = anchor;
+  }
   once(b.terms, c.term);
   b.cadence = c.months;
-  if (c.plan === "Free") openFree(b, c.term, c.anchor, c.months);
-  else b.term = { id: c.term, plan: c.plan, anchor: c.anchor, months: c.months, paused: 0 };
+  if (c.plan === "Free") openFree(b, c.term, anchor, c.months);
+  else b.term = { id: c.term, plan: c.plan, anchor, months: c.months, paused: 0 };
   requireThat(valid(current(b), at), "term");
 }
 function edit(b: Book, c: Input<"policy">, at: number) {
@@ -128,6 +135,7 @@ function economicKey(c: Event["input"]) {
 }
 export function apply(b: Book, { input: c, at, id, rules }: Event) {
   requireThat(!b.individual || rules, "rules");
+  if (c.type === "adopt") requireThat(rules && !b.individual && b.term, "rules");
   b.individual = rules === "individual-1";
   requireThat(at >= b.at, "clock");
   b.at = at;
@@ -143,6 +151,8 @@ export function apply(b: Book, { input: c, at, id, rules }: Event) {
     b.effects.set(key, { intent, id });
   }
   switch (c.type) {
+    case "adopt":
+      return { rules };
     case "isolate":
     case "release":
       return intervene(b, c, at);

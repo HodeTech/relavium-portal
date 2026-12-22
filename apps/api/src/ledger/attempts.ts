@@ -1,7 +1,7 @@
 import { basis, quote, type Tariff, usage } from "../publication/rates.ts";
 import { consume, select } from "./funds.ts";
 import { type Attempt, type Book, current, exact, type Input, once, requireThat } from "./model.ts";
-import { ceilings, included, shortStart } from "./windows.ts";
+import { ceilings, clock, included, shortStart } from "./windows.ts";
 
 function peak(rate: Tariff, r: Input<"reserve">) {
   const q = quote(rate, r.maximum);
@@ -114,11 +114,11 @@ function submit(b: Book, a: Attempt, c: Input<"dispatch">, now: number) {
   requireThat(JSON.stringify(parts) === JSON.stringify(a.parts), "payer");
   a.status = "unknown";
   a.candidate = now;
-  a.service = now - t.paused;
+  a.service = clock(b, now, t) - t.paused;
 }
 function sent(b: Book, a: Attempt) {
   requireThat(a.status === "unknown" && a.service !== undefined);
-  const free = b.individual && b.freeTerms.has(a.term) ? b.free : undefined;
+  const free = b.freeTerms.has(a.term) ? b.free : undefined;
   const t = free ?? (b.paused?.term.id === a.term ? b.paused.term : current(b));
   if (
     included(a) &&

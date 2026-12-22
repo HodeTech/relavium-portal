@@ -5,6 +5,8 @@ import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { day } from "../apps/api/src/ledger/model.ts";
 import { project } from "../apps/api/src/ledger/projection.ts";
 import { anniversary, shortMs, windows } from "../apps/api/src/ledger/windows.ts";
+import { usage } from "../apps/api/src/publication/rates.ts";
+import { readLimits } from "../packages/contracts/src/limits.ts";
 import {
   dispatch,
   enable,
@@ -47,10 +49,63 @@ function activation() {
   s.write({ type: "pause", term: "paid", free: "again" }, epoch + 6);
   assert.equal(windows(s.book(), epoch + 6).five?.used, 800);
   s.write({ type: "restore", term: "paid" }, epoch + 7);
-  const end = anniversary(epoch + 1, 12) + 4;
+  const end = anniversary(epoch, 12);
   s.write({ ...term("Free", end), term: "return" }, end);
   assert.equal(s.book().term?.anchor, epoch);
   assert.equal(windows(s.book(), end).monthly.used, 0);
+}
+
+function transitionHistory() {
+  for (const legacySettlement of [true, false]) {
+    const s = simulation("Free", epoch, true);
+    const r = request(device, "late", 18750);
+    s.write(r);
+    s.write(dispatch(r), epoch + 999);
+    s.write({ ...term("Plus", epoch + 1000), term: "paid" }, epoch + 1000);
+    if (!legacySettlement) s.switchRules();
+    s.write(settle(r), epoch + 2000);
+    s.switchRules();
+    const back = epoch + 3000;
+    s.write({ type: "pause", term: "paid", free: "return" }, back);
+    const end = epoch + 999 + shortMs;
+    const w = windows(s.book(), end - 1);
+    assert.equal(w.monthly.used, 18750);
+    assert.equal(w.five?.used, 18750);
+    assert.equal(w.five.reset, end);
+    assert.throws(() => s.write(request(device, "repeat", 1, back), back), /insufficient/);
+    assert.equal(windows(s.book(), end).available, 18750);
+  }
+  const s = simulation("Free", epoch, true);
+  s.write(purchase("z"));
+  s.write(purchase("a"));
+  s.write(enable);
+  const before = project(s.book(), scope, epoch);
+  assert.equal(before.extraReason, "order");
+  s.switchRules();
+  s.write({ type: "adopt" });
+  const after = project(s.book(), scope, epoch);
+  assert.equal(after.extraState, "allowed");
+  assert.deepEqual(readLimits(after, scope, before), after);
+  assert.throws(() => s.write({ type: "adopt" }), /rules/);
+}
+
+function precision() {
+  const s = simulation();
+  const at = epoch + 999;
+  const r = request(device, "last", 18750, at);
+  s.write(r, at);
+  s.write(dispatch(r), at);
+  const end = epoch + shortMs;
+  assert.equal(project(s.book(), scope, at).refreshAt, end);
+  s.write(settle(r), at);
+  assert.equal(windows(s.book(), end - 1).available, 0);
+  assert.equal(windows(s.book(), end).available, 18750);
+  assert.equal(s.book().attempts.get(r.attempt)?.candidate, at);
+  const paid = simulation("Plus", at);
+  paid.write({ type: "pause", term: "start", free: "paused" }, epoch + day + 1);
+  assert.equal(windows(paid.book(), epoch + day + 1).weekly?.reset, epoch + 7 * day);
+  paid.write({ type: "restore", term: "start" }, epoch + day + 2999);
+  assert.equal(windows(paid.book(), epoch + day + 2999).weekly?.reset, epoch + 7 * day + 2000);
 }
 
 function exactRates() {
@@ -60,7 +115,7 @@ function exactRates() {
   assert.ok(rate);
   r.route.rateUnit = "microCent";
   for (const prices of [rate.provider, rate.reference, rate.longContext]) {
-    for (const key of Object.keys(prices) as (keyof typeof prices)[]) prices[key] *= 100;
+    for (const key of usage.keyof().options) prices[key] *= 100;
   }
   // 25 × 0.12 micro-USD is integral, but a one-unit partial completion is not.
   rate.provider.input = 12;
@@ -206,7 +261,9 @@ function comparisons() {
   );
 }
 export function individualSuite() {
+  transitionHistory();
   activation();
+  precision();
   exactRates();
   funding();
   cadence();

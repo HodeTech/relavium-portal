@@ -24,6 +24,7 @@ function date(ms: number, tr: boolean) {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
+    fractionalSecondDigits: ms % 1000 ? 3 : undefined,
     timeZoneName: "short",
   });
 }

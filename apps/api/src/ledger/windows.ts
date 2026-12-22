@@ -19,6 +19,16 @@ export const ceilings: Record<Plan, [number, number | null, number | null]> = {
   Ultra: [50000000, 25000000, null],
   Max: [100000000, null, null],
 };
+// Keep legacy fractional boundaries exact. New entitlement clocks use UTC
+// seconds. Dispatch timestamps, proof and tariff checks retain full precision.
+export function clock(b: Book, at: number, term?: Term) {
+  if (
+    !b.individual ||
+    (term && (term.anchor % 1000 || term.paused % 1000 || (term.short ?? 0) % 1000))
+  )
+    return at;
+  return at - (at % 1000);
+}
 export function anniversary(anchor: number, n: number) {
   const d = new Date(anchor);
   const date = d.getUTCDate();

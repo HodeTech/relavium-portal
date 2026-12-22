@@ -46,6 +46,9 @@ export async function personal(db: DB, owner: string, scope: string, sid: string
       now,
       sid,
     );
+  } else if (!h.book.individual) {
+    // A new tie decision must never contradict a cached usage-1 at the same sequence.
+    await append(db, scope, h, owner, `adopt-${crypto.randomUUID()}`, { type: "adopt" }, now, sid);
   }
   return project(h.book, scope, now);
 }
