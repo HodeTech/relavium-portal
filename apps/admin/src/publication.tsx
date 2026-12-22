@@ -1,4 +1,4 @@
-import { type Desk, freshnessMs } from "@portal/contracts/catalog";
+import { type Desk, freshnessMs, picks as priorities } from "@portal/contracts/catalog";
 import { useEffect, useState } from "react";
 import type { DeskProps } from "./catalog.tsx";
 
@@ -230,9 +230,10 @@ function Editor({ data, busy, tr, send, report: r }: Props) {
 
   const paid = tr ? "Ücretli" : "Paid";
   const allPaid = tr ? "Tüm ücretli planlar" : "All paid plans";
-  const tasks = tr
-    ? ["Hız", "Günlük işler", "Karmaşık işler"]
-    : ["Speed", "Everyday", "Complex work"];
+  const labels = tr
+    ? { speed: "Hız", everyday: "Günlük işler", complex: "Karmaşık işler" }
+    : { speed: "Speed", everyday: "Everyday", complex: "Complex work" };
+  const tasks = priorities.map((key) => labels[key]);
   return (
     <>
       {r.staged && (

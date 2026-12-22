@@ -212,7 +212,11 @@ export function Models({ data, tr, refresh, skip, busy }: Props) {
             >
               <summary>
                 <strong>{model.name}</strong>{" "}
-                {model.pick && <span>{ranks[model.pick][index]}</span>}
+                {model.pick && (
+                  <span>
+                    {tr ? "Önerilen" : "Recommended"} · {ranks[model.pick][index]}
+                  </span>
+                )}
                 <small>{accessLabels[model.access][index]}</small>
               </summary>
               <p>

@@ -819,7 +819,7 @@ async function adminBrowser(browser) {
   await login(worker, "staff", true);
   await owner.page.getByRole("heading", { name: "Model review" }).waitFor();
   await owner.page.getByText("64,000", { exact: true }).waitFor();
-  await owner.page.getByText("Unavailable · flash").waitFor();
+  await owner.page.getByText("Withdrawn · flash").waitFor();
   assert.equal(await worker.page.getByRole("heading", { name: "Model incelemesi" }).count(), 0);
   const reason = owner.page.getByLabel("Reason for action");
   await reason.selectOption("access-review");
@@ -828,6 +828,7 @@ async function adminBrowser(browser) {
   await owner.page.getByRole("heading", { name: "Model incelemesi" }).waitFor();
   await owner.page.getByText("64.000", { exact: true }).waitFor();
   await owner.page.getByText("16. sürümü onayla").waitFor();
+  await owner.page.getByText("Geri çekilenler · flash").waitFor();
   await owner.page.getByText(/İşlem kapsamı · Model catalog/).waitFor();
   await owner.page.getByText(/Dağıtım incelemeleri/).click();
   await owner.fits();

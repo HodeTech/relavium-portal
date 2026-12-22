@@ -92,17 +92,21 @@ export function Catalog({
         {labels[data.status][index]}
       </p>
       <p>
-        {tr ? "Son onay" : "Last approval"} {data.approved || "—"} ·{" "}
+        {tr ? "Son onaylanan sürüm" : "Last approved revision"} {data.approved || "—"} ·{" "}
         {tr ? "Son işlem" : "Last action"} {date(data.effective)}
       </p>
       <p>
         {tr ? "Son kontrol" : "Last checked"} {date(data.checked)} ·{" "}
         {tr ? "Toplam kaçırılan bildirim" : "Total missed notifications"} {data.missed}
       </p>
-      {(data.withdrawn.length > 0 || data.suspended.length > 0) && (
+      {data.withdrawn.length > 0 && (
         <p className="warn">
-          {tr ? "Kullanılamıyor" : "Unavailable"} ·{" "}
-          {[...new Set([...data.withdrawn, ...data.suspended])].join(", ")}
+          {tr ? "Geri çekilenler" : "Withdrawn"} · {data.withdrawn.join(", ")}
+        </p>
+      )}
+      {data.suspended.length > 0 && (
+        <p className="warn">
+          {tr ? "Askıya alınanlar" : "Suspended"} · {data.suspended.join(", ")}
         </p>
       )}
       {data.recheck && (
