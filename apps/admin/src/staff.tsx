@@ -8,7 +8,7 @@ import {
   staffView,
 } from "@portal/contracts/staff";
 import { Frame, useWorkspace } from "@portal/ui/private";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Catalog } from "./catalog.tsx";
 
@@ -259,6 +259,15 @@ function Console({
   clearStatus: () => void;
 }>) {
   const [why, setWhy] = useState("");
+  useEffect(() => {
+    if (busy || !user.budget) return;
+    const delay = user.budget.end - user.budget.asOf - elapsed();
+    const timer = window.setTimeout(
+      () => void refresh(),
+      Math.min(2147483647, Math.max(200, delay)),
+    );
+    return () => window.clearTimeout(timer);
+  }, [busy, user.budget, elapsed, refresh]);
   const index = tr ? 1 : 0;
   const send = (command: Operation) => {
     const result = reason.safeParse(why);
@@ -304,9 +313,13 @@ function Console({
         <section>
           <h2>{tr ? "Free maliyeti" : "Free costs"}</h2>
           <p>
-            {tr ? "Bu ay" : "This month"} · {usd(user.budget.sums.free, tr)} /{" "}
-            {usd(user.budget.target, tr)} · {tr ? "Ay sonu tahmini" : "Projected"}{" "}
-            {usd(user.budget.projected, tr)}
+            {new Date(user.budget.asOf).toLocaleString(tr ? "tr-TR" : "en-US", {
+              timeZone: "UTC",
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}{" "}
+            UTC · {usd(user.budget.sums.free, tr)} / {usd(user.budget.target, tr)} ·{" "}
+            {tr ? "Ay sonu tahmini" : "Projected"} {usd(user.budget.projected, tr)}
           </p>
           <p role="status">
             {alerts[user.budget.alert][index]}{" "}

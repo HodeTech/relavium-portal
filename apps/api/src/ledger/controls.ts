@@ -18,7 +18,15 @@ export function exposure(b: Book, now: number) {
 export function intervene(b: Book, c: Input<"isolate" | "release">, at: number) {
   if (c.type === "release") {
     requireThat(b.incident === c.incident);
+    if (c.reason === "loop-stopped")
+      requireThat(
+        !Array.from(b.attempts.values()).some(
+          (a) => a.status === "reserved" && a.request.series === b.isolatedLoop,
+        ),
+        "queued",
+      );
     b.incident = null;
+    b.isolatedLoop = null;
     return { closed: c.incident, reason: c.reason };
   }
   const today = Math.floor(at / day) * day;
@@ -39,6 +47,7 @@ export function intervene(b: Book, c: Input<"isolate" | "release">, at: number) 
   requireThat(amount.total >= 30000, "exposure");
   once(b.origins, `incident/${c.incident}`);
   b.incident = c.incident;
+  b.isolatedLoop = c.loop;
   return { escalate: c.incident, amount };
 }
 
@@ -78,6 +87,7 @@ export function portfolio(
     version: "portfolio-1" as const,
     start,
     end,
+    asOf: now,
     target,
     projected,
     alert,

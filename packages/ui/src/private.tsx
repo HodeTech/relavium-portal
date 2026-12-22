@@ -164,7 +164,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         const raw = await send(path, { action: "view" });
         if (!current()) return;
         const value = decode(raw, last.current);
-        last.current = value;
+        if (path === "account") last.current = value;
         setElapsed(() => timer);
         setUser(value);
         if (value.language) setLang(value.language);
@@ -202,10 +202,13 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         }
         if (background && !body && reason === "unavailable") return false;
         if (reason === "session") {
+          last.current = undefined;
           setUser(null);
           if (!body) return;
-        } else if (!body) setUser(undefined);
-        else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
+        } else if (!body) {
+          last.current = undefined;
+          setUser(undefined);
+        } else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           try {
             await apply();
             if (current() && ["login", "verify", "signin"].includes(body.action)) {
@@ -215,6 +218,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           } catch (readError) {
             if (!current()) return;
             const signedOut = readError instanceof Error && readError.message === "session";
+            last.current = undefined;
             setUser(signedOut ? null : undefined);
             if (signedOut && body.action === "signout") return;
             // A sign-in refusal is expected to leave the browser signed out.
@@ -238,6 +242,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     };
     const clear = () => {
       generation.current++;
+      last.current = undefined;
       setUser(undefined);
       setDone("");
       setError("");
@@ -285,6 +290,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     };
   }, [refresh, user, busy]);
   function signout() {
+    last.current = undefined;
     setUser(undefined);
     peers.current?.postMessage("clear");
     void refresh({ action: "signout" }, "", false)

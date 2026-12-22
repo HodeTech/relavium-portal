@@ -75,12 +75,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   useLayoutEffect(() => {
     const live = user?.usage;
     if (!live || busy || checking) return;
-    const times = [
-      live.daily.reset,
-      live.monthly.reset,
-      ...Object.values(live.windows).map((w) => w?.reset ?? Infinity),
-    ];
-    const delay = Math.min(...times) - live.asOf - state.elapsed();
+    const delay = live.refreshAt - live.asOf - state.elapsed();
     const timer = window.setTimeout(() => void refresh(), Math.max(200, delay));
     return () => window.clearTimeout(timer);
   }, [user, busy, checking, state.elapsed, refresh]);
@@ -287,7 +282,13 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   ) : area === "account" ? (
                     <Account state={state} preferences={preferences} />
                   ) : area === "setup" ? (
-                    <Guide tr={tr} busy={busy} navigate={navigate} />
+                    <Guide
+                      plan={user.plan}
+                      active={user.usage?.active ?? true}
+                      tr={tr}
+                      busy={busy}
+                      navigate={navigate}
+                    />
                   ) : area === "models" ? (
                     <Models
                       key={user.scope}
@@ -322,7 +323,14 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       }
                     />
                   ) : (
-                    <Info area={area} tr={tr} busy={busy} navigate={navigate} />
+                    <Info
+                      plan={user.plan}
+                      active={user.usage?.active ?? true}
+                      area={area}
+                      tr={tr}
+                      busy={busy}
+                      navigate={navigate}
+                    />
                   )}
                 </>
               )}

@@ -28,6 +28,7 @@ function date(ms: number, tr: boolean) {
 }
 const nextLabel = {
   included: ["Included usage", "Paket kullanımı"],
+  mixed: ["Credits and purchased balance", "Kredi ve satın alınan bakiye"],
   purchased: ["Purchased balance", "Satın alınan bakiye"],
   promotion: ["Promotional credit", "Promosyon kredisi"],
   goodwill: ["Goodwill credit", "Hediye kredisi"],
@@ -39,6 +40,27 @@ const nextLabel = {
   wait: [
     "Pending · Check again before continuing",
     "Beklemede · Devam etmeden önce tekrar kontrol edin",
+  ],
+};
+const blocks = {
+  expired: ["Your plan expired.", "Plan süreniz sona erdi."],
+  review: ["Your account is under review.", "Hesabınız incelemede."],
+  daily: ["The remaining daily limit is too low.", "Kalan günlük limit yetersiz."],
+  order: ["The order of purchased funds needs review.", "Bakiye kullanım sırası incelenmeli."],
+  balance: [
+    "There is too little available purchased balance.",
+    "Kullanılabilir satın alınmış bakiye yetersiz.",
+  ],
+  plan: [
+    "Fallback is only available on Free.",
+    "Bu seçenek yalnızca Free planında kullanılabilir.",
+  ],
+  extra: ["Extra Usage is off or paused.", "Ek Kullanım kapalı veya duraklatıldı."],
+  monthly: ["The remaining monthly limit is too low.", "Kalan aylık limit yetersiz."],
+  exhausted: ["Your included allowance is exhausted.", "Paket kullanım hakkınız tükendi."],
+  pending: [
+    "Included usage is pending confirmation.",
+    "Paket kullanımınızın doğrulanması bekleniyor.",
   ],
 };
 export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
@@ -116,6 +138,14 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
           {tr ? "Yenile" : "Refresh"}
         </button>
       </div>
+      {data.extra &&
+        (data.next === "goodwill" || data.next === "promotion" || data.next === "mixed") && (
+          <p>
+            {tr
+              ? "Kredileri aşan tutar, belirlediğiniz limitler içinde satın alınan bakiyeden düşülebilir."
+              : "Costs above your credits may use purchased funds within your spending limits."}
+          </p>
+        )}
       {data.safety === "review" && (
         <p role="status">
           {tr
@@ -250,11 +280,10 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
         <legend>
           {extra} · {data.extra ? on : off}
         </legend>
-        {data.extraState === "blocked" && (
+        {data.extraReason && (
           <p>
-            {tr
-              ? "Harcama duraklatıldı. Bakiyeyi, günlük limiti ve hesap durumunu kontrol edin."
-              : "Spending paused. Check your balance, daily limit and account status."}
+            {tr ? "Ek Kullanım duraklatıldı." : "Extra Usage paused."}{" "}
+            {blocks[data.extraReason][tr ? 1 : 0]}
           </p>
         )}
         <p>
@@ -294,11 +323,10 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
                 ? "Paket hakkı varken uygun ücretsiz modeller yanıt vermezse, Ek Kullanım izniyle ücretli modele geçilebilir. Bu aylık limit yalnızca otomatik geçişleri kapsar."
                 : "When included capacity remains but Free options are unavailable, Extra Usage can fund an automatic switch. This monthly limit covers automatic switches only."}
             </p>
-            {data.fallbackState === "blocked" && (
+            {data.fallbackReason && (
               <p>
-                {tr
-                  ? "Ek Kullanım veya harcama limitleri nedeniyle geçiş duraklatıldı."
-                  : "Fallback paused by Extra Usage settings or spending limits."}
+                {tr ? "Otomatik geçiş duraklatıldı." : "Fallback paused."}{" "}
+                {blocks[data.fallbackReason][tr ? 1 : 0]}
               </p>
             )}
             {summary(data.monthly, tr)}
@@ -333,22 +361,28 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
       {intent && (
         <div className="spend-review">
           <h3>{tr ? "Değişikliği inceleyin" : "Review change"}</h3>
-          <p>
+          <p id="review-amount">
             {user.email} · {changeText}
           </p>
-          <p>
+          <p id="review-effect">
             {tr
               ? "Hemen uygulanır. Mevcut harcama ve bekleyen işlemler korunur."
               : "Applies immediately. Existing spending and pending requests stay recorded."}
           </p>
           <div className="row">
-            <button type="button" ref={confirm} onClick={cancel}>
+            <button
+              type="button"
+              ref={confirm}
+              aria-describedby="review-amount review-effect"
+              onClick={cancel}
+            >
               {tr ? "Vazgeç" : "Cancel"}
             </button>
             <button
               type="button"
               className="primary"
               disabled={busy}
+              aria-describedby="review-amount review-effect"
               onClick={() => void save(intent)}
             >
               {tr ? "Değişikliği onayla" : "Confirm change"}

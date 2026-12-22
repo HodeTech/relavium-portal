@@ -77,7 +77,7 @@ export function funds(
   l.refunded = c.reference;
 }
 
-function allocate(lots: (Lot & { free: number })[], amount: number) {
+export function allocate(lots: (Lot & { free: number })[], amount: number) {
   const parts: Part[] = [];
   for (const [i, l] of lots.entries()) {
     const next = lots[i + 1];

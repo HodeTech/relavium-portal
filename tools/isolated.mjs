@@ -31,7 +31,8 @@ let safeToRemove = true;
 let recoveryPending = false;
 const { run, interrupted, dispose } = children(env);
 function execute(file, ...args) {
-  return run(bun, ["--no-env-file", "--no-install", file, ...args]);
+  const scale = file === "tests/ledger.ts" && args.includes("--portfolio");
+  return run(bun, ["--no-env-file", "--no-install", file, ...args], {}, scale ? 300000 : undefined);
 }
 
 async function database(test) {

@@ -9,6 +9,7 @@ import {
   dispatch,
   enable,
   epoch,
+  grant,
   purchase,
   request,
   settle,
@@ -46,11 +47,17 @@ function presentation() {
   upgrade.write({ ...term("Plus", epoch + 1), term: "upgrade" }, epoch + 1);
   const after = project(upgrade.book(), scope, epoch + 1);
   assert.deepEqual(readLimits(after, scope, before), after);
+  assert.equal(project(small.book(), scope, epoch + 1).extraReason, "order");
+  assert.equal(readLimits({ ...full, actions: ["continue"] }, scope), "unsupported");
   const expired = project(simulation("Plus").book(), scope, Date.UTC(2025, 0, 31, 9));
   assert.equal(expired.active, false);
   assert.equal(expired.windows.monthly, null);
   assert.equal(
-    readLimits({ ...near, asOf: near.asOf + 1, extra: true, extraState: "blocked" }, scope, near),
+    readLimits(
+      { ...near, asOf: near.asOf + 1, extra: true, extraState: "blocked", extraReason: "balance" },
+      scope,
+      near,
+    ),
     "stale",
   );
   assert.equal(
@@ -72,6 +79,42 @@ function presentation() {
     assert.equal(v.daily.remaining, null);
   }
 }
+function fundingPreview() {
+  const s = simulation();
+  s.write(enable);
+  s.write(purchase("tiny", "0.000001"));
+  s.write({ type: "policy", expected: 2, change: { control: "daily", capUSD: "0.000001" } });
+  s.write(grant("gift", "goodwill", 1, "0.000002"));
+  const at = epoch + day - 1000;
+  s.run(request(device, "spent", 18750, at, "eligible", 3), at);
+  const before = project(s.book(), scope, at);
+  assert.equal(before.refreshAt, epoch + day);
+  assert.equal(before.next, "mixed");
+  assert.equal(before.extraState, "allowed");
+  assert.equal(
+    readLimits(
+      { ...before, asOf: at + 1, balances: { ...before.balances, purchased: 40 } },
+      scope,
+      before,
+    ),
+    "stale",
+  );
+  const expired = project(s.book(), scope, epoch + day);
+  assert.equal(expired.next, "stop");
+  assert.deepEqual(readLimits(expired, scope, before), expired);
+  assert.deepEqual(s.run(request(device, "split", 1, at, "eligible", 3), at)?.parts, [
+    { lot: "gift", amount: 20 },
+    { lot: "tiny", amount: 4 },
+  ]);
+  const u = simulation();
+  const r = request(device, "unclear", 100);
+  u.write(r);
+  u.write(dispatch(r));
+  const unknown = project(u.book(), scope, epoch);
+  assert.deepEqual(unknown.lookup, target(r));
+  assert.equal(readLimits({ ...unknown, lookup: null }, scope), "unsupported");
+  assert.deepEqual(readLimits(unknown, scope, unknown), unknown);
+}
 function permissions() {
   const s = simulation();
   s.write(enable);
@@ -86,6 +129,18 @@ function permissions() {
   assert.throws(() => s.write(alternative()), /fallback/);
   fallback("3.000000");
   daily("5.000000");
+  const partial = request(device, "portion", 18749, epoch, "eligible", view().revision);
+  const last = request(device, "final", 1, epoch, "eligible", view().revision);
+  s.write(partial);
+  assert.equal(view().fallbackState, "allowed");
+  s.write(last);
+  assert.equal(view().next, "wait");
+  assert.equal(view().fallbackReason, "pending");
+  assert.equal(view().fallbackState, "blocked");
+  assert.throws(() => s.write(alternative()), /fallback/);
+  s.write({ type: "cancel", ...target(last) });
+  assert.equal(view().fallbackState, "allowed");
+  s.write({ type: "cancel", ...target(partial) });
   const no = alternative();
   no.route.freeUnavailable = false;
   assert.throws(() => s.write(no), /fallback/);
@@ -138,7 +193,14 @@ function behavior() {
   };
   assert.throws(() => s.write({ ...c, loop: "other" }), /evidence/);
   assert.equal(project(s.book(), scope, epoch).next, "included");
+  const queued = { ...request(device, "queued", 1), series: "task" };
+  s.write(queued);
   s.write(c);
+  assert.throws(
+    () => s.write({ type: "release", incident: c.incident, reason: "loop-stopped" }),
+    /queued/,
+  );
+  s.write({ type: "cancel", ...target(queued) });
   const next = request(device, "next", 1, epoch + day);
   assert.throws(() => s.write(next, epoch + day), /review/);
   const v = project(s.book(), scope, epoch + day);
@@ -192,6 +254,7 @@ function portfolioCheck() {
 }
 export function limitsSuite() {
   presentation();
+  fundingPreview();
   permissions();
   behavior();
   portfolioCheck();

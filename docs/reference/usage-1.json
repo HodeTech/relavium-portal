@@ -6,6 +6,8 @@
     "term": "start",
     "sequence": 4,
     "asOf": 1706691600000,
+    "refreshAt": 1706709600000,
+    "lookup": null,
     "windows": {
       "monthly": {
         "state": "active",
@@ -40,7 +42,9 @@
     "extra": false,
     "fallback": false,
     "extraState": "disabled",
+    "extraReason": null,
     "fallbackState": "disabled",
+    "fallbackReason": null,
     "daily": {
       "limitUSD": null,
       "paid": 0,
@@ -70,6 +74,8 @@
     "term": "start",
     "sequence": 7,
     "asOf": 1706691600000,
+    "refreshAt": 1706709600000,
+    "lookup": null,
     "windows": {
       "monthly": {
         "state": "active",
@@ -106,7 +112,9 @@
     "extra": false,
     "fallback": false,
     "extraState": "disabled",
+    "extraReason": null,
     "fallbackState": "disabled",
+    "fallbackReason": null,
     "daily": {
       "limitUSD": null,
       "paid": 0,

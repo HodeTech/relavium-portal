@@ -64,6 +64,7 @@ const budget = z.strictObject({
   version: z.literal("portfolio-1"),
   start: amount,
   end: amount,
+  asOf: amount,
   target: z.literal(12000000000),
   projected: amount,
   partsPerUSD: z.literal(24000000),

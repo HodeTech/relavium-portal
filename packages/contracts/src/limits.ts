@@ -56,6 +56,7 @@ const category = z.enum([
   "goodwill",
   "promotion",
   "purchased",
+  "mixed",
   "wait",
   "stop",
   "review",
@@ -64,9 +65,14 @@ export const limits = o({
   version: z.literal("usage-1"),
   scope: z.uuid(),
   plan: planName,
-  term: z.string().min(1).max(64),
+  term: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   sequence: pos,
   asOf: pos,
+  refreshAt: pos,
+  lookup: o({
+    operation: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+    attempt: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  }).nullable(),
   windows,
   active: z.boolean(),
   next: category,
@@ -79,7 +85,9 @@ export const limits = o({
   extra: z.boolean(),
   fallback: z.boolean(),
   extraState: state,
+  extraReason: z.enum(["expired", "review", "daily", "order", "balance"]).nullable(),
   fallbackState: state,
+  fallbackReason: z.enum(["plan", "extra", "monthly", "exhausted", "pending"]).nullable(),
   daily: cap,
   monthly: cap,
   balances: o({ purchased: n, goodwill: n, promotion: n }),
@@ -94,6 +102,11 @@ export const limits = o({
   )
     return false;
   if (x.safety === "review" && x.next !== "review") return false;
+  if (
+    (w.monthly && !["active", "exhausted"].includes(w.monthly.state)) ||
+    (w.weekly && !["active", "exhausted"].includes(w.weekly.state))
+  )
+    return false;
   if (!x.active && (x.next !== "review" || w.monthly || w.weekly || w.five)) return false;
   if (x.active) {
     if (
@@ -104,50 +117,74 @@ export const limits = o({
     if (!w.monthly?.reset || (w.weekly && !w.weekly.reset)) return false;
   }
   if (
+    (w.five?.state === "uncertain") !== !!x.lookup ||
+    x.refreshAt <= x.asOf ||
     x.effectiveAt > x.asOf ||
     [w.five?.reset, w.weekly?.reset, w.monthly?.reset, x.daily.reset, x.monthly.reset].some(
-      (v) => v != null && v <= x.asOf,
+      (v) => v != null && v < x.refreshAt,
     )
   )
     return false;
   if (x.fallback && !x.monthly.limitUSD) return false;
+  const applicable = [w.monthly, w.weekly, w.five];
+  const anyLimit = applicable.some((v) => v?.state === "exhausted");
+  if (x.next === "wait" && !applicable.some((v) => v?.pending)) return false;
+  if (w.five?.state === "uncertain" && x.safety === "clear" && x.next !== "wait") return false;
+  if (x.next === "included" && anyLimit) return false;
+  if (["purchased", "mixed", "promotion", "goodwill", "stop"].includes(x.next) && !anyLimit)
+    return false;
+  if ((x.next === "promotion" || x.next === "goodwill") && !x.balances[x.next]) return false;
+  const credits = x.balances.promotion + x.balances.goodwill;
+  if (x.next === "mixed" && (!credits || credits >= 24 || x.extraState !== "allowed")) return false;
+  if ((x.next === "promotion" || x.next === "goodwill") && credits < 24) return false;
+  if (x.next === "purchased" && credits) return false;
+  const minimum = x.next === "mixed" ? 24 - credits : 24;
+  const extra = !x.extra
+    ? null
+    : !x.active
+      ? "expired"
+      : x.safety === "review"
+        ? "review"
+        : (x.daily.remaining ?? Infinity) < minimum
+          ? "daily"
+          : x.extraReason === "order" && x.balances.purchased > 0
+            ? "order"
+            : x.balances.purchased < minimum
+              ? "balance"
+              : null;
   if (
-    x.extraState !==
-    (!x.extra
-      ? "disabled"
-      : !x.active ||
-          x.safety === "review" ||
-          (x.daily.remaining ?? Infinity) < 24 ||
-          x.balances.purchased < 24
-        ? "blocked"
-        : "allowed")
+    x.extraReason !== extra ||
+    x.extraState !== (!x.extra ? "disabled" : extra ? "blocked" : "allowed")
   )
     return false;
+  const fallback = !x.fallback
+    ? null
+    : x.plan !== "Free"
+      ? "plan"
+      : x.extraState !== "allowed"
+        ? "extra"
+        : (x.monthly.remaining ?? 0) < 24
+          ? "monthly"
+          : anyLimit
+            ? "exhausted"
+            : x.next === "wait"
+              ? "pending"
+              : null;
   if (
-    x.fallbackState !==
-    (!x.fallback
-      ? "disabled"
-      : x.plan !== "Free" ||
-          x.extraState !== "allowed" ||
-          (x.monthly.remaining ?? 0) < 24 ||
-          !w.monthly ||
-          [w.monthly, w.weekly, w.five].some(
-            (v) => v?.state === "exhausted" || v?.state === "uncertain",
-          )
-        ? "blocked"
-        : "allowed")
+    x.fallbackReason !== fallback ||
+    x.fallbackState !== (!x.fallback ? "disabled" : fallback ? "blocked" : "allowed")
   )
     return false;
-  const anyLimit = [w.monthly, w.weekly, w.five].some((v) => v?.state === "exhausted");
-  if (x.next === "included" && (anyLimit || w.five?.state === "uncertain")) return false;
-  if (["purchased", "promotion", "goodwill"].includes(x.next) && !anyLimit) return false;
   if (x.next === "purchased" && x.extraState !== "allowed") return false;
-  if (
-    x.actions.includes("continue") !==
-    ["purchased", "promotion", "goodwill", "included"].includes(x.next)
-  )
-    return false;
-  return !(x.plan === "Max" && x.actions.includes("plan"));
+  const expected =
+    x.next === "review"
+      ? ["support"]
+      : x.next === "wait"
+        ? ["wait"]
+        : x.next === "stop"
+          ? ["wait", "review-spending", ...(x.plan === "Max" ? [] : ["plan"])]
+          : ["continue"];
+  return JSON.stringify(x.actions) === JSON.stringify(expected);
 });
 export type Limits = z.infer<typeof limits>;
 export function readLimits(value: unknown, scope: string, previous?: Limits) {
@@ -176,8 +213,17 @@ export function readLimits(value: unknown, scope: string, previous?: Limits) {
       l.asOf < previous.asOf ||
       l.revision < previous.revision ||
       (l.sequence === previous.sequence &&
-        l.asOf === previous.asOf &&
-        JSON.stringify(l) !== JSON.stringify(previous)))
+        ((l.asOf < previous.refreshAt &&
+          JSON.stringify({ ...l, asOf: previous.asOf }) !== JSON.stringify(previous)) ||
+          l.safety !== previous.safety ||
+          l.balances.purchased !== previous.balances.purchased ||
+          l.balances.promotion > previous.balances.promotion ||
+          l.balances.goodwill > previous.balances.goodwill ||
+          (["daily", "monthly"] as const).some(
+            (k) =>
+              l[k].pending !== previous[k].pending ||
+              l[k].paid !== (l.asOf < previous[k].reset ? previous[k].paid : 0),
+          ))))
   )
     return "stale";
   return l;

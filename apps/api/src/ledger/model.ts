@@ -159,6 +159,7 @@ export function empty() {
     paused: undefined as { term: Term; since: number } | undefined,
     terms: new Set<string>(),
     incident: null as string | null,
+    isolatedLoop: null as string | null,
     reviewed: new Set<string>(),
     decisions: new Map<string, boolean>(),
     effects: new Map<string, { intent: string; id: string }>(),

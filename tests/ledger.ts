@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { personal } from "../apps/api/src/ledger/desks.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
@@ -10,6 +12,7 @@ import {
   dispatch,
   enable,
   epoch,
+  grant,
   purchase,
   request,
   settle,
@@ -23,7 +26,8 @@ import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
 
 const { socket } = environment();
-const cache = await mirror(process.argv[3]);
+const redis = process.argv.slice(3).find((x) => x !== "--portfolio");
+const cache = await mirror(redis);
 const connect = (username: string) =>
   postgres({ host: socket, database: "postgres", username, max: 8, onnotice() {} });
 const root = connect("pilot"),
@@ -176,9 +180,39 @@ async function races() {
   await b.record(owner, "send-other", dispatch(independent));
   await b.record(owner, "other-result", settle(independent, 0));
   assert.ok(windows(await a.inspect(owner), now).uncertain);
+  // Replay a late cross-month settlement across all three non-included sources.
+  const right = service("right", "gateway");
+  const [device] = await devices("right");
+  const credits = service("right", "worker");
+  await credits.record(other, "gift", grant("gift", "goodwill", 1, "0.000002"));
+  await credits.record(other, "promo", grant("promo", "promotion", 2, "0.000001"));
+  await right.repair(other);
+  const included = request(device, "limit", 18750, now, "eligible", 2);
+  const split = request(device, "split", 2, now, "eligible", 2);
+  for (const call of [included, split]) {
+    await right.record(other, call.operation, call);
+    await right.record(other, `dispatch-${call.operation}`, dispatch(call));
+    if (call === split) now += 3 * 86400000;
+    await right.record(other, `settle-${call.operation}`, settle(call));
+  }
+  await right.record(other, "split-retry", settle(split));
+  const funded = await seed("funded");
+  await service("funded", "worker").record(funded, "opening", grant("bonus", "promotion", 2));
+  await service("funded", "receipts").record(funded, "early", purchase());
   const prior = await a.inspect(owner);
   await root.unsafe(readFileSync("packages/database/migrations/011-limits.sql", "utf8")).simple();
   assert.deepEqual(await a.inspect(owner), prior);
+  // The deterministic projection can be replayed without a second effect.
+  await root`select metering.attribute(j) from metering.journal j where j.result::jsonb->>'status'='settled'`;
+  const identity = connect("p_identity");
+  pools.push(identity);
+  const firstRead = () =>
+    drizzle(identity).transaction((db) => personal(db, "funded", funded, "funded"));
+  const fundedView = await firstRead();
+  assert.equal(fundedView.plan, "Free");
+  assert.equal(fundedView.balances.purchased, 120000000);
+  assert.equal(fundedView.sequence, 3);
+  assert.equal((await firstRead()).sequence, 3);
   now = Date.now() - 86400000;
   const pro = await seed("pro");
   const [d, e] = await devices("pro");
@@ -214,7 +248,7 @@ async function races() {
     evidence: batch.slice(0, 3).map((x) => x.attempt),
   };
   await assert.rejects(aPro.record(pro, "watch", alert));
-  await service("pro", "worker").record(pro, "watch", alert);
+  await service("pro", "worker").record(pro, `resolve-${alert.incident}`, alert);
   await assert.rejects(aPro.record(pro, "normal", request(d, "normal", 1, now)), /review/);
   await root`insert into workforce.principal(id,name,email,owner,"emailVerified","createdAt","updatedAt")
  select x,x,x||'@staff.invalid',x='owner',true,now(),now() from unnest(array['owner','staff']) x`;
@@ -241,8 +275,16 @@ async function staffReview() {
   assert.ok(sid);
   const [item] =
     await staff`select metering.report(${sid.id},${epoch},${epoch + 86400000}) as report`;
-  assert.equal(item?.report.sums.purchased, 60000000);
-  assert.equal(item?.report.sums.free, 450000);
+  assert.deepEqual(item?.report.sums, {
+    free: 900000,
+    subscription: 0,
+    purchased: 60000018,
+    promotion: 10,
+    goodwill: 20,
+  });
+  await assert.rejects(staff`select * from metering.costs`, { code: "42501" });
+  await assert.rejects(db`select * from metering.costs`, { code: "42501" });
+  await assert.rejects(root`delete from metering.costs`);
   const command = {
     action: "resolve",
     decision: crypto.randomUUID(),
@@ -252,6 +294,20 @@ async function staffReview() {
     incident: alert.incident,
     reason: "false-positive",
   };
+  const exercise = {
+    action: "exercise",
+    actor: "owner",
+    reason: "case-review",
+    resource: crypto.randomUUID(),
+    revision: view.revision,
+    permission: "support",
+    operation: crypto.randomUUID(),
+  };
+  assert.equal((await office.request(exercise, owner)).status, 403);
+  assert.equal(
+    (await office.request({ ...command, decision: exercise.operation }, owner)).status,
+    409,
+  );
   assert.equal((await office.request(command, other)).status, 403);
   assert.equal(
     (
@@ -276,11 +332,21 @@ async function staffReview() {
   assert.equal((await gateway.inspect(alert.scope)).incident, alert.incident);
   assert.ok((await office.request(command, owner)).ok);
   assert.ok((await office.request(command, owner)).ok);
+  assert.equal(
+    (await office.request({ ...exercise, operation: command.decision }, owner)).status,
+    409,
+  );
   assert.equal((await current()).budget?.incidents.length, 0);
   assert.equal((await gateway.inspect(alert.scope)).incident, null);
   now = Date.now();
   assert.equal((await gateway.record(alert.scope, "resume", resume)).fresh, true);
   assert.equal((await root`select * from workforce.interventions`).length, 3);
+  if (process.argv.includes("--portfolio")) {
+    const identity = connect("p_identity");
+    pools.push(identity);
+    const { portfolioLoad } = await import("./portfolio.ts");
+    await portfolioLoad(root, identity, current);
+  }
 }
 async function restore() {
   const [row] = await root`select scope from identity.member where principal='left'`;
@@ -326,11 +392,7 @@ try {
     await restore();
     await staffReview();
   }
-  console.log(
-    "Private usage journal passed",
-    process.argv[2],
-    process.argv[3] ? "Redis" : "memory",
-  );
+  console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");
 } finally {
   await Promise.all([...pools.map((p) => p.end()), root.end(), cache.close()]);
 }

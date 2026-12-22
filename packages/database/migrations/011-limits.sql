@@ -41,14 +41,66 @@ END
 $$;
 
 -- Derive costs from existing ledger-1 entries. Keep every receipt byte unchanged.
-CREATE INDEX ledger_month ON metering.journal (((body::jsonb->>'at')::bigint),scope)
+CREATE UNIQUE INDEX ledger_dispatch ON metering.journal(scope,(body::jsonb#>>'{input,attempt}'))
  WHERE body::jsonb#>>'{input,type}'='dispatch';
-CREATE INDEX ledger_bill ON metering.journal(scope,(body::jsonb#>>'{input,attempt}'))
- WHERE result::jsonb->>'status'='settled';
 CREATE INDEX ledger_lot ON metering.journal(scope,(result::jsonb->>'id'))
- WHERE body::jsonb#>>'{input,type}' IN ('grant','purchase');
+ WHERE body::jsonb#>>'{input,type}' IN ('grant','purchase') AND result::jsonb ? 'id';
 CREATE INDEX ledger_review ON metering.journal(scope,sequence)
  WHERE result::jsonb ? 'escalate' OR result::jsonb ? 'closed';
+
+-- Reporting only. Never use this projection to authorize work or derive availability.
+CREATE TABLE metering.costs (
+ scope uuid NOT NULL, sequence integer NOT NULL, sent_ms bigint NOT NULL,
+ free bigint NOT NULL, subscription bigint NOT NULL, purchased bigint NOT NULL,
+ promotion bigint NOT NULL, goodwill bigint NOT NULL,
+ PRIMARY KEY(scope,sequence), FOREIGN KEY(scope,sequence) REFERENCES metering.journal
+);
+CREATE INDEX ledger_month ON metering.costs(sent_ms);
+CREATE TRIGGER immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON metering.costs
+ FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
+
+CREATE FUNCTION metering.attribute(item metering.journal) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+DECLARE bill jsonb:=item.result::jsonb; sent bigint; parts bigint; cash bigint; promo bigint; gift bigint;
+BEGIN
+ IF bill->>'status' IS DISTINCT FROM 'settled' THEN RETURN; END IF;
+ SELECT (d.body::jsonb->>'at')::bigint INTO STRICT sent FROM metering.journal d
+ WHERE d.scope=item.scope AND d.body::jsonb#>>'{input,type}'='dispatch'
+ AND d.body::jsonb#>>'{input,attempt}'=item.body::jsonb#>>'{input,attempt}';
+ parts:=24*(bill#>>'{actual,provider}')::bigint;
+ IF bill->'parts'='[]'::jsonb THEN
+   cash:=0; promo:=0; gift:=0;
+ ELSE
+   SELECT coalesce(sum(amount) FILTER(WHERE category='purchased'),0),
+     coalesce(sum(amount) FILTER(WHERE category='promotion'),0),
+     coalesce(sum(amount) FILTER(WHERE category='goodwill'),0)
+   INTO cash,promo,gift FROM (
+     SELECT l.result::jsonb->>'source' AS category,(p->>'amount')::bigint AS amount
+     FROM jsonb_array_elements(bill#>'{actual,parts}') p
+     JOIN metering.journal l ON l.scope=item.scope AND l.result::jsonb->>'id'=p->>'lot'
+       AND l.body::jsonb#>>'{input,type}' IN ('grant','purchase') AND l.result::jsonb ? 'id'
+   ) sources;
+   IF cash+promo+gift IS DISTINCT FROM parts THEN RAISE EXCEPTION 'unbalanced cost'; END IF;
+   parts:=0;
+ END IF;
+ INSERT INTO metering.costs VALUES(item.scope,item.sequence,sent,
+   CASE WHEN bill->>'plan'='Free' THEN parts ELSE 0 END,
+   CASE WHEN bill->>'plan'='Free' THEN 0 ELSE parts END,cash,promo,gift)
+ ON CONFLICT(scope,sequence) DO NOTHING;
+END
+$$;
+CREATE FUNCTION metering.on_bill() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+ SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ PERFORM metering.attribute(NEW);
+ RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION metering.attribute(metering.journal),metering.on_bill() FROM PUBLIC;
+CREATE TRIGGER after_bill AFTER INSERT ON metering.journal FOR EACH ROW
+ WHEN (NEW.result::jsonb->>'status'='settled') EXECUTE FUNCTION metering.on_bill();
+-- This atomic expansion targets only the disposable pre-011 history.
+PERFORM metering.attribute(j) FROM metering.journal j WHERE j.result::jsonb->>'status'='settled';
 
 CREATE FUNCTION metering.desk(target uuid,sid text) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -84,7 +136,8 @@ DECLARE actor text:=metering.desk(target,sid); op text:=item::jsonb#>>'{input,ty
 BEGIN
  IF actor IS DISTINCT FROM (item::jsonb->>'actor') OR op IS NULL OR
  (session_user='p_identity' AND op<>'choice' AND NOT
- (op='term' AND ordinal=1 AND (item::jsonb#>>'{input,plan}') IS NOT DISTINCT FROM 'Free')) OR
+ (op='term' AND (item::jsonb#>>'{input,plan}') IS NOT DISTINCT FROM 'Free'
+ AND NOT EXISTS (SELECT FROM metering.journal j WHERE j.scope=target AND j.body::jsonb#>>'{input,type}'='term'))) OR
  (session_user='p_staff' AND op<>'release') THEN RAISE insufficient_privilege; END IF;
  INSERT INTO metering.journal(scope,sequence,body,result) VALUES(target,ordinal,item,effect);
 END
@@ -105,35 +158,14 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE totals jsonb; incidents jsonb; previous jsonb;
 BEGIN
  PERFORM metering.desk(NULL,sid);
- WITH settled AS (
- SELECT d.scope,b.result::jsonb AS bill
- FROM metering.journal d JOIN metering.journal b ON d.scope=b.scope
- AND d.body::jsonb#>>'{input,attempt}'=b.body::jsonb#>>'{input,attempt}'
- WHERE d.body::jsonb#>>'{input,type}'='dispatch' AND b.result::jsonb->>'status'='settled'
- AND (d.body::jsonb->>'at')::bigint>=first_ms AND (d.body::jsonb->>'at')::bigint<last_ms
- ), costs AS (
- SELECT CASE WHEN bill->>'plan'='Free' THEN 'free' ELSE 'subscription' END AS category,
- 24*(bill#>>'{actual,provider}')::bigint AS amount FROM settled WHERE bill->'parts'='[]'::jsonb
- UNION ALL
- SELECT l.result::jsonb->>'source',(p->>'amount')::bigint FROM settled s
- CROSS JOIN LATERAL jsonb_array_elements(s.bill#>'{actual,parts}') p
- JOIN metering.journal l ON s.scope=l.scope AND l.result::jsonb->>'id'=p->>'lot'
- AND l.body::jsonb#>>'{input,type}' IN ('grant','purchase')
- )
- SELECT jsonb_build_object('free',coalesce(sum(amount) FILTER(WHERE category='free'),0),
- 'subscription',coalesce(sum(amount) FILTER(WHERE category='subscription'),0),
- 'purchased',coalesce(sum(amount) FILTER(WHERE category='purchased'),0),
- 'promotion',coalesce(sum(amount) FILTER(WHERE category='promotion'),0),
- 'goodwill',coalesce(sum(amount) FILTER(WHERE category='goodwill'),0)) INTO totals FROM costs;
- -- Retain prior months that crossed the alert band, including delayed receipts.
+ SELECT jsonb_build_object('free',coalesce(sum(free),0),'subscription',coalesce(sum(subscription),0),
+ 'purchased',coalesce(sum(purchased),0),'promotion',coalesce(sum(promotion),0),
+ 'goodwill',coalesce(sum(goodwill),0)) INTO totals FROM metering.costs
+ WHERE sent_ms>=first_ms AND sent_ms<last_ms;
+ -- Late bills update the original UTC month.
  WITH historical AS (
- SELECT to_char(to_timestamp((d.body::jsonb->>'at')::bigint/1000) AT TIME ZONE 'UTC','YYYY-MM') AS month,
- 24*sum((b.result::jsonb#>>'{actual,provider}')::bigint) AS parts
- FROM metering.journal d JOIN metering.journal b ON d.scope=b.scope
- AND d.body::jsonb#>>'{input,attempt}'=b.body::jsonb#>>'{input,attempt}'
- WHERE d.body::jsonb#>>'{input,type}'='dispatch' AND b.result::jsonb->>'status'='settled'
- AND b.result::jsonb->>'plan'='Free' AND b.result::jsonb->'parts'='[]'::jsonb
- AND (d.body::jsonb->>'at')::bigint<first_ms GROUP BY 1)
+ SELECT to_char(to_timestamp(sent_ms/1000) AT TIME ZONE 'UTC','YYYY-MM') AS month,
+ sum(free) AS parts FROM metering.costs WHERE free>0 AND sent_ms<first_ms GROUP BY 1)
  SELECT jsonb_agg(to_jsonb(h) ORDER BY month DESC) INTO previous FROM historical h WHERE parts>=9600000000;
  WITH latest AS (SELECT DISTINCT ON(scope) scope,result::jsonb AS r,body::jsonb#>'{input,evidence}' AS evidence FROM metering.journal
  WHERE result::jsonb ? 'escalate' OR result::jsonb ? 'closed' ORDER BY scope,sequence DESC)

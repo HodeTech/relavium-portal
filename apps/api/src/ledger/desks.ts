@@ -24,7 +24,7 @@ async function instant(db: DB) {
 export async function personal(db: DB, owner: string, scope: string, sid: string) {
   const h = await history(db, scope, sid);
   const now = await instant(db);
-  if (!h.book.seq) {
+  if (!h.book.term) {
     // Opt-in private workspace only. Use an explicit, reproducible synthetic Free anchor.
     const [person] = await db.execute(
       sql`select floor(extract(epoch from "createdAt")*1000)::float8 as anchor from identity.principal where id=${owner}`,
@@ -35,7 +35,7 @@ export async function personal(db: DB, owner: string, scope: string, sid: string
       scope,
       h,
       owner,
-      "opening",
+      `opening-${crypto.randomUUID()}`,
       {
         type: "term",
         term: "personal",
@@ -59,7 +59,7 @@ export async function spending(
 ) {
   let h = await history(db, c.scope, sid);
   // A first write has no observed term. Open Free as for a read, then retain the refusal.
-  if (!h.book.seq) {
+  if (!h.book.term) {
     await personal(db, owner, c.scope, sid);
     h = await history(db, c.scope, sid);
     observed = 0;
@@ -138,14 +138,14 @@ export async function resolve(
       c.scope,
       h,
       actor,
-      `resolve-${c.incident}`,
+      `resolve-${crypto.randomUUID()}`,
       { type: "release", incident: c.incident, reason: c.reason },
       await instant(db),
       sid,
     );
     return record("allowed");
   } catch (e) {
-    if (e instanceof Denied) return refuse("conflict", 409);
+    if (e instanceof Denied) return record("conflict");
     throw e;
   }
 }

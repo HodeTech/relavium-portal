@@ -151,6 +151,24 @@ async function privateRequest(route, service, delivery) {
     if (delivery.extraChoice) report.economical.push("opus");
     return route.fulfill({ headers, json: view });
   }
+  if (action === "view" && delivery.paid && res.ok) {
+    // A later paid term in a separate browser session. Keep the real journal unchanged.
+    const view = await res.json();
+    const { usage } = view;
+    delete view.catalogEnabled;
+    delete view.inventory;
+    view.plan = "Max";
+    view.usage = {
+      ...usage,
+      plan: "Max",
+      term: "paid",
+      sequence: usage.sequence + 1,
+      windows: { ...usage.windows, five: null, weekly: null },
+      fallbackReason: usage.fallback ? "plan" : null,
+      fallbackState: usage.fallback ? "blocked" : "disabled",
+    };
+    return route.fulfill({ headers, json: view });
+  }
   if (action === "view" && delivery.skew && res.ok) {
     const view = await res.json();
     return route.fulfill({ headers, json: { ...view, expires: Date.now() - 1000 } });
@@ -454,6 +472,18 @@ async function customer(browser, tr, width) {
   await page.keyboard.press("Enter");
   await button(tr ? "Vazgeç" : "Cancel").click();
   await allow.tap();
+  const confirmButton = button(tr ? "Değişikliği onayla" : "Confirm change");
+  assert.ok(
+    (
+      await confirmButton.evaluate((el) =>
+        el
+          .getAttribute("aria-describedby")
+          ?.split(" ")
+          .map((id) => document.getElementById(id)?.textContent)
+          .join(" "),
+      )
+    ).includes(email),
+  );
   await confirmSpend();
   await button(tr ? "Ek Kullanımı kapat" : "Disable Extra Usage").waitFor();
   await page.getByLabel(tr ? "Günlük limit (USD)" : "Daily limit (USD)").fill(tr ? "2,75" : "2.75");
@@ -534,6 +564,19 @@ async function customer(browser, tr, width) {
   await button(tr ? "Aylık limiti değiştir" : "Update monthly limit").waitFor();
   assert.equal(await page.locator("meter").count(), 3);
   await fits();
+  delivery.paid = true;
+  await page.reload();
+  await heading(usage);
+  assert.equal(await page.locator("meter").count(), 1);
+  await button(tr ? "Planı incele" : "View plan").tap();
+  await page.getByRole("heading", { name: tr ? "Max planı" : "Max plan" }).waitFor();
+  await button(tr ? "Faturaları görüntüle" : "View invoices").tap();
+  await heading(tr ? "Faturalandırma" : "Billing");
+  assert.doesNotMatch(await page.locator("main").innerText(), /Free/);
+  await fits();
+  delivery.paid = false;
+  await page.reload();
+  await heading(usage);
   await peer.reload();
   await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
   await openMenu(peer);
