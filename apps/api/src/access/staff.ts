@@ -192,6 +192,16 @@ export async function staff(
     );
   }
   if (input.action === "signin") return refuse("conflict", 409);
+  // A staff operation has a single meaning across both journals under the policy lock.
+  const other = input.action === "catalog" ? sql`workforce.audit` : sql`workforce.reviews`;
+  if (
+    (
+      await db.execute(
+        sql`select 1 from ${other} where actor=${actor} and operation=${input.operation}`,
+      )
+    ).length
+  )
+    return refuse("conflict", 409);
   if (input.action === "catalog") return moderate(db, input, actor, owner, revision);
   return authorize(db, input, actor, owner, revision);
 }

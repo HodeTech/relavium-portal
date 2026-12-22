@@ -94,6 +94,12 @@ export function receive(current: State | undefined, source: Candidate, policy: n
     limits: [...limits.values()],
   };
 }
+export function pending(current: State, policy: number) {
+  return (
+    current.status === "pending" ||
+    (current.status !== "rejected" && current.decision?.policy !== policy)
+  );
+}
 export function review(
   current: State,
   action: Decision,
@@ -103,15 +109,7 @@ export function review(
 ): State | undefined {
   const next = { ...current, version: current.version + 1 };
   if (action.kind === "approve" || action.kind === "reject") {
-    if (
-      current.status !== "pending" &&
-      !(
-        action.kind === "approve" &&
-        current.status !== "rejected" &&
-        current.decision?.policy !== policy
-      )
-    )
-      return;
+    if (!pending(current, policy)) return;
     if (action.kind === "reject") return { ...next, status: "rejected" };
     return {
       ...next,
@@ -127,7 +125,7 @@ export function review(
   )
     return;
   const suspended = new Set(current.suspended);
-  if (action.kind === "suspend" ? !suspended.has(action.id) : suspended.has(action.id)) {
+  if ((action.kind === "suspend") !== suspended.has(action.id)) {
     if (action.kind === "suspend") suspended.add(action.id);
     else suspended.delete(action.id);
     return { ...next, suspended: [...suspended] };

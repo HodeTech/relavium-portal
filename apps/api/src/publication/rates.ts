@@ -37,9 +37,17 @@ const usage = z.strictObject({
   media: count,
 });
 export function basis(rates: Tariff[], region: string, at: number) {
-  const matches = rates.filter((r) => r.region === region && r.starts <= at && at < r.ends);
+  const definitions = z.array(tariff).safeParse(rates);
+  if (
+    !definitions.success ||
+    new Set(definitions.data.map((r) => [r.region, r.revision].join("/"))).size !== rates.length
+  )
+    return;
+  const matches = definitions.data.filter(
+    (r) => r.region === region && r.starts <= at && at < r.ends,
+  );
   if (matches.length !== 1 || !Number.isSafeInteger(at)) return;
-  return tariff.safeParse(matches[0]).data;
+  return matches[0];
 }
 export function quote(rate: Tariff, input: unknown) {
   const counts = usage.parse(input);

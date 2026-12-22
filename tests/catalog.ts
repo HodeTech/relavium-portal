@@ -105,13 +105,35 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   }
   await grant(true);
   assert.equal((await view(employee)).catalog?.publish, false);
+  const exercise = (input: Awaited<ReturnType<typeof command>>) => ({
+    action: "exercise",
+    actor: input.actor,
+    operation: input.operation,
+    reason: input.reason,
+    revision: input.revision,
+    permission: "catalog.review",
+    resource,
+  });
+  const reuse = await command(approve, employee);
+  assert.equal((await request(exercise(reuse), employee)).status, 200);
+  assert.equal((await request(reuse, employee)).status, 409);
   const review = await act(approve, employee);
+  assert.equal((await request(exercise(review), employee)).status, 409);
   assert.equal((await request({ ...review, reason: "training" }, employee)).status, 409);
+  const contest = await command({ kind: "suspend", id: "luna" }, employee);
+  const concurrent = await Promise.all([
+    request(contest, employee),
+    request(exercise(contest), employee),
+  ]);
+  assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
+  if (concurrent[0]?.status === 200) await act({ kind: "resume", id: "luna" }, employee);
   const pause = await command({ kind: "suspend", id: "luna" }, employee);
   await grant(false);
   assert.equal((await request(pause, employee)).status, 403);
   assert.equal((await view(employee)).catalog, undefined);
   assert.equal((await view()).catalog?.status, "pending");
+  assert.equal((await view()).catalog?.recheck, true);
+  assert.deepEqual((await view()).catalog?.changes, []);
   await act(approve);
   await act({ kind: "suspend", id: "luna" });
   assert.deepEqual((await view()).catalog?.suspended, ["luna"]);
@@ -126,6 +148,9 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
     (bytes) => ingest(db, bytes, "poll"),
   );
   assert.equal(await tick(), "duplicate");
+  const observed = (await view()).catalog;
+  assert.equal(await push(12), "duplicate");
+  assert.deepEqual((await view()).catalog, observed);
   revision = 13;
   assert.equal(await tick(), "idle");
   now += 60000;
@@ -151,6 +176,9 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   assert.equal((await view()).catalog?.status, "automatic");
   await push(15);
   assert.equal((await view()).catalog?.changes[0]?.kind, "restriction");
+  await act({ kind: "reject" });
+  assert.equal((await view()).catalog?.status, "rejected");
+  assert.equal((await request(await command(approve), owner)).status, 409);
   await push(16);
   const last = (await view()).catalog;
   assert.equal(last?.status, "pending");

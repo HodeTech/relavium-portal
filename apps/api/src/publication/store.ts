@@ -5,7 +5,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import type postgres from "postgres";
 import { z } from "zod";
 import { type DB, refuse, reply } from "../access/common.ts";
-import { receive, review, type State, state } from "./review.ts";
+import { pending, receive, review, type State, state } from "./review.ts";
 import { verifiedSource } from "./source.ts";
 
 export async function head(db: DB) {
@@ -34,11 +34,13 @@ export async function ingest(
   if (!item) return "invalid";
   return drizzle(database).transaction(async (db) => {
     await db.execute(sql`set local lock_timeout='2s'`);
+    await db.execute(sql`set local statement_timeout='3s'`);
     const [policy] = await db.execute(sql`select revision from workforce.policy for update`);
     const prior = (await head(db))?.current;
     const previous = prior?.source.revision ?? 0;
     const revision = item.source.revision;
     if (revision < previous) return "stale";
+    if (revision === previous && channel === "notification") return "duplicate";
     if (revision !== previous) {
       await db.execute(
         sql`insert into workforce.sources(revision,raw,digest) values(${revision},${item.raw},${item.digest})`,
@@ -80,14 +82,12 @@ export async function catalogView(db: DB, actor: string, owner: boolean, policy:
     version: current.version,
     source: current.source.revision,
     approved: current.approved?.revision ?? 0,
-    status:
-      current.status !== "rejected" && current.decision?.policy !== policy
-        ? "pending"
-        : current.status,
+    status: pending(current, policy) ? "pending" : current.status,
     checked: comparison?.checked,
     missed: comparison?.missed,
     effective,
-    changes: current.changes,
+    recheck: current.status !== "pending" && pending(current, policy),
+    changes: current.status !== "pending" && pending(current, policy) ? [] : current.changes,
     suspended: current.suspended,
     withdrawn: current.withdrawn,
     models: current.source.models,

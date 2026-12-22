@@ -83,6 +83,22 @@ export function Catalog({ data, tr, busy, send }: DeskProps) {
           {[...new Set([...data.withdrawn, ...data.suspended])].join(", ")}
         </p>
       )}
+      {data.recheck && (
+        <p className="warn">
+          {tr
+            ? "Personel yetkileri değişti. Aynı teknik sürümü yeniden inceleyin."
+            : "Staff permissions changed. Review the same technical revision again."}
+        </p>
+      )}
+      {data.recheck &&
+        data.models.map((m) => (
+          <details key={m.id}>
+            <summary>
+              {m.name} · {m.id}
+            </summary>
+            <Diff before={null} after={m} tr={tr} />
+          </details>
+        ))}
       {data.changes.map((change) => (
         <div key={change.id} className="catalog-change">
           <strong>{change.after?.name ?? change.before?.name}</strong> ·{" "}

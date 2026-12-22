@@ -10,6 +10,7 @@ For the [P02 private profile](access-control.md#private-authority-profile), the 
 | --- | --- | --- | --- |
 | Principal, verified identity, device, membership | Identity service | Provider identity in its issuer scope, device per grant, membership per tenant and principal | Revocation and identity history |
 | Staff principal, resource, role, assignment and audit | Staff service and trusted directory | One owner, explicit role and resource, unique operation per actor | Directory and role history with the original scope bindings |
+| [Official source and review](publication.md#private-intake-and-review) | Isolated staff service | One designated memberless scope, one source per revision, shared actor and operation identity with staff actions | Immutable raw rows, effective snapshots, decision journal, latest comparison and complete owner digest |
 | Plan revision, term, seat, consent | Account service | Owner, scope, applicable dates and version. No overlapping active entitlement for one plan context. | Prior terms, confirmed orders and consent history |
 | Technical candidate and approval | Catalog importer and authorized reviewer | Source revision, offer identity, exact diff and reviewer decision | Verified publication and recorded review |
 | Deployment, rate and release | Release service | Immutable technical and commercial revisions plus independent withdrawal | Approved history, current restrictions and external evidence |

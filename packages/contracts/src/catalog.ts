@@ -51,6 +51,7 @@ export const desk = z.strictObject({
   version: z.int().positive(),
   source: z.int().positive(),
   approved: z.int().nonnegative(),
+  recheck: z.boolean(),
   status: z.enum(["pending", "automatic", "approved", "rejected"]),
   checked: z.int().positive(),
   missed: z.int().nonnegative(),

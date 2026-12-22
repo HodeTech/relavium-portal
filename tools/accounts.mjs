@@ -681,6 +681,13 @@ async function adminBrowser(browser) {
   assert.equal(await worker.page.getByRole("heading", { name: "Model incelemesi" }).count(), 0);
   const reason = owner.page.getByLabel("Reason for action");
   await reason.selectOption("access-review");
+  await owner.page.setViewportSize({ width: 320, height: 850 });
+  await owner.button("Türkçe").click();
+  await owner.page.getByRole("heading", { name: "Model incelemesi" }).waitFor();
+  await owner.page.getByText("64.000", { exact: true }).waitFor();
+  await owner.fits();
+  await owner.button("English").click();
+  await owner.page.setViewportSize({ width: 1180, height: 850 });
   const approve = owner.button("Approve revision 16");
   await approve.press("Enter");
   await owner.page.getByText("Catalog decision recorded.").waitFor();

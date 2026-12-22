@@ -1,8 +1,9 @@
 // Run once at startup and once per interval. The caller owns the private source.
 export function reconciliation(
   clock: () => number,
-  read: () => Promise<Uint8Array>,
+  read: (signal: AbortSignal) => Promise<Uint8Array>,
   compare: (bytes: Uint8Array) => Promise<string>,
+  timeout = 5000,
 ) {
   let due = 0,
     running = false;
@@ -10,12 +11,19 @@ export function reconciliation(
     const now = clock();
     if (running || now < due || !Number.isSafeInteger(now)) return "idle";
     running = true;
+    due = now + 60_000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      return await compare(await read());
+      const stopped = new Promise<undefined>((resolve) =>
+        controller.signal.addEventListener("abort", () => resolve(undefined), { once: true }),
+      );
+      const bytes = await Promise.race([read(controller.signal), stopped]);
+      return bytes ? await compare(bytes) : "unavailable";
     } catch {
       return "unavailable";
     } finally {
-      due = clock() + 60_000;
+      clearTimeout(timer);
       running = false;
     }
   };
