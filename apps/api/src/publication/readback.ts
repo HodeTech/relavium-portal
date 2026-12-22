@@ -25,7 +25,7 @@ export function expected(s: State, plan: Plan, checked: number, at: number) {
     count: offers.length,
     detail: offers,
     search: offers.map((m) => m.id),
-    families: [...new Set(offers.map((m) => m.family))].sort(),
+    families: [...new Set(offers.map((m) => m.family))].sort((a, b) => a.localeCompare(b, "en")),
     portal,
     cli: portal,
     gateway: plans.options.map(gateway),
@@ -36,6 +36,7 @@ export function compare(s: State, plan: Plan, checked: number, at: number, seen:
   if (!fresh(checked, at)) return ["stale"];
   const actual = expected(s, plan, checked, at);
   if (!actual) return ["unpublished"];
+  if (!actual.portal.fresh) return ["stale"];
   const mismatch = Object.entries(actual)
     .filter(([key, value]) => !isDeepStrictEqual(seen[key as keyof Observations], value))
     .map(([key]) => key);

@@ -61,30 +61,33 @@ export async function ingest(
   signal?.throwIfAborted();
   const item = verifiedSource(bytes);
   if (!item) return "invalid";
-  return drizzle(database).transaction(async (db) => {
+  return await drizzle(database).transaction(async (db) => {
     await limits(db);
     const [policy] = await db.execute(sql`select revision from workforce.policy for update`);
     signal?.throwIfAborted();
     const prior = (await head(db))?.current;
     const previous = prior?.source.revision ?? 0;
-    const now = await clock(db);
     const revision = item.source.revision;
     if (revision < previous) return "stale";
     if (revision === previous && channel === "notification") return "duplicate";
+    let now: number;
     if (revision !== previous) {
       await db.execute(
         sql`insert into workforce.sources(revision,raw,digest) values(${revision},${item.raw},${item.digest})`,
       );
       const authorityRevision = z.int().parse(policy?.revision);
       const received = receive(prior, item.source, authorityRevision);
-      const verified =
-        !prior?.active ||
-        received.status !== "automatic" ||
-        !(await inspected(db, prior, now, "readback")).issues.length;
+      const active =
+        prior?.active && received.status === "automatic"
+          ? await inspected(db, prior, "readback")
+          : undefined;
+      now = await clock(db);
+      const verified = !active || matches(active, now);
       const next = correct(prior, received, authorityRevision, now, verified);
       await append(db, next, "catalog", next.status === "automatic" ? "automatic" : channel);
-    }
-    const loss = previous ? Math.max(0, revision - previous - (channel === "poll" ? 0 : 1)) : 0;
+    } else now = await clock(db);
+    const delivered = channel === "poll" ? 0 : 1;
+    const loss = previous ? Math.max(0, revision - previous - delivered) : 0;
     await db.execute(sql`insert into workforce.comparison as c(source,checked,missed)
  values(${revision},${now},${loss})
  on conflict(singleton) do update set source=excluded.source,checked=excluded.checked,missed=c.missed+excluded.missed`);
@@ -114,37 +117,12 @@ export async function catalogView(db: DB, actor: string, owner: boolean, policy:
   const [comparison] = await db.execute(
     sql`select checked::float8,missed from workforce.comparison where source=${current.source.revision}`,
   );
-  const now = await clock(db);
   const checked = z.int().parse(comparison?.checked);
-  const publication = summary(current, policy, checked, now);
-  const active = current.active ? await inspected(db, current, now, "readback") : undefined;
-  const staged =
-    current.stage && access.publish ? await inspected(db, current, now, "preflight") : undefined;
-  const valid = Math.min(
-    validUntil(current, now),
-    checked + freshnessMs,
-    active?.at ? active.until : Infinity,
-    staged?.at ? staged.until : Infinity,
-  );
+  const publication = await report(db, current, policy, checked, access.publish);
+  const recheck = current.status !== "pending" && pending(current, policy);
   return desk.parse({
     ...access,
-    publication: publication
-      ? {
-          ...publication,
-          staged: access.publish ? publication.staged : null,
-          stagedPaid: access.publish ? publication.stagedPaid : [],
-          compared: active?.at ?? 0,
-          mismatch: active?.issues ?? ["unpublished"],
-          preflight: staged?.issues ?? [],
-          validUntil: valid,
-          canPromote:
-            !!staged &&
-            valid > now &&
-            !active?.issues.length &&
-            !staged.issues.length &&
-            !!publish(current, { kind: "promote" }, policy, checked, now),
-        }
-      : undefined,
+    publication,
     version: current.version,
     source: current.source.revision,
     approved: current.approved?.revision ?? 0,
@@ -152,8 +130,8 @@ export async function catalogView(db: DB, actor: string, owner: boolean, policy:
     checked: comparison?.checked,
     missed: comparison?.missed,
     effective,
-    recheck: current.status !== "pending" && pending(current, policy),
-    changes: current.status !== "pending" && pending(current, policy) ? [] : current.changes,
+    recheck,
+    changes: recheck ? [] : current.changes,
     suspended: current.suspended,
     withdrawn: current.withdrawn,
     models: current.source.models,
@@ -162,6 +140,34 @@ export async function catalogView(db: DB, actor: string, owner: boolean, policy:
       return model ? [constrain(model, cap)] : [];
     }),
   });
+}
+async function report(db: DB, current: State, policy: number, checked: number, publisher: boolean) {
+  const active = current.active ? await inspected(db, current, "readback") : undefined;
+  const staged = current.stage && publisher ? await inspected(db, current, "preflight") : undefined;
+  const now = await clock(db);
+  const publication = summary(current, policy, checked, now);
+  if (!publication) return;
+  const valid = Math.min(
+    validUntil(current, now),
+    checked + freshnessMs,
+    active?.until ?? Infinity,
+    staged?.until ?? Infinity,
+  );
+  return {
+    ...publication,
+    staged: publisher ? publication.staged : null,
+    stagedPaid: publisher ? publication.stagedPaid : [],
+    compared: active?.at ?? 0,
+    mismatch: active ? issuesAt(active, now) : ["unpublished"],
+    preflight: staged ? issuesAt(staged, now) : [],
+    validUntil: valid,
+    canPromote:
+      !!staged &&
+      valid > now &&
+      (!active || matches(active, now)) &&
+      matches(staged, now) &&
+      !!publish(current, { kind: "promote" }, policy, checked, now),
+  };
 }
 type Command = Extract<StaffChange, { action: "catalog" }>;
 export async function moderate(
@@ -204,12 +210,12 @@ export async function moderate(
   )
     return finish("denied");
   const checked = publication ? await comparisonTime(db, current) : 0;
+  const activating = input.decision.kind === "promote";
+  const active =
+    activating && current.active ? await inspected(db, current, "readback") : undefined;
+  const staged = activating ? await inspected(db, current, "preflight") : undefined;
   const now = await clock(db);
-  if (
-    input.decision.kind === "promote" &&
-    ((current.active && (await inspected(db, current, now, "readback")).issues.length) ||
-      (await inspected(db, current, now, "preflight")).issues.length)
-  )
+  if ((active && !matches(active, now)) || (staged && !matches(staged, now)))
     return finish("conflict");
   const next = publication
     ? publish(current, input.decision, policy, checked, now)
@@ -226,9 +232,9 @@ async function comparisonTime(db: DB, s: State) {
   return z.int().parse(entry?.checked);
 }
 // The private fixture custodian supplies policy separately. No staff command accepts these bytes.
-export function configure(database: postgres.Sql, value: unknown) {
+export async function configure(database: postgres.Sql, value: unknown) {
   const incoming = rules.parse(value);
-  return drizzle(database).transaction(async (db) => {
+  return await drizzle(database).transaction(async (db) => {
     await limits(db);
     await db.execute(sql`select revision from workforce.policy for update`);
     const s = (await head(db))?.current;
@@ -239,7 +245,7 @@ export function configure(database: postgres.Sql, value: unknown) {
   });
 }
 // A diagnostic read remains available during a hold. Only snapshot admits work.
-export async function inspect(database: postgres.Sql) {
+export function inspect(database: postgres.Sql) {
   return drizzle(database).transaction(async (db) => {
     await limits(db);
     await db.execute(sql`select revision from workforce.policy for share`);
@@ -257,7 +263,7 @@ export async function snapshot<T>(
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  return drizzle(database).transaction(async (db) => {
+  return await drizzle(database).transaction(async (db) => {
     if (signal) {
       await db.execute(sql`set local statement_timeout='150ms'`);
       await db.execute(sql`set local lock_timeout='120ms'`);
@@ -267,10 +273,10 @@ export async function snapshot<T>(
     const s = (await head(db))?.current;
     if (!s?.active) return;
     const checked = await comparisonTime(db, s);
+    const active = await inspected(db, s, "readback");
     const at = await clock(db);
-    const active = await inspected(db, s, at, "readback");
     signal?.throwIfAborted();
-    if (!active.issues.length && fresh(checked, at)) return read(s, checked, at, active.until);
+    if (matches(active, at) && fresh(checked, at)) return read(s, checked, at, active.until);
   });
 }
 export function personal(database: postgres.Sql, signal?: AbortSignal) {
@@ -296,22 +302,30 @@ async function capture(
   at: number,
   phase: Phase,
 ): Promise<Capture> {
-  const { sequence } = await inspected(db, head, at, phase);
+  const { sequence } = await inspected(db, head, phase);
   return { candidate, at, sample: { version: head.version, checked, phase, previous: sequence } };
 }
-async function inspected(db: DB, s: State, at: number, kind: Phase) {
+type Comparison = { sequence: string; at: number; until: number; issues: string[] };
+function issuesAt(result: Comparison, at: number) {
+  if (!result.at) return result.issues;
+  return !fresh(result.at, at) || result.until <= at ? ["stale"] : result.issues;
+}
+function matches(result: Comparison, at: number) {
+  return issuesAt(result, at).length === 0;
+}
+async function inspected(db: DB, s: State, kind: Phase): Promise<Comparison> {
   const table = kind === "readback" ? sql`workforce.readback` : sql`workforce.preflight`;
   const [row] = await db.execute(
     sql`select sequence::text as sequence,floor(extract(epoch from checked)*1000)::float8 as at,valid_until::float8 as expires,to_jsonb(mismatch) as issues from ${table} where version=${s.version} order by sequence desc limit 1`,
   );
-  if (!row) return { sequence: "0", at: 0, until: at, issues: ["missing"] };
+  if (!row) return { sequence: "0", at: 0, until: Infinity, issues: ["missing"] };
   const time = z.int().parse(row.at);
   const until = Math.min(time + freshnessMs, z.int().parse(row.expires));
   return {
     sequence: z.string().parse(row.sequence),
     at: time,
     until,
-    issues: !fresh(time, at) || until <= at ? ["stale"] : z.array(z.string()).parse(row.issues),
+    issues: z.array(z.string()).parse(row.issues),
   };
 }
 // A local comparison reads only the proposed release. No callback runs inside this transaction.
@@ -334,6 +348,7 @@ function record(database: postgres.Sql, reading: Reading, staged: boolean) {
     const s = (await head(db))?.current;
     if (!s || (staged ? !s.stage : !s.active)) return ["unpublished"];
     const checked = await comparisonTime(db, s);
+    const prior = await inspected(db, s, staged ? "preflight" : "readback");
     const now = await clock(db);
     const policy = z.int().parse(staff?.revision);
     const candidate = staged ? publish(s, { kind: "promote" }, policy, checked, now) : s;
@@ -341,7 +356,7 @@ function record(database: postgres.Sql, reading: Reading, staged: boolean) {
       !candidate ||
       reading.phase !== (staged ? "preflight" : "readback") ||
       reading.version !== s.version ||
-      reading.previous !== (await inspected(db, s, now, reading.phase)).sequence ||
+      reading.previous !== prior.sequence ||
       reading.checked > checked ||
       !fresh(reading.checked, now)
     )

@@ -171,5 +171,4 @@ export function review(
     else suspended.delete(action.id);
     return { ...next, suspended: [...suspended] };
   }
-  return;
 }

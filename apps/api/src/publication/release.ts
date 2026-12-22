@@ -90,12 +90,8 @@ export function publish(
     if (!current || JSON.stringify(s.stage) !== JSON.stringify(current)) return;
     return activate(s, current, at);
   }
-  const picks =
-    command.kind === "restore"
-      ? s.previous?.selection
-      : command.kind === "stage"
-        ? command.selection
-        : undefined;
+  if (command.kind !== "restore" && command.kind !== "stage") return;
+  const picks = command.kind === "stage" ? command.selection : s.previous?.selection;
   if (!picks) return;
   const stage = prepare(s, staff, at, picks, command.kind === "restore");
   if (stage) return { ...s, stage, version: s.version + 1 };

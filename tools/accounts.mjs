@@ -393,12 +393,12 @@ async function customer(browser, tr, width) {
   delivery.readFailure = true;
   await button(tr ? "Yenile" : "Refresh").tap();
   await page.getByText(tr ? /Model listesi alınamadı/ : /Could not load models/).waitFor();
-  assert.equal(await page.locator(".model-list small[role=status]").count(), 0);
+  assert.equal(await page.locator(".model-toolbar output").count(), 0);
   assert.equal(await search.inputValue(), "opus");
   delivery.readFailure = false;
   await button(tr ? "Yenile" : "Refresh").tap();
   await page.locator(".model-list summary").waitFor();
-  assert.equal(await page.locator(".model-list small[role=status]").innerText(), "1 model");
+  assert.equal(await page.locator(".model-toolbar output").innerText(), "1 model");
   await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
   await page.getByText(tr ? "Eşleşen model yok." : "No matching models.").waitFor();
   await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
@@ -849,6 +849,7 @@ async function adminBrowser(browser) {
   await transient.waitFor({ state: "detached" });
   await owner.button("Stage release").click();
   await owner.button("Discard stage").click();
+  await owner.button("Discard stage").waitFor({ state: "detached" });
   await owner.page.getByText("Edit recommendations", { exact: true }).click();
   await owner.button("Stage release").click();
   await owner.button("Activate private release").click();

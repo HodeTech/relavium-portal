@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { bind, disposition, entries, families } from "../apps/api/src/publication/qualification.ts";
-import { compare, publicHealth } from "../apps/api/src/publication/readback.ts";
+import { compare, expected, publicHealth } from "../apps/api/src/publication/readback.ts";
 import {
   accountView,
   correct,
   live,
   publicView,
   publish,
+  replaceRules,
   resolve,
+  summary,
 } from "../apps/api/src/publication/release.ts";
 import { receive, review } from "../apps/api/src/publication/review.ts";
 import {
@@ -56,7 +58,7 @@ for (const [i, s] of Object.values(releases).entries()) {
     detail: offers,
     count: offers.length,
     search: offers.map((m) => m.id),
-    families: [...new Set(offers.map((m) => m.family))].sort(),
+    families: [...new Set(offers.map((m) => m.family))].sort((a, b) => a.localeCompare(b, "en")),
     paid: observe(s, instant, instant, i).paid,
     gateway: observe(s, instant, instant, i).gateway,
   };
@@ -251,8 +253,6 @@ assert.equal(
   undefined,
 );
 
-import { replaceRules, summary } from "../apps/api/src/publication/release.ts";
-
 // Restoring a right in policy alone cannot reactivate the prior route.
 const trimmed = deployments();
 trimmed.revision = 2;
@@ -361,6 +361,13 @@ price.revision++;
 assert.equal(publish({ ...staged, rules: priceChange }, promote, 1, instant, instant), undefined);
 assert.equal(accountView(issued, "free", instant, instant + 100)?.fresh, false);
 assert.equal(publicView(issued, instant + 100)?.validUntil, instant + 100);
+const expired = expected(issued, "free", instant, instant + 100);
+assert(expired);
+assert.deepEqual(compare(issued, "free", instant, instant + 100, expired), ["stale"]);
+assert.deepEqual(publicHealth(issued, instant, instant + 100, expired), {
+  reachable: true,
+  current: false,
+});
 assert(!card.safeParse({ ...cards[0]?.offers[0], context: 1, output: 2 }).success);
 assert(
   !choicesContract.safeParse({ ...selection, included: [...selection.included, "luna"] }).success,

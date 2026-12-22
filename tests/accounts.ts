@@ -85,10 +85,10 @@ async function identity() {
     fresh: true,
     validUntil: 2,
   };
-  services.catalog = async () => empty;
+  services.catalog = () => Promise.resolve(empty);
   assert.deepEqual((await account(browser)).inventory, empty);
   let stopped = false;
-  services.catalog = async (signal) =>
+  services.catalog = (signal) =>
     new Promise(() => {
       signal.onabort = () => {
         stopped = true;
@@ -97,11 +97,9 @@ async function identity() {
   assert.equal((await account(browser)).inventory, undefined);
   assert(stopped);
   for (const callback of [
-    async () => {
-      throw new Error("catalog unavailable");
-    },
-    async () => ({ ...empty, plan: "pro" }),
-    async () => ({ bad: true }),
+    () => Promise.reject(new Error("catalog unavailable")),
+    () => Promise.resolve({ ...empty, plan: "pro" }),
+    () => Promise.resolve({ bad: true }),
   ]) {
     services.catalog = callback;
     assert.deepEqual(await account(browser), { ...owner, catalogEnabled: true });

@@ -84,16 +84,8 @@ const reasons: Record<string, string> = {
   metered: "Ölçüm",
   dpa: "Veri işleme sözleşmesi",
 };
-export function Publication({ data, busy, tr, send, report: r }: DeskProps & { report: Report }) {
-  const original = r.staged ?? r.selected;
-  const [chosen, setIncluded] = useState(() =>
-    r.economical.filter((id) => !original || original.included.includes(id)),
-  );
-  const included = chosen.filter((id) => r.economical.includes(id));
-  const [picks, setPicks] = useState({
-    free: original?.free ?? ["", "", ""],
-    paid: original?.paid ?? ["", "", ""],
-  });
+type Props = DeskProps & { report: Report };
+export function Publication({ data, busy, tr, send, report: r }: Props) {
   const [tick, setTick] = useState(0);
   const now = Math.max(tick, Date.now());
   const deadline = Math.min(data.checked + freshnessMs, r.validUntil);
@@ -106,20 +98,9 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
   const current = r.fresh && data.checked <= now && now < deadline;
   const describe = (key: string) =>
     (tr ? comparisons : descriptions)[key] ?? (tr ? "Kontrol gerekli" : "Check required");
+  const eligible = r.eligible.length === 1 ? "eligible model" : "eligible models";
+  const match = tr ? "Uyumlu" : "Match";
   const ready = current && !r.waiting && data.status !== "pending" && data.status !== "rejected";
-  const names = (id: string) => data.models.find((m) => m.id === id)?.name ?? id;
-  const identify = (id: string) => `${names(id)} (${id})`;
-  const valid =
-    (["free", "paid"] as const).every((key) => {
-      const choices = picks[key];
-      const list = key === "free" ? included : r.eligible;
-      return (
-        choices.every((id) => list.includes(id)) &&
-        new Set(choices.map((id) => data.models.find((m) => m.id === id)?.variant)).size === 3
-      );
-    }) &&
-    new Set(data.models.filter((m) => included.includes(m.id)).map((m) => m.developer)).size >= 2;
-  const format = (time: number) => new Date(time).toLocaleDateString(tr ? "tr-TR" : "en-US");
   return (
     <>
       <h2>
@@ -127,7 +108,7 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
       </h2>
       <p>
         {tr ? "Politika sürümü" : "Policy revision"} {r.policy} · {r.eligible.length}{" "}
-        {tr ? "uygun model" : r.eligible.length === 1 ? "eligible model" : "eligible models"}
+        {tr ? "uygun model" : eligible}
       </p>
       {!current && (
         <p role="alert" className="warn">
@@ -143,21 +124,27 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
             : "Publishing and access changes require publish permission."}
         </p>
       )}
-      <p role="status" className={r.mismatch.length ? "warn" : undefined}>
-        {tr ? "Okuyucu kontrolü" : "Reader comparison"} ·{" "}
-        {r.compared ? new Date(r.compared).toLocaleString(tr ? "tr-TR" : "en-US") : "—"} ·{" "}
-        {r.mismatch.length ? r.mismatch.map(describe).join(", ") : tr ? "Uyumlu" : "Match"}
+      <p className={r.mismatch.length ? "warn" : undefined}>
+        <output>
+          {tr ? "Okuyucu kontrolü" : "Reader comparison"} ·{" "}
+          {r.compared ? new Date(r.compared).toLocaleString(tr ? "tr-TR" : "en-US") : "—"} ·{" "}
+          {r.mismatch.length ? r.mismatch.map(describe).join(", ") : match}
+        </output>
       </p>
       {r.waiting && (
-        <p role="status">
-          {tr ? "Ad düzeltmesi doğrulama bekliyor." : "Display correction awaiting verification."}
+        <p>
+          <output>
+            {tr ? "Ad düzeltmesi doğrulama bekliyor." : "Display correction awaiting verification."}
+          </output>
         </p>
       )}
       {r.staged && (
         <>
-          <p role="status">
-            {tr ? "Yayın öncesi kontrol" : "Staged comparison"} ·{" "}
-            {r.preflight.length ? r.preflight.map(describe).join(", ") : tr ? "Uyumlu" : "Match"}
+          <p>
+            <output>
+              {tr ? "Yayın öncesi kontrol" : "Staged comparison"} ·{" "}
+              {r.preflight.length ? r.preflight.map(describe).join(", ") : match}
+            </output>
           </p>
           {(!r.canPromote || !current) && (
             <p role="alert" className="warn">
@@ -178,168 +165,189 @@ export function Publication({ data, busy, tr, send, report: r }: DeskProps & { r
             : "Previous choices restored as a new release."}
         </p>
       )}
-      <details>
-        <summary>
-          {tr ? "Dağıtım incelemeleri" : "Deployment reviews"} ({r.entries.length})
-        </summary>
-        {r.entries.map((e) => (
-          <div key={`${e.family}:${e.model}:${e.deployment}`} className="catalog-change">
-            <strong>
-              {e.family} · {e.model}
-            </strong>{" "}
-            ·{" "}
-            {(tr ? reasons : descriptions)[e.reason] ?? (tr ? "Kontrol gerekli" : "Check required")}
+      <Deployments tr={tr} report={r} />
+      {data.publish && ready && <Editor data={data} busy={busy} tr={tr} send={send} report={r} />}
+    </>
+  );
+}
+
+function Deployments({ tr, report: r }: Pick<Props, "tr" | "report">) {
+  const route = tr ? ["Alternatif", "Birincil"] : ["Alternate", "Primary"];
+  const format = (time: number) => new Date(time).toLocaleDateString(tr ? "tr-TR" : "en-US");
+
+  return (
+    <details>
+      <summary>
+        {tr ? "Dağıtım incelemeleri" : "Deployment reviews"} ({r.entries.length})
+      </summary>
+      {r.entries.map((e) => (
+        <div key={`${e.family}:${e.model}:${e.deployment}`} className="catalog-change">
+          <strong>
+            {e.family} · {e.model}
+          </strong>{" "}
+          · {(tr ? reasons : descriptions)[e.reason] ?? (tr ? "Kontrol gerekli" : "Check required")}
+          <p>
+            {tr ? "Geliştirici" : "Developer"} {e.developer} · {tr ? "Barındırma" : "Host"} {e.host}{" "}
+            · {e.deployment}
+          </p>
+          {e.evidence && (
             <p>
-              {tr ? "Geliştirici" : "Developer"} {e.developer} · {tr ? "Barındırma" : "Host"}{" "}
-              {e.host} · {e.deployment}
+              {e.evidence.region.toUpperCase()} · {tr ? "Kanıt" : "Evidence"} {e.evidence.proof} ·{" "}
+              {tr ? "Fiyat sürümü" : "Price revision"} {e.evidence.rate ?? "—"} ·{" "}
+              {route[Number(e.evidence.primary)]} {e.evidence.economical && "· Free"}
             </p>
-            {e.evidence && (
-              <p>
-                {e.evidence.region.toUpperCase()} · {tr ? "Kanıt" : "Evidence"} {e.evidence.proof} ·{" "}
-                {tr ? "Fiyat sürümü" : "Price revision"} {e.evidence.rate ?? "—"} ·{" "}
-                {e.evidence.primary
-                  ? tr
-                    ? "Birincil"
-                    : "Primary"
-                  : tr
-                    ? "Alternatif"
-                    : "Alternate"}{" "}
-                {e.evidence.economical && "· Free"}
-              </p>
-            )}
-            <small>
-              {e.owner} · {format(e.at)} · {tr ? "Tekrar inceleme" : "Retest"} {format(e.retest)}
-            </small>
-          </div>
-        ))}
-      </details>
-      {data.publish && ready && (
-        <>
-          {r.staged && (
-            <fieldset>
-              <legend>{tr ? "Yayın öncesi kontrol" : "Release review"}</legend>
-              <p>
-                {tr ? "Mevcut ücretli modeller" : "Current paid inventory"} ·{" "}
-                {r.activePaid.map(identify).join(", ") || "—"}
-              </p>
-              <p>
-                {tr ? "Hazırlanan ücretli modeller" : "Staged paid inventory"} ·{" "}
-                {r.stagedPaid.map(identify).join(", ")}
-              </p>
-              <p>
-                Free · {r.selected?.included.map(identify).join(", ") || "—"} →{" "}
-                {r.staged.included.map(identify).join(", ")}
-              </p>
-              {(["free", "paid"] as const).map((group) => (
-                <div key={group}>
-                  <strong>{group === "free" ? "Free" : tr ? "Ücretli" : "Paid"}</strong>
-                  {(tr
-                    ? ["Hız", "Günlük işler", "Karmaşık işler"]
-                    : ["Speed", "Everyday", "Complex work"]
-                  ).map((label, i) => {
-                    const old = r.selected?.[group][i],
-                      next = r.staged?.[group][i];
-                    return (
-                      <p key={label}>
-                        {label} · {old ? identify(old) : "—"} → {next && identify(next)}
-                      </p>
-                    );
-                  })}
-                </div>
-              ))}
-              <button
-                className="primary"
-                type="button"
-                disabled={busy || !r.canPromote}
-                onClick={() => send({ kind: "promote" })}
-              >
-                {tr ? "Özel sürümü etkinleştir" : "Activate private release"}
-              </button>
-            </fieldset>
           )}
-          <details>
-            <summary>{tr ? "Önerileri düzenle" : "Edit recommendations"}</summary>
-            <fieldset disabled={busy}>
-              <legend>Free · {tr ? "Dahil olanlar" : "Included"}</legend>
-              {r.economical.map((id) => (
-                <label key={id} className="permission">
-                  <input
-                    type="checkbox"
-                    checked={included.includes(id)}
-                    onChange={() =>
-                      setIncluded(
-                        included.includes(id)
-                          ? included.filter((i) => i !== id)
-                          : [...included, id],
-                      )
+          <small>
+            {e.owner} · {format(e.at)} · {tr ? "Tekrar inceleme" : "Retest"} {format(e.retest)}
+          </small>
+        </div>
+      ))}
+    </details>
+  );
+}
+function Editor({ data, busy, tr, send, report: r }: Props) {
+  const original = r.staged ?? r.selected;
+  const [chosen, setIncluded] = useState(() =>
+    r.economical.filter((id) => !original || original.included.includes(id)),
+  );
+  const included = chosen.filter((id) => r.economical.includes(id));
+  const [picks, setPicks] = useState({
+    free: original?.free ?? ["", "", ""],
+    paid: original?.paid ?? ["", "", ""],
+  });
+  const names = (id: string) => data.models.find((m) => m.id === id)?.name ?? id;
+  const identify = (id: string) => `${names(id)} (${id})`;
+  const valid =
+    (["free", "paid"] as const).every((key) => {
+      const choices = picks[key];
+      const list = key === "free" ? included : r.eligible;
+      return (
+        choices.every((id) => list.includes(id)) &&
+        new Set(choices.map((id) => data.models.find((m) => m.id === id)?.variant)).size === 3
+      );
+    }) &&
+    new Set(data.models.filter((m) => included.includes(m.id)).map((m) => m.developer)).size >= 2;
+
+  const paid = tr ? "Ücretli" : "Paid";
+  const allPaid = tr ? "Tüm ücretli planlar" : "All paid plans";
+  const tasks = tr
+    ? ["Hız", "Günlük işler", "Karmaşık işler"]
+    : ["Speed", "Everyday", "Complex work"];
+  return (
+    <>
+      {r.staged && (
+        <fieldset>
+          <legend>{tr ? "Yayın öncesi kontrol" : "Release review"}</legend>
+          <p>
+            {tr ? "Mevcut ücretli modeller" : "Current paid inventory"} ·{" "}
+            {r.activePaid.map(identify).join(", ") || "—"}
+          </p>
+          <p>
+            {tr ? "Hazırlanan ücretli modeller" : "Staged paid inventory"} ·{" "}
+            {r.stagedPaid.map(identify).join(", ")}
+          </p>
+          <p>
+            Free · {r.selected?.included.map(identify).join(", ") || "—"} →{" "}
+            {r.staged.included.map(identify).join(", ")}
+          </p>
+          {(["free", "paid"] as const).map((group) => (
+            <div key={group}>
+              <strong>{group === "free" ? "Free" : paid}</strong>
+              {tasks.map((label, i) => {
+                const old = r.selected?.[group][i],
+                  next = r.staged?.[group][i];
+                return (
+                  <p key={label}>
+                    {label} · {old ? identify(old) : "—"} → {next && identify(next)}
+                  </p>
+                );
+              })}
+            </div>
+          ))}
+          <button
+            className="primary"
+            type="button"
+            disabled={busy || !r.canPromote}
+            onClick={() => send({ kind: "promote" })}
+          >
+            {tr ? "Özel sürümü etkinleştir" : "Activate private release"}
+          </button>
+        </fieldset>
+      )}
+      <details>
+        <summary>{tr ? "Önerileri düzenle" : "Edit recommendations"}</summary>
+        <fieldset disabled={busy}>
+          <legend>Free · {tr ? "Dahil olanlar" : "Included"}</legend>
+          {r.economical.map((id) => (
+            <label key={id} className="permission">
+              <input
+                type="checkbox"
+                checked={included.includes(id)}
+                onChange={() =>
+                  setIncluded(
+                    included.includes(id) ? included.filter((i) => i !== id) : [...included, id],
+                  )
+                }
+              />
+              {names(id)}
+            </label>
+          ))}
+        </fieldset>
+        {(["free", "paid"] as const).map((key) => (
+          <fieldset key={key} disabled={busy}>
+            <legend>{key === "free" ? "Free" : allPaid}</legend>
+            {tasks.map((task, i) => {
+              const list = key === "free" ? included : r.eligible;
+              const id = picks[key][i] ?? "";
+              return (
+                <label key={task}>
+                  {task}
+                  <select
+                    value={list.includes(id) ? id : ""}
+                    onChange={(e) =>
+                      setPicks({
+                        ...picks,
+                        [key]: picks[key].map((prior, k) => (k === i ? e.target.value : prior)),
+                      })
                     }
-                  />
-                  {names(id)}
+                  >
+                    <option value="">{tr ? "Model seçin" : "Choose a model"}</option>
+                    {list.map((m) => (
+                      <option key={m} value={m}>
+                        {names(m)}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-              ))}
-            </fieldset>
-            {(["free", "paid"] as const).map((key) => (
-              <fieldset key={key} disabled={busy}>
-                <legend>
-                  {key === "free" ? "Free" : tr ? "Tüm ücretli planlar" : "All paid plans"}
-                </legend>
-                {(tr
-                  ? ["Hız", "Günlük işler", "Karmaşık işler"]
-                  : ["Speed", "Everyday", "Complex work"]
-                ).map((task, i) => {
-                  const list = key === "free" ? included : r.eligible;
-                  const id = picks[key][i] ?? "";
-                  return (
-                    <label key={task}>
-                      {task}
-                      <select
-                        value={list.includes(id) ? id : ""}
-                        onChange={(e) =>
-                          setPicks({
-                            ...picks,
-                            [key]: picks[key].map((prior, k) => (k === i ? e.target.value : prior)),
-                          })
-                        }
-                      >
-                        <option value="">{tr ? "Model seçin" : "Choose a model"}</option>
-                        {list.map((m) => (
-                          <option key={m} value={m}>
-                            {names(m)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  );
-                })}
-              </fieldset>
-            ))}
-            {!valid && (
-              <p>
-                {tr
-                  ? "Free için en az iki geliştirici ve her grup için üç farklı model seçin."
-                  : "Include at least two developers in Free and three different models per group."}
-              </p>
-            )}
-            <button
-              type="button"
-              disabled={!valid || busy}
-              onClick={() => send({ kind: "stage", selection: { ...picks, included } })}
-            >
-              {tr ? "Yayını hazırla" : "Stage release"}
-            </button>
-          </details>
-          {r.restore && (
-            <>
-              <p>
-                {tr
-                  ? "Önceki seçimler etkinleştirilmeden önce güncel kısıtlarla yeniden kontrol edilir."
-                  : "Stage previous choices for review under current restrictions before activating."}
-              </p>
-              <button type="button" disabled={busy} onClick={() => send({ kind: "restore" })}>
-                {tr ? "Önceki seçimleri hazırla" : "Stage previous choices"}
-              </button>
-            </>
-          )}
+              );
+            })}
+          </fieldset>
+        ))}
+        {!valid && (
+          <p>
+            {tr
+              ? "Free için en az iki geliştirici ve her grup için üç farklı model seçin."
+              : "Include at least two developers in Free and three different models per group."}
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={!valid || busy}
+          onClick={() => send({ kind: "stage", selection: { ...picks, included } })}
+        >
+          {tr ? "Yayını hazırla" : "Stage release"}
+        </button>
+      </details>
+      {r.restore && (
+        <>
+          <p>
+            {tr
+              ? "Önceki seçimler etkinleştirilmeden önce güncel kısıtlarla yeniden kontrol edilir."
+              : "Stage previous choices for review under current restrictions before activating."}
+          </p>
+          <button type="button" disabled={busy} onClick={() => send({ kind: "restore" })}>
+            {tr ? "Önceki seçimleri hazırla" : "Stage previous choices"}
+          </button>
         </>
       )}
     </>

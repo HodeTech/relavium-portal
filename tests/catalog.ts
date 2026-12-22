@@ -56,7 +56,10 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
     assert.deepEqual(await recordReadback(db, measured), []);
     return measured;
   };
-  assert.deepEqual((await Promise.all([push(11), push(11)])).sort(), ["duplicate", "received"]);
+  assert.deepEqual(
+    (await Promise.all([push(11), push(11)])).sort((a, b) => a.localeCompare(b, "en")),
+    ["duplicate", "received"],
+  );
   assert.equal((await view(employee)).catalog, undefined);
   const initial = (await view()).catalog;
   assert.equal(initial?.changes.length, 5);
@@ -185,7 +188,10 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
     request(contest, owner),
     request(exercise(contest), owner),
   ]);
-  assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
+  assert.deepEqual(
+    concurrent.map((r) => r.status).sort((a, b) => a - b),
+    [200, 409],
+  );
   if (concurrent[0]?.status === 200) await act({ kind: "resume", id: "luna" });
   await act({ kind: "stage", selection });
   const restricted = (await view(employee)).catalog?.publication;
@@ -233,7 +239,11 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   await act(promote);
   assert.equal(await personal(db), undefined);
   await verifyActive(0);
-  assert.equal((await personal(db))?.offers.length, 5);
+  const served = await personal(db);
+  assert.equal(served?.offers.length, 5);
+  const [deadline] =
+    await root`select valid_until::float8 as expires from workforce.readback where version=${served.version} order by sequence desc limit 1`;
+  assert.equal(served.validUntil, deadline?.expires);
   assert.equal(await push(12), "received");
   const stale = await command(approve);
   let now = 1000;
@@ -309,7 +319,10 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   const one = await command(approve),
     two = await command(approve);
   const results = await Promise.all([request(one, owner), request(two, owner)]);
-  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  assert.deepEqual(
+    results.map((r) => r.status).sort((a, b) => a - b),
+    [200, 409],
+  );
 
   await act(stage);
   assert.equal((await request(await command(promote), owner)).status, 409);

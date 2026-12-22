@@ -34,7 +34,8 @@ function Diff({
 }: Readonly<{ before: Technical | null; after: Technical | null; tr: boolean }>) {
   const format = (v: string | number | boolean | undefined) => {
     if (typeof v === "number") return v.toLocaleString(tr ? "tr-TR" : "en-US");
-    if (typeof v === "boolean") return v ? (tr ? "Evet" : "Yes") : tr ? "Hayır" : "No";
+    if (v === true) return tr ? "Evet" : "Yes";
+    if (v === false) return tr ? "Hayır" : "No";
     return v ?? "—";
   };
   return (
@@ -180,16 +181,19 @@ export function Catalog({
             .filter((m) => !data.withdrawn.includes(m.id))
             .map((model) => {
               const suspended = data.suspended.includes(model.id);
+              const action = (suspended ? ["Resume", "Askıyı kaldır"] : ["Suspend", "Askıya al"])[
+                index
+              ];
               return (
                 <div className="actions" key={model.id}>
                   <span>{model.name}</span>
                   <button
                     type="button"
                     disabled={busy}
-                    aria-label={`${suspended ? (tr ? "Askıyı kaldır" : "Resume") : tr ? "Askıya al" : "Suspend"} ${model.name}`}
+                    aria-label={`${action} ${model.name}`}
                     onClick={() => send({ kind: suspended ? "resume" : "suspend", id: model.id })}
                   >
-                    {suspended ? (tr ? "Askıyı kaldır" : "Resume") : tr ? "Askıya al" : "Suspend"}
+                    {action}
                   </button>
                 </div>
               );

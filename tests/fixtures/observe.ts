@@ -58,7 +58,9 @@ export function observe(s: State, checked: number, at: number, index: number) {
     detail: card.offers,
     count: card.offers.length,
     search: card.offers.map((m) => m.id),
-    families: [...new Set(card.offers.map((m) => m.family))].sort(),
+    families: [...new Set(card.offers.map((m) => m.family))].sort((a, b) =>
+      a.localeCompare(b, "en"),
+    ),
     gateway: plans.options.map((plan) =>
       (plan === "free" ? cli : account(plan)).offers.map((m) => ({
         id: m.id,

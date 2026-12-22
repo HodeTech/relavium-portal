@@ -14,13 +14,7 @@ const capabilities = {
   media: ["Media", "Medya"],
   cache: ["Caching", "Önbellek"],
 };
-export function Models({
-  data,
-  tr,
-  refresh,
-  skip,
-  busy,
-}: Readonly<{
+type Props = Readonly<{
   data: AccountInventory | undefined;
   tr: boolean;
   refresh: (
@@ -31,10 +25,34 @@ export function Models({
   ) => Promise<unknown>;
   skip: () => void;
   busy: boolean;
-}>) {
-  const [expanded, setExpanded] = useState<string[]>([]);
-  const [query, setQuery] = useState("");
-  const [included, setIncluded] = useState(false);
+}>;
+const statusText = {
+  offline: [
+    "You’re offline. The list will refresh when you reconnect.",
+    "Çevrimdışısınız. Bağlantı sağlandığında liste yenilenecek.",
+  ],
+  checking: ["Checking availability…", "Model erişimi kontrol ediliyor…"],
+  failed: ["Could not load models. Try again.", "Model listesi alınamadı. Tekrar deneyin."],
+  stale: [
+    "Model information is out of date. Refresh the list.",
+    "Model bilgileri güncel değil. Listeyi yenileyin.",
+  ],
+  empty: ["No models are currently available.", "Şu anda kullanılabilir model yok."],
+  filtered: ["No matching models.", "Eşleşen model yok."],
+};
+function availability(offline: boolean, failed: boolean, invalid: boolean, missing: boolean) {
+  if (offline) return statusText.offline;
+  if (failed) return statusText.failed;
+  if (invalid) return statusText.checking;
+  if (missing) return statusText.failed;
+  return statusText.stale;
+}
+const accessLabels = {
+  included: ["Included", "Plana dahil"],
+  extra: ["Extra Usage · Confirmation required", "Ek Kullanım · Onay gerekir"],
+};
+
+function useAvailability({ data, busy, refresh }: Pick<Props, "data" | "busy" | "refresh">) {
   const [now, setNow] = useState(Date.now);
   const [offline, setOffline] = useState(!navigator.onLine);
   const [revision, setRevision] = useState(1);
@@ -47,11 +65,13 @@ export function Models({
     if (!navigator.onLine || document.hidden || busy) return;
     const run = ++current.current;
     setLoading(true);
+    setFailed(false);
     const result = await refresh(undefined, "", true, true);
     if (current.current === run) {
-      setFailed(result === false);
       setLoading(false);
-      setVerified(revision);
+      if (result === undefined) return;
+      setFailed(result !== true);
+      if (result === true) setVerified(revision);
       setNow(Date.now());
     }
   }, [busy, refresh, revision]);
@@ -99,6 +119,26 @@ export function Models({
     data.checked <= Date.now() &&
     Date.now() < deadline;
   const unavailable = !fresh && (offline || failed || (!invalid && !loading));
+
+  return {
+    age,
+    check,
+    loading,
+    fresh,
+    offline,
+    unavailable,
+    status: availability(offline, failed, invalid, !data),
+  };
+}
+export function Models({ data, tr, refresh, skip, busy }: Props) {
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [included, setIncluded] = useState(false);
+  const { age, check, loading, fresh, offline, unavailable, status } = useAvailability({
+    data,
+    busy,
+    refresh,
+  });
   const index = tr ? 1 : 0;
   const number = (n: number) => n.toLocaleString(tr ? "tr-TR" : "en-US");
   const offers =
@@ -146,41 +186,17 @@ export function Models({
           {tr ? "Yalnızca plana dahil" : "Included only"}
         </button>
         {fresh && (
-          <small role="status">
+          <output>
             {offers.length} {tr || offers.length === 1 ? "model" : "models"}
-          </small>
+          </output>
         )}
       </div>
-      {offline ? (
-        <p role="status">
-          {tr
-            ? "Çevrimdışısınız. Bağlantı sağlandığında liste yenilenecek."
-            : "You’re offline. The list will refresh when you reconnect."}
-        </p>
-      ) : invalid ? (
-        <p role="status">{tr ? "Güncellik kontrol ediliyor…" : "Checking availability…"}</p>
-      ) : failed || !data ? (
-        <p role="status">
-          {tr ? "Model listesi alınamadı. Tekrar deneyin." : "Could not load models. Try again."}
-        </p>
-      ) : !fresh ? (
-        <p role="status">
-          {tr
-            ? "Model bilgileri güncel değil. Listeyi yenileyin."
-            : "Model information is out of date. Refresh the list."}
-        </p>
+      {!fresh ? (
+        <output>{status[index]}</output>
       ) : (
         <>
           {offers.length === 0 && (
-            <p>
-              {!data.offers.length
-                ? tr
-                  ? "Şu anda kullanılabilir model yok."
-                  : "No models are currently available."
-                : tr
-                  ? "Eşleşen model yok."
-                  : "No matching models."}
-            </p>
+            <p>{(data?.offers.length ? statusText.filtered : statusText.empty)[index]}</p>
           )}
           {offers.map((model) => (
             <details
@@ -188,27 +204,16 @@ export function Models({
               open={expanded.includes(model.id)}
               onToggle={(event) => {
                 const open = event.currentTarget.open;
-                setExpanded((ids) =>
-                  ids.includes(model.id) === open
-                    ? ids
-                    : open
-                      ? [...ids, model.id]
-                      : ids.filter((id) => id !== model.id),
-                );
+                setExpanded((ids) => {
+                  if (ids.includes(model.id) === open) return ids;
+                  return open ? [...ids, model.id] : ids.filter((id) => id !== model.id);
+                });
               }}
             >
               <summary>
                 <strong>{model.name}</strong>{" "}
                 {model.pick && <span>{ranks[model.pick][index]}</span>}
-                <small>
-                  {model.access === "included"
-                    ? tr
-                      ? "Plana dahil"
-                      : "Included"
-                    : tr
-                      ? "Ek Kullanım · Onay gerekir"
-                      : "Extra Usage · Confirmation required"}
-                </small>
+                <small>{accessLabels[model.access][index]}</small>
               </summary>
               <p>
                 {tr ? "Geliştirici" : "Developer"} {model.developer} · {tr ? "Bağlam" : "Context"}{" "}

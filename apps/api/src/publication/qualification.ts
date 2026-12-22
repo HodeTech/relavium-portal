@@ -90,10 +90,16 @@ export type DataClass = "eu" | "regulated" | "general" | "unknown";
 export function equivalent(a: Technical, b: Technical) {
   return JSON.stringify({ ...a, name: b.name }) === JSON.stringify(b);
 }
-export function disposition(r: Route, model: Technical | undefined, data: DataClass, now: number) {
-  if (!model || model.withdrawn || !equivalent(model, r.model)) return "definition";
-  if (!Number.isSafeInteger(now) || r.until <= now) return "expired";
-  if (r.at > now) return "scheduled";
+function checkReason(checks: Route["checks"]) {
+  if (!checks.quota) return "quota";
+  for (const [key, valid] of Object.entries(checks)) {
+    if (valid) continue;
+    if (key === "noTraining") return "training";
+    if (key === "cacheMeasured") return "cache";
+    return key;
+  }
+}
+function dataRestriction(r: Route, model: Technical, data: DataClass) {
   if (data === "unknown" || !r.data.includes(data) || (data === "eu" && r.region !== "eu"))
     return "locality";
   if (
@@ -103,12 +109,28 @@ export function disposition(r: Route, model: Technical | undefined, data: DataCl
     data !== "general"
   )
     return "excluded";
+}
+export function disposition(r: Route, model: Technical | undefined, data: DataClass, now: number) {
+  if (!model || model.withdrawn || !equivalent(model, r.model)) return "definition";
+  if (!Number.isSafeInteger(now) || r.until <= now) return "expired";
+  if (r.at > now) return "scheduled";
+  const restriction = dataRestriction(r, model, data);
+  if (restriction) return restriction;
   if (!model.stream) return "stream";
-  if (!r.checks.quota) return "quota";
-  for (const [key, valid] of Object.entries(r.checks))
-    if (!valid) return key === "noTraining" ? "training" : key === "cacheMeasured" ? "cache" : key;
+  const reason = checkReason(r.checks);
+  if (reason) return reason;
   if (!basis(r.rates, r.region, now)) return "pricing";
   return r.primary ? "qualified" : "alternate";
+}
+function routeReason(p: Policy, r: Route, source: Candidate, now: number) {
+  if (now < p.at) return "scheduled";
+  if (now >= p.retest) return "expired";
+  return disposition(
+    r,
+    source.models.find((m) => m.id === r.model.id),
+    "eu",
+    now,
+  );
 }
 export function entries(p: Policy, source: Candidate, now: number) {
   const routes: z.infer<typeof qualification>[] = p.routes.map((r) => ({
@@ -127,17 +149,7 @@ export function entries(p: Policy, source: Candidate, now: number) {
     retest: Math.min(r.until, p.retest),
     developer: r.model.developer,
     host: r.host,
-    reason:
-      now < p.at
-        ? "scheduled"
-        : now >= p.retest
-          ? "expired"
-          : disposition(
-              r,
-              source.models.find((m) => m.id === r.model.id),
-              "eu",
-              now,
-            ),
+    reason: routeReason(p, r, source, now),
   }));
   for (const entry of routes) {
     if (
