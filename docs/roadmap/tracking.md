@@ -40,7 +40,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P00-02 Secure one payment agreement](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) | — | Owner review | — |
 | [P00-03 Qualify provider rights](p00-entry-conditions.md#p00-03-qualify-provider-rights) | — | Owner review | — |
 | [P00-04 Document data and operating controls](p00-entry-conditions.md#p00-04-document-data-and-operating-controls) | P00-01, P00-03 | Planned | — |
-| [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Review | Codex · 2026-12-22 · [R5-00 change list](p00-reconciliation.md) · independent review pending |
+| [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Accepted | Codex · 2026-12-22 · [R5-00 handoff](p00-reconciliation.md) · two independent review rounds, shared amendments remain with Relavium |
 | [P00-06 Settle financial edge cases](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) | P00-01, P00-02, P00-05 | Planned | — |
 | [P00-07 Check Product Phase 1 and R1](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) | P00-01, P00-02, P00-03, P00-04, P00-05, P00-06, R5-00 | Planned | — |
 | [P00-08 Authorize isolated development](p00-entry-conditions.md#p00-08-authorize-isolated-development) | — | Accepted | [Owner decision · 2026-12-19](../decisions/0007-isolated-development.md) · scope only |
@@ -80,8 +80,8 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P03-01 Ingest verified candidates](p03-model-publication.md#p03-01-ingest-verified-candidates) | P01-04, R5-02 | In progress | Codex · 2026-12-22 · [Isolated inputs](../decisions/0014-isolated-catalog.md) · verify R5-02 and storage before intake |
-| [P03-02 Separate editing from approval](p03-model-publication.md#p03-02-separate-editing-from-approval) | P03-01, P02-05, C5-06 | Planned | — |
+| [P03-01 Ingest verified candidates](p03-model-publication.md#p03-01-ingest-verified-candidates) | P01-04, R5-02 | In progress | Codex · 2026-12-22 · [Reviewed inputs](p03-evidence.md) · Portal intake |
+| [P03-02 Separate editing from approval](p03-model-publication.md#p03-02-separate-editing-from-approval) | P03-01, P02-05, C5-06 | In progress | Codex · 2026-12-22 · [Private queue](p03-evidence.md) · Portal review and suspension |
 | [P03-03 Qualify deployments across families](p03-model-publication.md#p03-03-qualify-deployments-across-families) | P03-02, P04-01 | Planned | — |
 | [P03-04 Publish one immutable inventory](p03-model-publication.md#p03-04-publish-one-immutable-inventory) | P03-03 | Planned | — |
 | [P03-05 Apply eligibility and recommendations](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations) | P03-04, P02-01 | Planned | — |
@@ -93,7 +93,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | Planned | — |
+| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | Codex · 2026-12-22 · [P03 prerequisite](p03-evidence.md) · Portal versioned rate fixtures only |
 | [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | Planned | — |
 | [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | Planned | — |
 | [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | Planned | — |
@@ -256,7 +256,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [C5-03 Prepare the official profile](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-03-prepare-the-official-profile) | C5-02 | Planned | — |
 | [C5-04 Curate technical model candidates](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-04-curate-technical-model-candidates) | C5-03 | Planned | — |
 | [C5-05 Build reproducible candidate revisions](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-05-build-reproducible-candidate-revisions) | C5-04 | Planned | — |
-| [C5-06 Deliver candidates to Portal](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-06-deliver-candidates-to-portal) | C5-05, P03-01 | Planned | — |
+| [C5-06 Deliver candidates to Portal](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-06-deliver-candidates-to-portal) | C5-05, P03-01 | In progress | Codex · 2026-12-22 · [Isolated feed](p03-evidence.md) · Catalog loopback only |
 | [C5-07 Display the approved public view](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-07-display-the-approved-public-view) | C5-06, P03-05 | Planned | — |
 | [C5-08 Handle stale views and corrections](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-08-handle-stale-views-and-corrections) | C5-07 | Planned | — |
 | [C5-09 Rehearse publication and recovery](../../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md#c5-09-rehearse-publication-and-recovery) | C5-08, P03-05 | Planned | — |

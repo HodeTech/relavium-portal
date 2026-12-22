@@ -4,6 +4,8 @@
 
 ## Input compatibility
 
+Portal `125a40b` and corrections `343c2c9` · two independent rounds of decision and reader review. The second replay confirmed all 30 mismatched row pairs, 36 concatenations and six stale CLI reads were denied. P00-05 revisions cover legacy meter scales, request identity and interrupted settlement. Reuse [P01 storage](p01-evidence.md) and [P02 owner and staff inputs](p02-evidence.md) only in the same private harness. Repeat after any schema, authority or reader change.
+
 | Owner | Reproduce on the recorded revision | Isolated result |
 | --- | --- | --- |
 | Catalog `0fb0dcc0d95ca1df7b7ce3d7bff2cd47087a97f7` | `node --experimental-strip-types --test scripts/official-fixture.test.ts` and TypeScript `--noEmit`. Regenerate all six [rows](../../../relavium-catalog/docs/reference/official-fixture.md). | PASS · C5 candidate examples only. The expanded run below passed 60, skipped Linux gzip on macOS. No live publisher qualification. |
@@ -18,5 +20,7 @@ cp test/fixtures/runtime-contract-v1/*.json "$contract/"
 gzip -dc test/fixtures/runtime-contract-v1/catalog-contract-v1.mjs.gz > "$contract/catalog-contract-v1.mjs"
 CATALOG_RUNTIME_CONTRACT_DIR="$contract" CATALOG_RUNTIME_CONTRACT_SHA256=770673fe3c26791a0ad2ba3c4f257b825b4c26b5840e4c217d7eff21bc98d79d node --experimental-strip-types --test scripts/*.test.ts site/*.test.js
 ```
+
+Legacy compatibility · PASS. The Catalog comparison (`python3.11 -B scripts/compare_catalog.py curation`) completed. In the CLI public directory test harness, substitute the frozen Catalog `test/fixtures/catalog-comparison-v1/providers.json` for the response. All 20 entries matched the full array in an in-memory replay. The reader and shared provider definition and signed setup schemas have zero diff against 7ce5f5c. The expanded Catalog run reproduced the stable receipts. These checks do not exercise a user installation.
 
 Compare the three copies using SHA-256 `f4991883e4999e6cb693682d9168a999e7850eb1a9118a65ad8f950079852bee` over the whole file including final LF. Portal pins each row without LF independently. Only these exact inputs qualify for the private exercise. The production protocol, product ADR alignment, deployment rights and binding financial rules remain with [entry review](entry-review.md). External work is BLOCKED pending those gates.
