@@ -22,7 +22,7 @@ Project owner to identify the operating company, software rights, contracting an
 
 ### P00-02 Secure one payment agreement
 
-The project owner obtains written merchant-of-record (MoR) acceptance for subscriptions, margin on Managed inference, non-expiring prepaid purchases, gifts, separate automatic charges, saved methods, refunds, disputes and required documents. Identify the party handling sales taxes and chargebacks. Assess USD checkout including optional Link.
+The project owner obtains written merchant-of-record (MoR) acceptance for subscriptions, margin on Managed inference, non-expiring prepaid purchases, gifts, separate automatic charges, saved methods, refunds, disputes and required documents. Identify the party handling sales taxes and chargebacks. Assess USD checkout including optional Link. For [K5](../decisions/0016-individual-pilot-policy.md) seek parallel written assessments from Dodo Payments and Lemon Squeezy. Reconsider Paddle only with explicit eligibility. Keep the single-merchant requirement. No agreement is implied by this shortlist.
 
 **Acceptance.** Attach the written capability matrix and merchant agreement reference. Confirm that the signing entity matches P00-01 at the R1 review. A country listing or technical feature alone cannot close this task. Escalate incompatible terms without dropping a feature.
 
@@ -56,11 +56,11 @@ Record the boundaries of the three repositories against the original Phase 5 pla
 
 **Depends on** [P00-01](p00-entry-conditions.md#p00-01-confirm-seller-and-territory-coverage), [P00-02](p00-entry-conditions.md#p00-02-secure-one-payment-agreement), [P00-05](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions).
 
-Obtain rulings on Free anchors, month-end and timezone handling, fractional money and rounding, minimum and maximum loads, mixed tier and cadence changes, transferred value, provider tax amounts, and unresolved payment or usage evidence.
+**2026-12-23 · Owner policy recorded.** [Portal ADR-0016](../decisions/0016-individual-pilot-policy.md) records K1–K5 for the individual pilot. Compare the [worked checks](verification.md#individual-pilot-policy-checks) with P00-01 markets and P00-02 written terms. Verify exact tariff and client conversion, tax treatment, rounding and the handling of intervening use while a timely claim awaits evidence. Record exceptions and return incompatible terms to the owner.
 
-The product owner approved Option B for [F14](../analysis/private/product-decisions.md#refund-withdrawal-and-plan-changes) and [F17](../analysis/private/product-decisions.md#five-hour-window-start) on 2026-12-19. Check the [worked examples](verification.md#approved-product-amendments) against written merchant terms, supplied examples and the proposed accounting and client contracts. This is a policy review. Require clear written answers on material gaps. Repeat against the approved sandbox at P06-01 after P00-07. Resolve shortfalls across sources, identical grant timestamps and pending usage at timely filing.
+The product owner approved Option B for [F14](../analysis/private/product-decisions.md#refund-withdrawal-and-plan-changes) and [F17](../analysis/private/product-decisions.md#five-hour-window-start) on 2026-12-19. Check the [worked examples](verification.md#approved-product-amendments) against written merchant terms, supplied examples and the proposed accounting and client contracts. This is a policy review. Require clear written answers on material gaps. Repeat against the approved sandbox at P06-01 after P00-07. Verify [source ordering and shortfalls](../reference/money-and-entitlements.md#individual-admission) and [timely filing](../reference/commerce.md#purchases-and-timely-filing) against the approved direction.
 
-**Acceptance.** Verify separate withdrawal and payment consent, restoration of paid time and first included dispatch across devices. Keep proposals such as the $5–$1,000 custom purchase range distinct from approved shortcuts. Sign off examples for January 31, leap years, repeated changes, concurrent requests, processor proration and credit above the next price.
+**Acceptance.** Verify separate withdrawal and payment consent, restoration of paid time and first included dispatch across devices. Obtain written confirmation of the initial custom range separately from the six approved shortcuts. Sign off examples for January 31, leap years, repeated changes, concurrent requests, processor proration and credit above the next price.
 
 ### P00-07 Check Product Phase 1 and R1
 

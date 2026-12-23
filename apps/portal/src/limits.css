@@ -1,0 +1,56 @@
+.customer .limits,
+.customer .spending,
+.customer .spending fieldset {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.customer .spending fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.customer .spending legend {
+  font-weight: 600;
+  margin-block: 1rem 0.45rem;
+}
+.customer .spending h3 {
+  border-top: 1px solid var(--border);
+  padding-top: 1.15rem;
+}
+.customer .spending .row {
+  align-items: flex-end;
+  justify-content: flex-start;
+}
+.customer .spending label {
+  display: grid;
+  gap: 0.4rem;
+  max-width: 100%;
+}
+.customer .spending input {
+  width: min(100%, 14rem);
+}
+.customer .spend-review {
+  padding: 1rem;
+  background: var(--tint);
+  border-radius: 12px;
+}
+.customer .spend-review h3 {
+  border: 0;
+  padding: 0;
+}
+.customer .limit-reading meter {
+  display: block;
+  width: 100%;
+  height: 1rem;
+  accent-color: var(--accent);
+}
+.customer .limit-reading small {
+  color: var(--muted);
+}
+.customer .limit-reading [role="status"] {
+  color: var(--caution);
+  background: var(--warning);
+  padding: 0.5rem;
+}

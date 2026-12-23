@@ -10,6 +10,7 @@ The contracts describe required behavior. The isolated [service examples](servic
 | [Access control](access-control.md) | Device states, owners, staff, organization roles and denials |
 | [Technical publication](publication.md) | Revision ownership, approval, projection and withdrawal |
 | [Inference](inference.md) | Queueing, operation and attempt states, price admission and uncertainty |
+| [Private usage journal](usage-ledger.md) | Scoped writer, `usage-1` limits, historical receipts, recovery and operator alerts |
 | [Money and entitlements](money-and-entitlements.md) | Units, funding, daily controls, team limits and credit |
 | [Commerce](commerce.md) | Orders, plan changes, renewals, refunds and campaigns |
 | [Data ownership](data-ownership.md) | Writers, scope, evidence, visibility and recovery |

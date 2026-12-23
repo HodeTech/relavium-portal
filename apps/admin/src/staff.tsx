@@ -8,10 +8,23 @@ import {
   staffView,
 } from "@portal/contracts/staff";
 import { Frame, useWorkspace } from "@portal/ui/private";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Catalog } from "./catalog.tsx";
 
+const alerts = {
+  normal: ["Below target.", "Hedefin altında."],
+  approaching: ["Approaching target.", "Hedefe yaklaşıldı."],
+  reached: ["Target reached.", "Hedefe ulaşıldı."],
+  exceeded: ["Target exceeded.", "Hedef aşıldı."],
+};
+function usd(parts: number, tr: boolean, perUSD: number) {
+  return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 8,
+  }).format(parts / perUSD);
+}
 const labels = {
   "catalog.review": ["Review catalog", "Kataloğu incele"],
   "catalog.publish": ["Publish catalog", "Kataloğu yayınla"],
@@ -246,6 +259,15 @@ function Console({
   clearStatus: () => void;
 }>) {
   const [why, setWhy] = useState("");
+  useEffect(() => {
+    if (busy || !user.budget) return;
+    const delay = user.budget.end - user.budget.asOf - elapsed();
+    const timer = window.setTimeout(
+      () => void refresh(),
+      Math.min(2147483647, Math.max(200, delay)),
+    );
+    return () => window.clearTimeout(timer);
+  }, [busy, user.budget, elapsed, refresh]);
   const index = tr ? 1 : 0;
   const send = (command: Operation) => {
     const result = reason.safeParse(why);
@@ -267,6 +289,8 @@ function Console({
           : "Access updated.",
     );
   };
+  const budget = user.budget;
+  const cost = (parts: number) => budget && usd(parts, tr, budget.partsPerUSD);
   return (
     <section onChangeCapture={clearStatus}>
       <h1 tabIndex={-1}>{tr ? "Personel erişimi" : "Staff access"}</h1>
@@ -287,6 +311,115 @@ function Console({
           ))}
         </select>
       </label>
+      {budget && (
+        <section>
+          <h2>{tr ? "Sağlayıcı maliyetleri" : "Provider costs"}</h2>
+          <p>
+            {new Date(budget.asOf).toLocaleString(tr ? "tr-TR" : "en-US", {
+              timeZone: "UTC",
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}{" "}
+            UTC · Free {cost(budget.sums.free)} / {cost(budget.target)}
+            {budget.asOf - budget.start >= 86400000 && (
+              <>
+                {" "}
+                · {tr ? "Ay sonu tahmini" : "Projected"} {cost(budget.projected)}
+              </>
+            )}
+          </p>
+          <p role="status">
+            {alerts[budget.alert][index]}{" "}
+            {tr ? "Kayıt ve kullanım açık kalır." : "Sign-up and access remain open."}
+          </p>
+          <p>
+            {tr ? "Abonelik" : "Subscription"} {cost(budget.sums.subscription)} ·{" "}
+            {tr ? "Satın alınan" : "Purchased"} {cost(budget.sums.purchased)} ·{" "}
+            {tr ? "Hediye" : "Goodwill"} {cost(budget.sums.goodwill)} ·{" "}
+            {tr ? "Promosyon" : "Promotion"} {cost(budget.sums.promotion)}
+          </p>
+          {budget.previous.map((m) => (
+            <p key={m.month}>
+              {new Date(`${m.month}-01T00:00:00Z`).toLocaleDateString(tr ? "tr-TR" : "en-US", {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              })}{" "}
+              · {cost(m.parts)} ·{" "}
+              {
+                alerts[
+                  m.parts > budget.target
+                    ? "exceeded"
+                    : m.parts === budget.target
+                      ? "reached"
+                      : "approaching"
+                ][index]
+              }
+            </p>
+          ))}
+          {budget.incidents.map((item) => (
+            <section key={item.incident}>
+              <h3>
+                {tr ? "Tekrarlanan istekler" : "Repeated requests"} · {item.label ?? item.scope}
+              </h3>
+              <p>
+                {tr ? "Olay" : "Case"} · {item.incident}
+                <br />
+                {item.scope} · {tr ? "Olay anındaki risk" : "Exposure at review"}{" "}
+                {cost(item.atRisk * 24)} · {tr ? "Şu anda bekleyen" : "Currently held"}{" "}
+                {cost(item.pending * 24)}
+                <br />
+                {tr ? "İlgili denemeler" : "Attempts"} ·{" "}
+                {item.evidence.map((id) => (
+                  <code key={id}>{id} </code>
+                ))}
+              </p>
+              <p>
+                {tr
+                  ? "İstekleri ve bekleyen işlemleri doğrulayın. Onay yalnızca bu duraklatmayı kaldırır. İstekler tekrarlanmaz."
+                  : "Verify requests and outstanding work. Confirmation clears only this pause. No request is retried."}
+              </p>
+              <div className="actions">
+                {(["false-positive", "loop-stopped"] as const).map((reason) => (
+                  <button
+                    disabled={busy}
+                    aria-label={`${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"} · ${item.scope}`}
+                    key={reason}
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `${tr ? "Duraklatmayı kaldır. İstekler tekrarlanmaz" : "Clear this pause without resending work"} · ${item.scope} · ${item.incident} · ${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"}`,
+                        )
+                      )
+                        void refresh(
+                          {
+                            action: "resolve",
+                            decision: crypto.randomUUID(),
+                            actor: user.actor,
+                            revision: user.revision,
+                            scope: item.scope,
+                            incident: item.incident,
+                            reason,
+                          },
+                          tr ? "İnceleme tamamlandı." : "Review completed.",
+                        );
+                    }}
+                  >
+                    {reason === "false-positive"
+                      ? tr
+                        ? "Yanlış alarm"
+                        : "False positive"
+                      : tr
+                        ? "Döngü durduruldu"
+                        : "Loop stopped"}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+        </section>
+      )}
       {user.catalog && (
         <Catalog
           elapsed={elapsed}

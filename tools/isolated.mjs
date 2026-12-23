@@ -31,7 +31,8 @@ let safeToRemove = true;
 let recoveryPending = false;
 const { run, interrupted, dispose } = children(env);
 function execute(file, ...args) {
-  return run(bun, ["--no-env-file", "--no-install", file, ...args]);
+  const scale = file === "tests/ledger.ts" && args.includes("--portfolio");
+  return run(bun, ["--no-env-file", "--no-install", file, ...args], {}, scale ? 300000 : undefined);
 }
 
 async function database(test) {
@@ -49,7 +50,7 @@ async function database(test) {
     "--auth-local=trust",
     "--auth-host=reject",
   ]);
-  if (test === "tests/storage.ts" || test === "tests/accounts.ts") {
+  if (test === "tests/ledger.ts" || test === "tests/storage.ts" || test === "tests/accounts.ts") {
     await withWriter(bin, dir, test, "seed");
     if (interrupted()) throw new Error("Interrupted before recovery");
     verifyRecoveryGuards(work, env);
@@ -88,7 +89,11 @@ async function withWriter(bin, dir, test, ...args) {
     ]);
     if (interrupted()) throw new Error("Interrupted at startup");
     if (args[0] === "restore") await execute("tools/fence.mjs", test);
-    await execute(test, ...args);
+    await execute(
+      test,
+      ...args,
+      ...(test === "tests/ledger.ts" ? process.argv.slice(3).filter((x) => x !== "--") : []),
+    );
     if (args[0] === "restore" && test !== "tests/accounts.ts") recoveryPending = false;
     if (test === "tests/accounts.ts" && args[0] === "restore") {
       await execute("tools/account-service.mjs");
@@ -146,6 +151,8 @@ try {
     await browser("tools/web-probe.mjs");
   } else if (process.argv[2] === "accounts") {
     await database("tests/accounts.ts");
+  } else if (process.argv[2] === "ledger") {
+    await database("tests/ledger.ts");
   } else if (process.argv[2] === "storage") {
     await database("tests/storage.ts");
   } else if (process.argv[2] === "preview") {

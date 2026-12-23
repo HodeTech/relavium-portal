@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p04) · [Verification](verification.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p04) · [Verification](verification.md) · [Isolated delivery](p04-evidence.md) · [Journal and limits](../reference/usage-ledger.md)
 
 Build the usage and financial records before enabling real spending. Use artificial event histories for this phase. Treat a payment, a grant, a usage reservation and final consumption as different events.
 
@@ -34,7 +34,7 @@ Keep separate sources for included capacity, purchased lots, promotional grants 
 
 **Depends on** [P04-01](p04-usage-ledger.md#p04-01-version-the-price-basis), [P02-01](p02-accounts.md#p02-01-create-and-recover-an-account).
 
-Use the approved six-plan table for included provider cost. Apply [F17](../reference/money-and-entitlements.md#five-hour-boundary) at the first included dispatch. Identify the term, funding and send instant across devices. Do not start an interval for a reservation or independently funded request. Retain the seven-day anchor across normal monthly resets and renew monthly entitlements within annual terms. Handle each tier's absent windows explicitly.
+Use the approved six-plan table for included provider cost. Apply [F17](../reference/money-and-entitlements.md#five-hour-boundary) at the first included dispatch. Identify the term, funding and send instant across devices. Do not start an interval for a reservation or independently funded request. Apply the [K1 calendar](../reference/money-and-entitlements.md#individual-calendar) across verified activation, normal renewal and annual terms. Handle each tier's absent windows explicitly.
 
 **Acceptance.** For Plus verify $10, $3.50 and $0.875. For Free verify $0.50, $0.125 and $0.01875. A single call debits monthly usage once. Use a controlled clock. Compare an unopened interval after paid or grant usage with an included start, pre-send cancellation, post-send failure and completion across expiry. Check exact boundaries, skipped days, leap months, simultaneous devices, Ultra without a short window and Max with monthly only.
 
@@ -42,7 +42,7 @@ Use the approved six-plan table for included provider cost. Apply [F17](../refer
 
 **Depends on** [P04-02](p04-usage-ledger.md#p04-02-create-auditable-funding-records), [P04-03](p04-usage-ledger.md#p04-03-evaluate-applicable-windows).
 
-Use included capacity whenever possible. Then combine eligible promotional and goodwill grants by earliest expiry and earlier issue on ties. Spend purchased lots oldest first only with consent. Apply 2.40 times provider cost to all three balance types. Apply the optional daily USD limit only to purchased spending.
+Apply [K3](../reference/money-and-entitlements.md#individual-admission) on positive included shortfalls. After exhaustion order eligible promotional and goodwill grants by expiry, then issue. Use durable posting order for otherwise equal grants or purchases. Spend purchased lots oldest first only with consent. Apply 2.40 times provider cost to all three balance types. Apply the optional daily USD limit only to purchased spending.
 
 **Acceptance.** Verify $12 covers $5 of provider cost in each balance. Insufficient eligible funds stop before dispatch. An expired grant cannot fund new work. A top-up resets no spending window. Return to included use automatically when all required windows allow it.
 
@@ -74,7 +74,7 @@ Separate included Free cost from subscriptions, purchased Extra Usage, campaign 
 
 **Depends on** [P04-05](p04-usage-ledger.md#p04-05-reserve-and-settle-once), [P02-05](p02-accounts.md#p02-05-separate-staff-privileges).
 
-Use the reviewed policy from R5-00. Track per-account daily provider exposure including outstanding work. Define evidence for runaway loops, temporary isolation, operator escalation, customer explanation and safe restoration. Preserve receipts and distinguish this control from individual permissions and Free budget alerts.
+Apply [K6](../reference/money-and-entitlements.md#daily-protection) after R5-00 review. Track account exposure including outstanding work separately from each affected series. Verify warning, containment, escalation, customer explanation and authorized restoration against the [policy checks](verification.md#individual-pilot-policy-checks). Preserve receipts and distinguish this control from individual permissions and Free budget alerts.
 
 **Acceptance.** Compare a legitimate burst on Max with a repeated runaway operation. Test the reviewed intervention, an unaffected second account, day rollover, cache loss and a false positive. No implicit tier cap, automatic paid fallback, bypass on restart or suspension of BYOK. An unreviewed threshold cannot reach production.
 

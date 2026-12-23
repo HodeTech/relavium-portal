@@ -41,7 +41,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P00-03 Qualify provider rights](p00-entry-conditions.md#p00-03-qualify-provider-rights) | — | Owner review | — |
 | [P00-04 Document data and operating controls](p00-entry-conditions.md#p00-04-document-data-and-operating-controls) | P00-01, P00-03 | Planned | — |
 | [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Accepted | Codex · 2026-12-22 · [R5-00 handoff](p00-reconciliation.md) · two independent review rounds, shared amendments remain with Relavium |
-| [P00-06 Settle financial edge cases](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) | P00-01, P00-02, P00-05 | Planned | — |
+| [P00-06 Settle financial edge cases](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) | P00-01, P00-02, P00-05 | In progress | Codex · 2026-12-23 · [Owner decisions K1–K5](../decisions/0016-individual-pilot-policy.md) · Owner and Portal to verify seller scope, merchant terms and [signed examples](verification.md#individual-pilot-policy-checks). |
 | [P00-07 Check Product Phase 1 and R1](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) | P00-01, P00-02, P00-03, P00-04, P00-05, P00-06, R5-00 | Planned | — |
 | [P00-08 Authorize isolated development](p00-entry-conditions.md#p00-08-authorize-isolated-development) | — | Accepted | [Owner decision · 2026-12-19](../decisions/0007-isolated-development.md) · scope only |
 
@@ -76,31 +76,35 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P03
 
-**[Managed model publication](p03-model-publication.md)** · 6 tasks
+**Isolated implementation complete · 6 of 6 · 2026-12-22.** [PR 3](https://github.com/HodeTech/relavium-portal/pull/3) merged into Master at `bc1d928`. See [merge verification](p03-evidence.md#pr-3-merge-verification) and [review corrections](p03-evidence.md#pr-3-review). Full acceptance requires the direct inputs, [integration prerequisites](#additional-prerequisites) and [phase exit](p03-model-publication.md#phase-exit).
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P03-01 Ingest verified candidates](p03-model-publication.md#p03-01-ingest-verified-candidates) | P01-04, R5-02 | In progress | Codex · 2026-12-22 · [Private intake](p03-evidence.md#intake-and-authority) · Catalog and Portal to qualify the live path |
-| [P03-02 Separate editing from approval](p03-model-publication.md#p03-02-separate-editing-from-approval) | P03-01, P02-05, C5-06 | In progress | Codex · 2026-12-22 · [Private desk](p03-evidence.md#intake-and-authority) · Portal to recheck connected staff grants |
-| [P03-03 Qualify deployments across families](p03-model-publication.md#p03-03-qualify-deployments-across-families) | P03-02, P04-01 | In progress | Codex · 2026-12-22 · [Isolated qualification](p03-evidence.md#releases-and-readback) · owner and Portal to obtain P00-03 and P00-07 |
-| [P03-04 Publish one immutable inventory](p03-model-publication.md#p03-04-publish-one-immutable-inventory) | P03-03 | In progress | Codex · 2026-12-22 · [Isolated promotion](p03-evidence.md#releases-and-readback) · Portal to qualify the publisher |
-| [P03-05 Apply eligibility and recommendations](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations) | P03-04, P02-01 | In progress | Codex · 2026-12-22 · [Isolated choices](p03-evidence.md#releases-and-readback) · Portal to verify live entitlements |
-| [P03-06 Compare public and account results](p03-model-publication.md#p03-06-compare-public-and-account-results) | P03-05, C5-08, R5-07, P05-03 | In progress | Codex · 2026-12-22 · [Isolated comparison](p03-evidence.md#releases-and-readback) · joint connected readback pending |
+**[Managed model publication](p03-model-publication.md)** · 6 tasks · Codex started all six on 2026-12-22.
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P03-01 Ingest verified candidates](p03-model-publication.md#p03-01-ingest-verified-candidates) | P01-04, R5-02 | In progress | [Complete](p03-evidence.md#intake-and-authority) | Catalog and Portal · verify authenticated delivery, replay and recovery of missed notifications with the official reader. |
+| [P03-02 Separate editing from approval](p03-model-publication.md#p03-02-separate-editing-from-approval) | P03-01, P02-05, C5-06 | In progress | [Complete](p03-evidence.md#intake-and-authority) | Portal · verify current staff permissions, withdrawal and approval history with connected identities and candidates. |
+| [P03-03 Qualify deployments across families](p03-model-publication.md#p03-03-qualify-deployments-across-families) | P03-02, P04-01 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Owner and Portal · establish P00-03 rights and P00-07 clearance, then qualify each route, region, price and usage record. |
+| [P03-04 Publish one immutable inventory](p03-model-publication.md#p03-04-publish-one-immutable-inventory) | P03-03 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Portal and Catalog · verify the publisher, authorized promotion after P03-05 validation and recovery with restrictions intact. |
+| [P03-05 Apply eligibility and recommendations](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations) | P03-04, P02-01 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Portal and Relavium · verify real membership, Free and paid choices and CLI selection against current terms. |
+| [P03-06 Compare public and account results](p03-model-publication.md#p03-06-compare-public-and-account-results) | P03-05, C5-08, R5-07, P05-03 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Catalog, Portal and Relavium · compare one connected release across four readers and verify withdrawal during an admitted call. |
 
 ## P04
 
-**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks
+**Isolated implementation complete · 8 of 8 · 2026-12-23.** [Private checks](p04-evidence.md) cover artificial histories and an explicit safety fixture. Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p04-usage-ledger.md#phase-exit).
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | Codex · 2026-12-22 · [Isolated rate examples only](p03-evidence.md#intake-and-authority) · Portal to qualify binding terms after P00-06 |
-| [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | Planned | — |
-| [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | Planned | — |
-| [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | Planned | — |
-| [P04-05 Reserve and settle once](p04-usage-ledger.md#p04-05-reserve-and-settle-once) | P04-04, P01-06 | Planned | — |
-| [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | Planned | — |
-| [P04-07 Track Free costs and exceptions](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions) | P04-05, P02-05 | Planned | — |
-| [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | Planned | — |
+**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks · Codex started all eight on 2026-12-22. On 2026-12-23 Codex completed the [isolated P04 changes for K1–K6](p04-evidence.md#policy-application). The original delivery column refers to the 2026-12-22 rehearsal. Full task states remain unchanged.
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P04-01 Version the price basis](p04-usage-ledger.md#p04-01-version-the-price-basis) | P01-04 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Owner and Portal · close P00-06, replay signed examples and qualify binding deployment rates. |
+| [P04-02 Create auditable funding records](p04-usage-ledger.md#p04-02-create-auditable-funding-records) | P04-01 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · reconcile verified purchases, grant origins, adjustments and refund evidence with the approved posting rules. |
+| [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · verify approved anchors, calendar, renewals and F14 restoration with the accepted account service. |
+| [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · repeat the [tie and shortfall checks](p04-evidence.md#policy-application) with signed precision examples and accepted price and account inputs. |
+| [P04-05 Reserve and settle once](p04-usage-ledger.md#p04-05-reserve-and-settle-once) | P04-04, P01-06 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · qualify durability, gateway status proofs, Redis failover and recovery under production constraints. |
+| [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · compare R5-11 and P08-01 with the same account and term. Replace payment examples at P06-06. |
+| [P04-07 Track Free costs and exceptions](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Portal · reconcile actual usage and late corrections and qualify operator notification delivery. |
+| [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · qualify [K6](p00-reconciliation.md#owner-direction-for-r5-00) limits, series isolation and recovery, then repeat the scenarios. |
 
 ## P05
 
@@ -226,7 +230,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [R5-00 Reconcile product decisions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) | P00-05 | Planned | — |
+| [R5-00 Reconcile product decisions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) | P00-05 | In progress | Codex · 2026-12-23 · [Owner direction and K6 handoff](p00-reconciliation.md#owner-direction-for-r5-00) · Relavium to reconcile shared clauses and qualify daily protection with Portal. |
 | [R5-01 Baseline the client and assign contracts](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-01-baseline-the-client-and-assign-contracts) | P00-08 | In progress | Codex · 2026-12-19 · [Source baseline and scope](p01-evidence.md#relavium-account-reader) · [Relavium · qualify the MVP tag and hosts](handoffs.md#resume-after-the-relavium-mvp) |
 | [R5-02 Define the official provider reader](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-02-define-the-official-provider-reader) | R5-01 | In progress | Codex · 2026-12-22 · Relavium · [isolated examples](p03-evidence.md) |
 | [R5-03 Resolve and persist model choices](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-03-resolve-and-persist-model-choices) | R5-02, P01-03 | Planned | — |

@@ -1,0 +1,27 @@
+[
+  {
+    "sequence": 1,
+    "body": "{\"version\":\"ledger-1\",\"id\":\"event-0\",\"at\":1706691600000,\"actor\":\"fixture\",\"input\":{\"type\":\"term\",\"term\":\"start\",\"plan\":\"Plus\",\"anchor\":1706691600000,\"months\":12,\"calendar\":\"utc-clamp-fixture\"}}",
+    "result": "{\"id\":\"start\",\"plan\":\"Plus\",\"anchor\":1706691600000,\"months\":12,\"paused\":0}"
+  },
+  {
+    "sequence": 2,
+    "body": "{\"version\":\"ledger-1\",\"id\":\"event-1\",\"at\":1706691601000,\"actor\":\"fixture\",\"input\":{\"type\":\"term\",\"term\":\"higher\",\"plan\":\"Pro\",\"anchor\":1706691601000,\"months\":1,\"calendar\":\"utc-clamp-fixture\"}}",
+    "result": "{\"id\":\"higher\",\"plan\":\"Pro\",\"anchor\":1706691601000,\"months\":1,\"paused\":0}"
+  },
+  {
+    "sequence": 3,
+    "body": "{\"version\":\"ledger-1\",\"id\":\"event-2\",\"at\":1706691601000,\"actor\":\"22222222-2222-4222-8222-222222222222\",\"input\":{\"type\":\"reserve\",\"operation\":\"old\",\"attempt\":\"old-first\",\"device\":\"22222222-2222-4222-8222-222222222222\",\"route\":{\"model\":\"sample\",\"deployment\":\"fast\",\"release\":1,\"region\":\"eu\",\"rates\":[{\"revision\":1,\"region\":\"eu\",\"starts\":1,\"ends\":4000000000000,\"threshold\":10000000,\"provider\":{\"input\":1,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"longContext\":{\"input\":4,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"reference\":{\"input\":6,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"allowance\":1,\"deduction\":2}],\"mode\":\"eligible\",\"freeUnavailable\":false,\"cacheAllowed\":false},\"maximum\":{\"input\":10,\"output\":0,\"reasoning\":0,\"cacheRead\":0,\"cacheWrite\":0,\"tool\":0,\"media\":0},\"expires\":1706691661000,\"replaces\":null,\"maxUSD\":\"50.000000\",\"policy\":1,\"cache\":\"off\"}}",
+    "result": "{\"status\":\"reserved\",\"term\":\"higher\",\"plan\":\"Pro\",\"rate\":1,\"maximum\":10,\"parts\":[]}"
+  },
+  {
+    "sequence": 4,
+    "body": "{\"version\":\"ledger-1\",\"id\":\"event-3\",\"at\":1706691601000,\"actor\":\"22222222-2222-4222-8222-222222222222\",\"input\":{\"type\":\"dispatch\",\"operation\":\"old\",\"attempt\":\"old-first\",\"device\":\"22222222-2222-4222-8222-222222222222\",\"route\":{\"model\":\"sample\",\"deployment\":\"fast\",\"release\":1,\"region\":\"eu\",\"rates\":[{\"revision\":1,\"region\":\"eu\",\"starts\":1,\"ends\":4000000000000,\"threshold\":10000000,\"provider\":{\"input\":1,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"longContext\":{\"input\":4,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"reference\":{\"input\":6,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"allowance\":1,\"deduction\":2}],\"mode\":\"eligible\",\"freeUnavailable\":false,\"cacheAllowed\":false}}}",
+    "result": "{\"status\":\"unknown\",\"term\":\"higher\",\"plan\":\"Pro\",\"rate\":1,\"maximum\":10,\"sentPolicy\":1,\"parts\":[]}"
+  },
+  {
+    "sequence": 5,
+    "body": "{\"version\":\"ledger-1\",\"id\":\"event-4\",\"at\":1706691601000,\"actor\":\"fixture\",\"input\":{\"type\":\"settle\",\"operation\":\"old\",\"attempt\":\"old-first\",\"receipt\":\"old-first-bill\",\"actual\":{\"input\":10,\"output\":0,\"reasoning\":0,\"cacheRead\":0,\"cacheWrite\":0,\"tool\":0,\"media\":0},\"outcome\":\"success\"}}",
+    "result": "{\"status\":\"settled\",\"term\":\"higher\",\"plan\":\"Pro\",\"rate\":1,\"maximum\":10,\"sentPolicy\":1,\"parts\":[],\"actual\":{\"provider\":10,\"reference\":60,\"customer\":0,\"parts\":[]},\"receipt\":\"old-first-bill\",\"outcome\":\"success\"}"
+  }
+]

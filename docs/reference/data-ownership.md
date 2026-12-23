@@ -24,6 +24,8 @@ For the [P02 private profile](access-control.md#private-authority-profile) and [
 | [Email](hodemail.md) intent and receipt | Portal owns the business event and consent. HodeMail owns dispatch and transport evidence. | Scoped recipient, purpose, occurrence and immutable submission key. Separate event cursor per application environment and consumer. | Protected pending work, redacted message revision, cancellation and suppression reconciliation before replay |
 | Event receipt, delivery, audit | Owning service or scoped consumer | Producer, purpose, actor, target and delivery identity | Durable event and operation evidence |
 
+The [private usage journal](usage-ledger.md#authority-and-history) is part of the cold-copy comparison. Cover metering entries, attributed costs and staff interventions with the pre-restore digest. Refuse changed history and rebuild the scoped Redis projection only from a verified writer.
+
 ## Isolation and lifecycle
 
 A tenant-scoped relationship must include owner scope at every lookup, join, cache, export and asynchronous continuation. Revalidate membership when executing new work. Never reuse an account identifier from an untrusted message as an authorization decision.

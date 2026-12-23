@@ -50,6 +50,10 @@ const errors = {
     "Sign out and back in to link a provider.",
     "Hesap bağlamak için çıkış yapıp tekrar giriş yapın.",
   ],
+  "pending-work": [
+    "Cancel queued work and reconcile sent requests in this series before closing the case.",
+    "İncelemeyi kapatmadan önce bu serideki sırada bekleyen işleri iptal edin ve gönderilen isteklerin sonuçlarını doğrulayın.",
+  ],
   conflict: [
     "Something changed. Review the latest details before continuing.",
     "Bilgiler değişti. Devam etmeden önce güncel durumu inceleyin.",
@@ -91,6 +95,7 @@ async function send(path: "account" | "staff", body: Action) {
   const input = command.data;
   if (input.action === "view") return data;
   const schema =
+    input.action === "resolve" ||
     input.action === "save" ||
     input.action === "assign" ||
     input.action === "exercise" ||
@@ -108,14 +113,14 @@ async function send(path: "account" | "staff", body: Action) {
   return result.data;
 }
 // Start before sending so a slow response can only shorten a server deadline.
-function viewTimer() {
+export function viewTimer() {
   const start = performance.now();
   const wall = Date.now();
   return () => Math.max(performance.now() - start, Date.now() - wall);
 }
 export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
-  decode: (value: unknown) => T,
+  decode: (value: unknown, previous?: T) => T,
 ) {
   const [lang, setLang] = useState<Language>(() =>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
@@ -144,10 +149,14 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         )
         ?.focus();
   }, [busy, checking, user, done, path]);
+  const last = useRef<T | undefined>(undefined);
+  const activeAction = useRef(false);
   const generation = useRef(0);
   const peers = useRef<BroadcastChannel | null>(null);
   const refresh = useCallback(
     async (body?: Action, success = "", read = true, background = false): Promise<unknown> => {
+      if (background && activeAction.current) return false;
+      activeAction.current = !!body;
       const run = ++generation.current;
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body) priorFocus.current = active;
@@ -159,8 +168,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       const current = () => generation.current === run;
       const apply = async () => {
         const timer = viewTimer();
-        const value = decode(await send(path, { action: "view" }));
+        const raw = await send(path, { action: "view" });
         if (!current()) return;
+        const value = decode(raw, last.current);
+        if (path === "account") last.current = value;
         setElapsed(() => timer);
         setUser(value);
         if (value.language) setLang(value.language);
@@ -179,6 +190,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           signedIn = true;
           peers.current?.postMessage("reset");
         }
+        if (body?.action === "spending") peers.current?.postMessage("usage");
         if (read) await apply();
         if (!current()) return;
         if (!background) setDone(success);
@@ -197,10 +209,13 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         }
         if (background && !body && reason === "unavailable") return false;
         if (reason === "session") {
+          last.current = undefined;
           setUser(null);
           if (!body) return;
-        } else if (!body) setUser(undefined);
-        else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
+        } else if (!body) {
+          last.current = undefined;
+          setUser(undefined);
+        } else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           try {
             await apply();
             if (current() && ["login", "verify", "signin"].includes(body.action)) {
@@ -210,6 +225,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           } catch (readError) {
             if (!current()) return;
             const signedOut = readError instanceof Error && readError.message === "session";
+            last.current = undefined;
             setUser(signedOut ? null : undefined);
             if (signedOut && body.action === "signout") return;
             // A sign-in refusal is expected to leave the browser signed out.
@@ -220,6 +236,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (current()) setError(reason);
       } finally {
         if (current()) {
+          activeAction.current = false;
           setBusy(false);
           setChecking(false);
         }
@@ -233,6 +250,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     };
     const clear = () => {
       generation.current++;
+      last.current = undefined;
       setUser(undefined);
       setDone("");
       setError("");
@@ -249,7 +267,14 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     let timer: number | undefined;
     channel.onmessage = (event) => {
       clearTimeout(timer);
-
+      if (event.data === "usage") {
+        const sync = () => {
+          if (activeAction.current) timer = window.setTimeout(sync, 250);
+          else void refresh(undefined, "", true, true);
+        };
+        sync();
+        return;
+      }
       clear();
       if (event.data === "reset") update();
       else timer = window.setTimeout(update, 18000);
@@ -280,6 +305,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     };
   }, [refresh, user, busy]);
   function signout() {
+    last.current = undefined;
     setUser(undefined);
     peers.current?.postMessage("clear");
     void refresh({ action: "signout" }, "", false)

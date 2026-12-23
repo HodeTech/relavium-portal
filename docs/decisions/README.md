@@ -20,17 +20,21 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0012 | [Private account and device authority](0012-isolated-accounts.md) | Accepted · isolated P02 only · [amended 2026-12-22](0012-isolated-accounts.md#amendment-for-the-pr-2-review) |
 | Portal ADR-0013 | [Use HodeMail for product email](0013-hodemail.md) | Accepted · service choice and ownership only · no live binding |
 | Portal ADR-0014 | [Rehearse the official model release offline](0014-isolated-catalog.md) | Accepted · isolated P03 only |
+| Portal ADR-0015 | [Rehearse spending against a single personal journal](0015-isolated-ledger.md) | Accepted · isolated P04 only, amended by [ADR-0016](0016-individual-pilot-policy.md) |
+| Portal ADR-0016 | [Apply the individual pilot decisions at admission and settlement](0016-individual-pilot-policy.md) | Accepted · Portal product policy only · commercial and shared checks pending |
 
 ## Approved product amendments
 
 On 2026-12-19 the owner approved Option B for both [F14 · voluntary refund withdrawal](../analysis/private/product-decisions.md#refund-withdrawal-and-plan-changes) and [F17 · first included dispatch](../analysis/private/product-decisions.md#five-hour-window-start). Verify their [acceptance cases](../roadmap/verification.md#approved-product-amendments) at the relevant milestones. The remaining P00-06 items and development authorization are separate.
 
+On 2026-12-23 the owner accepted [K1–K6](../analysis/private/product-decisions.md#individual-pilot-decisions-k1-to-k6). See [Portal ADR-0016](0016-individual-pilot-policy.md) for scope and [policy checks](../roadmap/verification.md#individual-pilot-policy-checks) for the required evidence.
+
 ## Decisions still needed
 
 | Owner | Resolve | Evidence |
 | --- | --- | --- |
-| P00 and R5-00 | Seller, MoR, route rights, data classes, legacy routing and system safety policy | [Entry review](../roadmap/p00-entry-conditions.md) and [proposed product amendment](../../../Relavium/docs/decisions/0251-align-managed-clients-and-account-ownership.md) |
-| P00-06 | Free anchors, calendar exceptions, rounding, mixed plan changes, excess value, credits, unresolved payment and usage | Signed examples including [the upgrade cases](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) |
+| P00 and R5-00 | Seller, MoR, route rights, data classes, shared routing amendments, daily risk limits and evidence for K6 | [Entry review](../roadmap/p00-entry-conditions.md) and [proposed product amendment](../../../Relavium/docs/decisions/0251-align-managed-clients-and-account-ownership.md) |
+| P00-06 | Confirm K1–K5 against seller terms, taxes, rate precision, processor conversion, custom purchase bounds and timely claims | Signed examples including [the upgrade cases](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) |
 | P01 | Deployment runtime, durable storage, identity, real environment isolation, retention and supported client versions beyond the private pins | [Technology evaluation](../tech-stack.md) and consumer examples |
 | P03 and P10 | Delivery protocol, safe refresh timing, actual Free models, recommended offers, access and recovery targets | Joint revisions, measurement and rollout record |
 | P01 and P10 with UptimeFinch | Readiness criteria, signal contract, public labels, coverage, thresholds, outage fallback and cost allocation | [Integration checks](../roadmap/verification.md#uptimefinch-acceptance) |

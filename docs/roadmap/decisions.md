@@ -6,6 +6,8 @@
 
 The [product record](../analysis/private/product-decisions.md) remains authoritative for product rules. These links account for all 136 question numbers, including the grouped sections, the detailed calculation under question 25 and open question 77. A task link identifies where to implement or resolve a rule. It does not turn a proposed value into an approval. The [pilot walkthrough](verification.md) has its own numbering.
 
+The [2026-12-23 owner amendment](../analysis/private/product-decisions.md#individual-pilot-decisions-k1-to-k6) groups existing questions under K1–K6. Follow [Portal ADR-0016](../decisions/0016-individual-pilot-policy.md) and the [additional examples](verification.md#individual-pilot-policy-checks) for P00-06 and R5-00. The original question and journey numbers remain stable.
+
 | Questions | What to check | Primary tasks |
 | --- | --- | --- |
 | [1–6](../analysis/private/product-decisions.md#16-product-customers-and-revenue) | Customers, operating company, delivery, USD, revenue and access | [P00-01](p00-entry-conditions.md#p00-01-confirm-seller-and-territory-coverage), [P00-02](p00-entry-conditions.md#p00-02-secure-one-payment-agreement), [P01-04](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries), [P03-05](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations), [P06-02](p06-checkout.md#p06-02-define-the-billing-profile-and-prices), [P11-01](p11-teams.md#p11-01-separate-workspaces-and-billing-owners), [P12-07](p12-enterprise.md#p12-07-accept-the-first-commercial-release), [R5-00](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions) |

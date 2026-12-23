@@ -8,6 +8,7 @@ import {
 } from "@portal/contracts";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { personal } from "../ledger/desks.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
 
 type Host = z.infer<typeof hostAction>;
@@ -144,8 +145,19 @@ async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) 
   const [link] =
     await db.execute(sql`update identity.connection c set activity=clock_timestamp() from identity.session s
  where c.principal=${owner.principal} and s.id=c.session_id and s."userId"=c.principal and s.token=${input.token}
- and s."expiresAt">clock_timestamp() returning c.device,c.session_id`);
+ and s."expiresAt">clock_timestamp() and metering.device_active(${owner.scope},c.device) returning c.device,c.session_id`);
   if (!link) return refuse();
+  if (input.action === "limits") {
+    if (input.scope !== owner.scope) return refuse();
+    return reply(
+      await personal(
+        db,
+        z.string().parse(owner.principal),
+        input.scope,
+        z.string().parse(link.session_id),
+      ),
+    );
+  }
   if (input.action === "rotate") {
     const next = await (await auth.$context).internalAdapter.createSession(
       z.string().parse(owner.principal),
@@ -175,10 +187,17 @@ async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) 
   }
   return reply({ scope: owner.scope, device: link.device });
 }
-export async function host(db: DB, auth: Auth, _headers: Headers, body: unknown) {
+export async function host(
+  db: DB,
+  auth: Auth,
+  _headers: Headers,
+  body: unknown,
+  services: { ledger?: boolean },
+) {
   const parsed = hostAction.safeParse(body);
   if (!parsed.success) return refuse("invalid", 400);
   const input = parsed.data;
+  if (input.action === "limits" && !services.ledger) return refuse();
   if (input.action === "poll" || input.action === "cancel") return poll(db, auth, input);
   if (input.action !== "start") return use(db, auth, input);
   if (

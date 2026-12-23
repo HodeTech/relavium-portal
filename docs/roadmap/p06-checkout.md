@@ -52,7 +52,7 @@ Offer all five plans with monthly and annual checkout. Activate after authoritat
 
 **Depends on** [P06-02](p06-checkout.md#p06-02-define-the-billing-profile-and-prices), [P06-03](p06-checkout.md#p06-03-process-payment-outcomes-once), [P04-04](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order).
 
-Support all approved shortcuts and bounded custom amounts on every individual plan including Free. Record one funded purchase lot per successful charge. Preserve remaining purchased funds when a subscription ends.
+Keep all six shortcuts on every individual plan including Free. Verify the [K5 custom range and featured amount](../reference/commerce.md#purchases-and-timely-filing) against written terms. Record one funded purchase lot per successful charge. Preserve remaining purchased funds when a subscription ends.
 
 **Acceptance.** Test minimum, maximum, out-of-range, duplicate and interrupted payments. A purchase enables neither Extra Usage nor automatic charging. Funded use on Free keeps Free technical limits.
 

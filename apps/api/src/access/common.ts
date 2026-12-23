@@ -11,6 +11,7 @@ export interface LocalServices {
   database: postgres.Sql;
   catalog?: (signal: AbortSignal) => Promise<unknown>;
   catalogDesk?: boolean;
+  ledger?: boolean;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
   // Synchronous test capture only. Never substitute network I/O here.

@@ -1,9 +1,10 @@
-import { type AccountView, accountView, currency } from "@portal/contracts/access";
+import { type AccountView, accountView, currency, readLimits } from "@portal/contracts/access";
 import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Account, SignIn } from "./account.tsx";
 import { Brand, Icon } from "./art.tsx";
 import { Devices, Warning } from "./devices.tsx";
+import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
 import { Guide, Info, Usage } from "./pages.tsx";
 import "./customer.css";
@@ -25,8 +26,15 @@ const groups = [
   ["plans", "billing", "account", "privacy"],
   ["support"],
 ] as const;
-function decode(data: unknown) {
-  return accountView.parse(data);
+function decode(data: unknown, prev?: AccountView) {
+  const v = accountView.parse(data);
+  if (
+    prev?.scope === v.scope &&
+    prev.usage &&
+    (!v.usage || typeof readLimits(v.usage, v.scope, prev.usage) === "string")
+  )
+    throw new Error("unavailable");
+  return v;
 }
 export type Workspace = ReturnType<typeof useWorkspace<AccountView>>;
 export function Portal() {
@@ -64,6 +72,22 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   }, [scope, checking]);
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
   const home = user?.success ? "usage" : "setup";
+  useLayoutEffect(() => {
+    const live = user?.usage;
+    if (!live || busy || checking) return;
+    let cancelled = false;
+    let timer: number;
+    async function reload() {
+      const ok = await refresh(undefined, "", true, true);
+      if (!cancelled && ok === false) timer = window.setTimeout(reload, 15000);
+    }
+    const delay = live.refreshAt - live.asOf - state.elapsed();
+    timer = window.setTimeout(reload, Math.max(200, live.lookup ? Math.min(15000, delay) : delay));
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [user, busy, checking, state.elapsed, refresh]);
   const area = currentPage ?? (location.pathname === "/device" ? "devices" : home);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
     heading.current = title;
@@ -267,7 +291,13 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   ) : area === "account" ? (
                     <Account state={state} preferences={preferences} />
                   ) : area === "setup" ? (
-                    <Guide tr={tr} busy={busy} navigate={navigate} />
+                    <Guide
+                      plan={user.plan}
+                      active={user.usage?.active ?? true}
+                      tr={tr}
+                      busy={busy}
+                      navigate={navigate}
+                    />
                   ) : area === "models" ? (
                     <Models
                       key={user.scope}
@@ -282,11 +312,34 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                     <Usage
                       {...controls}
                       navigate={navigate}
-                      summary={sample?.summary}
-                      activity={sample?.activity}
+                      summary={
+                        sample?.summary ??
+                        (user.usage && (
+                          <Allowances user={user} data={user.usage} busy={busy} refresh={refresh} />
+                        ))
+                      }
+                      activity={
+                        sample?.activity ??
+                        (user.usage && (
+                          <Spending
+                            key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
+                            user={user}
+                            data={user.usage}
+                            busy={busy}
+                            refresh={refresh}
+                          />
+                        ))
+                      }
                     />
                   ) : (
-                    <Info area={area} tr={tr} busy={busy} navigate={navigate} />
+                    <Info
+                      plan={user.plan}
+                      active={user.usage?.active ?? true}
+                      area={area}
+                      tr={tr}
+                      busy={busy}
+                      navigate={navigate}
+                    />
                   )}
                 </>
               )}

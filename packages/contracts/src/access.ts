@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { limits, planName, preference } from "./limits.ts";
+
+export { type Limits, limits, planName, preference, readLimits } from "./limits.ts";
+
 import { accountInventory } from "./catalog.ts";
 export const language = z.enum(["en", "tr"]);
 export type Language = z.infer<typeof language>;
@@ -24,27 +28,40 @@ export const devicePage = z.strictObject({
     .max(devicePageSize),
   next: z.uuid().nullable(),
 });
-export const accountView = z.strictObject({
-  email: mailbox,
-  scope: z.uuid(),
-  plan: z.literal("Free"),
-  catalogEnabled: z.literal(true).optional(),
-  inventory: accountInventory
-    .extend({ observedAt: z.int().positive() })
-    .refine((value) => value.plan === "free")
-    .optional(),
-  language,
-  currency,
-  revision: z.int().positive(),
-  linked: z.array(issuer).refine((ids) => new Set(ids).size === ids.length),
-  acknowledged: z.boolean(),
-  sharing: z.enum(["clear", "warn", "verify"]),
-  ...devicePage.shape,
-  success: z.boolean(),
-  expires: z.int().positive(),
-});
+export const accountView = z
+  .strictObject({
+    email: mailbox,
+    scope: z.uuid(),
+    plan: planName,
+    usage: limits.optional(),
+    catalogEnabled: z.literal(true).optional(),
+    inventory: accountInventory
+      .extend({ observedAt: z.int().positive() })
+      .refine((value) => value.plan === "free")
+      .optional(),
+    language,
+    currency,
+    revision: z.int().positive(),
+    linked: z.array(issuer).refine((ids) => new Set(ids).size === ids.length),
+    acknowledged: z.boolean(),
+    sharing: z.enum(["clear", "warn", "verify"]),
+    ...devicePage.shape,
+    success: z.boolean(),
+    expires: z.int().positive(),
+  })
+  .refine((x) =>
+    x.usage ? x.usage.scope === x.scope && x.usage.plan === x.plan : x.plan === "Free",
+  );
 export type AccountView = z.infer<typeof accountView>;
-const owned = { scope: z.uuid(), revision: z.int().positive() };
+const owned = { scope: z.uuid().toLowerCase(), revision: z.int().positive() };
+const proposal = {
+  version: z.literal("usage-1"),
+  term: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  operation: z.uuid().toLowerCase(),
+  expected: z.int().positive(),
+  change: preference,
+  ...owned,
+};
 export const customerAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({ action: z.literal("send"), email: mailbox, language, recovery: z.boolean() }),
@@ -57,6 +74,16 @@ export const customerAction = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("login"), issuer, language }),
   z.strictObject({ action: z.literal("link"), issuer, ...owned }),
+  z.strictObject({
+    action: z.literal("spending"),
+    consent: z.literal("change-control"),
+    ...proposal,
+  }),
+  z.strictObject({
+    action: z.literal("preview-spending"),
+    sequence: z.int().positive(),
+    ...proposal,
+  }),
   z.strictObject({ action: z.literal("preferences"), currency, language, ...owned }),
   z.strictObject({
     action: z.literal("review"),
@@ -96,6 +123,7 @@ export const workspaceError = z.strictObject({
     "wait",
     "recent",
     "throttled",
+    "pending-work",
   ]),
 });
 const signedIn = z.strictObject({ signedIn: z.literal(true) });
@@ -105,6 +133,8 @@ export const customerReplies = {
   verify: signedIn,
   send: z.strictObject({ sent: z.literal(true) }),
   link: z.strictObject({ linked: z.literal(true) }),
+  "preview-spending": limits,
+  spending: z.strictObject({ saved: z.literal(true), policyRevision: z.int().positive() }),
   preferences: z.strictObject({ saved: z.literal(true) }),
   review,
   devices: devicePage,
@@ -122,7 +152,7 @@ export const hostAction = z.discriminatedUnion("action", [
     label,
     version: z.literal("pilot-2"),
     client_id: z.literal("relavium-cli"),
-    target: z.uuid().optional(),
+    target: z.uuid().toLowerCase().optional(),
   }),
   z.strictObject({
     action: z.literal("poll"),
@@ -132,6 +162,12 @@ export const hostAction = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("cancel"), ...proof }),
   z.strictObject({ action: z.literal("rotate"), ...token }),
+  z.strictObject({
+    action: z.literal("limits"),
+    ...token,
+    scope: z.uuid().toLowerCase(),
+    version: z.literal("usage-1"),
+  }),
   z.strictObject({ action: z.literal("check"), ...token }),
   z.strictObject({
     action: z.literal("admit"),

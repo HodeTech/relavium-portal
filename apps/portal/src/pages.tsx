@@ -5,7 +5,7 @@ import { notices } from "./fonts.ts";
 import type { Area, Workspace } from "./portal.tsx";
 
 type Actions = Readonly<{ busy: boolean; navigate: (page: Area) => void }>;
-type Page = Actions & { tr: boolean };
+type Page = Actions & { tr: boolean; plan: AccountView["plan"]; active: boolean };
 
 function Command({ value, tr }: Readonly<{ value: string; tr: boolean }>) {
   const [result, setResult] = useState<"copied" | "manual">();
@@ -55,7 +55,7 @@ function Command({ value, tr }: Readonly<{ value: string; tr: boolean }>) {
     </>
   );
 }
-export function Guide({ tr, busy, navigate }: Page) {
+export function Guide({ tr, busy, navigate, plan, active }: Page) {
   return (
     <div className="stack">
       <p className="intro">
@@ -93,11 +93,17 @@ export function Guide({ tr, busy, navigate }: Page) {
             </button>
           </li>
           <li>
-            <h2>{tr ? "Free modeli seçin" : "Pick a Free model"}</h2>
+            <h2>
+              {tr ? `${plan} planınıza uygun bir model seçin` : `Pick a model included in ${plan}`}
+            </h2>
             <p>
-              {tr
-                ? "Model seçicisinde Relavium’u ve ardından bir Free modeli seçin. Bu adımı atlarsanız mevcut sağlayıcınızla devam edersiniz."
-                : "In the model picker, select Relavium and then a Free model. Skip this step to keep your current provider."}
+              {!active
+                ? tr
+                  ? "İstek göndermeden önce güncel planınızı doğrulayın."
+                  : "Verify your current plan before sending a request."
+                : tr
+                  ? "Model seçicisinde Relavium’u ve ardından planınıza dahil bir modeli seçin. Bu adımı atlarsanız mevcut sağlayıcınızla devam edersiniz."
+                  : "Select Relavium in the model picker and choose an included model. Skip this step to keep your current provider."}
             </p>
           </li>
           <li>
@@ -251,7 +257,7 @@ export function Usage({
     </div>
   );
 }
-function PersonalPlan({ tr, busy, navigate }: Page) {
+function PersonalPlan({ tr, busy, navigate, plan, active }: Page) {
   const rows = [
     [
       "usage",
@@ -272,19 +278,27 @@ function PersonalPlan({ tr, busy, navigate }: Page) {
     [
       "billing",
       tr ? "Abonelik ücreti" : "Subscription fee",
-      tr
-        ? "Free planı ücretsizdir. Cihaz bağlamak ücretli kullanımı açmaz."
-        : "Free has no subscription fee. Connecting a device does not enable paid usage.",
+      plan !== "Free"
+        ? tr
+          ? "Bu denemede abonelik tahsilatları kapalı."
+          : "Subscription payments are disabled in this rehearsal."
+        : tr
+          ? "Free planı ücretsizdir. Cihaz bağlamak ücretli kullanımı açmaz."
+          : "Free has no subscription fee. Connecting a device does not enable paid usage.",
       tr ? "Faturaları görüntüle" : "View invoices",
     ],
   ] as const;
   return (
     <section className="panel settings personal-plan">
-      <h2>{tr ? "Free planı" : "Free plan"}</h2>
+      <h2>{tr ? `${plan} planı` : `${plan} plan`}</h2>
       <p>
-        {tr
-          ? "Bu denemede yalnızca bireysel Free planı kullanılabilir."
-          : "Only the personal Free plan is available in this rehearsal."}
+        {active
+          ? tr
+            ? "Bireysel plan"
+            : "Personal plan"
+          : tr
+            ? "Plan süresi sona erdi."
+            : "Plan expired."}
       </p>
       {rows.map(([to, title, body, label]) => (
         <div className="row between" key={to}>
@@ -309,10 +323,7 @@ function PersonalPlan({ tr, busy, navigate }: Page) {
 const topics = {
   billing: [
     ["No invoices yet", "Henüz fatura yok"],
-    [
-      "Your Free plan has no subscription charge. Payment collection is disabled in this rehearsal.",
-      "Free planınız için abonelik ücreti alınmaz. Bu denemede ödeme işlemleri kapalı.",
-    ],
+    ["Payment collection is disabled in this rehearsal.", "Bu denemede ödeme işlemleri kapalı."],
     [
       "Display currency only affects estimates. Charges are in USD.",
       "Gösterim para birimi yalnızca tahminleri etkiler. Ödemeler USD olarak yapılır.",
@@ -358,12 +369,14 @@ const questions = [
 ] as const;
 export function Info({
   area,
+  plan,
+  active,
   tr,
   busy,
   navigate,
 }: Page & { area: keyof typeof topics | "plans" | "support" }) {
   const i = tr ? 1 : 0;
-  if (area === "plans") return <PersonalPlan {...{ tr, busy, navigate }} />;
+  if (area === "plans") return <PersonalPlan {...{ tr, busy, navigate, plan, active }} />;
   if (area === "support")
     return (
       <section className="panel faq">

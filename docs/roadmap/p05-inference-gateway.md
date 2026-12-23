@@ -26,7 +26,7 @@ Build gateway-only access to a KMS-backed vault with separate provider and regio
 
 **Depends on** [P04-05](p04-usage-ledger.md#p04-05-reserve-and-settle-once), [P03-05](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations), [P04-08](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending).
 
-Apply per-account normal and peak concurrency across sessions, devices and agents, adapting admission to available request and token capacity. Prioritize interactive work with aging, bounded wait and cancellation. Reserve funds only when work is ready for dispatch.
+Apply per-account normal and peak concurrency across sessions, devices and agents, adapting admission to available request and token capacity. Prioritize interactive work with aging, bounded wait and cancellation. Reserve funds only when work is ready for dispatch. Evaluate [daily protection](../reference/money-and-entitlements.md#daily-protection) before sending. While R5-00 is open, keep the explicit P04 fixture isolated and compare [K6 candidates](verification.md#individual-pilot-policy-checks) without enforcement.
 
 **Acceptance.** Exercise the approved 1/2, 3/10, 5/15, 10/20, 20/40 and 35/70 ranges and queue ceilings of 15, 30, 60, 120 and 300 seconds by request class. A load reduction preserves active work. Waiting and cancelled queue entries cost zero and never open an included window. Recheck the effective funding and interval before dispatch if a reservation spans expiry.
 

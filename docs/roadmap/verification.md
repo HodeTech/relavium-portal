@@ -104,7 +104,7 @@ For **each** scenario record its number, expected and actual behavior, redacted 
 
 ## Approved product amendments
 
-The product owner approved Option B for both changes on 2026-12-19. These are variants of the existing 48 journeys. P00-06 checks calculation examples. Each owning task verifies its own scope, then P10-04 compares the integrated results. Record each variant separately with its clock, case or request reference, funding source and observed outcome.
+The product owner approved Option B for F14 and F17 on 2026-12-19. These are variants of the existing 48 journeys. P00-06 checks calculation examples. Each owning task verifies its own scope, then P10-04 compares the integrated results. Record each variant separately with its clock, case or request reference, funding source and observed outcome.
 
 ### F14 refund withdrawal
 
@@ -132,6 +132,21 @@ For scenario 3 use the [approved rule](../analysis/private/product-decisions.md#
 | Boundary | Test one instant before expiry, exactly at expiry and after an idle gap. Keep a late completion on the prior interval. App closure does not pause time. A short reset changes no weekly or monthly usage. |
 | Failure | Send an included call, then interrupt or fail it. Preserve the start even without a first successful response. With confirmed zero usage show 0% used and the active reset time. Settle only supported usage. For uncertain delivery retain evidence and exposure, look up status and never replay on reconnect. |
 | Clients | Compare the same term and server clock across CLI and Portal, including warnings, localization, exhausted versus idle, unavailable data and a [restored paid term](#f14-refund-withdrawal). A new plan waits for its own first qualifying send. |
+
+### Individual pilot policy checks
+
+**2026-12-23 · Expected results for [K1–K6](../decisions/0016-individual-pilot-policy.md).** Preserve the 48 journey numbers. Record actual results separately. P00-06 requires written financial examples. Repeat relevant checks with the approved merchant at P06-01 after P00-07. The [P04 comparison](p04-evidence.md#owner-policy-comparison) records the earlier behavior. The [follow-up](p04-evidence.md#policy-application) distinguishes verified local results from remaining commercial and operational checks.
+
+| Scope | Input and required outcome |
+| --- | --- |
+| K1 · P04-03 | Create an identity before verified activation. Anchor Free only at activation. January 31 at the same UTC second leads to February 28 in 2027 or 29 in 2028, then March 31. A second device and local daylight saving changes leave resets intact. Compare one second before and at each boundary. Repeat F14 and F17 above. |
+| K2 · P04-01 | At an illustrative $0.12 per million units, one unit costs 0.12 provider micro-USD. At 2.40× the customer amount is 28.8 client micro-cents. Preserve the fraction or reject the incompatible representation. Under half-even rounding $10.005 becomes $10.00 and $10.015 becomes $10.02 at final cash posting. Reconcile tax, fees and rounding differences separately. |
+| K3 · P04-04 | With $0.03 included room and a $0.05 provider maximum, refuse the original request without a debit. After confirmed exhaustion $0.02 of grants and $0.10 of authorized purchases may cover $0.12. With $0.09 purchased room, refuse atomically. Replay equal timestamps in original posting order across restore and duplicate delivery. |
+| K4 · P07-01 and P07-02 | At half time and 80% monthly rights left, $16 paid transfers $8 toward a $50 term. Collect $42. An immediate unused upgrade to $100 costs $50. In the annual F14 case, schedule a switch to monthly Pro at term end. Preserve the annual term. For a $50 quote, a transferable $50 leaves $0 due and a hypothetical immediate $196.66… transfer leaves −$146.66… due. Refuse both unsupported orders. |
+| K5 · P06-05, P07-04 and P07-05 | Check $4.99, $5, $200 and $200.01 against written bounds. File one second before 168 hours with $8 held on a $20 purchase. Preserve the claim across the deadline. Verify full release, partial use and unresolved outcomes separately. A new filing at 168 hours falls outside the voluntary interval. On confirmed $2 use, retain $18 and decline the voluntary top-up refund. Check subscription reconfirmation, withdrawal and approval races independently. |
+| K6 · P04-08 and P05-02 | Compare legitimate Max work, non-progress, a single expensive call, a lost response, multiple devices and midnight rollover. Add $0.0297 unrelated cost to three $0.0001 calls. The account exposure rises to $0.03 while the series cost stays at $0.0003. R5-00 and P05-02 must still demonstrate independent series evidence, isolation of affected work, rejection of stale operator actions and recovery without replay. P04 exercises an account-wide pause in a synthetic profile. |
+
+**K6 experiments only.** Replay the same labeled synthetic series with at least five distinct attempts and $0.25 series exposure in 60 seconds, then at least ten and $1 in 120 seconds. Require independent evidence of non-progress in both. Compare decisions without enforcing them. Vary one factor at a time. Measure false holds per legitimate series, misses per confirmed loop, delay, additional cost and operator time. Return results to [R5-00](p00-reconciliation.md#owner-direction-for-r5-00). Neither experiment nor the account-wide test fixture sets a live threshold.
 
 ## Additional release checks
 
