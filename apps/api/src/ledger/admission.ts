@@ -14,6 +14,7 @@ import { activeDevice } from "../access/devices.ts";
 import type { Route } from "../publication/qualification.ts";
 import { fresh, live } from "../publication/release.ts";
 import type { State } from "../publication/review.ts";
+import { history } from "./desks.ts";
 import { type Attempt, type Book, current, type Input, open, requireThat } from "./model.ts";
 import type { meter } from "./store.ts";
 
@@ -81,16 +82,10 @@ function choose(r: Intent, p: Profile, now: number, input: number, previous?: st
   const options = [primary, ...r.alternatives.map(allowed)].filter((b) => b !== undefined);
   const available = options.filter((b) => b.model.id !== previous && p.available(b.route));
   const preferred = available.find((b) => included(b.model.id));
-  const selected =
-    r.access === "extra"
-      ? available.find((b) => !included(b.model.id))
-      : (preferred ?? available[0]);
+  const selected = available.find((b) => b.model.id === r.offer) ?? preferred ?? available[0];
   requireThat(selected, "unavailable");
-  const mode = included(selected.model.id)
-    ? "eligible"
-    : r.access === "extra"
-      ? "manual"
-      : "fallback";
+  const manual = r.access === "extra" && selected.model.id === r.offer;
+  const mode = included(selected.model.id) ? "eligible" : manual ? "manual" : "fallback";
   const { model, route, rate } = selected;
   return {
     host: route.host,
@@ -146,15 +141,31 @@ export function gatewayAuthority(
     requireThat(active?.owner.scope === scope, "owner");
     return z.uuid().parse(active.link.device);
   }
+  async function authorized(token: string, scope: string) {
+    return db.transaction(async (tx) => {
+      const active = await activeDevice(tx, z.string().min(20).max(128).parse(token));
+      requireThat(active?.owner.scope === scope, "owner");
+      const owner = z.uuid().parse(active.link.device);
+      const { book } = await history(tx, scope, z.string().parse(active.link.session_id));
+      return { owner, book };
+    });
+  }
   const record = (scope: string, value: unknown) =>
     writer.record(scope, `g-${crypto.randomUUID()}`, value);
   return {
     async status(token, raw) {
       const id = address.parse(raw);
-      const owner = await device(token, id.scope);
-      const a = lookup(await writer.inspect(id.scope), id);
+      const { owner, book } = await authorized(token, id.scope);
+      const a = lookup(book, id);
       requireThat(a.request.device === owner);
       return view(a, id);
+    },
+    async recover(token, raw) {
+      const { scope, operation } = address.omit({ attempt: true }).parse(raw);
+      const { owner, book } = await authorized(token, scope);
+      const a = book.operations.get(operation);
+      requireThat(a?.request.device === owner && a.request.gateway?.request.scope === scope);
+      return view(a, { scope, operation, attempt: a.request.attempt });
     },
     async record(raw, evidence) {
       const id = address.parse(raw);
@@ -172,8 +183,7 @@ export function gatewayAuthority(
     async prepare(token, request, input, attempt, until, previous) {
       const r = intent.parse(request);
       const { scope, operation, policy, series, maxUSD } = r;
-      const owner = await device(token, scope);
-      const book = await writer.inspect(scope);
+      const { owner, book } = await authorized(token, scope);
       if (
         Array.from(book.attempts.values()).some(
           (a) => a.status === "reserved" && a.request.expires <= clock(),
@@ -243,11 +253,11 @@ export function gatewayAuthority(
           return (await record(scope, { type: "dispatch", ...target, device: owner, route })).send;
         },
         async ready() {
-          await check();
-          const b = await writer.inspect(scope);
+          const { owner: acting, book: b } = await authorized(token, scope);
           const a = b.attempts.get(attempt);
           // A delayed commit cannot move the dispatch over a reset, rate or session boundary.
           return (
+            acting === owner &&
             a?.status === "unknown" &&
             a.candidate === clock() &&
             current(b).id === term &&

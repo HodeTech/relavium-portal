@@ -1,5 +1,6 @@
 import { modelId } from "@portal/contracts/catalog";
 import { z } from "zod";
+import type { Result, Submission } from "./dispatch.ts";
 import type { Scheduler, Transport } from "./schedule.ts";
 
 const handle = z.strictObject({
@@ -11,10 +12,10 @@ const handle = z.strictObject({
 type Handle = z.infer<typeof handle>;
 // The isolated vault returns a bound send capability. The scheduler never reads
 // credential bytes. No vault lookup for a queued, refused or superseded request.
-export function install<I, O>(
-  scheduler: Scheduler<I, O>,
+export function install(
+  scheduler: Scheduler<Submission, Result>,
   input: unknown,
-  open: (handle: Readonly<Handle>) => Transport<I, O> | undefined,
+  open: (handle: Readonly<Handle>) => Transport<Submission, Result> | undefined,
 ) {
   const binding = Object.freeze(handle.parse(input));
   return scheduler.rotate(
@@ -22,10 +23,19 @@ export function install<I, O>(
     binding.region,
     binding.revision,
     (deployment, request, report) => {
-      const send = open(binding);
+      let send: Transport<Submission, Result> | undefined;
+      try {
+        send = open(binding);
+      } catch {
+        send = undefined;
+      }
       if (!send) {
         report("unauthorized");
-        throw new Error("Vault unavailable");
+        return Promise.resolve({
+          state: "void",
+          reason: "auth",
+          proof: `vault-${request.attempt}`,
+        } as const);
       }
       return send(deployment, request, report);
     },

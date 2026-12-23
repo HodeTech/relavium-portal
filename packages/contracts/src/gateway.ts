@@ -109,5 +109,6 @@ export type Authority = {
     previous: string | null,
   ): Promise<Admission>;
   status(token: string, id: Address): Promise<View>;
+  recover(token: string, id: Omit<Address, "attempt">): Promise<View>;
   record(id: Address, result: Report): Promise<void>;
 };

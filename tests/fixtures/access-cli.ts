@@ -4,8 +4,9 @@ import { z } from "zod";
 import { environment } from "../environment.ts";
 
 environment();
-const { locale, profile, results } = z
+const { locale, profile, results, confirm } = z
   .strictObject({
+    confirm: z.boolean(),
     locale: z.enum(["en", "tr"]),
     profile: z.enum(["new", "personal"]),
     results: z.array(z.enum(["success", "denied", "lookup", "sent"])).max(5),
@@ -21,9 +22,9 @@ const pending = results.includes("lookup");
 const text =
   locale === "en" ? "Check status. Do not resend." : "Durumu kontrol edin. Tekrar göndermeyin.";
 // A switch is explicit. The local adapter has no gateway call or spending authority.
-const selection = next === "local" ? "byok" : "access";
+const selection = next === "local" && confirm ? "byok" : "access";
 const local =
   selection === "byok"
-    ? { confirmed: true, profile: personal ? "existing" : "temporary", output: 2 + 3 }
+    ? { confirmed: confirm, profile: personal ? "existing" : "temporary", output: 2 + 3 }
     : null;
 console.log(JSON.stringify({ next, selection, local, notice: pending ? text : "" }));

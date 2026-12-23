@@ -77,6 +77,13 @@ function validateIntent(b: Book, c: Input<"reserve">) {
   if (!c.gateway) return;
   const { request: r, term, input, until } = c.gateway;
   const max = c.maximum;
+  const manual = r.access === "extra" && c.route.model === r.offer;
+  requireThat(
+    (c.route.mode === "manual") === manual &&
+      (c.route.mode === "fallback") === c.route.freeUnavailable &&
+      (c.route.model !== r.offer || c.route.mode !== "fallback"),
+    "mode",
+  );
   requireThat(
     b.guards &&
       term === current(b).id &&

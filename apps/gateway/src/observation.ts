@@ -12,7 +12,7 @@ export function observations(start: number, primary: (id: Sample) => boolean) {
   return {
     observe(s: Sample) {
       if (s.ended < start || s.ended >= start + 60000) return;
-      const { kind, result, tokensPerSecond, scope, ...timing } = s;
+      const { kind, model: _, result, tokensPerSecond, scope, ...timing } = s;
       if (kind === "image") {
         const id = `${scope}/${s.attempt}`;
         if (result === "accepted") accepted.add(id);

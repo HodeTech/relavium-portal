@@ -67,7 +67,7 @@ export async function nightly(writer: ReturnType<typeof meter>, scope: string, i
   unique(b.lines, (l) => l.receipt);
   const bills = unique(b.invoices, group);
   unique(b.invoices, (l) => l.reference);
-  const book = await writer.inspect(scope);
+  const book = await writer.inspectAt(scope, b.asOf);
   requireThat(book.at <= b.asOf, "cutoff");
   const findings: Finding[] = [];
   const totals = new Map<string, number>();

@@ -238,6 +238,7 @@ async function lifecycle(env: Setup) {
   assert.equal(a.included, true);
   assert.equal(windows(await g.book(), start).five?.reset, start + 18000000);
   assert.deepEqual(await g.gateway.status(token, target(a)), a);
+  assert.deepEqual(await g.gateway.status(token, { scope: g.scope, operation: a.operation }), a);
   assert.deepEqual(await g.gateway.status(`${token}-other`, target(a)), denied);
   assert.deepEqual(await g.gateway.status(token, { ...target(a), operation: "another" }), denied);
   assert.deepEqual(await run("first", { format: "text" }), denied);
@@ -368,17 +369,26 @@ async function fallback(env: Setup) {
   g.profile.available = (r) => !r.economical;
   await g.receipts.record(g.scope, "topup", purchase("topup", "2.000000", env.time()));
   assert.equal((await g.run("over-cap", fallback)).state, "denied");
+  g.profile.available = (r) => r.model.id === "opus";
+  assert.equal((await g.run("no-bypass", { ...manual, alternatives: ["opus"] })).state, "denied");
+  g.profile.available = (r) => !r.economical;
   assert.equal(view(await g.run("manual-again", manual)).state, "success");
   g.profile.available = () => true;
   g.actions.send = async () => {
     throw new Error("accepted without acknowledgement");
   };
   const n = g.sends.length;
-  const pending = await g.run("unknown", fallback);
+  await g.account.record(g.scope, "increase", {
+    type: "policy",
+    expected: 3,
+    change: { control: "fallback", enabled: true, monthlyUSD: "1.000000" },
+  });
+  const funded = { ...fallback, policy: 4 };
+  const pending = await g.run("unknown", funded);
   assert(pending.state === "lookup");
   assert.equal(g.sends.length, n + 1);
   assert.equal(view(await g.gateway.status(g.token, pending.id)).state, "unknown");
-  assert.equal((await g.run("unknown", fallback)).state, "denied");
+  assert.equal((await g.run("unknown", funded)).state, "denied");
   assert.equal(g.sends.length, n + 1);
   g.actions.control = async () => success();
   assert.equal((await g.gateway.poll(g.token, pending.id, false, g.host)).state, "success");
@@ -393,6 +403,7 @@ export async function gatewaySuite(env: Setup) {
     revocations,
     interruption,
     localClient,
+    authorityChanges,
   ]) {
     await run(env);
     await env.disconnect();
@@ -437,9 +448,12 @@ async function media(env: Setup) {
   assert.equal(g.samples[0]?.result, "accepted");
   const id = target(first);
   const restarted = g.make();
+  g.scheduler.capacity(false);
+  let late: ((chunk: Uint8Array) => void) | undefined;
   let lookups = 0;
   g.actions.control = async (_id, cancel, write) => {
     lookups++;
+    late = write;
     if (!cancel) write(Uint8Array.of(78, 79));
     return {
       state: "settled",
@@ -458,6 +472,8 @@ async function media(env: Setup) {
   const result = await restarted.poll(g.token, id, false, g.host);
   assert.equal(result.state, "success");
   assert.equal(g.samples[1]?.result, "completed");
+  assert(late);
+  assert.throws(() => late?.(Uint8Array.of(88)));
   assert.deepEqual(g.frames.find((f) => f.event === "progress")?.bytes, Uint8Array.of(78, 79));
   assert.deepEqual(await restarted.poll(g.token, id, false, g.host), result);
   assert.equal(lookups, 1);
@@ -535,6 +551,9 @@ async function cacheAndInvoice(env: Setup) {
   await assert.rejects(run({ ...body, lines: [...lines, lines[0]] }));
   await assert.rejects(run({ ...body, scope: crypto.randomUUID() }));
   assert.deepEqual(await g.book(), before);
+  env.advance(day + 1);
+  await g.receipts.record(g.scope, "later", purchase("extra", "1.000000", env.time()));
+  assert.deepEqual(await run(body), report);
 }
 async function revocations(env: Setup) {
   for (const phase of ["held", "queued", "replace"] as const)
@@ -615,67 +634,81 @@ async function revocations(env: Setup) {
 }
 
 async function localClient(env: Setup) {
-  for (const profile of ["new", "personal"]) {
-    const g = await setup(env, `cli-${profile}`);
-    const results: string[] = [];
-    let pending: Address | undefined;
-    const monitor = observations(Math.floor(env.time() / 60000) * 60000, () => true);
-    g.actions.observe = (s) => {
-      if (profile === "personal") throw new Error("offline receiver");
-      monitor.observe(s);
-    };
-    for (let step = 0; step < 6; step++) {
-      const child = spawnSync(
-        process.execPath,
-        ["--no-env-file", "--no-install", "tests/fixtures/access-cli.ts"],
-        {
-          input: JSON.stringify({ profile, locale: profile === "new" ? "tr" : "en", results }),
-          encoding: "utf8",
-          timeout: 3000,
-        },
-      );
-      assert.equal(child.status, 0, child.stderr);
-      const { next, local, selection, notice } = JSON.parse(child.stdout);
-      if (next === "local") {
-        assert.equal(selection, "byok");
-        assert.equal(local.output, 5);
-        assert(local.confirmed);
-        assert.equal(local.profile, profile === "new" ? "temporary" : "existing");
-        assert.match(notice, profile === "new" ? /Tekrar göndermeyin/ : /Do not resend/);
-        break;
+  for (const enabled of [true, false])
+    for (const profile of ["new", "personal"]) {
+      const g = await setup(env, `cli-${profile}-${enabled}`);
+      const results: string[] = [];
+      let pending: Address | undefined;
+      const monitor = observations(Math.floor(env.time() / 60000) * 60000, () => true);
+      g.actions.observe = (s) => {
+        if (!enabled) throw new Error("offline receiver");
+        monitor.observe(s);
+      };
+      let switched = false;
+      for (let step = 0; step < 7; step++) {
+        const child = spawnSync(
+          process.execPath,
+          ["--no-env-file", "--no-install", "tests/fixtures/access-cli.ts"],
+          {
+            input: JSON.stringify({
+              confirm: step === 6,
+              profile,
+              locale: profile === "new" ? "tr" : "en",
+              results,
+            }),
+            encoding: "utf8",
+            timeout: 3000,
+          },
+        );
+        assert.equal(child.status, 0, child.stderr);
+        const { next, local, selection, notice } = JSON.parse(child.stdout);
+        if (next === "local") {
+          if (step === 5) {
+            assert.equal(selection, "access");
+            assert.equal(local, null);
+            continue;
+          }
+          switched = true;
+          assert.equal(selection, "byok");
+          assert.equal(local.output, 5);
+          assert(local.confirmed);
+          assert.equal(local.profile, profile === "new" ? "temporary" : "existing");
+          assert.match(notice, profile === "new" ? /Tekrar göndermeyin/ : /Do not resend/);
+          break;
+        }
+        assert.equal(selection, "access");
+        if (next === "check") {
+          assert(pending);
+          results.push((await g.gateway.status(g.token, pending)).state);
+          continue;
+        }
+        if (next === "interrupt")
+          g.actions.send = async (x) => {
+            await x.accepted();
+            x.outputBytes(Uint8Array.of(42));
+            throw new Error("lost final");
+          };
+        const result = await g.run(next, {
+          kind: next === "agent" ? "agent" : "workflow",
+          version: next === "refuse" ? 99 : g.profile.state.version,
+        });
+        if (result.state === "lookup") pending = result.id;
+        results.push(result.state);
       }
-      assert.equal(selection, "access");
-      if (next === "check") {
-        assert(pending);
-        results.push((await g.gateway.status(g.token, pending)).state);
-        continue;
+      assert(switched);
+      assert.deepEqual(results, ["success", "success", "denied", "lookup", "sent"]);
+      const book = await g.book();
+      assert.equal(book.attempts.size, 3);
+      assert.equal(book.operations.get("agent")?.actual?.provider, 4);
+      assert.equal(book.operations.get("workflow")?.actual?.provider, 4);
+      assert.equal(g.sends.length, 3);
+      if (enabled) {
+        const summary = monitor.close(env.time() + 60000);
+        assert.equal(summary.observation.counts.ok, 2);
+        assert.equal(summary.observation.counts.interrupted, 1);
+        assert.equal(summary.internal.eligible, book.attempts.size);
       }
-      if (next === "interrupt")
-        g.actions.send = async (x) => {
-          await x.accepted();
-          x.outputBytes(Uint8Array.of(42));
-          throw new Error("lost final");
-        };
-      const result = await g.run(next, {
-        kind: next === "agent" ? "agent" : "workflow",
-        version: next === "refuse" ? 99 : g.profile.state.version,
-      });
-      if (result.state === "lookup") pending = result.id;
-      results.push(result.state);
     }
-    assert.deepEqual(results, ["success", "success", "denied", "lookup", "sent"]);
-    const book = await g.book();
-    assert.equal(book.attempts.size, 3);
-    assert.equal(book.operations.get("agent")?.actual?.provider, 4);
-    assert.equal(book.operations.get("workflow")?.actual?.provider, 4);
-    assert.equal(g.sends.length, 3);
-    if (profile === "new") {
-      const summary = monitor.close(env.time() + 60000);
-      assert.equal(summary.observation.counts.ok, 2);
-      assert.equal(summary.observation.counts.interrupted, 1);
-      assert.equal(summary.internal.eligible, book.attempts.size);
-    }
-  }
 }
 async function interruption(env: Setup) {
   const g = await setup(env, "interrupt");
@@ -734,4 +767,73 @@ async function interruption(env: Setup) {
   });
   assert.equal(queued.state, "cancelled");
   assert.equal((await g.book()).operations.has("queue"), false);
+}
+async function authorityChanges(env: Setup) {
+  const g = await setup(env, "permission");
+  await g.receipts.record(g.scope, "fund", purchase("lot", "5.000000", env.time()));
+  await g.account.record(g.scope, "allow", enable);
+  const manual = {
+    policy: 2,
+    access: "extra",
+    offer: "sonnet",
+    alternatives: ["opus"],
+    maxUSD: "1.000000",
+  } as const;
+  g.profile.available = (r) => r.model.id === "opus";
+  assert.equal((await g.run("outage", { ...manual, alternatives: ["opus"] })).state, "denied");
+  assert.equal(g.sends.length, 0);
+  g.profile.available = () => true;
+  g.actions.send = async (x) => {
+    await x.accepted();
+    return {
+      state: "settled",
+      receipt: "first-bill",
+      actual: counts(1),
+      outcome: "failure",
+      safeFailure: "terminal-safe",
+    };
+  };
+  g.frames.length = 0;
+  assert.equal(
+    (await g.run("manual-retry", { ...manual, alternatives: ["opus"] })).state,
+    "failure",
+  );
+  assert.equal(g.sends.length, 1);
+  assert.deepEqual(
+    g.frames.map((f) => f.event),
+    ["ack", "usage", "terminal"],
+  );
+  const handles = { host: "example-host", region: "eu", reference: "dummy", revision: 2 };
+  install(g.scheduler, handles, () => undefined);
+  assert.equal((await g.run("no-key", { policy: 2 })).state, "void");
+  assert.equal((await g.book()).operations.get("no-key")?.status, "void");
+  assert.equal(g.sends.length, 1);
+  install(g.scheduler, { ...handles, revision: 3 }, () => async () => success());
+  assert.equal((await g.run("renewed", { policy: 2 })).state, "success");
+  const original = g.access.prepare;
+  let change = async () => {
+    env.advance(1);
+  };
+  g.access.prepare = async (...args) => {
+    const a = await original(...args);
+    return {
+      ...a,
+      arm: async () => {
+        const send = await a.arm();
+        await change();
+        return send;
+      },
+    };
+  };
+  assert.equal((await g.run("stale-send", { policy: 2 })).state, "denied");
+  assert.equal((await g.book()).operations.get("stale-send")?.status, "void");
+  change = async () => {
+    await env.root`delete from identity.session where id=${g.token}`;
+  };
+  assert.equal((await g.run("revoked", { policy: 2 })).state, "denied");
+  assert.equal((await g.book()).operations.get("revoked")?.status, "void");
+  assert.equal(
+    (await g.gateway.status(g.token, { scope: g.scope, operation: "renewed" })).state,
+    "denied",
+  );
 }
