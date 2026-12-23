@@ -352,7 +352,7 @@ for (const delay of [Number.MAX_SAFE_INTEGER, Number.NaN, Infinity, -1]) {
   minute.observe({ ...sample, attempt: "late" });
   for (const other of [
     { tokensPerSecond: 3 },
-    { tokensPerSecond: NaN },
+    { tokensPerSecond: Number.NaN },
     { ended: start + 60000 },
     { firstMs: 11 },
   ]) {

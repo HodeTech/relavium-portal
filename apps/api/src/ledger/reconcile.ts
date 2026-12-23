@@ -53,6 +53,16 @@ function matches(a: Attempt, l: z.infer<typeof line>) {
     JSON.stringify(a.settlement.actual) === JSON.stringify(l.usage)
   );
 }
+function compareLine(
+  a: Attempt,
+  usage: z.infer<typeof line> | undefined,
+  source: string,
+): Finding | undefined {
+  const { operation, attempt } = a.request;
+  if (!usage) return { operation, attempt, reference: source, reason: "missing" };
+  if (matches(a, usage)) return;
+  return { operation, attempt, reference: usage.receipt, reason: "conflict" };
+}
 function unique<T>(items: T[], key: (item: T) => string) {
   const map = new Map(items.map((item) => [key(item), item]));
   requireThat(map.size === items.length, "duplicate");
@@ -140,10 +150,8 @@ export async function nightly(writer: ReturnType<typeof meter>, scope: string, i
       continue;
     const key = group(route(a));
     totals.set(key, exact((totals.get(key) ?? 0) + a.actual.provider));
-    const usage = rows.get(attempt);
-    if (!usage) findings.push({ ...id, reference: b.export, reason: "missing" });
-    else if (!matches(a, usage))
-      findings.push({ ...id, reference: usage.receipt, reason: "conflict" });
+    const finding = compareLine(a, rows.get(attempt), b.export);
+    if (finding) findings.push(finding);
     rows.delete(attempt);
     for (const p of a.actual.parts) {
       const c = book.corrections.get(`${attempt}/${p.lot}`);

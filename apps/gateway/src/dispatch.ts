@@ -132,6 +132,11 @@ type Progress = {
   lost: boolean;
 };
 type Timing = { at: number; queueMs: number; model: string };
+function interruption(c: Call, progress: Progress, now: number): Sample["result"] {
+  if (now >= c.r.deadline || (c.signal.aborted && !c.host.signal.aborted)) return "timeout";
+  if (progress.first !== undefined) return "interrupted";
+  return c.host.signal.aborted ? "cancel" : "uncertain";
+}
 function outcomeOf(proof: Extract<Report, { state: "settled" }>): Sample["result"] {
   if (proof.outcome === "success") return "ok";
   return proof.outcome === "cancelled" ? "cancel" : "supplier";
@@ -148,7 +153,7 @@ function finalReceipt(
 // before reading the journal, independently of the count-only scheduler queue.
 class Bodies {
   #total = 0;
-  #scopes = new Map<string, number>();
+  readonly #scopes = new Map<string, number>();
   reserve(scope: string, size: number) {
     const n = Math.max(size, 65536); // Also cap the number of tiny concurrent preparations.
     const used = this.#scopes.get(scope) ?? 0;
@@ -166,7 +171,7 @@ class Bodies {
 // Only a single, bounded terminal response can deliver a job. Provisional
 // responses never expose a partial file or carry bytes across polls.
 class MediaTransfer {
-  #chunks: Uint8Array[] = [];
+  readonly #chunks: Uint8Array[] = [];
   #size = 0;
   #closed = false;
   #invalid = false;
@@ -495,11 +500,7 @@ export class Dispatch {
       }
       return await this.#settle(c, id, proof, p, metric);
     } catch {
-      if (metric.result !== "uncertain") return { value: lookup(id) };
-      if (this.time() >= c.r.deadline || (c.signal.aborted && !c.host.signal.aborted))
-        metric.result = "timeout";
-      else if (p.first !== undefined) metric.result = "interrupted";
-      else if (c.host.signal.aborted) metric.result = "cancel";
+      if (metric.result === "uncertain") metric.result = interruption(c, p, this.time());
       return { value: lookup(id) };
     } finally {
       p.closed = true;
