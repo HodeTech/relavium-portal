@@ -330,8 +330,13 @@ async function parallel(env: Setup) {
     return success();
   };
   const started = env.time();
+  const classes = ["agent", "subagent", "workflow"] as const;
   const batch = Promise.all(
-    Array.from({ length: 15 }, (_, i) => g.run(`parallel-${i}`, {}, 1, g.host, devices[i % 6])),
+    Array.from({ length: 15 }, (_, i) => {
+      const kind = classes[i % classes.length];
+      assert(kind);
+      return g.run(`parallel-${i}`, { kind }, 1, g.host, devices[i % 6]);
+    }),
   );
   await Promise.race([ready.promise, batch.then(() => assert.fail("no concurrency"))]);
   const book = await g.book();
@@ -339,6 +344,10 @@ async function parallel(env: Setup) {
   assert.equal(windows(book, started).five?.reset, Math.floor(started / 1000) * 1000 + 18000000);
   assert.equal(windows(book, started).five?.held, 60);
   assert.equal(new Set(Array.from(book.attempts.values(), (a) => a.request.device)).size, 6);
+  assert.deepEqual(
+    new Set(Array.from(book.attempts.values(), (a) => a.request.gateway?.request.kind)),
+    new Set(classes),
+  );
   const extra = Promise.all(
     devices.slice(0, 5).map((token, i) => g.run(`burst-${i}`, {}, 1, g.host, token)),
   );
@@ -373,12 +382,18 @@ async function funding(g: Lab, at: number) {
   });
 }
 async function fallback(env: Setup) {
+  const morning = new Date(env.time()).setUTCHours(9, 0, 0, 0);
+  assert(morning >= env.time());
+  env.advance(morning - env.time());
   const g = await setup(env, "fallback");
   const opts = { maxUSD: "1.000000", policy: 3 };
   await funding(g, env.time());
   const manual = { ...opts, offer: "sonnet", access: "extra" } as const;
   assert.equal(view(await g.run("manual", manual)).customerTenths, 96);
   assert.equal(windows(await g.book(), env.time()).five?.reset, null);
+  env.advance(295 * 60000);
+  g.profile.checked = env.time();
+  g.profile.readbackUntil = env.time() + 300000;
   g.actions.send = async () => ({ state: "void", reason: "unavailable", proof: "no-execution" });
   const send = g.actions.send;
   let first = true;
@@ -396,6 +411,7 @@ async function fallback(env: Setup) {
   assert.equal(safe.included, true);
   assert.equal((await g.book()).attempts.size, 3);
   const actual = await g.book();
+  assert.equal(windows(actual, env.time()).five?.reset, new Date(morning).setUTCHours(18, 55));
   assert.equal(
     actual.operations.get("alternate")?.request.replaces,
     Array.from(actual.attempts.keys())[1],
@@ -796,6 +812,27 @@ async function interruption(env: Setup) {
     "cancelled",
   );
   assert.equal((await g.book()).attempts.size, 0);
+  assert.equal(windows(await g.book(), env.time()).five?.reset, null);
+  const first = env.time();
+  g.actions.send = async (x) => {
+    await x.accepted();
+    throw new Error("lost before output");
+  };
+  const empty = await g.run("before-output");
+  assert(empty.state === "lookup");
+  const reset = Math.floor(first / 1000) * 1000 + 18000000;
+  assert.equal(windows(await g.book(), first).five?.reset, reset);
+  g.actions.control = async () => ({
+    state: "settled",
+    outcome: "failure",
+    actual: counts(0),
+    receipt: "no-usage",
+  });
+  assert.equal((await g.gateway.poll(g.token, empty.id, false, g.host)).state, "failure");
+  const resolved = windows(await g.book(), first).five;
+  assert.equal(resolved?.reset, reset);
+  assert.equal(resolved.used, 0);
+  assert.equal(resolved.held, 0);
   const during = controller();
   g.actions.send = async (x) => {
     await x.accepted();
