@@ -12,9 +12,9 @@ The [storage suite](../../tests/storage.ts) checks transactional rollback and lo
 
 The effect role owns the definer functions. Grant it to no login or group. The [membership checks](https://www.postgresql.org/docs/16/role-membership.html) matter even when RLS blocks direct writes. A login able to assume the owner role can change function definitions. Stop recovery on unexpected membership and review DDL against the approved migrations. Keep audit access limited to the scoped correction columns. Compare the signed original debit with the credit. Use the separate account login to cross-check the posting link.
 
-### Private usage recovery
+## Private usage recovery
 
-For the [policy transition](../reference/usage-ledger.md#policy-transition) fence all writers, including reads that can open or adopt a term. Confirm untagged receipts still replay and the first tagged entry advances the sequence. Compare pending fractional clocks before and after resolution. A pre-transition reader must remain stopped once tagged entries exist.
+For the [policy transition](../reference/usage-ledger.md#policy-transition) fence all writers, including reads that can open or adopt a term. Confirm untagged receipts still replay and the first tagged entry advances the sequence. Compare pending fractional clocks before and after resolution. Keep pre-transition readers stopped after the first tagged entry. Compare access history, intervention decisions, function permissions and active triggers. Rebuild the mirror from the verified writer under lock. Check that expired unsent reservations were cancelled and pending dispatches were retained. Follow the [local cleanup procedure](development-environment.md#isolation-check) after the rehearsal.
 
 Run [the ledger suite](development-environment.md#reproduce-locally) on an unchanged checkout. A stopped writer is copied with an unresolved send and a separate account under review. The [custodian](../../tools/fence.mjs) compares owners and the full private snapshot, including journal entries, cost attribution and intervention decisions. It then invalidates sessions and device access. Stop on mismatched bytes, unexpected owner or missing history. Retain the failed scratch directory privately until the writer has exited cleanly and the failure has been examined.
 

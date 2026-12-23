@@ -1,6 +1,8 @@
 # P04 · Private usage ledger evidence
 
-**2026-12-22 · Codex · development · `23cd366..1dfbbf3` · [register](tracking.md#p04)**
+**Updated 2026-12-23 · Codex · development · [register](tracking.md#p04) · [PR 4 verification](#pr-4-review)**
+
+Initial isolated implementation · 2026-12-22 · `23cd366..1dfbbf3`
 
 [ADR-0015](../decisions/0015-isolated-ledger.md) covers the technical decisions delegated for this exercise. [P00-08](entry-review.md#isolated-development) authorizes local substitutes. Read the [journal and limits profile](../reference/usage-ledger.md) for the time basis, units, interfaces, operator powers and recovery procedure. No real identities, external callbacks, model traffic, funds, publication or host changes.
 
@@ -48,7 +50,7 @@ Each step had a committed implementation, two independent rounds with fresh agen
 | `pnpm test:ledger -- /absolute/path/to/redis-7.2.17/src --portfolio` · tree committed as `1dfbbf3` | Disposable Redis on a Unix socket, PostgreSQL, restart, old receipts, split attribution, idempotent backfill and enrollment passed. The new full owner read took 20 ms in one local run under the unchanged three-second statement limit. The two timings measure different operations. Neither is a production latency claim. | PASS |
 | `pnpm run ci` · `1dfbbf3` | Lint, types and input checks, private stack, five builds, contract and consumer tests, storage, ledger with in-process mirror, account migrations, recovery and browser journeys. | PASS |
 | `pnpm check:preview` and `node tools/customer-preview.mjs --check` · `1dfbbf3` | Local static package and independent customer design regression. Private entries stayed outside the public builds. | PASS |
-| Binding financial acceptance | Owner and Portal must close [P00-06](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) and reconcile signed examples. The UTC calendar, precision and conservative refusal cases remain rehearsal choices. | BLOCKED |
+| Binding financial acceptance | Owner and Portal must close [P00-06](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) and reconcile signed examples. The owner subsequently approved [K1–K4](#owner-policy-comparison). Merchant qualification remains open. | BLOCKED |
 | Operational intervention | Relavium and Portal need the [R5-00 policy](p00-reconciliation.md) and a repeat of P04-08 against approved evidence. No automated live threshold exists. | BLOCKED |
 | Connected, staged and production checks | [P00-07](entry-review.md#real-integration) and the applicable prerequisites remain outstanding. No live client, Redis failover, provider, merchant, HodeMail, deployment or external alert was exercised. See [remaining task evidence](tracking.md#p04). | NOT RUN |
 
@@ -74,7 +76,7 @@ The documentation check covered local links and anchors, rendered tables, 116 ta
 | K4 · P04-03 | Annual Plus to monthly Pro failed mid-term and succeeded at expiry. A monthly-to-annual same-plan change worked. Ordinary renewal 1 ms or 999 ms into the anniversary second retained weekly and five-hour usage. A new term after a gap followed a separate path. | PASS |
 | K5 · P04-02/05 | Filed one second before 168 hours with $8 held on a $20 lot. A $0.000004 grant covered the first 40 customer units so the purchase amounts were exact. Confirmed cancellation allowed one refund after the deadline. Uncertainty preserved the claim and blocked payout. A late $2 purchase debit left $18 and ended voluntary eligibility. New filings at and after the deadline failed. | PASS |
 | K6 · P04-08 | Three $0.0001 attempts plus $0.0297 of other work produced $0.03 account exposure and only $0.0003 in the series. The explicit fixture refused intervention. Checked both experimental cost boundaries and one unit below, time expiry, midnight, lost responses, a single costly failure and activity across devices. No signal enforced a hold. | PASS |
-| Compatibility | Replayed [five original receipts](../../tests/fixtures/ledger-before-policy.json) with both the archived `f79d1b7` reader and the expanded reader. The older reader stopped at a tagged entry. The new reader carried an original late settlement into a returning Free window. Applied 012 over a real 011 opening on disposable PostgreSQL. Two reads adopted once and preserved the old bytes. Redundant adoption and untagged writes failed. | PASS |
+| Compatibility | Historical manual comparison. Replayed [five original receipts](../../tests/fixtures/ledger-before-policy.json) with both the archived `f79d1b7` reader and the expanded reader. The older reader stopped at a tagged entry. The new reader carried an original late settlement into a returning Free window. Applied 012 over a real 011 opening on disposable PostgreSQL. Two reads adopted once and preserved the old bytes. Redundant adoption and untagged writes failed. | PASS |
 | Local repository checks · `305a847` | `pnpm run ci`, `pnpm check:preview` and `node tools/customer-preview.mjs --check`. Includes private account and device journeys, shortfall guidance in English and Turkish at 320 and 1180 px, cold recovery and artifact checks. | PASS |
 | Separate Redis exercise · `305a847` | `pnpm test:ledger -- /absolute/path/to/redis-7.2.17/src --portfolio`. Verified seed, cold restart, 2,500 accounts, the $1,250 alert and continued enrollment. One local owner report took 23 ms. | PASS |
 | Documentation and workflow | Checked 25 files including 13 skill entries and the compatibility link, 1,209 local links, 96 rendered tables, the 116-task dependency graph, 34 cross-repository edges, 136 decision mappings and 48 scenario numbers. | PASS |
@@ -83,7 +85,7 @@ The documentation check covered local links and anchors, rendered tables, 116 ta
 
 ### Shadow comparison for R5-00
 
-Additional local replay on `305a847` used four independent Max histories, eleven sends per series, five seconds apart. Inspect the observation on each dispatch **before** posting that call's outcome. With $0.10 per confirmed failure the five-attempt profile first signaled at 25 s and $0.50, the ten-attempt profile at 50 s and $1. With $0.05 per failure the first signaled at 25 s and $0.25 and the second never signaled within the sample. Neither signaled on the successful or cancelled $0.10 series. These are synthetic failure labels. They cannot establish operational false-positive or miss rates. Operator time and real intervention delay remain unmeasured. No warning or suspension was triggered by the observations.
+The [comparison tests](../../tests/individual.ts) reproduce the additional local replay on `305a847` using four independent Max histories, eleven sends per series, five seconds apart. Inspect the observation on each dispatch **before** posting that call's outcome. With $0.10 per confirmed failure the five-attempt profile first signaled at 25 s and $0.50, the ten-attempt profile at 50 s and $1. With $0.05 per failure the first signaled at 25 s and $0.25 and the second never signaled within the sample. Neither signaled on the successful or cancelled $0.10 series. These are synthetic failure labels. They cannot establish operational false-positive or miss rates. Operator time and real intervention delay remain unmeasured. No warning or suspension was triggered by the observations.
 
 ### Independent review of the policy change
 
@@ -91,8 +93,33 @@ Additional local replay on `305a847` used four independent Max histories, eleven
 - Round two, three fresh reviewers on `c015bab`. A fractional unresolved send could hide a full later charge. Receipt order could change paused time and a same-second replacement could reset allowance. Pinned precision to the originating term and aligned renewal and replacement in `305a847`. Added exact mixed-source, filing and threshold checks.
 - **Local review prompt.** Replay one untagged Free dispatch at a fractional second. Resolve it on either side of the next window's first confirmation. Compare the usage sequence, actual charged source, visible reset and preserved hold. Verify a shadow comparison alone can never open an incident.
 
+## PR 4 review
+
+**2026-12-23 · Codex · development · [PR 4](https://github.com/HodeTech/relavium-portal/pull/4) · `dae5f00..b33c9ea` · isolated.** Checked the two supplied review reports against the Portal tree. The follow-up is an implementation and self-check. Earlier independent reviews are historical observations tied to the commits above.
+
+| Check | Evidence | Verdict |
+| --- | --- | --- |
+| [Ledger](../../tests/ledger.ts) and [individual policy](../../tests/individual.ts) | Replayed prior receipts and an earlier same-second renewal. Checked fractional boundaries, Free return after upgrade, expiry without dispatch, unknown holds, duplicate settlements, two corrections on one lot and four corrupt histories. | PASS |
+| [Devices](../../tests/devices.ts) and [spending race](../../tests/ledger.ts) | A registry-only revocation stopped checks, admission, limits and rotation. With $2.40 pending, a proposed $1 cap showed zero remaining. An earlier preview failed and two current sessions produced one successful change. | PASS |
+| [Staff](../../tests/ledger.ts) and [restore comparison](../../tests/fixtures/owners.ts) | Rejected raw history reads and closure with pending work. Closed a false positive without reactivating membership. Compared intervention, access history, function permissions and triggers on restore. Tested the SQL alert one part below $400, at $400 and at $1,250 in a rolled-back transaction. | PASS |
+| [Browser](../../tools/accounts.mjs) and [built service](../../tools/account-service.mjs) | English and Turkish at 320 and 1180 px. Verified spending, keyboard confirmation, cancellation and ambiguous separator refusal. Synthetic views exercised 80%, 100%, uncertainty, expiry, safety and a saved fallback on Max. The owner saw a prior alert and confirmed both reasons in the simulated case. The worker had no budget. Exercised the built API separately for preview, confirmation and host limits. | PASS |
+| Local repository | `pnpm run ci` with the in-process mirror. | PASS |
+| Preview with uncommitted documentation | The preview check refused the dirty input as required. Use the PR’s Validate and package result for the clean revision. | FAIL |
+| Separate [Redis check](../runbooks/development-environment.md#reproduce-locally) | Verified the pinned source hash and built both targets with one make invocation. Used `--portfolio` for cold recovery, the 2,500-account $1,250 alert and continued enrollment. | PASS |
+| Real providers, payments, live delivery and automatic intervention | Existing [entry gates](entry-review.md) and R5-00 still apply. | BLOCKED |
+
+### Disposition
+
+- The first settlement already returns the derived amounts. The test now reads the initial response. Repair already verifies every journal row before replacing the mirror. It now also cancels proven expired reservations.
+- All five report categories reconcile to provider cost at 24,000,000 parts per USD. The staff action already included its reason. Keep one intervention audit and link successful decisions to the release ID. Threshold notices describe current state on each view. External delivery and deduplication remain separate.
+- The lookup lifetime follows the candidate five-hour interval. The operation stays pending. Balances show available amounts only. See the [reader and transition rules](../reference/usage-ledger.md#policy-transition). The original JSON fixtures stay frozen. The old reader check was manual.
+- PR 3's merge time comes from GitHub's merge event. The commit timestamp is one second earlier. Keep its separate documentation commit and timestamp. The 48 scenarios, tasks, cross-project edges and product coverage come from [verification](verification.md), [tracking](tracking.md), [handoffs](handoffs.md) and [decisions](decisions.md).
+- K2 settlement at the cash boundary, K4 transfer orders, K5 subscription claims and the paid term producer need the [commerce inputs](p00-entry-conditions.md#p00-06-settle-financial-edge-cases). The account-wide fixture cannot qualify series-level operational response. Qualify migration and reporting at sustained production volume before connected use.
+
 ## Workflow and handoff
 
 The previous review checklist missed an existing receipt crossing schema expansion and a partial grant crossing the smallest charge. Added both checks plus cache acknowledgement loss to [money review](../../.agents/skills/portal-review-money/SKILL.md) and placed the verified commands in the runbook. The implementation entry point and scope gates remain unchanged. As a scope check, a verified synthetic balance permits private scheduling exercises. A binding rate still waits for P00-06 and a real provider still needs P00-03 and P00-07.
 
-**Local review prompt.** Review `23cd366..1dfbbf3` with the [P04 plan](p04-usage-ledger.md). Trace one held operation from dispatch uncertainty through recovery and settlement. Compare the selected funding and customer explanation when a grant covers only part of a charge. Try to reopen the wrong incident and reconcile the historical report to the original lots. Verify the [handoff](handoffs.md) before R5-11 and P08-01. Resume at [current work](current.md).
+The [money review](../../.agents/skills/portal-review-money/SKILL.md) now checks for a changed hold between preview and confirmation and for unrelated windows changing at a reset. Replayed both cases under P00-08. Connected checks still require P00-07.
+
+**Local review prompt.** Review `bc1d928..b33c9ea` with the [P04 plan](p04-usage-ledger.md). Trace one held operation from dispatch uncertainty through recovery and settlement. Compare the selected funding and customer explanation when a grant covers only part of a charge. Try to reopen the wrong incident and reconcile the historical report to the original lots. Verify the [handoff](handoffs.md) before R5-11 and P08-01. Resume at [current work](current.md).

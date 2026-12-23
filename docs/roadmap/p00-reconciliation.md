@@ -2,6 +2,8 @@
 
 **2026-12-22 · Portal engineering · Codex · [register](tracking.md#p00).** This is the change list for [R5-00](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions). Read the [original 5.A–5.K crosswalk](handoffs.md#previous-phase-5-work) against Relavium `70f4e3ebaddef3754ccfaa0baa96553328fa1f78`, Catalog `13ba0969468dc5dbab5721ebbc5ecf6b1269e606` and Portal `c1d69e55`. The [product record](../analysis/private/product-decisions.md#items-to-reconcile-with-the-original-roadmap) governs Portal planning. Accepted product ADRs still bind shared behavior. Preserve their history. Only Relavium can accept a successor.
 
+**Amendment · 2026-12-23.** [ADR-0016](../decisions/0016-individual-pilot-policy.md) updates the metering and operating policy below and the proposed Relavium changes. The original P00-05 acceptance covers reconciliation. Shared adoption still requires R5-00.
+
 ## Canonical contracts
 
 | Surface | Writer and authoritative record | Consumer boundary |
