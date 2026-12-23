@@ -86,6 +86,20 @@ function prune<I, O>(p: Lane<I, O>, now: number) {
   return Infinity;
 }
 
+// Waking on the first expiry is cheap. Estimate actual room only for a waiting host.
+function estimate<I, O>(pool: Lane<I, O>, demand: Demand, now: number, wait: Wait) {
+  if (wait.reason !== "throughput") return wait.estimateMs;
+  let tokens = pool.tokens,
+    requests = pool.sent.size + pool.preparing;
+  for (const item of pool.sent) {
+    tokens -= item.tokens;
+    requests--;
+    if (tokens <= pool.tpm - demand.tokens && requests < pool.rpm && item.sent !== undefined)
+      return item.sent + 60000 - now;
+  }
+  return 1000;
+}
+
 // One coordinator per isolated environment. A slot protects capacity only.
 // Supply a generation-bound vault adapter, never a key or a caller-provided URL.
 export class Scheduler<I, O> {
@@ -196,7 +210,7 @@ export class Scheduler<I, O> {
       const wait = this.#wait(pool, d, now);
       if (wait) {
         try {
-          notify({ ...wait, estimateMs: Math.min(wait.estimateMs, d.until - now) });
+          notify({ ...wait, estimateMs: Math.min(estimate(pool, d, now, wait), d.until - now) });
         } catch {
           if (this.#waiting.has(ticket)) ticket.complete("cancelled");
         }
@@ -259,6 +273,17 @@ export class Scheduler<I, O> {
       }
       this.tick();
     };
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      t.signal.removeEventListener("abort", close);
+      if (unit.sent === undefined) {
+        p.preparing--;
+        p.tokens -= unit.tokens;
+      }
+      if (!running) release();
+    };
+    t.signal.addEventListener("abort", close, { once: true });
     return {
       start: (input) => {
         const now = this.#now();
@@ -273,6 +298,7 @@ export class Scheduler<I, O> {
           p.until > now
         )
           return;
+        t.signal.removeEventListener("abort", close);
         unit.sent = now;
         p.preparing--;
         p.sent.add(unit);
@@ -289,15 +315,7 @@ export class Scheduler<I, O> {
         };
         return { reply: send() };
       },
-      close: () => {
-        if (closed) return;
-        closed = true;
-        if (unit.sent === undefined) {
-          p.preparing--;
-          p.tokens -= unit.tokens;
-        }
-        if (!running) release();
-      },
+      close,
     };
   }
 }

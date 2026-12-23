@@ -172,7 +172,7 @@ assert.equal(
   await vault.acquire({ ...job, region: "us", deployment: "remote" }, signal),
   "unavailable",
 );
-console.log("Private gateway pools, six plan ranges and five queue deadlines passed");
+
 {
   const s = create();
   const first = await slot(s);
@@ -216,3 +216,40 @@ console.log("Private gateway pools, six plan ranges and five queue deadlines pas
   await assert.rejects(started.reply, { message: "Unknown delivery" });
   c.close();
 }
+
+{
+  const s = create({ tpm: 10 });
+  const first = await slot(s, { ...job, tokens: 1 });
+  await first.start(1)?.reply;
+  first.close();
+  now += 59000;
+  const next = await slot(s, { ...job, tokens: 9 });
+  await next.start(1)?.reply;
+  next.close();
+  now += 999;
+  const log: Wait[] = [];
+  const waiting = s.acquire({ ...job, tokens: 9, kind: "workflow" }, signal, (w) => log.push(w));
+  assert.deepEqual(log, [{ reason: "throughput", estimateMs: 59001 }]);
+  now += 59001;
+  s.tick();
+  const result = await waiting;
+  assert(typeof result !== "string");
+  result.close();
+}
+{
+  const s = create({ rpm: 1, tpm: 5 });
+  const abort = new AbortController();
+  const first = await s.acquire({ ...job, quota: 1 }, abort.signal);
+  assert(typeof first !== "string");
+  const log: Wait[] = [];
+  const queued = s.acquire({ ...other, quota: 1 }, signal, (w) => log.push(w));
+  assert.equal(log[0]?.reason, "deployment");
+  abort.abort();
+  const granted = await queued;
+  assert(typeof granted !== "string");
+  assert.equal(first.start(1), undefined);
+  first.close();
+  assert.equal(await granted.start(2)?.reply, 2);
+  granted.close();
+}
+console.log("Private gateway pools, six plan ranges and five queue deadlines passed");
