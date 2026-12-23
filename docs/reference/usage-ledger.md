@@ -30,9 +30,13 @@ Each ordered `ledger-1` entry contains actor, time, command identity, typed inpu
 
 ```sql
 SELECT coalesce(bool_or(body::jsonb ? 'rules'), false) AS needs_individual_reader,
-       coalesce(bool_or(body::jsonb ? 'guards'), false) AS needs_guard_reader
+       coalesce(bool_or(body::jsonb ? 'guards'), false) AS needs_guard_reader,
+       coalesce(bool_or((body::jsonb -> 'input') ?| array['gateway', 'safeFailure']), false)
+         AS needs_gateway_reader
 FROM metering.journal;
 ```
+
+[ADR-0017](../decisions/0017-isolated-gateway.md) adds optional `gateway` reservation metadata and `safeFailure` proof on failed settlements. No schema migration follows 013 for this extension. Stop all readers and writers together, verify the original history with the new reader and keep the pre-write copy. A P04 reader refuses the new fields. After the first extended entry retain history and roll forward with compatible consumers. See [reader verification](../roadmap/p05-evidence.md#review-and-verification).
 
 Discard the isolated mirror at cutover and run scoped repair from verified history before admission. Upgrade the strict browser, device reader and API together. Refresh existing sessions before enabling usage. Older clients must stop on an unsupported shape.
 
@@ -54,9 +58,9 @@ For a prepaid claim, file before 168 hours from the verified purchase. Preserve 
 
 ## Held and uncertain work
 
-1. Reserve a finite quantity and maximum under the original operation and a fresh attempt. A reserved attempt can be cancelled before submission. Expiry prevents a send. Run scoped gateway `repair` after an abandoned reservation expires. Under the member lock it records one cancellation for each expired `reserved` attempt before replacing the mirror. Neither an unknown nor a confirmed dispatch can expire this way. The gateway must schedule this reconciliation when it owns dispatch.
+1. Reserve a finite quantity and maximum under the original operation and a fresh attempt. A reserved attempt can be cancelled before submission. Expiry prevents a send. Run scoped gateway `repair` after an abandoned reservation expires. Under the member lock it records one cancellation for each expired `reserved` attempt before replacing the mirror. Neither an unknown nor a confirmed dispatch can expire this way. A private gateway read on the authorized scope checks for expired reservations and repeats authorization after repair. Schedule independent repair before any connected rollout.
 2. Commit the dispatch intent before the simulated send. Only the first successful transition returns send permission. On lost acknowledgement, inspect status by operation and attempt. A repeated dispatch cannot send. A confirmed send can settle once. A missing final record retains the open exposure.
-3. Only proof of non-execution can void an uncertain submission. A single authorized replacement in this exercise needs a new reservation within the original deadline. Recheck the device, intent, funding, term and quote. Reject a different payer. Keep the original attempt for audit.
+3. Only proof of non-execution can void an uncertain submission. For earlier records require a void and the original route and payer for a single replacement. For paired [gateway records](inference.md#private-gateway-profile), also permit a settled failure with distinct replacement-safe proof and no output delivered. Recheck the pinned intent, device, permission, personal term and current route. Require a new attempt and reservation within the original deadline. Preserve the original cost and deduct it from the customer's authorized budget. A switch to another paid model on Free consumes automatic fallback authority.
 4. Redis holds a conditional copy of the complete pending projection. A missing or divergent copy blocks both reservation and dispatch. Keep status and settlement available. Under the writer lock replay the durable journal, replace the scoped projection and verify readback. Repeat this after cache loss or a cache write followed by database rollback. Refuse a broken history. Compare the cold-copy digest and fence old sessions and devices before repair.
 
 The private loop replays one scope on each transition. The cost grows with its history. Qualify bounded checkpoints, retention, replica promotion, operational latency and loss recovery separately before a connected pilot.

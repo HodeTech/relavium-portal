@@ -14,7 +14,7 @@ Only the selected model request travels through the Managed gateway. Enforce acc
 
 ## Work and acceptance
 
-Start P05-01 with the [local safeguards](p01-evidence.md#safeguards-and-local-receiver) and [synthetic routes](p03-evidence.md#releases-and-readback). For P05-02 and P05-03, use the [merged P04 journal](p04-evidence.md#pr-4-merge-verification) and [hold recovery rules](../reference/usage-ledger.md#held-and-uncertain-work). Test expiry before dispatch separately from a lost reply after dispatch. The [P03 stream exercise](p03-evidence.md#releases-and-readback) covers offer withdrawal. Durable admission, settlement and recovery still need a gateway test.
+Start P05-01 with the [local safeguards](p01-evidence.md#safeguards-and-local-receiver) and [synthetic routes](p03-evidence.md#releases-and-readback). For P05-02 and P05-03, use the [merged P04 journal](p04-evidence.md#pr-4-merge-verification) and [hold recovery rules](../reference/usage-ledger.md#held-and-uncertain-work). Test expiry before dispatch separately from a lost reply after dispatch. The [P03 stream exercise](p03-evidence.md#releases-and-readback) covers offer withdrawal. The [private gateway results](p05-evidence.md) now cover admission, settlement and recovery. See the [client handoff](p05-evidence.md#client-handoff) for the missing installed run.
 
 ### P05-01 Isolate provider access
 
@@ -80,4 +80,4 @@ Run the installed CLI with a clean Free account against the joint staging releas
 
 ## Phase exit
 
-The complete Free path works in isolation. Each provider route has a proven cost basis, cancellation behavior and privacy boundary. Public traffic still waits for billing, support, operations and joint approval.
+Verify the complete Free path in isolation and repeat the installed client demonstration on approved joint staging. Confirm cost basis, cancellation behavior and privacy boundaries per route. Public traffic still waits for billing, support, operations and joint approval.

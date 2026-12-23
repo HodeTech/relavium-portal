@@ -11,6 +11,8 @@ Test an exhausted window, unknown price under a strict cap, unauthorized data cl
 
 Apply [F17](../../../docs/reference/money-and-entitlements.md#five-hour-boundary) to the effective funding source at send time. Verify a successful prepaid call, grant, promotion, paid fallback, BYOK, reservation or pre-send abort leaves an unopened clock idle. An included send opens it even if the response fails. Check one shared start under concurrent calls, exact expiry, an idle gap and attribution of late completion to the original interval.
 
+Repeat a manual paid selection with a different paid alternative and no remaining automatic allowance. Require refusal of that switch. Advance time between committed intent and transport start. Recreate the dispatcher during an active stream and check that neither a second send nor an early capacity release occurs. Revoke the device before status or cancellation. Repeat a closed-day comparison after a late receipt at the exact cutoff and verify both the original snapshot and the later correction.
+
 For unknown dispatch protect the hold and candidate time until evidence resolves delivery. Check reconnect without replay or a second debit. Compare Portal and CLI after a [paid term is restored](../../../docs/reference/commerce.md#subscription-refund-review).
 
 Check measured cache writes and reads against a cold request. Cover missing usage, an interrupted stream and a billed cancelled job. Inspect the [review cases](../../../docs/roadmap/review-actions.md) for the corresponding evidence. Return a timeline with attempt count, safe customer outcome, pending exposure and missing tests.

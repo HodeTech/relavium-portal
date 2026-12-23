@@ -1,0 +1,73 @@
+# P05 · Private inference gateway evidence
+
+**2026-12-23T07:03:00Z · Codex · Portal development · [P00-08 isolated individual pilot](entry-review.md#isolated-development)**
+
+Six private implementations passed. The [Portal rehearsal](#client-handoff) supplies partial evidence for P05-07. [Full task states](tracking.md#p05) include the outstanding permissions, installed client, infrastructure and supplier checks. No production or sandbox service participated.
+
+## Scope and inputs
+
+Portal base `e8bbac7` follows [PR 4](p04-evidence.md#pr-4-merge-verification). Application code through `e397438` uses [ADR-0017](../decisions/0017-isolated-gateway.md) and the [private gateway profile](../reference/inference.md#private-gateway-profile). Local checks ran on Darwin arm64, Node 22.23.1, pnpm 10.34.10, pinned Bun, private PostgreSQL through migration 013 and controlled UTC instants starting 2026-12-22. The transport, vault references, bytes, usage, permissions, invoice and clock are synthetic. Each test owns its personal scope.
+
+| Consumed input | Check at this revision | Verdict |
+| --- | --- | --- |
+| [P01-06](p01-evidence.md#safeguards-and-local-receiver) and [P02 device inputs](p02-evidence.md#device-and-staff-inputs) | Repeated backpressure, cancellation, observation, session and device checks. Unrelated and revoked device reads failed. | PASS |
+| [P03-03, P03-05 and P03-06](p03-evidence.md#releases-and-readback) | Repeated publication checks. [Gateway fixtures](../../tests/gateway.ts) derive a separate candidate 101 from example 11 with image support for one route. Rules 102 and 103 use quota 24, release 1 and rate 1 or 2 respectively. Stale version, conflicting or expired readback, unsupported media, unknown data class, wrong region and country restrictions stopped admission. | PASS |
+| [P04-05](p04-evidence.md#pricing-and-funding) and [P04-06 through P04-08](p04-evidence.md#controls-and-operator-views) | Replayed writer, mirror, consent, daily limits, series restrictions and incident recovery. The initial policy is 1. The funded fallback case enables Extra Usage at 2 and automatic fallback at 3. K6 observations remain comparisons only pending R5-00. | PASS |
+
+## Capacity and custody
+
+Run [scheduler checks](../../tests/schedule.ts) via `pnpm test` after building. Use `pnpm test:ledger` for the combined [dispatch checks](../../tests/gateway.ts).
+
+| Case | Observed result | Verdict |
+| --- | --- | --- |
+| P05-01 · rotation | A running generation drained after replacement. Prepared old work could not send. A late authentication rejection left its successor usable. Throttling delayed the pool for five seconds. A current authentication rejection isolated that generation. The other region stayed available. | PASS |
+| P05-01 · custody | Preflight refusals opened no capability. A missing dummy handle produced a proven void and no upstream call. A newer generation restored service. Only transient host and transport frames carry content. The private journal and observer store identifiers, quantities and outcomes. | PASS |
+| P05-02 · limits | Normal and peak limits passed at 1/2, 3/10, 5/15, 10/20, 20/40 and 35/70. Lowering capacity preserved active slots. Aging, cancellation, per-owner saturation, clock reversal and rolling request and token limits across rotation passed. | PASS |
+| P05-02 · deadlines | Checked chat, agent, subagent, workflow and background at one millisecond before and exactly at 15, 30, 60, 120 and 300 seconds respectively. A cancelled waiter created no hold. | PASS |
+
+## Delivery and accounting
+
+| Case | Observed result | Verdict |
+| --- | --- | --- |
+| P05-03 · [F17](verification.md#f17-included-dispatch) | Fifteen concurrent Pro calls across six devices and three work classes shared a single five-hour start and 60 provider micro-USD held. At 20 active requests the next waiter cancelled without a reservation. The 20 calls settled to 80. The 09:00 UTC manual prepaid call left the clock idle. After proof of non-execution the 13:55 included replacement set the reset to 18:55. | PASS |
+| P05-03 · delivery | Cancel before admission produced no attempt. An accepted first call lost before output retained its clock after verified zero usage. Disconnect during output yielded one interruption, status and later settlement. At the five-hour boundary monthly usage reached 12 while the new short window stayed idle. Disconnect after settlement returned the existing receipt. A billed success without bytes reported interruption. A late completion retained cost and reported timeout. | PASS |
+| P05-03 · cache | With 2,048 input units, one reasoning unit and one output unit, off, cold write, warm read, write after 301 seconds and no hit cost 4,101, 6,149, 2,053, 6,149 and 4,101 provider micro-USD. Missing either cache price stopped admission. | PASS |
+| P05-04 · jobs | The media exercise counted two accepted jobs and one completed job. A recreated dispatcher forwarded bytes once. Wrong device, operation or owner caused no upstream control. A billed cancellation retained 7 provider micro-USD. A separate pending job survived cold restore and received the same late cost. | PASS |
+| P05-05 · [F15 and F18](review-actions.md) | Revoked Extra Usage or fallback or reduced daily capacity while queued, held or before replacement. All nine cases prevented unauthorized paid sends. An eligible Free alternative won over a paid route. One safe failure preserved the first cost. Automatic use consumed 96 of 120 tenths of a micro-USD. A top-up did not fund another 96 under that cap. A manual selection still succeeded. | PASS |
+| P05-05 · uncertainty and controls | With a higher cap and purchased funds an unknown result still yielded one send. Repeating the request failed. Polling resolved it. A stale policy, fabricated series, scoped review and global stop prevented dispatch. No automatic personal-key switch exists. | PASS |
+| P05-06 · [daily comparison](../runbooks/reconciliation.md#private-gateway-comparison) | The 22,553 micro-USD total rounded to 20,000 with −2,553 reported separately. Missing, conflicting, duplicate and aggregate-only evidence produced no posting. A late receipt and correction left the original cutoff showing 4 pending. A later comparison showed zero exposure and 10 customer tenths restored. Repeats agreed. Future cutoffs failed. | PASS |
+| Local observations | The measured stream reached first output after 20 ms and generated 12.5 tokens/s in the fixture. Queue, throttle, timeout and interruption were observable. An interrupted attempt followed by lookup added no second stream. Generation rates and job counts remained private. | PASS |
+
+## Client handoff
+
+| Check | Result or next evidence | Verdict |
+| --- | --- | --- |
+| P05-07 · [Portal host substitute](../../tests/fixtures/access-cli.ts) | A separate process drove new (TR) and existing personal (EN) choices with the local receiver enabled and unavailable. Agent and workflow each settled 4 provider micro-USD. Stale selection was denied. One interrupted stream remained sent and pending after lookup. Three sends matched three attempts and, when observed, two successes and one interruption. The local arithmetic stub ran only after explicit confirmation. | PASS |
+| Relavium source regression | `sh tools/client-baseline.sh ../Relavium hosts` exercised the [pinned source](../../tools/client-check.sh) at `6697f30` offline, including local provider and host behavior. This test runs independently of the Portal substitute. | PASS |
+| Installed [R5-13](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-13-qualify-the-integrated-cli) | Relavium must supply the old and current installed client matrix, actual Relavium Access adapter and local agent, workflow, BYOK and recovery results. The Portal subprocess has neither the engine nor a direct provider. | BLOCKED |
+| P05-07 · joint release | Require [P00-07](entry-review.md#real-integration), P00-03 on each route and the full direct inputs. Match sanitized offer, device, operation, attempt, actual model, funding, final status and usage on a clean Free account and existing BYOK profile. Repeat refusal, interruption, explicit switch and receiver outage. | BLOCKED |
+| Dashboard history and paired status | Compare under P08-02 and P10 with the approved release. No change to the public UI, static preview or observation protocol. | NOT RUN |
+
+## Review and verification
+
+Two independent design reviewers checked the authority and replay rules before `8f91bd6`. The implementation used two steps and two independent review rounds per step, with new reviewers each round. Codex verified the findings and reran the affected tests.
+
+| Review | Reproduced risk and correction | Retest |
+| --- | --- | --- |
+| Capacity `3df2e2c` · round 1 | High · [scheduler](../../apps/gateway/src/schedule.ts) could release an active slot early. Bounded owner queues, protected active slots, rejected clock reversal and contained transport exceptions in `1714e86`. | PASS |
+| Capacity · round 2 | Medium · first expiry could still leave too little token capacity. Estimated the sufficient release point and freed cancelled preparation slots in `31b8cec`. | PASS |
+| Dispatch `b1b0757` · round 1 | High · a paid alternative could inherit manual authority. [Admission](../../apps/api/src/ledger/admission.ts) now checks the actual model. `b3e6cc2` also covered missing capability, lost acknowledgement, device checks, shared capacity and bounded transfer. | PASS |
+| Dispatch · round 2 | High · the send instant could drift after approval. [Dispatch](../../apps/gateway/src/dispatch.ts) and the scheduler now check it through transport start. `e397438` also covers expired reservations, concurrent status, delivery versus billing, failed observers and repeatable cutoff reads. | PASS |
+
+| Verification | Reproduction and scope | Verdict |
+| --- | --- | --- |
+| Application `e397438` | [Local runbook](../runbooks/development-environment.md#reproduce-locally) · `pnpm run ci` and `pnpm run check:preview` passed including all five builds, memory mirror, cold restore, offline EN/TR Chromium and account journeys at 320 and 1180 px. During development the harness exhausted PostgreSQL connections and mixed fixture times. Closing role pools between scenarios and using explicit UTC clocks resolved both. | PASS |
+| Extended [F17 cases](../../tests/gateway.ts) · `e3c5332` | Lint, type checks and `pnpm test:ledger -- /absolute/path/to/redis-7.2.17/src --portfolio` passed, including mixed concurrency, zero usage, exact reset, Redis socket, restore, 2,500 Free accounts and the prior-month $1,250 alert. | PASS |
+| Reader verification | Archived `e8bbac7` journal, contracts and fixtures independently. Replayed the prior term, reservation, dispatch and settlement through the expanded reader with 7 provider micro-USD preserved. The old parser refused the extended reservation. The expanded reader held 10. Apply the [coordinated transition](../reference/usage-ledger.md#policy-transition) before writing. | PASS |
+| UptimeFinch readers | `pnpm run test:status` exercised the [four pinned offline readers](../../tools/status-baseline.mjs) at `be95cb0`, `c3ab37a`, `4140f82` and `9a32958` including expected rejection. The gateway observations above were checked separately. | PASS |
+| [Workflow review](../../.agents/skills/portal-review-gateway/SKILL.md) | Added reusable paid substitution, dispatch clock, capacity, revocation and historical cutoff checks after review. The same commands and ownership apply. The scope walkthrough permits synthetic P06-01 after local input checks and stops a merchant sandbox until P00-02 and P00-07. | PASS |
+| Independent checks | Recomputed the [F14 examples](../reference/commerce.md#f14-acceptance-examples) with fractions. Monthly upgrades yielded $34, $36 and $34.67. The annual transfer was $196.67 and the remainder $303.33. Checked F17 resets, concurrent holds, cache totals, invoice rounding and remaining fallback allowance separately. | PASS |
+| Documentation | Checked local paths, anchors, rendered tables, 13 skill entries, 116 tasks, 226 direct dependencies, 34 cross-repository handoffs, 136 product questions and 48 walkthrough numbers. The graph stayed acyclic. P05-07 has 53 direct and transitive prerequisites, rising to 61 with conditional checks. | PASS |
+| Connected P05-01 through P05-06 | [Remaining checks by owner](tracking.md#p05) include KMS, real time and distributed quotas, Redis failover, approved tariffs, supplier evidence, scheduled reconciliation and operational controls. P00-03, P00-06, R5-00 and P00-07 remain open. | BLOCKED |
+
+**Review request.** Inspect `e8bbac7..e3c5332` against [ADR-0017](../decisions/0017-isolated-gateway.md). Interrupt after upstream acceptance with a funded fallback, revoke the device and deliver a late receipt at the reporting cutoff. Verify no resend, no unauthorized status disclosure, one retained cost, an unchanged historical report and a separate correction. Review the installed client evidence independently before closing the phase.

@@ -1,6 +1,6 @@
 # Dispatch, interruption and settlement
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-23 · Design baseline and private profile**
 
 ## Identifiers and states
 
@@ -32,3 +32,22 @@ Never replay a physical submission. A lookup or reconnect cannot dispatch. If ev
 Order acknowledgement, progress, usage and one terminal outcome. Never synthesize success from partial output. Keep an interrupted estimate visibly provisional until attributable evidence arrives. The host can retrieve state by authorized reference without replaying content. Async polling, cancellation and completion stay bound to the original operation. Local storage owns media output. A billed failure and a customer remedy are distinct facts.
 
 See [host budget rules](../../../Relavium/docs/reference/shared-core/provider-and-model-resolution.md#budget-and-billing-admission), [financial semantics](money-and-entitlements.md) and [events](events-and-errors.md).
+
+## Private gateway profile
+
+[ADR-0017](../decisions/0017-isolated-gateway.md) defines the Portal-only `gateway-1` [contract](../../packages/contracts/src/gateway.ts) and [examples](../../tests/gateway.ts). Only the isolated harness composes these services. Keep the existing pilot messages, static previews and public listeners unchanged. A future transport must negotiate its own supported version before use.
+
+### Before sending
+
+- The caller supplies a strict intent and a separate, transient byte array. Each synthetic byte represents one input unit. Accept text, streamed text and qualified text-to-image jobs with up to four images. Bound input and each output chunk to 1 MiB, total forwarded output per transfer to 10 MiB and the request deadline to one hour. Reject extra fields, unsupported shapes and stale offers. Real tokenization, media inspection and provider-specific limits need route qualification.
+- [Admission](../../apps/api/src/ledger/admission.ts) checks the paired device, personal scope, current term, plan and spending revision. A trusted profile supplies the operation series, active release, publication readback, country, data class, regional permission, feature proofs, availability and restrictions. A client cannot set them by submitting a matching label. A stale or disallowed primary stops selection. An unavailable primary can use only an eligible authorized alternative. Prefer an included choice before paid fallback. A different paid model always needs fallback authority on Free, even after a manual paid selection.
+- One [scheduler](../../apps/gateway/src/schedule.ts) shares capacity across all fixture sessions. Enforce account, deployment and pool limits together. Reserve request and token capacity for preparation and count submissions for 60 seconds. The queue admits up to 64 waiting entries per scope and 512 overall. Priority ages every five seconds. Report a wait reason and estimated delay. Declining capacity preserves active work. An expired queue entry cannot start a new attempt.
+- [Dispatch](../../apps/gateway/src/dispatch.ts) takes a financial hold only after capacity is available. Commit intent, recheck authority and require the same synthetic clock instant at transport start. A changed instant aborts before send. This deterministic fixture needs a qualified time and concurrency protocol before any distributed use. Open a [dummy vault capability](../../apps/gateway/src/custody.ts) only for the selected pool at send. A new generation inherits the pool budget. A late authentication failure can quarantine only its own generation.
+
+### Host behavior and recovery
+
+Report waiting, the attempted model and address on acknowledgement, progress, measured usage when available and one terminal event to a connected host. Each physical attempt has its own address. Expose customer amounts in tenths of a micro-USD. Pending paid exposure is an upper bound. Keep provider rates, control references and bytes out of durable host results. The five-minute cache hint requires explicit selection on measured chat routes. Price the highest applicable input class before sending. At settlement count each unit under only one of ordinary input, write or read.
+
+Keep the operation before calling `run`. Save the attempt from the acknowledgement. After interruption or timeout call `status` with the original scope, operation and attempt. When the acknowledgement itself was lost, the private service can recover the current attempt by scope and operation for the original device. This recovery path does not relax [pilot-2 requirements](service-contracts.md#isolated-pilot-1). Use the complete address for `poll`, including cancellation. An active call uses its abort signal. Polling while it is active returns status. Polling a pending job checks the original upstream with a 30-second bound. Forward completed media directly to the host. Never promise playback or infer delivery from a settled bill.
+
+Apply the [replacement rules](usage-ledger.md#held-and-uncertain-work) within the original call only. An unknown outcome keeps its hold. Status can repair expired unsent work. After a scheduler restart stop new admission until outstanding work and pool headroom are reconciled. A newly constructed dispatcher on the same scheduler shares outstanding slots. Run the [daily comparison](../runbooks/reconciliation.md#private-gateway-comparison) separately. Observations and receiver availability confer no authority to send or settle.
