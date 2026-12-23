@@ -1,4 +1,5 @@
 import { planName as plans, preference } from "@portal/contracts/access";
+import { pinned } from "@portal/contracts/gateway";
 
 export { plans };
 
@@ -89,6 +90,7 @@ export const command = z.discriminatedUnion("type", [
   o({ type: kind("policy"), expected: z.int().positive(), change: preference }),
   o({
     type: kind("reserve"),
+    gateway: pinned.optional(),
     series: ref.optional(),
     ...attempt,
     device: z.uuid(),
@@ -107,6 +109,7 @@ export const command = z.discriminatedUnion("type", [
   o({
     type: kind("settle"),
     ...attempt,
+    safeFailure: ref.optional(),
     receipt: ref,
     actual: usage,
     outcome: z.enum(["success", "failure", "cancelled"]),

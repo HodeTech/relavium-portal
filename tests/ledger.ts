@@ -23,6 +23,7 @@ import {
 import { mirror } from "./fixtures/mirror.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { directory } from "./fixtures/staff.ts";
+import { gatewaySuite, restoredGateway } from "./gateway.ts";
 import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
@@ -679,10 +680,31 @@ try {
       await root.unsafe(readFileSync(`packages/database/migrations/${file}`, "utf8")).simple();
     }
     await races();
+    await Promise.all(pools.splice(0).map((p) => p.end()));
+    const identity = connect("p_identity");
+    pools.push(identity);
+    now = Date.UTC(2026, 11, 22);
+    await gatewaySuite({
+      root,
+      identity,
+      seed,
+      service,
+      disconnect: async () => {
+        await Promise.all(pools.splice(1).map((p) => p.end()));
+      },
+      time: () => now,
+      advance: (ms) => {
+        now += ms;
+      },
+    });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {
     await restore();
+    const previousTime = now;
+    now = Date.UTC(2026, 11, 23);
+    await restoredGateway(root, service);
+    now = previousTime;
     await staffReview();
   }
   console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");

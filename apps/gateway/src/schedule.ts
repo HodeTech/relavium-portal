@@ -1,5 +1,6 @@
 import { planName } from "@portal/contracts/access";
 import { modelId } from "@portal/contracts/catalog";
+import { jobClass } from "@portal/contracts/gateway";
 import { z } from "zod";
 
 const concurrency = {
@@ -10,7 +11,7 @@ const concurrency = {
   Ultra: [20, 40],
   Max: [35, 70],
 } as const;
-export const classes = z.enum(["chat", "agent", "subagent", "workflow", "background"]);
+
 export const waitMs = {
   chat: 15000,
   agent: 30000,
@@ -32,7 +33,7 @@ const demand = destination.pick({ host: true, region: true }).extend({
   deployment: modelId,
   scope: z.uuid().toLowerCase(),
   plan: planName,
-  kind: classes,
+  kind: jobClass,
   tokens: number,
   quota: number,
   until: number,
