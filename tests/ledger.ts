@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { personal, spending } from "../apps/api/src/ledger/desks.ts";
-import { event } from "../apps/api/src/ledger/journal.ts";
+import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
@@ -37,14 +37,34 @@ const root = connect("pilot"),
   db = connect("left_gateway"),
   peer = connect("left_gateway");
 const pools = [db, peer];
-function service(person: string, role: string) {
+function service(person: string, role: string, offline = false) {
   const pool = connect(`${person}_${role}`);
   pools.push(pool);
-  return meter(pool, cache, () => now);
+  const unavailable = () => Promise.reject(new Error("mirror offline"));
+  return meter(
+    pool,
+    offline ? { get: unavailable, set: unavailable, replace: unavailable } : cache,
+    () => now,
+  );
 }
 let now = epoch;
 const a = meter(db, cache, () => now),
   b = meter(peer, cache, () => now);
+function previousReader() {
+  const { rows, extended } = JSON.parse(readFileSync("tests/fixtures/ledger-p04.json", "utf8"));
+  assert.equal(replay(rows).book.operations.get("test")?.actual?.provider, 7);
+  const held = apply(replay(rows.slice(0, 1)).book, event.parse(extended));
+  assert(held && "maximum" in held && held.maximum === 10);
+  const changed = { ...rows[1], body: JSON.stringify(event.parse(extended)) };
+  assert.throws(() => replay([rows[0], changed], crypto.randomUUID()), /scope/);
+}
+async function requiresGatewayReader() {
+  const [row] = await root`select exists (
+    select from metering.journal
+    where (body::jsonb -> 'input') ?| array['gateway','safeFailure','delivery']
+  ) as required`;
+  return row?.required;
+}
 async function seed(person: string) {
   await root`insert into identity.principal values(${person},${`${person}@example.invalid`},'test',null,true,now(),now())`;
   const [row] =
@@ -672,6 +692,7 @@ async function restore() {
 }
 try {
   if (process.argv[2] === "seed") {
+    previousReader();
     examples();
     limitsSuite();
     individualSuite();
@@ -684,6 +705,7 @@ try {
     const identity = connect("p_identity");
     pools.push(identity);
     now = Date.UTC(2026, 11, 22);
+    assert.equal(await requiresGatewayReader(), false);
     await gatewaySuite({
       root,
       identity,
@@ -697,6 +719,7 @@ try {
         now += ms;
       },
     });
+    assert.equal(await requiresGatewayReader(), true);
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {

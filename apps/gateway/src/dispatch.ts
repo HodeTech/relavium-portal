@@ -3,14 +3,17 @@ import {
   type Admission,
   type Authority,
   address,
+  hostView,
   type Intent,
   intent,
   type Report,
   report,
+  type Transfer,
+  ticket,
   type View,
 } from "@portal/contracts/gateway";
 import { z } from "zod";
-import { type Scheduler, type Wait, waitMs } from "./schedule.ts";
+import { type Lease, type Scheduler, type Wait, waitMs } from "./schedule.ts";
 
 export type Frame =
   | { event: "waiting"; wait: Wait }
@@ -37,43 +40,52 @@ export type Submission = {
   outputBytes: (chunk: Uint8Array) => void;
 };
 export type Result = Report | { state: "accepted" };
-export type Sample = Address & {
-  model: string;
-  ended: number;
-  queueMs: number;
-  durationMs: number;
-  firstMs?: number;
-  tokensPerSecond?: number;
-  kind: Intent["format"];
-  result:
-    | "ok"
-    | "supplier"
-    | "throttle"
-    | "timeout"
-    | "interrupted"
-    | "uncertain"
-    | "cancel"
-    | "accepted"
-    | "completed";
-};
-type Fleet = Scheduler<Submission, Result>;
+export type { Sample } from "./observation.ts";
+
+import type { Sample } from "./observation.ts";
+
+type Fleet = Scheduler<Submission, Reply>;
 type Control = (
   id: Address,
   cancel: boolean,
   signal: AbortSignal,
   write: (bytes: Uint8Array) => void,
-) => Promise<Result>;
-type RecordSample = (value: Sample) => void;
+) => Promise<Reply>;
+type RecordSample = (value: Sample) => void | Promise<void>;
 const bytes = z.instanceof(Uint8Array).refine((b) => b.byteLength > 0 && b.byteLength <= 1048576);
 const key = (id: Address) => [id.scope, id.operation, id.attempt].join("/");
+function matches(v: Address, id: Address) {
+  return v.scope === id.scope && v.operation === id.operation && v.attempt === id.attempt;
+}
+function checked(raw: unknown, id: Omit<Address, "attempt"> & { attempt?: string }) {
+  const v = hostView.parse(raw);
+  if (
+    v.scope !== id.scope ||
+    v.operation !== id.operation ||
+    (id.attempt && id.attempt !== v.attempt)
+  )
+    throw new Error("Address");
+  return v;
+}
+const receipt = z.strictObject({
+  attempt: address.shape.attempt,
+  result: z.union([report, z.strictObject({ state: z.literal("accepted") })]),
+});
+export type Reply = z.infer<typeof receipt>;
+function resultOf(raw: unknown, id: Address) {
+  const response = receipt.parse(raw);
+  if (response.attempt !== id.attempt) throw new Error("Attempt");
+  return response.result;
+}
 const lookup = (id: Address): Outcome => ({ state: "lookup", id });
 const never = () => undefined;
 function emit(host: Host, frame: Frame) {
-  if (host.signal.aborted) return;
+  if (host.signal.aborted) return false;
   try {
     host.emit(frame);
+    return true;
   } catch {
-    /* A disconnected host cannot roll back a posting. */
+    return false;
   }
 }
 function delivery(host: Host, state: Outcome) {
@@ -107,7 +119,97 @@ type Call = {
 };
 type AttemptResult = { value: Outcome; replace?: string };
 // All scoped service adapters sharing a scheduler also share outstanding work.
+const maxTransfer = 10 * 1024 * 1024;
+function stopped(c: Call, signal: AbortSignal): AttemptResult {
+  if (c.host.signal.aborted) return { value: { state: "cancelled" } };
+  return { value: { state: signal.aborted ? "expired" : "denied" } };
+}
+type Progress = {
+  first?: number;
+  accepted: boolean;
+  closed: boolean;
+  bytes: number;
+  lost: boolean;
+};
+type Timing = { at: number; queueMs: number; model: string };
+function outcomeOf(proof: Extract<Report, { state: "settled" }>): Sample["result"] {
+  if (proof.outcome === "success") return "ok";
+  return proof.outcome === "cancelled" ? "cancel" : "supplier";
+}
+function finalReceipt(
+  proof: Extract<Report, { state: "settled" }>,
+  canReplace: boolean,
+): Extract<Report, { state: "settled" }> {
+  if (canReplace || !proof.safeFailure) return proof;
+  const { safeFailure: _, ...ordinary } = proof;
+  return ordinary;
+}
+// A waiting host may retain its body during authority checks. Bound the copies
+// before reading the journal, independently of the count-only scheduler queue.
+class Bodies {
+  #total = 0;
+  #scopes = new Map<string, number>();
+  reserve(scope: string, size: number) {
+    const n = Math.max(size, 65536); // Also cap the number of tiny concurrent preparations.
+    const used = this.#scopes.get(scope) ?? 0;
+    if (used + n > 8 * 1024 * 1024 || this.#total + n > 32 * 1024 * 1024) return;
+    this.#scopes.set(scope, used + n);
+    this.#total += n;
+    return () => {
+      this.#total -= n;
+      const left = (this.#scopes.get(scope) ?? 0) - n;
+      if (left) this.#scopes.set(scope, left);
+      else this.#scopes.delete(scope);
+    };
+  }
+}
+// Only a single, bounded terminal response can deliver a job. Provisional
+// responses never expose a partial file or carry bytes across polls.
+class MediaTransfer {
+  #chunks: Uint8Array[] = [];
+  #size = 0;
+  #closed = false;
+  #invalid = false;
+  constructor(
+    private readonly signal: AbortSignal,
+    private readonly cancel: boolean,
+  ) {}
+  get seen() {
+    return this.#size > 0 || this.#invalid;
+  }
+  get available() {
+    return this.#size > 0 && !this.#invalid && !this.signal.aborted;
+  }
+  receive = (chunk: Uint8Array) => {
+    if (this.#closed) throw new Error("Transfer ended");
+    if (
+      this.cancel ||
+      this.signal.aborted ||
+      !bytes.safeParse(chunk).success ||
+      this.#size + chunk.length > maxTransfer
+    ) {
+      this.#invalid = true;
+      return;
+    }
+    if (!this.#invalid) {
+      this.#chunks.push(new Uint8Array(chunk));
+      this.#size += chunk.length;
+    }
+  };
+  close() {
+    this.#closed = true;
+  }
+  forward(host: Host) {
+    return (
+      this.available &&
+      this.#chunks.every(
+        (chunk) => !this.signal.aborted && emit(host, { event: "progress", bytes: chunk }),
+      )
+    );
+  }
+}
 class Coordination {
+  readonly bodies = new Bodies();
   readonly tail = new Map<string, Promise<void>>();
   readonly pending = new Map<string, () => void>();
   readonly active = new Set<string>();
@@ -161,6 +263,8 @@ export class Dispatch {
       r.deadline > now + 3600000
     )
       return delivery(host, { state: "denied" });
+    const release = this.#shared.bodies.reserve(r.scope, input.length);
+    if (!release) return delivery(host, { state: "busy" });
     const timer = deadline(host.signal, r.deadline - now);
     const call = {
       token,
@@ -187,6 +291,7 @@ export class Dispatch {
       }
       return delivery(host, first.value);
     } finally {
+      release();
       timer.clear();
     }
   }
@@ -196,12 +301,19 @@ export class Dispatch {
     const queued = this.time();
     const wait = deadline(signal, Math.max(0, c.until - queued));
     try {
-      if (signal.aborted) return { value: { state: "cancelled" } };
+      signal.throwIfAborted();
       const permit = await bounded(
         this.authority.prepare(c.token, r, c.body.length, id.attempt, c.until, previous),
         wait.signal,
       );
-      const t = permit.ticket;
+      const t = ticket.parse(permit.ticket);
+      if (
+        !matches(t, id) ||
+        t.until !== c.until ||
+        t.region !== r.region ||
+        (t.model !== r.offer && !r.alternatives.includes(t.model))
+      )
+        throw new Error("Ticket");
       const slot = await this.scheduler.acquire(
         {
           scope: id.scope,
@@ -218,72 +330,96 @@ export class Dispatch {
         (wait) => emit(c.host, { event: "waiting", wait }),
       );
       if (typeof slot === "string") return { value: { state: slot } };
-
-      let leave: () => void = never;
-      let armed = false;
-      let started = false;
-      try {
-        if (this.#shared.tail.has(r.scope))
-          emit(c.host, {
-            event: "waiting",
-            wait: {
-              reason: "account",
-              estimateMs: Math.max(0, Math.min(1000, c.until - this.time())),
-            },
-          });
-        leave = await this.#turn(r.scope, wait.signal);
-        wait.signal.throwIfAborted();
-        const queueMs = this.time() - queued;
-        if (this.time() >= c.until) return { value: { state: "expired" } };
-        armed = true;
-        await permit.hold();
-        wait.signal.throwIfAborted();
-        const at = (await permit.arm()) ? await permit.ready() : undefined;
-        if (at === undefined) throw new Error("Denied");
-        wait.signal.throwIfAborted();
-        wait.clear();
-        const timing = { at, queueMs, model: t.model };
-        const upstream = this.#submission(c, permit, leave);
-        const send = slot.start(upstream.input, at);
-        if (!send) throw new Error("Not submitted");
-        started = true;
-        this.#shared.active.add(key(id));
-        this.#shared.pending.set(key(id), slot.reconciled);
-        emit(c.host, { event: "ack", id: { ...id }, model: t.model });
-        return await this.#finish(c, id, send.reply, upstream, timing);
-      } catch {
-        if (started) return { value: lookup(id) };
-        if (armed) {
-          try {
-            await permit.abandon();
-          } catch {
-            return { value: lookup(id) };
-          }
-        }
-        if (!c.host.signal.aborted && (wait.signal.aborted || this.time() >= c.until))
-          return { value: { state: "expired" } };
-        return { value: { state: signal.aborted ? "cancelled" : "denied" } };
-      } finally {
-        wait.clear();
-        this.#shared.active.delete(key(id));
-        if (!started) slot.close();
-        leave();
-      }
+      return await this.#launch(c, id, permit, slot, wait, queued, t.model);
     } catch {
-      if (c.host.signal.aborted) return { value: { state: "cancelled" } };
-      return { value: { state: wait.signal.aborted ? "expired" : "denied" } };
+      return stopped(c, wait.signal);
     } finally {
       wait.clear();
     }
   }
+  async #launch(
+    c: Call,
+    id: Address,
+    permit: Admission,
+    slot: Lease<Submission, Reply>,
+    wait: ReturnType<typeof deadline>,
+    queued: number,
+    model: string,
+  ): Promise<AttemptResult> {
+    let leave: () => void = never;
+    let held = false;
+    const handoff: { reply?: Promise<Reply>; at: number } = { at: 0 };
+    this.#shared.active.add(key(id));
+    try {
+      if (this.#shared.tail.has(id.scope)) {
+        emit(c.host, {
+          event: "waiting",
+          wait: {
+            reason: "account",
+            estimateMs: Math.max(0, Math.min(1000, c.until - this.time())),
+          },
+        });
+      }
+      leave = await this.#turn(id.scope, wait.signal);
+      wait.signal.throwIfAborted();
+      const queueMs = this.time() - queued;
+      if (this.time() >= c.until) return { value: { state: "expired" } };
+      held = true;
+      await permit.hold();
+      wait.signal.throwIfAborted();
+      if (!(await permit.arm())) throw new Error("Denied");
+      const upstream = this.#submission(c, permit, leave);
+      // The callback is synchronous under the authority lock. Observe the promise
+      // immediately, but do not wait on provider I/O inside the transaction.
+      await permit.start((at) => {
+        wait.signal.throwIfAborted();
+        const send = slot.start(upstream.input, at);
+        if (!send) return false;
+        handoff.at = at;
+        handoff.reply = send.reply;
+        this.#track(id, slot, send.reply);
+        emit(c.host, { event: "ack", id: { ...id }, model });
+        return true;
+      });
+      wait.clear();
+      if (!handoff.reply) throw new Error("Not submitted");
+      return await this.#finish(c, id, handoff.reply, upstream, { at: handoff.at, queueMs, model });
+    } catch {
+      if (handoff.reply) return { value: lookup(id) };
+      if (held && !(await this.#abandon(permit))) return { value: lookup(id) };
+      return stopped(c, wait.signal);
+    } finally {
+      this.#shared.active.delete(key(id));
+      slot.close();
+      leave();
+    }
+  }
+  #track(id: Address, slot: Lease<Submission, Reply>, reply: Promise<Reply>) {
+    const k = key(id);
+    this.#shared.pending.set(k, slot.reconciled);
+    // #launch closes after processing the immediate receipt. On disconnect
+    // the scheduler itself releases the closed lease when transport ends.
+    const finished = () => this.#shared.pending.delete(k);
+    void reply.then(finished, finished);
+  }
+
+  async #abandon(permit: Admission) {
+    try {
+      await permit.abandon();
+      return true;
+    } catch {
+      return false;
+    }
+  }
   #submission(c: Call, a: Admission, leave: () => void) {
     const { signal, r, host } = c;
-    const progress = {
-      first: undefined as number | undefined,
+    const progress: Progress = {
+      lost: false,
       accepted: false,
       closed: false,
       bytes: 0,
     };
+    let acknowledgement: Promise<void> | undefined;
     const input: Submission = {
       attempt: a.ticket.attempt,
       body: new Uint8Array(c.body),
@@ -294,11 +430,12 @@ export class Dispatch {
       tool: r.tool,
       signal,
       deadline: r.deadline,
-      accepted: async () => {
-        if (progress.accepted || progress.closed) throw new Error("Unexpected confirmation");
-        await a.sent();
-        progress.accepted = true;
-        leave();
+      accepted: () => {
+        acknowledgement ??= a.sent().then(() => {
+          progress.accepted = true;
+          leave();
+        });
+        return acknowledgement;
       },
       outputBytes: (chunk) => {
         if (
@@ -309,10 +446,17 @@ export class Dispatch {
           r.format === "image"
         )
           throw new Error("Unexpected frame");
-        progress.bytes += bytes.parse(chunk).length;
-        if (progress.bytes > 10485760) throw new Error("Output limit");
+        if (progress.lost) return;
+        if (
+          !bytes.safeParse(chunk).success ||
+          progress.bytes + chunk.length > maxTransfer ||
+          !emit(host, { event: "progress", bytes: new Uint8Array(chunk) })
+        ) {
+          progress.lost = true;
+          return;
+        }
+        progress.bytes += chunk.length;
         progress.first ??= this.time();
-        host.emit({ event: "progress", bytes: new Uint8Array(chunk) });
       },
     };
     return { input, progress };
@@ -324,80 +468,101 @@ export class Dispatch {
   async #finish(
     c: Call,
     id: Address,
-    reply: Promise<Result>,
-    upstream: { progress: { first: number | undefined; closed: boolean; accepted: boolean } },
-    timing: { at: number; queueMs: number; model: string },
+    reply: Promise<Reply>,
+    upstream: { progress: Progress },
+    timing: Timing,
   ): Promise<AttemptResult> {
-    const { r, signal } = c;
     const p = upstream.progress;
-    let result: Sample["result"] = "uncertain";
-    let output = 0;
-    let finished: number | undefined;
+    const metric: { result: Sample["result"]; output: number; finished?: number } = {
+      result: "uncertain",
+      output: 0,
+    };
     try {
-      const response = await bounded(reply, signal);
-      finished = this.time();
+      const response = await bounded(reply, c.signal);
+      metric.finished = this.time();
       p.closed = true;
-      if (response.state === "accepted" && p.accepted && r.format === "image") {
-        result = "accepted";
-        return { value: await this.authority.status(c.token, id) };
+      const proof = resultOf(response, id);
+      if (proof.state === "accepted") {
+        if (!p.accepted || c.r.format !== "image") throw new Error("Invalid job");
+        metric.result = "accepted";
+        return { value: await this.#status(c.token, id) };
       }
-      const proof = report.parse(response);
-      if (r.format === "image" && proof.state === "settled" && proof.outcome === "success")
-        throw new Error("Expected a media job");
-      if (proof.state === "void" && p.accepted) throw new Error("Conflicting evidence");
-      await this.authority.record(id, proof);
-      this.#release(id);
       if (proof.state === "void") {
-        result = proof.reason === "throttle" ? "throttle" : "supplier";
-        const value = await this.authority.status(c.token, id);
-        return { value, replace: id.attempt };
+        if (p.accepted) throw new Error("Conflicting evidence");
+        await this.authority.record(id, proof);
+        metric.result = proof.reason === "throttle" ? "throttle" : "supplier";
+        return { value: await this.#status(c.token, id), replace: id.attempt };
       }
-      output = proof.actual.output;
-      if (finished >= r.deadline) {
-        result = "timeout";
-        return { value: { state: "timeout", id } };
-      }
-      if (proof.outcome === "success" && output > 0 && p.first === undefined) {
-        result = "interrupted";
-        return { value: { state: "interrupted", id } };
-      }
-      result =
-        proof.outcome === "success" ? "ok" : proof.outcome === "cancelled" ? "cancel" : "supplier";
-      const value = await this.authority.status(c.token, id);
-      return proof.safeFailure && p.first === undefined
-        ? { value, replace: id.attempt }
-        : { value };
+      return await this.#settle(c, id, proof, p, metric);
     } catch {
-      if (result !== "uncertain") return { value: lookup(id) };
-      if (this.time() >= r.deadline || (signal.aborted && !c.host.signal.aborted))
-        result = "timeout";
-      else if (p.first !== undefined) result = "interrupted";
-      else if (c.host.signal.aborted) result = "cancel";
+      if (metric.result !== "uncertain") return { value: lookup(id) };
+      if (this.time() >= c.r.deadline || (c.signal.aborted && !c.host.signal.aborted))
+        metric.result = "timeout";
+      else if (p.first !== undefined) metric.result = "interrupted";
+      else if (c.host.signal.aborted) metric.result = "cancel";
       return { value: lookup(id) };
     } finally {
       p.closed = true;
-      const ended = finished ?? this.time();
-      this.#sample({
-        ...id,
-        result,
-        model: timing.model,
-        ended,
-        kind: r.format,
-        queueMs: timing.queueMs,
-        durationMs: ended - timing.at,
-        ...(p.first !== undefined ? { firstMs: p.first - timing.at } : {}),
-        ...(p.first !== undefined && ended > p.first && output
-          ? { tokensPerSecond: (1000 * output) / (ended - p.first) }
-          : {}),
-      });
+      this.#observeEnd(c, id, p, timing, metric);
     }
+  }
+  #observeEnd(
+    c: Call,
+    id: Address,
+    p: Progress,
+    timing: Timing,
+    metric: { result: Sample["result"]; output: number; finished?: number },
+  ) {
+    const ended = metric.finished ?? this.time();
+    this.#sample({
+      ...id,
+      result: metric.result,
+      model: timing.model,
+      ended,
+      kind: c.r.format,
+      queueMs: timing.queueMs,
+      durationMs: ended - timing.at,
+      ...(p.first !== undefined ? { firstMs: p.first - timing.at } : {}),
+      ...(p.first !== undefined && ended > p.first && metric.output
+        ? { tokensPerSecond: (1000 * metric.output) / (ended - p.first) }
+        : {}),
+    });
+  }
+  async #settle(
+    c: Call,
+    id: Address,
+    proof: Extract<Report, { state: "settled" }>,
+    p: Progress,
+    metric: { result: Sample["result"]; output: number; finished?: number },
+  ): Promise<AttemptResult> {
+    const missing =
+      proof.outcome === "success" &&
+      (c.r.format === "image" || (proof.actual.output > 0 && !p.bytes));
+    let transfer: Transfer | undefined;
+    if ((metric.finished ?? 0) >= c.r.deadline) transfer = "timeout";
+    else if (p.lost || missing) transfer = "interrupted";
+    else if (p.bytes) transfer = "delivered";
+    const bill = finalReceipt(proof, !transfer);
+    await this.authority.record(id, bill, transfer);
+    metric.output = proof.actual.output;
+    if (transfer === "timeout" || transfer === "interrupted") {
+      metric.result = transfer;
+      return { value: { state: transfer, id } };
+    }
+    metric.result = outcomeOf(proof);
+    const value = await this.#status(c.token, id);
+    return bill.safeFailure ? { value, replace: id.attempt } : { value };
+  }
+  async #status(token: string, id: Address) {
+    return checked(await this.authority.status(token, id), id);
   }
   async status(token: string, raw: unknown): Promise<Outcome> {
     try {
       const full = address.safeParse(raw).data;
+      const id = full ?? address.omit({ attempt: true }).parse(raw);
       const result = full
-        ? await this.authority.status(token, full)
-        : await this.authority.recover(token, address.omit({ attempt: true }).parse(raw));
+        ? await this.#status(token, full)
+        : checked(await this.authority.recover(token, id), id);
       if (!result.pending) this.#release(result);
       return result;
     } catch {
@@ -406,64 +571,97 @@ export class Dispatch {
   }
   async poll(token: string, raw: unknown, cancel: boolean, host: Host): Promise<Outcome> {
     const id = address.safeParse(raw).data;
-    if (!id || this.#shared.checking.has(key(id))) return { state: "denied" };
+    if (!id || typeof cancel !== "boolean" || this.#shared.checking.has(key(id)))
+      return { state: "denied" };
     if (this.#shared.active.has(key(id))) return this.status(token, id);
     this.#shared.checking.add(key(id));
     const timer = deadline(host.signal, 30000);
-    let active = false,
-      authorized = false,
-      size = 0;
+    const task = this.#controlJob(token, id, cancel, host, timer.signal);
+    const done = () => this.#shared.checking.delete(key(id));
+    void task.then(done, done);
     try {
-      const view = await this.authority.status(token, id);
-      if (!view.pending) this.#release(id);
-      if (!view.pending || view.state === "reserved") return view;
+      return await bounded(task, timer.signal);
+    } catch {
+      return lookup(id);
+    } finally {
+      timer.clear();
+    }
+  }
+  async #controlJob(
+    token: string,
+    id: Address,
+    cancel: boolean,
+    host: Host,
+    signal: AbortSignal,
+  ): Promise<Outcome> {
+    let authorized = false;
+    const media = new MediaTransfer(signal, cancel);
+    let started: Promise<Reply> | undefined;
+    try {
+      const initial = await this.#status(token, id);
+      if (!initial.pending) this.#release(id);
+      if (!initial.pending || initial.state === "reserved") return initial;
       authorized = true;
-      active = true;
-      timer.signal.throwIfAborted();
-      const reply = await bounded(
-        this.control({ ...id }, cancel, timer.signal, (chunk) => {
-          size += bytes.parse(chunk).length;
-          if (
-            !active ||
-            view.format !== "image" ||
-            cancel ||
-            timer.signal.aborted ||
-            size > 10485760
-          )
-            throw new Error("Unexpected output");
-          host.emit({ event: "progress", bytes: new Uint8Array(chunk) });
-        }),
-        timer.signal,
-      );
-      active = false;
-      if (reply.state === "accepted") return view;
-      const proof = report.parse(reply);
-      if (
-        view.format === "image" &&
-        proof.state === "settled" &&
-        proof.outcome === "success" &&
-        !size
-      )
-        throw new Error("Missing output");
-      await this.authority.record(id, proof);
-      this.#release(id);
-      if (view.format === "image" && proof.state === "settled" && proof.outcome === "success")
+      await this.authority.withStatus(token, id, (raw) => {
+        const view = checked(raw, id);
+        signal.throwIfAborted();
+        if (!view.pending || this.#shared.active.has(key(id))) return;
+        started = this.control({ ...id }, cancel, signal, media.receive);
+        void started.catch(never);
+      });
+      if (!started) return this.status(token, id);
+      // Keep the control lock until the underlying operation actually settles,
+      // even if the caller has already returned on abort.
+      const proof = resultOf(await started, id);
+      media.close();
+      if (proof.state === "accepted") return this.#status(token, id);
+      return await this.#completeJob(token, id, host, media, proof, initial.format);
+    } catch {
+      return authorized ? lookup(id) : { state: "denied" };
+    } finally {
+      media.close();
+    }
+  }
+  async #completeJob(
+    token: string,
+    id: Address,
+    host: Host,
+    media: MediaTransfer,
+    proof: Report,
+    format: Intent["format"],
+  ): Promise<Outcome> {
+    if (proof.state === "void" && media.seen) return lookup(id);
+    const job = format === "image" && proof.state === "settled" && proof.outcome === "success";
+    const result = proof.state === "settled" ? finalReceipt(proof, false) : proof;
+    const missing = job && !media.available;
+    await this.authority.record(id, result, missing ? "interrupted" : undefined);
+    this.#release(id);
+    let outcome: Outcome = lookup(id);
+    try {
+      await this.authority.withStatus(token, id, (raw) => {
+        const value = checked(raw, id);
+        if (!job) {
+          outcome = value;
+          return;
+        }
+        if (missing || !media.forward(host)) {
+          outcome = { state: "interrupted", id };
+          return;
+        }
         this.#sample({
           ...id,
           kind: "image",
-          model: view.model,
+          model: value.model,
           result: "completed",
           queueMs: 0,
           durationMs: 0,
           ended: this.time(),
         });
-      return delivery(host, await this.authority.status(token, id));
+        outcome = value;
+      });
     } catch {
-      return authorized ? lookup(id) : { state: "denied" };
-    } finally {
-      active = false;
-      this.#shared.checking.delete(key(id));
-      timer.clear();
+      return { state: "denied" };
     }
+    return delivery(host, outcome);
   }
 }

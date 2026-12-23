@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import type postgres from "postgres";
 import { gatewayAuthority, type Profile } from "../apps/api/src/ledger/admission.ts";
+import { open } from "../apps/api/src/ledger/model.ts";
 import { nightly } from "../apps/api/src/ledger/reconcile.ts";
 import type { meter } from "../apps/api/src/ledger/store.ts";
 import { windows } from "../apps/api/src/ledger/windows.ts";
@@ -11,6 +12,7 @@ import {
   Dispatch,
   type Frame,
   type Outcome,
+  type Reply,
   type Result,
   type Sample,
   type Submission,
@@ -30,7 +32,7 @@ type Setup = {
   time: () => number;
   disconnect: () => Promise<void>;
   advance: (amount: number) => void;
-  service: (person: string, role: string) => Writer;
+  service: (person: string, role: string, offline?: boolean) => Writer;
 };
 const success = (input = 1, output = 1): Report => ({
   state: "settled",
@@ -93,7 +95,7 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
     restriction: () => "allowed",
   };
   const access = gatewayAuthority(identity, writer, time, () => profile);
-  const scheduler = new Scheduler<Submission, Result>(
+  const scheduler = new Scheduler<Submission, Reply>(
     [
       {
         host: "example-host",
@@ -105,6 +107,7 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
       },
     ],
     time,
+    "empty",
   );
   scheduler.capacity(true);
   const samples: Sample[] = [];
@@ -115,14 +118,10 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
       x.outputBytes(Uint8Array.of(71));
       return success(x.body.length);
     },
-    async control(
-      _id: Address,
-      _cancel: boolean,
-      _write: (b: Uint8Array) => void,
-    ): Promise<Result> {
-      return { state: "accepted" };
+    control(_id: Address, _cancel: boolean, _write: (b: Uint8Array) => void): Promise<Result> {
+      return Promise.resolve({ state: "accepted" });
     },
-    observe: (sample: Sample) => {
+    observe: (sample: Sample): void | Promise<void> => {
       samples.push(sample);
     },
   };
@@ -138,7 +137,7 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
         const response = await actions.send(input);
         if (response.state === "void" && response.reason === "throttle") feedback("throttle", 500);
         if (response.state === "void" && response.reason === "auth") feedback("unauthorized");
-        return response;
+        return { attempt: input.attempt, result: response };
       };
     },
   );
@@ -147,7 +146,8 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
       access,
       scheduler,
       time,
-      (id, cancel, _signal, write) => actions.control(id, cancel, write),
+      (id, cancel, _signal, write) =>
+        actions.control(id, cancel, write).then((result) => ({ attempt: id.attempt, result })),
       (s) => actions.observe(s),
     );
   const gateway = make();
@@ -297,7 +297,10 @@ async function lifecycle(env: Setup) {
   const before = await g.book();
   assert.equal(before.attempts.get(pending.id.attempt)?.status, "sent");
   actions.control = async () => success();
-  env.advance(18000000);
+  const remaining = start + 18000000 - env.time();
+  env.advance(remaining - 1);
+  assert.equal(windows(await g.book(), env.time()).five?.held, 4);
+  env.advance(1);
   const recovered = await g.gateway.poll(token, pending.id, false, host);
   assert.equal(recovered.state, "success");
   assert.deepEqual(await g.gateway.poll(token, pending.id, false, host), recovered);
@@ -340,6 +343,7 @@ async function parallel(env: Setup) {
   );
   await Promise.race([ready.promise, batch.then(() => assert.fail("no concurrency"))]);
   const book = await g.book();
+  assert.equal(g.sends.length, 15);
   assert.equal(book.attempts.size, 15);
   assert.equal(windows(book, started).five?.reset, Math.floor(started / 1000) * 1000 + 18000000);
   assert.equal(windows(book, started).five?.held, 60);
@@ -370,6 +374,7 @@ async function parallel(env: Setup) {
   gate.resolve();
   assert((await extra).every((o) => o.state === "success"));
   assert((await batch).every((o) => o.state === "success"));
+  assert.equal(g.sends.length, 20);
   assert.equal(windows(await g.book(), started).five?.used, 80);
 }
 async function funding(g: Lab, at: number) {
@@ -382,8 +387,8 @@ async function funding(g: Lab, at: number) {
   });
 }
 async function fallback(env: Setup) {
-  const morning = new Date(env.time()).setUTCHours(9, 0, 0, 0);
-  assert(morning >= env.time());
+  let morning = new Date(env.time()).setUTCHours(9, 0, 0, 0);
+  if (morning < env.time()) morning += 86400000;
   env.advance(morning - env.time());
   const g = await setup(env, "fallback");
   const opts = { maxUSD: "1.000000", policy: 3 };
@@ -391,7 +396,7 @@ async function fallback(env: Setup) {
   const manual = { ...opts, offer: "sonnet", access: "extra" } as const;
   assert.equal(view(await g.run("manual", manual)).customerTenths, 96);
   assert.equal(windows(await g.book(), env.time()).five?.reset, null);
-  env.advance(295 * 60000);
+  env.advance(295 * 60000 - 1000);
   g.profile.checked = env.time();
   g.profile.readbackUntil = env.time() + 300000;
   g.actions.send = async () => ({ state: "void", reason: "unavailable", proof: "no-execution" });
@@ -400,6 +405,7 @@ async function fallback(env: Setup) {
   g.actions.send = async (x) => {
     if (first) {
       first = false;
+      env.advance(1000);
       return send(x);
     }
     await x.accepted();
@@ -411,6 +417,10 @@ async function fallback(env: Setup) {
   assert.equal(safe.included, true);
   assert.equal((await g.book()).attempts.size, 3);
   const actual = await g.book();
+  const original = Array.from(actual.attempts.values())[1];
+  assert.equal(original?.status, "void");
+  assert.equal(original?.actual, undefined);
+  assert.equal(original?.candidate, env.time() - 1000);
   assert.equal(windows(actual, env.time()).five?.reset, new Date(morning).setUTCHours(18, 55));
   assert.equal(
     actual.operations.get("alternate")?.request.replaces,
@@ -430,6 +440,9 @@ async function fallback(env: Setup) {
     return success();
   };
   const fallback = { ...opts, alternatives: ["sonnet"] };
+  g.profile.available = (r) => r.model.id !== "haiku";
+  assert.equal((await g.run("omitted-free", fallback)).state, "denied");
+  g.profile.available = (r) => !r.economical || r.model.id === "haiku";
   const paid = view(await g.run("safe-failure", fallback));
   assert.equal(paid.model, "sonnet");
   assert.equal(paid.customerTenths, 96);
@@ -452,7 +465,9 @@ async function fallback(env: Setup) {
     change: { control: "fallback", enabled: true, monthlyUSD: "1.000000" },
   });
   const funded = { ...fallback, policy: 4 };
+  g.profile.available = (r) => !r.economical;
   const pending = await g.run("unknown", funded);
+  assert.equal(g.sends.at(-1), "demo-sonnet-11");
   assert(pending.state === "lookup");
   assert.equal(g.sends.length, n + 1);
   assert.equal(view(await g.gateway.status(g.token, pending.id)).state, "unknown");
@@ -474,6 +489,12 @@ export async function gatewaySuite(env: Setup) {
     authorityChanges,
     recoveryEdges,
     missingEvidence,
+    sendBoundary,
+    detached,
+    outputEvidence,
+    mediaEvidence,
+    controlAbort,
+    boundaries,
   ]) {
     await run(env);
     await env.disconnect();
@@ -563,7 +584,7 @@ async function media(env: Setup) {
 }
 async function cacheAndInvoice(env: Setup) {
   const g = await setup(env, "cost", "Pro");
-  let category: "input" | "cacheWrite" | "cacheRead" = "input";
+  let expires = 0;
   const day = 86400000,
     start = Math.floor(env.time() / day) * day;
   const lines = [];
@@ -577,15 +598,24 @@ async function cacheAndInvoice(env: Setup) {
       g.profile.checked = env.time();
       g.profile.readbackUntil = env.time() + 300000;
     }
-    category = kind;
+
     const operation = `cache-${index}`,
       receipt = `bill-${index}`;
-    const usage = { ...counts(0), [category]: 2048, reasoning: 1, output: 1 };
+    const usage = { ...counts(0), [kind]: 2048, reasoning: 1, output: 1 };
     g.actions.send = async (x) => {
       assert.equal(x.cache, index === 0 ? "off" : "5m");
+      const actual = { ...counts(0), reasoning: 1, output: 1 };
+      const length = x.body.length;
+      if (x.cache === "off" || index === 4) actual.input = length;
+      else if (env.time() < expires) actual.cacheRead = length;
+      else {
+        actual.cacheWrite = length;
+        expires = env.time() + 300000;
+      }
+      assert.deepEqual(actual, usage);
       await x.accepted();
       x.outputBytes(Uint8Array.of(23));
-      return { state: "settled", outcome: "success", actual: usage, receipt };
+      return { state: "settled", outcome: "success", actual, receipt };
     };
     const v = view(
       await g.run(operation, { cache: index === 0 ? "off" : "5m", reasoning: 1 }, 2048),
@@ -626,6 +656,13 @@ async function cacheAndInvoice(env: Setup) {
   assert.equal(report.comparisons[0]?.rounding, -2553);
   assert.deepEqual(await run(body), report);
   const before = await g.book();
+  assert.deepEqual(await run({ ...body, scope: g.scope.toUpperCase() }), report);
+  const split = { ...bill, providerMicroUSD: 10000 };
+  const grouped = await run({ ...body, invoices: [split, { ...split, reference: "rest" }] });
+  assert.deepEqual(grouped.findings, []);
+  assert.deepEqual(grouped.comparisons[0]?.references, ["round", "rest"]);
+  await assert.rejects(run({ ...body, invoices: [bill, bill] }), /duplicate/);
+  assert.equal((await run({ ...body, invoices: [] })).findings[0]?.reason, "invoice");
   assert.equal((await run({ ...body, lines: [] })).findings.length, 5);
   assert.equal(
     (await run({ ...body, invoices: [{ ...bill, providerMicroUSD: 10000 }] })).findings[0]?.reason,
@@ -648,159 +685,164 @@ async function cacheAndInvoice(env: Setup) {
   await g.receipts.record(g.scope, "later", purchase("extra", "1.000000", env.time()));
   assert.deepEqual(await run(body), report);
 }
+const controls = {
+  extra: { change: { control: "extra", enabled: false }, reason: /consent/ },
+  fallback: {
+    change: { control: "fallback", enabled: false, monthlyUSD: null },
+    reason: /fallback/,
+  },
+  daily: { change: { control: "daily", capUSD: "0.000001" }, reason: /cap/ },
+} as const;
+const paidOptions = { policy: 3, maxUSD: "1.000000", alternatives: ["sonnet"] };
+async function queuedChange(g: Lab, change: () => Promise<void>) {
+  const waiting = Promise.withResolvers<void>();
+  const running = Promise.withResolvers<void>();
+  const blocking = Promise.withResolvers<Result>();
+  g.scheduler.capacity(false);
+  const send = g.actions.send;
+  g.actions.send = async (x) => {
+    await x.accepted();
+    running.resolve();
+    return blocking.promise;
+  };
+  const active = g.run("active", paidOptions);
+  await Promise.race([running.promise, active.then(() => assert.fail("expected running request"))]);
+  const queued = g.run("waiting", paidOptions, 1, {
+    signal: g.host.signal,
+    emit: (f) => {
+      if (f.event === "waiting") waiting.resolve();
+    },
+  });
+  await Promise.race([waiting.promise, queued.then(() => assert.fail("expected waiting request"))]);
+  await change();
+  g.actions.send = send;
+  blocking.resolve({ state: "settled", outcome: "failure", receipt: "zero", actual: counts(0) });
+  await active;
+  return queued;
+}
+async function changedCall(g: Lab, phase: string, change: () => Promise<void>) {
+  g.profile.available = (r) => !r.economical;
+  if (phase === "queued") return queuedChange(g, change);
+  if (phase === "replace") {
+    g.profile.available = (r) => !r.economical || r.model.id === "haiku";
+    const send = g.actions.send;
+    g.actions.send = async () => {
+      g.actions.send = send;
+      await change();
+      return { state: "void", reason: "unavailable", proof: "safe-before" };
+    };
+    return g.run("replacement", paidOptions);
+  }
+  const prepare = g.access.prepare;
+  g.access.prepare = async (...args) => {
+    const a = await prepare(...args);
+    g.access.prepare = prepare;
+    return {
+      ...a,
+      hold: async () => {
+        await a.hold();
+        await change();
+      },
+    };
+  };
+  return g.run("reserved", paidOptions);
+}
 async function revocations(env: Setup) {
-  for (const phase of ["held", "queued", "replace"] as const)
+  for (const phase of ["queued", "held", "replace"]) {
+    const twin = await setup(env, `allowed-${phase}`);
+    await funding(twin, env.time());
+    const ok = view(await changedCall(twin, phase, () => Promise.resolve()));
+    assert.equal(ok.model, "sonnet");
+    assert.equal(ok.customerTenths, 96);
     for (const control of ["extra", "fallback", "daily"] as const) {
       const g = await setup(env, `${phase}-${control}`);
       await funding(g, env.time());
-      const change =
-        control === "extra"
-          ? { control, enabled: false }
-          : control === "fallback"
-            ? { control, enabled: false, monthlyUSD: null }
-            : { control, capUSD: "0.000001" };
-      const revoke = () =>
-        g.account.record(g.scope, "revoke", { type: "policy", expected: 3, change });
-      const opts = { policy: 3, maxUSD: "1.000000", alternatives: ["sonnet"] };
-      if (phase === "replace") {
-        g.actions.send = async () => {
-          await revoke();
-          return { state: "void", reason: "unavailable", proof: "safe-before" };
-        };
-        assert.equal((await g.run("replacement", opts)).state, "void");
-        assert.equal(g.sends.length, 1);
-      } else {
-        g.profile.available = (r) => !r.economical;
-        if (phase === "held") {
-          const prepare = g.access.prepare;
-          g.access.prepare = async (...args) => {
-            const admission = await prepare(...args);
-            return {
-              ...admission,
-              hold: async () => {
-                await admission.hold();
-                await revoke();
-              },
-            };
-          };
-          assert.equal((await g.run("reserved", opts)).state, "denied");
-          assert.equal((await g.book()).operations.get("reserved")?.status, "cancelled");
-        } else {
-          const waiting = Promise.withResolvers<void>();
-          const blocking = Promise.withResolvers<Result>();
-          const running = Promise.withResolvers<void>();
-          g.scheduler.capacity(false);
-          g.actions.send = async (x) => {
-            await x.accepted();
-            running.resolve();
-            return blocking.promise;
-          };
-          const active = g.run("active", opts);
-          await Promise.race([
-            running.promise,
-            active.then(() => assert.fail("expected a running operation")),
-          ]);
-          const queued = g.run("waiting", opts, 1, {
-            signal: g.host.signal,
-            emit: (f) => {
-              if (f.event === "waiting") waiting.resolve();
-            },
-          });
-          await Promise.race([
-            waiting.promise,
-            queued.then(() => assert.fail("expected a waiting operation")),
-          ]);
-          await revoke();
-          blocking.resolve({
-            state: "settled",
-            outcome: "failure",
-            receipt: "zero",
-            actual: counts(0),
-          });
-          await active;
-          assert.equal((await queued).state, "denied");
-          assert.equal(g.sends.length, 1);
-        }
-      }
-      assert.equal((await g.book()).lots.get("lot")?.spent, 0);
+      const { change, reason } = controls[control];
+      const result = await changedCall(g, phase, async () => {
+        await g.account.record(g.scope, "revoke", { type: "policy", expected: 3, change });
+      });
+      assert.equal(result.state, phase === "replace" ? "void" : "denied");
+      assert.equal(g.sends.length, phase === "held" ? 0 : 1);
+      const book = await g.book();
+      assert.equal(book.lots.get("lot")?.spent, 0);
+      assert.equal([...book.attempts.values()].some(open), false);
+      assert.equal(windows(book, env.time()).five?.held, 0);
+      g.profile.available = (r) => !r.economical;
+      const fresh = g.request("fresh", { ...paidOptions, policy: 4 });
+      const next = await g.access.prepare(g.token, fresh, 1, "next", env.time() + 1000, null);
+      await assert.rejects(next.hold(), reason);
+      assert.equal((await g.book()).seq, book.seq);
     }
+  }
 }
-
+function cli(profile: string, results: string[], confirm: boolean) {
+  const child = spawnSync(
+    process.execPath,
+    ["--no-env-file", "--no-install", "tests/fixtures/access-cli.ts"],
+    {
+      input: JSON.stringify({ confirm, profile, locale: profile === "new" ? "tr" : "en", results }),
+      encoding: "utf8",
+      timeout: 3000,
+    },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  return JSON.parse(child.stdout);
+}
+async function hostSequence(g: Lab, profile: string) {
+  const results: string[] = [];
+  for (const step of ["agent", "workflow", "refuse", "interrupt"]) {
+    const { next, selection } = cli(profile, results, false);
+    assert.equal(next, step);
+    assert.equal(selection, "access");
+    if (next === "interrupt")
+      g.actions.send = async (x) => {
+        await x.accepted();
+        x.outputBytes(Uint8Array.of(42));
+        throw new Error("lost final");
+      };
+    const result = await g.run(next, {
+      kind: next === "agent" ? "agent" : "workflow",
+      version: next === "refuse" ? 99 : g.profile.state.version,
+    });
+    results.push(result.state);
+    if (result.state === "lookup") {
+      assert.equal(cli(profile, results, false).next, "check");
+      const status = view(await g.gateway.status(g.token, result.id));
+      assert(status.pending);
+      results.push(status.state);
+    }
+  }
+  assert.deepEqual(results, ["success", "success", "denied", "lookup", "sent"]);
+  const before = cli(profile, results, false);
+  assert.equal(before.selection, "access");
+  assert.equal(before.local, null);
+  const { selection, local, notice } = cli(profile, results, true);
+  assert.equal(selection, "byok");
+  assert.equal(local.output, 5);
+  assert(local.confirmed);
+  assert.equal(local.profile, profile === "new" ? "temporary" : "existing");
+  assert.match(notice, profile === "new" ? /Tekrar göndermeyin/ : /Do not resend/);
+}
 async function localClient(env: Setup) {
   for (const enabled of [true, false])
     for (const profile of ["new", "personal"]) {
       const g = await setup(env, `cli-${profile}-${enabled}`);
-      const results: string[] = [];
-      let pending: Address | undefined;
       const monitor = observations(Math.floor(env.time() / 60000) * 60000, () => true);
       g.actions.observe = (s) => {
         if (!enabled) throw new Error("offline receiver");
         monitor.observe(s);
       };
-      let switched = false;
-      for (let step = 0; step < 7; step++) {
-        const child = spawnSync(
-          process.execPath,
-          ["--no-env-file", "--no-install", "tests/fixtures/access-cli.ts"],
-          {
-            input: JSON.stringify({
-              confirm: step === 6,
-              profile,
-              locale: profile === "new" ? "tr" : "en",
-              results,
-            }),
-            encoding: "utf8",
-            timeout: 3000,
-          },
-        );
-        assert.equal(child.status, 0, child.stderr);
-        const { next, local, selection, notice } = JSON.parse(child.stdout);
-        if (next === "local") {
-          if (step === 5) {
-            assert.equal(selection, "access");
-            assert.equal(local, null);
-            continue;
-          }
-          switched = true;
-          assert.equal(selection, "byok");
-          assert.equal(local.output, 5);
-          assert(local.confirmed);
-          assert.equal(local.profile, profile === "new" ? "temporary" : "existing");
-          assert.match(notice, profile === "new" ? /Tekrar göndermeyin/ : /Do not resend/);
-          break;
-        }
-        assert.equal(selection, "access");
-        if (next === "check") {
-          assert(pending);
-          results.push((await g.gateway.status(g.token, pending)).state);
-          continue;
-        }
-        if (next === "interrupt")
-          g.actions.send = async (x) => {
-            await x.accepted();
-            x.outputBytes(Uint8Array.of(42));
-            throw new Error("lost final");
-          };
-        const result = await g.run(next, {
-          kind: next === "agent" ? "agent" : "workflow",
-          version: next === "refuse" ? 99 : g.profile.state.version,
-        });
-        if (result.state === "lookup") pending = result.id;
-        results.push(result.state);
-      }
-      assert(switched);
-      assert.deepEqual(results, ["success", "success", "denied", "lookup", "sent"]);
+      await hostSequence(g, profile);
       const book = await g.book();
       assert.equal(book.attempts.size, 3);
       assert.equal(book.operations.get("agent")?.actual?.provider, 4);
       assert.equal(book.operations.get("workflow")?.actual?.provider, 4);
+      assert.equal(book.operations.get("interrupt")?.status, "sent");
       assert.equal(g.sends.length, 3);
-      if (enabled) {
-        const summary = monitor.close(env.time() + 60000);
-        assert.equal(summary.observation.counts.ok, 2);
-        assert.equal(summary.observation.counts.interrupted, 1);
-        assert.equal(summary.internal.eligible, book.attempts.size);
-      }
+      const summary = monitor.close(env.time() + 60000);
+      assert.equal(summary.observation.counts.ok, enabled ? 2 : 0);
+      assert.equal(summary.observation.counts.interrupted, enabled ? 1 : 0);
+      assert.equal(summary.internal.eligible, enabled ? book.attempts.size : 0);
     }
 }
 async function interruption(env: Setup) {
@@ -926,11 +968,12 @@ async function authorityChanges(env: Setup) {
   install(g.scheduler, { ...handles, revision: 3 }, () => async (_, x) => {
     await x.accepted();
     x.outputBytes(Uint8Array.of(1));
-    return success();
+    g.sends.push("renewed");
+    return { attempt: x.attempt, result: success() };
   });
   assert.equal((await g.run("renewed", { policy: 2 })).state, "success");
   const original = g.access.prepare;
-  let change = async () => {
+  let change: () => void | Promise<void> = () => {
     env.advance(1);
   };
   g.access.prepare = async (...args) => {
@@ -965,7 +1008,19 @@ async function recoveryEdges(env: Setup) {
   await lease.hold();
   env.advance(100);
   const id = { scope: g.scope, operation: "abandoned", attempt: "unused" };
-  assert.equal((await g.gateway.status(g.token, id)).state, "cancelled");
+  const offline = gatewayAuthority(
+    env.identity,
+    env.service(g.token, "gateway", true),
+    env.time,
+    () => g.profile,
+  );
+  assert.equal(
+    (await offline.recover(g.token, { scope: id.scope, operation: id.operation })).state,
+    "cancelled",
+  );
+  assert.equal((await offline.status(g.token, id)).state, "cancelled");
+  assert.equal((await g.run("divergent-mirror")).state, "denied");
+  await g.writer.repair(g.scope);
   const seq = (await g.book()).seq;
   assert.equal((await g.gateway.status(g.token, id)).state, "cancelled");
   assert.equal((await g.book()).seq, seq);
@@ -974,11 +1029,11 @@ async function recoveryEdges(env: Setup) {
     const a = await prepare(...args);
     return {
       ...a,
-      ready: async () => {
-        const at = await a.ready();
-        env.advance(1);
-        return at;
-      },
+      start: (launch) =>
+        a.start((at) => {
+          env.advance(1);
+          return launch(at);
+        }),
     };
   };
   assert.equal((await g.run("drift")).state, "denied");
@@ -1019,14 +1074,12 @@ async function recoveryEdges(env: Setup) {
   };
   assert.equal((await g.run("late-proof", { deadline: env.time() + 250 })).state, "timeout");
   assert.equal((await g.book()).operations.get("late-proof")?.actual?.provider, 4);
-  g.actions.observe = async (sample) => {
+  g.actions.observe = (sample) => {
     g.samples.push(sample);
-    throw new Error("offline");
+    return Promise.reject(new Error("offline"));
   };
   const status = g.access.status;
-  g.access.status = async () => {
-    throw new Error("revoked view");
-  };
+  g.access.status = () => Promise.reject(new Error("revoked view"));
   assert.equal((await g.run("lost-view")).state, "lookup");
   assert.equal(g.samples.at(-1)?.result, "ok");
   g.access.status = status;
@@ -1044,9 +1097,9 @@ async function missingEvidence(env: Setup) {
     await x.accepted();
     throw new Error("lost");
   };
+  g.profile.available = (r) => !r.economical;
   const pending = await g.run("paid-late", {
-    offer: "sonnet",
-    access: "extra",
+    alternatives: ["sonnet"],
     policy: 3,
     maxUSD: "1.000000",
   });
@@ -1062,6 +1115,11 @@ async function missingEvidence(env: Setup) {
   env.advance(start + day - env.time());
   const before = await nightly(g.writer, g.scope, input);
   assert.equal(before.exposure, 4);
+  assert.equal(before.findings[0]?.maximum, 4);
+  assert.equal(g.sends.length, 1);
+  assert.equal(g.sends[0], "demo-sonnet-11");
+  await env.root`delete from identity.session where id=${g.token}`;
+  assert.equal((await g.gateway.poll(g.token, pending.id, false, g.host)).state, "denied");
   assert.equal(before.findings[0]?.reason, "pending");
   const receipt = {
     state: "settled",
@@ -1069,8 +1127,9 @@ async function missingEvidence(env: Setup) {
     receipt: "late",
     outcome: "success",
   } as const;
-  g.actions.control = async () => receipt;
-  assert.equal((await g.gateway.poll(g.token, pending.id, false, g.host)).state, "success");
+  await g.access.record(pending.id, receipt);
+  assert.equal((await g.gateway.status(g.token, pending.id)).state, "denied");
+  assert.equal(g.sends.length, 1);
   const correction = env.service(person("late-report"), "correct");
   await correction.record(g.scope, "fix", {
     type: "correct",
@@ -1098,9 +1157,284 @@ async function missingEvidence(env: Setup) {
     ],
     invoices: [{ ...base, precision: "microUSD", reference: "complete" }],
   };
+  const saved = await g.book();
+  const lot = saved.lots.get("lot");
+  assert(lot);
+  assert.equal(lot.amount + lot.restored - lot.spent, 50000000 + 10 - 96);
   const after = await nightly(g.writer, g.scope, next);
+  assert.deepEqual(await g.book(), saved);
+  assert.equal(after.corrections[0]?.reference, "fix");
   assert.equal(after.corrections[0]?.restoredTenths, 10);
   assert.equal(after.exposure, 0);
   assert.deepEqual(after.findings, []);
   assert.deepEqual(await nightly(g.writer, g.scope, next), after);
+}
+
+async function sendBoundary(env: Setup) {
+  const g = await setup(env, "boundary");
+  const prepare = g.access.prepare;
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let controls = 0;
+  g.actions.control = () => {
+    controls++;
+    return Promise.resolve({ state: "void", proof: "unsubmitted", reason: "unavailable" });
+  };
+  g.access.prepare = async (...args) => {
+    const permit = await prepare(...args);
+    return {
+      ...permit,
+      start: async (launch) => {
+        entered.resolve();
+        await resume.promise;
+        return permit.start(launch);
+      },
+    };
+  };
+  const run = g.run("paused");
+  await Promise.race([entered.promise, run.then(() => assert.fail("missing intent"))]);
+  const address = { scope: g.scope, operation: "paused" };
+  const attempted = view(await g.gateway.status(g.token, address));
+  assert.equal(attempted.state, "unknown");
+  assert.equal((await g.make().poll(g.token, target(attempted), false, g.host)).state, "unknown");
+  assert.equal(controls, 0);
+  assert.equal(g.sends.length, 0);
+  assert.equal((await g.gateway.status(`${g.token}-other`, address)).state, "denied");
+  await g.account.record(g.scope, "policy", enable);
+  resume.resolve();
+  assert.equal((await run).state, "denied");
+  assert.equal(g.sends.length, 0);
+  const stopped = (await g.book()).operations.get("paused");
+  assert.equal(stopped?.status, "void");
+  assert.match(stopped.proof ?? "", /^local-/);
+  assert.equal(windows(await g.book(), env.time()).five?.reset, null);
+  g.access.prepare = prepare;
+  const approved = await g.run("permitted", { policy: 2 });
+  assert.equal(approved.state, "success");
+  assert.equal(g.sends.length, 1);
+}
+async function detached(env: Setup) {
+  const g = await setup(env, "detached");
+  g.scheduler.capacity(false);
+  const send = g.actions.send;
+  g.actions.send = async (x) => {
+    await x.accepted();
+    throw new Error("ended");
+  };
+  for (let i = 0; i < 3; i++) {
+    const stop = controller();
+    const lost = await g.run(`lost-${i}`, {}, 1, {
+      signal: stop.signal,
+      emit: (f) => {
+        if (f.event === "waiting") stop.abort();
+      },
+    });
+    assert.equal(lost.state, "lookup");
+  }
+  g.actions.send = send;
+  assert.equal((await g.run("available")).state, "success");
+  assert.equal(windows(await g.book(), env.time()).five?.held, 12);
+
+  const abort = controller();
+  const finish = Promise.withResolvers<Result>();
+  const started = Promise.withResolvers<Submission>();
+  g.actions.send = (x) => {
+    started.resolve(x);
+    return finish.promise;
+  };
+  const run = g.run("late-accept", {}, 1, { ...g.host, signal: abort.signal });
+  const transport = await started.promise;
+  abort.abort();
+  const lost = await run;
+  assert(lost.state === "lookup");
+  await Promise.all([transport.accepted(), transport.accepted()]);
+  assert.equal((await g.book()).operations.get("late-accept")?.status, "sent");
+  assert.throws(() => transport.outputBytes(Uint8Array.of(22)));
+  finish.resolve(success());
+  g.actions.control = () => Promise.resolve(success());
+  assert.equal((await g.gateway.poll(g.token, lost.id, false, g.host)).state, "success");
+}
+async function outputEvidence(env: Setup) {
+  const g = await setup(env, "output");
+  const broken = {
+    ...g.host,
+    emit: (f: Frame) => {
+      if (f.event === "progress") throw new Error("recipient lost");
+    },
+  };
+  const result = await g.run("host-error", {}, 1, broken);
+  assert(result.state === "interrupted");
+  const bill = view(await g.gateway.status(g.token, result.id));
+  assert.equal(bill.delivery, "interrupted");
+  assert(!bill.pending);
+  assert.equal((await g.book()).operations.get("host-error")?.actual?.provider, 4);
+  assert.equal(g.samples.at(-1)?.firstMs, undefined);
+  g.actions.send = async (x) => {
+    await x.accepted();
+    x.outputBytes(Uint8Array.of(99));
+    return {
+      state: "settled",
+      outcome: "failure",
+      safeFailure: "contradiction",
+      actual: counts(1),
+      receipt: "cost",
+    };
+  };
+  assert.equal((await g.run("part", { alternatives: ["luna"] })).state, "failure");
+  const part = (await g.book()).operations.get("part");
+  assert.equal(part?.settlement?.safeFailure, undefined);
+  assert.equal(part?.settlement?.delivery, "delivered");
+  assert.equal(part?.actual?.provider, 1);
+  assert.equal(g.sends.length, 2);
+  await assert.rejects(g.access.record(target(bill), success()));
+  const original = g.access.status;
+  g.access.status = async (...args) => ({ ...(await original(...args)), privateDetail: "invalid" });
+  assert.equal((await g.gateway.status(g.token, target(bill))).state, "denied");
+}
+async function mediaEvidence(env: Setup) {
+  const g = await setup(env, "billed-media");
+  const other = await setup(env, "other-owner");
+  const image = { format: "image", offer: "terra" } as const;
+  g.actions.send = async (x) => {
+    await x.accepted();
+    return { state: "accepted" };
+  };
+  const job = async (operation: string) => target(view(await g.run(operation, image)));
+  const complete = (receipt: string): Report => ({
+    state: "settled",
+    outcome: "success",
+    actual: { ...counts(1), media: 1 },
+    receipt,
+  });
+  const empty = await job("empty");
+  assert.equal((await g.gateway.poll(other.token, empty, true, other.host)).state, "denied");
+  await assert.rejects(other.access.record(empty, complete("foreign")));
+  g.actions.control = () => Promise.resolve(complete("empty"));
+  assert.equal((await g.gateway.poll(g.token, empty, false, g.host)).state, "interrupted");
+  const billed = view(await g.gateway.status(g.token, empty));
+  assert.equal(billed.delivery, "interrupted");
+  assert(!billed.pending);
+  assert.equal((await g.book()).operations.get("empty")?.actual?.provider, 7);
+
+  const conflict = await job("conflicting");
+  g.actions.control = (_id, _cancel, write) => {
+    write(Uint8Array.of(1));
+    return Promise.resolve({ state: "void", reason: "unavailable", proof: "never" });
+  };
+  assert.equal((await g.gateway.poll(g.token, conflict, false, g.host)).state, "lookup");
+  assert(view(await g.gateway.status(g.token, conflict)).pending);
+  g.actions.control = (_id, _cancel, write) => {
+    write(Uint8Array.of(1));
+    return Promise.resolve({
+      state: "settled",
+      outcome: "failure",
+      safeFailure: "no-retry",
+      actual: counts(1),
+      receipt: "failure",
+    });
+  };
+  assert.equal((await g.gateway.poll(g.token, conflict, false, g.host)).state, "failure");
+  assert.equal((await g.book()).operations.get("conflicting")?.settlement?.safeFailure, undefined);
+
+  const large = await job("oversize");
+  const chunk = new Uint8Array(1024 * 1024);
+  g.actions.control = (_id, _cancel, write) => {
+    for (let i = 0; i < 11; i++) write(chunk);
+    return Promise.resolve(complete("large"));
+  };
+  assert.equal((await g.gateway.poll(g.token, large, false, g.host)).state, "interrupted");
+  assert.equal(view(await g.gateway.poll(g.token, large, false, g.host)).delivery, "interrupted");
+  const revoke = await job("revoked");
+  g.actions.control = async (_id, _cancel, write) => {
+    await env.root`delete from identity.session where id=${g.token}`;
+    write(Uint8Array.of(1));
+    return complete("revoked");
+  };
+  assert.equal((await g.gateway.poll(g.token, revoke, false, g.host)).state, "denied");
+  assert.equal(g.frames.filter((f) => f.event === "progress").length, 0);
+  assert.equal(g.samples.filter((s) => s.result === "completed").length, 0);
+  assert.equal((await g.book()).operations.get("revoked")?.actual?.provider, 7);
+}
+async function controlAbort(env: Setup) {
+  const g = await setup(env, "control");
+  g.actions.send = async (x) => {
+    await x.accepted();
+    return { state: "accepted" };
+  };
+  const id = target(view(await g.run("async", { format: "image", offer: "terra" })));
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<Result>();
+  g.actions.control = (_id, _cancel, write) => {
+    write(Uint8Array.of(44));
+    entered.resolve();
+    return release.promise;
+  };
+  const stop = controller();
+  const poll = g.gateway.poll(g.token, id, false, { ...g.host, signal: stop.signal });
+  await entered.promise;
+  stop.abort();
+  assert.equal((await poll).state, "lookup");
+  assert.equal((await g.make().poll(g.token, id, true, g.host)).state, "denied");
+  release.resolve({ state: "accepted" });
+  assert.equal(
+    g.frames.some((f) => f.event === "progress"),
+    false,
+  );
+}
+
+async function boundaries(env: Setup) {
+  const g = await setup(env, "boundaries");
+  for (const opts of [
+    { format: "image", output: 5 },
+    { format: "image", reasoning: 1 },
+    { cache: "5m", kind: "workflow" },
+    { deadline: env.time() + 3600001 },
+    { maxUSD: "12345678.123456" },
+  ] as const)
+    assert.equal((await g.run("bad", opts)).state, "denied");
+  assert.equal((await g.run("large", {}, 1048577)).state, "denied");
+  assert.equal(
+    (await g.gateway.run(g.token, { ...g.request("bad"), extra: true }, Uint8Array.of(1), g.host))
+      .state,
+    "denied",
+  );
+  assert.equal(g.sends.length, 0);
+  const prepare = g.access.prepare;
+  g.access.prepare = () => new Promise(() => {});
+  const stop = controller();
+  const blocked = Array.from({ length: 8 }, (_, i) =>
+    g.run(`wait-${i}`, {}, 1048576, { ...g.host, signal: stop.signal }),
+  );
+  assert.equal(
+    (await g.make().run(g.token, g.request("overflow"), Uint8Array.of(1), g.host)).state,
+    "busy",
+  );
+  stop.abort();
+  await Promise.all(blocked);
+  g.access.prepare = prepare;
+
+  const marker = "synthetic-body-43";
+  const body = new TextEncoder().encode(marker);
+  const value = await g.gateway.run(g.token, g.request("private"), body, g.host);
+  assert.equal(value.state, "success");
+  const history = await env.root`select body, result from metering.journal where scope=${g.scope}`;
+  const stored = JSON.stringify([value, g.frames, g.samples, history]);
+  for (const excluded of [marker, String(body), "dummy-vault"]) assert(!stored.includes(excluded));
+
+  const binding = { host: "example-host", region: "eu", revision: 2, reference: "offline" };
+  assert(
+    install(g.scheduler, binding, () => {
+      throw new Error("unavailable");
+    }),
+  );
+  assert.equal((await g.run("offline")).state, "void");
+  assert(
+    install(
+      g.scheduler,
+      { ...binding, revision: 3 },
+      () => () => Promise.resolve({ attempt: "unrelated", result: success() }),
+    ),
+  );
+  assert.equal((await g.run("wrong-address")).state, "lookup");
+  assert.equal((await g.book()).operations.get("wrong-address")?.actual, undefined);
 }

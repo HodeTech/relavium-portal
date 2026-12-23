@@ -1,14 +1,14 @@
 import { planName as plans, preference } from "@portal/contracts/access";
-import { pinned } from "@portal/contracts/gateway";
+import { gatewayTime, gatewayMoney as money, pinned, transfer } from "@portal/contracts/gateway";
 
 export { plans };
 
-import { positive, ref } from "@portal/contracts";
+import { ref } from "@portal/contracts";
 import { z } from "zod";
 import { type Tariff, tariff, usage } from "../publication/rates.ts";
 
 export const day = 86_400_000;
-export const time = z.int().positive().max(4_000_000_000_000);
+export const time = gatewayTime;
 export type Plan = z.infer<typeof plans>;
 const o = z.strictObject;
 const kind = z.literal;
@@ -16,7 +16,6 @@ const adjustment = z
   .string()
   .regex(/^(0|[1-9]\d{0,6})\.\d{6,7}$/)
   .refine((x) => units(x) > 0);
-const money = positive.refine((x) => x.length <= 14);
 const route = o({
   model: ref,
   deployment: ref,
@@ -110,6 +109,7 @@ export const command = z.discriminatedUnion("type", [
     type: kind("settle"),
     ...attempt,
     safeFailure: ref.optional(),
+    delivery: transfer.optional(),
     receipt: ref,
     actual: usage,
     outcome: z.enum(["success", "failure", "cancelled"]),
@@ -148,6 +148,7 @@ export type Attempt = {
   reserved: number;
   deadline: number;
   status: "reserved" | "unknown" | "sent" | "cancelled" | "void" | "settled";
+  proof?: string;
   candidate?: number;
   sentPolicy?: number;
   service?: number;

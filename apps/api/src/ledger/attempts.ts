@@ -222,6 +222,7 @@ function sent(b: Book, a: Attempt) {
 function settle(b: Book, a: Attempt, c: Input<"settle">) {
   if (a.status === "unknown") sent(b, a);
   requireThat(a.status === "sent");
+  if (c.delivery) requireThat(a.request.gateway && !c.safeFailure, "delivery");
   if (c.safeFailure) {
     requireThat(a.request.gateway && c.outcome === "failure", "proof");
     once(b.proofs, c.safeFailure);
@@ -266,6 +267,7 @@ export function transition(
     case "void":
       requireThat(a.status === "unknown");
       once(b.proofs, c.proof);
+      a.proof = c.proof;
       a.status = "void";
       break;
     case "sent":

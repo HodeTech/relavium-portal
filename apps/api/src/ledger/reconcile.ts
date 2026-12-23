@@ -24,7 +24,7 @@ const invoice = basis.extend({
   precision: z.enum(["microUSD", "cent"]),
 });
 const batch = z.strictObject({
-  scope: z.uuid(),
+  scope: z.uuid().toLowerCase(),
   start: time.refine((v) => v % day === 0),
   asOf: time,
   export: ref,
@@ -37,6 +37,7 @@ type Finding = {
   reference: string;
   operation?: string;
   attempt?: string;
+  maximum?: number;
 };
 const group = (b: Basis) => [b.deployment, b.region, b.revision].join("/");
 function route(a: Attempt): Basis {
@@ -57,16 +58,71 @@ function unique<T>(items: T[], key: (item: T) => string) {
   requireThat(map.size === items.length, "duplicate");
   return map;
 }
+type Invoice = z.infer<typeof invoice>;
+function invoicesByRoute(invoices: Invoice[]) {
+  unique(invoices, (x) => x.reference);
+  const bills = new Map<
+    string,
+    { references: string[]; precision: Invoice["precision"]; providerMicroUSD: number }
+  >();
+  for (const invoice of invoices) {
+    const key = group(invoice);
+    const bill = bills.get(key) ?? {
+      references: [],
+      precision: invoice.precision,
+      providerMicroUSD: 0,
+    };
+    requireThat(bill.precision === invoice.precision, "precision");
+    bill.references.push(invoice.reference);
+    bill.providerMicroUSD = exact(bill.providerMicroUSD + invoice.providerMicroUSD);
+    bills.set(key, bill);
+  }
+  return bills;
+}
+function compareTotals(
+  totals: Map<string, number>,
+  bills: ReturnType<typeof invoicesByRoute>,
+  findings: Finding[],
+) {
+  const comparisons = [];
+  for (const key of new Set([...totals.keys(), ...bills.keys()])) {
+    const total = totals.get(key);
+    const bill = bills.get(key);
+    if (!bill) {
+      if (total) findings.push({ reason: "invoice", reference: key });
+      continue;
+    }
+    if (total === undefined) {
+      for (const reference of bill.references)
+        findings.push({ reason: "aggregate-only", reference });
+      continue;
+    }
+    const expected =
+      bill.precision === "cent"
+        ? exact(Number(((BigInt(total) + 5000n) / 10000n) * 10000n))
+        : total;
+    const difference = bill.providerMicroUSD - expected;
+    if (difference) findings.push({ reason: "invoice", reference: key });
+    comparisons.push({
+      key,
+      references: bill.references,
+      providerMicroUSD: total,
+      rounding: expected - total,
+      difference,
+    });
+  }
+  return comparisons;
+}
 // One closed UTC day, one authorized personal scope. The comparison cannot issue
 // a charge. Retrieve missing delivery proof through the gateway before rerunning.
 export async function nightly(writer: ReturnType<typeof meter>, scope: string, input: unknown) {
+  scope = batch.shape.scope.parse(scope);
   const b = batch.parse(input);
   const end = b.start + day;
   requireThat(b.scope === scope && b.asOf >= end, "period");
   const rows = unique(b.lines, (l) => l.attempt);
   unique(b.lines, (l) => l.receipt);
-  const bills = unique(b.invoices, group);
-  unique(b.invoices, (l) => l.reference);
+  const bills = invoicesByRoute(b.invoices);
   const book = await writer.inspectAt(scope, b.asOf);
   requireThat(book.at <= b.asOf, "cutoff");
   const findings: Finding[] = [];
@@ -78,7 +134,7 @@ export async function nightly(writer: ReturnType<typeof meter>, scope: string, i
     const id = { operation, attempt };
     if (open(a) && (a.candidate ?? a.reserved) < end) {
       exposure = exact(exposure + a.maximum);
-      findings.push({ ...id, reference: b.export, reason: "pending" });
+      findings.push({ ...id, reference: b.export, reason: "pending", maximum: a.maximum });
     }
     if (a.candidate === undefined || a.candidate < b.start || a.candidate >= end || !a.actual)
       continue;
@@ -91,7 +147,13 @@ export async function nightly(writer: ReturnType<typeof meter>, scope: string, i
     rows.delete(attempt);
     for (const p of a.actual.parts) {
       const c = book.corrections.get(`${attempt}/${p.lot}`);
-      if (c) corrections.push({ ...id, lot: p.lot, restoredTenths: c.total });
+      if (c)
+        corrections.push({
+          ...id,
+          lot: p.lot,
+          reference: book.effects.get(`correct/${attempt}/${p.lot}`)?.id,
+          restoredTenths: c.total,
+        });
     }
   }
   for (const l of rows.values())
@@ -101,32 +163,7 @@ export async function nightly(writer: ReturnType<typeof meter>, scope: string, i
       reference: l.receipt,
       reason: "unexpected",
     });
-  const comparisons = [];
-  for (const key of new Set([...totals.keys(), ...bills.keys()])) {
-    const total = totals.get(key);
-    const bill = bills.get(key);
-    if (!bill) {
-      findings.push({ reason: "invoice", reference: key });
-      continue;
-    }
-    if (total === undefined) {
-      findings.push({ reason: "aggregate-only", reference: bill.reference });
-      continue;
-    }
-    const expected =
-      bill.precision === "cent"
-        ? exact(Number(((BigInt(total) + 5000n) / 10000n) * 10000n))
-        : total;
-    const difference = bill.providerMicroUSD - expected;
-    if (difference) findings.push({ reason: "invoice", reference: bill.reference });
-    comparisons.push({
-      key,
-      reference: bill.reference,
-      providerMicroUSD: total,
-      rounding: expected - total,
-      difference,
-    });
-  }
+  const comparisons = compareTotals(totals, bills, findings);
   return {
     scope,
     start: b.start,

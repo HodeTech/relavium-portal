@@ -7,7 +7,11 @@ import { positive, ref } from "./service.ts";
 // Only the trusted device service resolves an owner, model binding and tariff.
 const count = z.int().nonnegative().max(10000000);
 const revision = z.int().positive();
+export const gatewayTime = revision.max(4_000_000_000_000);
+export const gatewayMoney = positive.refine((x) => x.length <= 14);
 export const jobClass = z.enum(["chat", "agent", "subagent", "workflow", "background"]);
+// Disjoint metered units. Adapters subtract cached input and hidden reasoning
+// from inclusive totals before reporting ordinary input and visible output.
 export const measures = z.strictObject({
   input: count,
   output: count,
@@ -32,15 +36,17 @@ export const intent = z
     offer: modelId,
     access: z.enum(["included", "extra"]),
     alternatives: z.array(modelId).max(16),
-    maxUSD: positive.nullable(),
+    maxUSD: gatewayMoney.nullable(),
     region: z.enum(["eu", "us"]),
-    deadline: revision,
+    deadline: gatewayTime,
     cache: z.enum(["off", "5m"]).default("off"),
     format: z.enum(["text", "stream", "image"]),
     output: count.positive(),
     reasoning: count,
     tool: count,
   })
+  .refine((r) => r.format !== "image" || (r.output <= 4 && !r.reasoning && !r.tool))
+  .refine((r) => r.cache === "off" || (r.kind === "chat" && r.format !== "image"))
   .refine((r) => new Set([r.offer, ...r.alternatives]).size === r.alternatives.length + 1);
 export type Intent = z.infer<typeof intent>;
 export const pinned = z.strictObject({
@@ -49,7 +55,7 @@ export const pinned = z.strictObject({
   data: z.enum(["general", "eu", "regulated"]),
   term: ref,
   input: count.positive(),
-  until: revision,
+  until: gatewayTime,
 });
 export const address = z.strictObject({
   scope: z.uuid().toLowerCase(),
@@ -74,28 +80,35 @@ export const report = z.discriminatedUnion("state", [
     .refine((x) => !x.safeFailure || x.outcome === "failure"),
 ]);
 export type Report = z.infer<typeof report>;
-export type View = Address & {
-  model: string;
-  format: Intent["format"];
-  pending: boolean;
-  included: boolean;
-  customerTenths: number;
-  usage?: Measures;
-  state: "reserved" | "unknown" | "sent" | "void" | "cancelled" | "failure" | "success";
-};
-export type Ticket = Address & {
-  host: string;
-  region: Intent["region"];
-  model: string;
-  deployment: string;
-  quota: number;
-  until: number;
-};
+export const transfer = z.enum(["delivered", "interrupted", "timeout"]);
+export type Transfer = z.infer<typeof transfer>;
+export const hostView = address
+  .extend({
+    model: modelId,
+    format: intent.shape.format,
+    pending: z.boolean(),
+    included: z.boolean(),
+    customerTenths: z.int().nonnegative(),
+    usage: measures.optional(),
+    delivery: transfer.optional(),
+    state: z.enum(["reserved", "unknown", "sent", "void", "cancelled", "failure", "success"]),
+  })
+  .refine((v) => v.pending === ["reserved", "unknown", "sent"].includes(v.state));
+export type View = z.infer<typeof hostView>;
+export const ticket = address.extend({
+  host: modelId,
+  region: intent.shape.region,
+  model: modelId,
+  deployment: modelId,
+  quota: revision,
+  until: gatewayTime,
+});
+export type Ticket = z.infer<typeof ticket>;
 export type Admission = {
   ticket: Ticket;
   hold(): Promise<void>;
   arm(): Promise<boolean>;
-  ready(): Promise<number | undefined>;
+  start(launch: (at: number) => boolean): Promise<void>;
   abandon(): Promise<void>;
   sent(): Promise<void>;
 };
@@ -110,5 +123,6 @@ export type Authority = {
   ): Promise<Admission>;
   status(token: string, id: Address): Promise<View>;
   recover(token: string, id: Omit<Address, "attempt">): Promise<View>;
-  record(id: Address, result: Report): Promise<void>;
+  withStatus(token: string, id: Address, act: (view: View) => void): Promise<void>;
+  record(id: Address, result: Report, delivery?: Transfer): Promise<void>;
 };

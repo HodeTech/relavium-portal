@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { observations } from "../apps/gateway/src/observation.ts";
 import { type Demand, type Pool, Scheduler, type Wait } from "../apps/gateway/src/schedule.ts";
 import { environment } from "./environment.ts";
 
@@ -25,7 +26,7 @@ const job: Demand = {
 };
 const signal = new AbortController().signal;
 function create(changes: Partial<Pool> = {}) {
-  const scheduler = new Scheduler<number, number>([{ ...pool, ...changes }], () => now);
+  const scheduler = new Scheduler<number, number>([{ ...pool, ...changes }], () => now, "empty");
   assert(scheduler.rotate("sample", "eu", 1, async (_, n) => n));
   return scheduler;
 }
@@ -59,7 +60,10 @@ for (const [plan, normal, peak] of [
   const next = s.acquire(d, signal, (w) => reason.push(w));
   assert.equal(reason.length, 2);
   s.capacity(false);
-  assert.deepEqual(await Promise.all(slots.map((x) => x.start(2)?.reply)), Array(peak).fill(2));
+  assert.deepEqual(
+    await Promise.all(slots.map((x) => x.start(2, now)?.reply)),
+    new Array(peak).fill(2),
+  );
   while (slots.length >= normal) slots.pop()?.close();
   const extra = await next;
   assert(typeof extra !== "string");
@@ -103,8 +107,8 @@ for (const changes of [{ rpm: 1 }, { tpm: 9 }]) {
   const s = create(changes);
   const d = { ...job, kind: "background" } as const;
   const old = await slot(s, d);
-  assert.equal(await old.start(1)?.reply, 1);
-  assert.equal(old.start(2), undefined);
+  assert.equal(await old.start(1, now)?.reply, 1);
+  assert.equal(old.start(2, now), undefined);
   old.close();
   old.close();
   s.rotate("sample", "eu", 2, async () => 3);
@@ -121,6 +125,7 @@ for (const changes of [{ rpm: 1 }, { tpm: 9 }]) {
 const vault = new Scheduler<number, number>(
   [pool, { ...pool, region: "us", deployments: ["remote"] }],
   () => now,
+  "empty",
 );
 const stream = Promise.withResolvers<number>();
 let reads = 0;
@@ -134,7 +139,7 @@ vault.rotate("sample", "us", 1, async () => 4);
 assert.equal(await vault.acquire({ ...job, region: "us" }, signal), "unavailable");
 const old = await slot(vault);
 assert.equal(reads, 0);
-const started = old.start(42);
+const started = old.start(42, now);
 assert.equal(reads, 1);
 const other = { ...job, scope: crypto.randomUUID() };
 const prepared = await slot(vault, other);
@@ -145,10 +150,10 @@ assert(
     return 2;
   }),
 );
-assert.equal(prepared.start(0), undefined);
+assert.equal(prepared.start(0, now), undefined);
 prepared.close();
 const replacement = await slot(vault, other);
-assert.equal(await replacement.start(0)?.reply, 2);
+assert.equal(await replacement.start(0, now)?.reply, 2);
 replacement.close();
 stream.resolve(1);
 assert.equal(await started?.reply, 1);
@@ -160,12 +165,12 @@ now += 5000;
 vault.tick();
 const ref = await wait;
 assert(typeof ref !== "string");
-assert.equal(await ref.start(1)?.reply, 2);
+assert.equal(await ref.start(1, now)?.reply, 2);
 ref.close();
 assert.equal(await vault.acquire(job, signal), "unavailable");
 assert(!vault.rotate("sample", "eu", 2, async () => 2));
 const us = await slot(vault, { ...job, region: "us", deployment: "remote" });
-assert.equal(await us.start(5)?.reply, 4);
+assert.equal(await us.start(5, now)?.reply, 4);
 vault.drain("sample", "us");
 us.close();
 assert.equal(
@@ -182,7 +187,7 @@ assert.equal(
   const second = await slot(s, other);
   second.close();
   abort.abort();
-  assert.deepEqual(await Promise.all(queued), Array(64).fill("cancelled"));
+  assert.deepEqual(await Promise.all(queued), new Array(64).fill("cancelled"));
   const remaining = s.acquire(job, signal);
   now--;
   first.close();
@@ -196,7 +201,7 @@ assert.equal(
   const gate = Promise.withResolvers<number>();
   s.rotate("sample", "eu", 2, () => gate.promise);
   const a = await slot(s);
-  const begun = a.start(1);
+  const begun = a.start(1, now);
   assert(begun);
   a.close();
   const notes: Wait[] = [];
@@ -211,7 +216,7 @@ assert.equal(
     throw new Error("private metadata");
   });
   const c = await slot(s);
-  const started = c.start(1);
+  const started = c.start(1, now);
   assert(started);
   await assert.rejects(started.reply, { message: "Unknown delivery" });
   c.close();
@@ -220,11 +225,11 @@ assert.equal(
 {
   const s = create({ tpm: 10 });
   const first = await slot(s, { ...job, tokens: 1 });
-  await first.start(1)?.reply;
+  await first.start(1, now)?.reply;
   first.close();
   now += 59000;
   const next = await slot(s, { ...job, tokens: 9 });
-  await next.start(1)?.reply;
+  await next.start(1, now)?.reply;
   next.close();
   now += 999;
   const log: Wait[] = [];
@@ -247,9 +252,114 @@ assert.equal(
   abort.abort();
   const granted = await queued;
   assert(typeof granted !== "string");
-  assert.equal(first.start(1), undefined);
+  assert.equal(first.start(1, now), undefined);
   first.close();
-  assert.equal(await granted.start(2)?.reply, 2);
+  assert.equal(await granted.start(2, now)?.reply, 2);
   granted.close();
+}
+{
+  const s = create({ streams: 1 });
+  const hold = await slot(s);
+  const signalGroup = new AbortController();
+  const blocked = Array.from({ length: 8 }, () => crypto.randomUUID());
+  const waiting = Array.from({ length: 512 }, (_, i) =>
+    s.acquire({ ...job, scope: blocked[i % 8] ?? job.scope }, signalGroup.signal),
+  );
+  assert.equal(await s.acquire(other, signal), "busy");
+  signalGroup.abort();
+  assert((await Promise.all(waiting)).every((t) => t === "cancelled"));
+  const next = s.acquire(other, signal, () => {
+    throw new Error("observer");
+  });
+  hold.close();
+  const ready = await next;
+  assert(typeof ready !== "string");
+  assert.equal(ready.start(1, now - 1), undefined);
+  assert.equal(ready.start(1, now + 1), undefined);
+  assert.equal(await ready.start(1, now)?.reply, 1);
+  ready.close();
+}
+{
+  const s = new Scheduler<number, number>([pool], () => now, "restart");
+  s.rotate("sample", "eu", 1, async (_, n) => n);
+  assert.equal(await s.acquire(job, signal), "unavailable");
+  assert.equal(await s.resume(() => Promise.resolve(true)), false);
+  now += 300000;
+  assert.equal(await s.resume(() => Promise.resolve(false)), false);
+  assert.equal(await s.acquire(job, signal), "unavailable");
+  assert(await s.resume(() => Promise.resolve(true)));
+  (await slot(s)).close();
+}
+{
+  const s = create();
+  const gate = Promise.withResolvers<void>();
+  s.rotate("sample", "eu", 2, async (_, n, report) => {
+    await gate.promise;
+    report("throttle", Number.MAX_SAFE_INTEGER);
+    return n;
+  });
+  const old = await slot(s);
+  const running = old.start(1, now);
+  assert(running);
+  s.rotate("sample", "eu", 3, async (_, n) => n);
+  now--;
+  gate.resolve();
+  assert.equal(await running.reply, 1);
+  now++;
+  old.close();
+  (await slot(s)).close();
+}
+for (const delay of [Number.MAX_SAFE_INTEGER, Number.NaN, Infinity, -1]) {
+  const s = create();
+  s.rotate("sample", "eu", 2, async (_, n, report) => {
+    report("throttle", delay);
+    return n;
+  });
+  const lease = await slot(s);
+  await lease.start(1, now)?.reply;
+  lease.close();
+  const expected = delay === Number.MAX_SAFE_INTEGER ? 300000 : 1000;
+  const waits: Wait[] = [];
+  const abort = new AbortController();
+  const waiting = s.acquire({ ...job, kind: "background" }, abort.signal, (w) => waits.push(w));
+  assert.deepEqual(waits, [{ reason: "cooldown", estimateMs: expected }]);
+  abort.abort();
+  assert.equal(await waiting, "cancelled");
+  now += expected;
+  (await slot(s)).close();
+}
+{
+  const start = Date.UTC(2026, 11, 22);
+  const sample = {
+    scope: job.scope,
+    operation: "request",
+    attempt: "a-one",
+    model: "one",
+    queueMs: 0,
+    firstMs: 1,
+    durationMs: 10,
+    kind: "stream",
+    result: "ok",
+    tokensPerSecond: 2,
+    ended: start + 40,
+  } as const;
+  const minute = observations(start, () => true);
+  minute.observe(sample);
+  minute.observe({ ...sample });
+  const { internal } = minute.close(start + 60000);
+  assert(internal.complete);
+  assert.equal(internal.generation.samples, 1);
+  minute.observe({ ...sample, attempt: "late" });
+  for (const other of [
+    { tokensPerSecond: 3 },
+    { tokensPerSecond: NaN },
+    { ended: start + 60000 },
+    { firstMs: 11 },
+  ]) {
+    const invalid = observations(start, () => true);
+    invalid.observe(sample);
+    invalid.observe({ ...sample, ...other });
+    assert(!invalid.close(start + 60000).internal.complete);
+  }
 }
 console.log("Private gateway pools, six plan ranges and five queue deadlines passed");

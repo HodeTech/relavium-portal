@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import type postgres from "postgres";
 import { z } from "zod";
 import type { DB } from "../access/common.ts";
-import { apply, event, projection, replay } from "./journal.ts";
+import { apply, checkScope, event, projection, replay } from "./journal.ts";
 import { command, requireThat, time } from "./model.ts";
 
 export interface Mirror {
@@ -16,7 +16,7 @@ export async function readBook(db: DB, scope: string) {
   const rows = await db.execute<{ sequence: number; body: string; result: string }>(
     sql`select sequence,body,result from metering.journal where scope=${scope} order by sequence`,
   );
-  return replay(Array.from(rows));
+  return replay(Array.from(rows), scope);
 }
 export async function append(
   db: DB,
@@ -38,6 +38,7 @@ export async function append(
     input: value,
     at: now,
   });
+  checkScope(e.input, scope);
   const prev = prior.get(e.id);
   if (prev) {
     requireThat(prev.actor === actor && JSON.stringify(prev.input) === JSON.stringify(e.input));
@@ -91,11 +92,11 @@ export function meter(client: postgres.Sql, cache: Mirror, fixtureClock?: () => 
         const rows = await db.execute<{ sequence: number; body: string; result: string }>(
           sql`select sequence,body,result from metering.journal where scope=${s} and (body::jsonb->>'at')::bigint<${cutoff} order by sequence`,
         );
-        return replay(Array.from(rows)).book;
+        return replay(Array.from(rows), s).book;
       }),
     inspect: (owner: string) =>
       locked(owner, null, "inspect", async (db, s) => (await readBook(db, s)).book),
-    repair: (owner: string) =>
+    repair: (owner: string, readOnlyRecovery = false) =>
       locked(owner, null, "repair", async (db, s, k, actor) => {
         const history = await readBook(db, s);
         const { book } = history;
@@ -118,8 +119,13 @@ export function meter(client: postgres.Sql, cache: Mirror, fixtureClock?: () => 
           );
         }
         const holds = projection(book);
-        await cache.set(k, holds);
-        requireThat((await cache.get(k)) === holds, "cache");
+        try {
+          await cache.set(k, holds);
+          requireThat((await cache.get(k)) === holds, "cache");
+        } catch (error) {
+          // Read-triggered expiry can commit without the mirror. New holds still require it.
+          if (!readOnlyRecovery) throw error;
+        }
       }),
     async record(owner: string, identity: string, value: unknown) {
       const id = ref.parse(identity),

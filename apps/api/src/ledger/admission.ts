@@ -36,6 +36,10 @@ export type Profile = {
   stopped: boolean;
   restriction: (scope: string, series: string, host: string) => "allowed" | "review" | "suspended";
 };
+function modeFor(included: boolean, manual: boolean) {
+  if (included) return "eligible";
+  return manual ? "manual" : "fallback";
+}
 function choose(r: Intent, p: Profile, now: number, input: number, previous?: string) {
   const s = p.state;
   requireThat(
@@ -63,24 +67,13 @@ function choose(r: Intent, p: Profile, now: number, input: number, previous?: st
       route.region !== r.region ||
       !p.allowed(p.country, route) ||
       r.output + r.reasoning > model.output ||
-      input + r.output + r.reasoning > model.context ||
+      input + r.output + r.reasoning + r.tool > model.context ||
       (r.reasoning && !model.reasoning) ||
       (r.tool && !model.tools)
     )
       return;
-    if (
-      r.format === "image" &&
-      (!model.media || !p.media(route) || r.output > 4 || r.reasoning || r.tool)
-    )
-      return;
-    if (
-      r.cache === "5m" &&
-      (!model.cache ||
-        !route.checks.cacheMeasured ||
-        !p.cache(route) ||
-        r.format === "image" ||
-        r.kind !== "chat")
-    )
+    if (r.format === "image" && (!model.media || !p.media(route))) return;
+    if (r.cache === "5m" && (!model.cache || !route.checks.cacheMeasured || !p.cache(route)))
       return;
     return candidate;
   }
@@ -92,7 +85,15 @@ function choose(r: Intent, p: Profile, now: number, input: number, previous?: st
   const selected = available.find((b) => b.model.id === r.offer) ?? preferred ?? available[0];
   requireThat(selected, "unavailable");
   const manual = r.access === "extra" && selected.model.id === r.offer;
-  const mode = included(selected.model.id) ? "eligible" : manual ? "manual" : "fallback";
+  const mode = modeFor(included(selected.model.id), manual);
+  // A restricted host list cannot authorize spending by omitting an available Free offer.
+  if (mode === "fallback") {
+    const freeAvailable = free.some((id) => {
+      const candidate = allowed(id);
+      return id !== previous && candidate && p.available(candidate.route);
+    });
+    requireThat(!freeAvailable, "free");
+  }
   const { model, route, rate } = selected;
   return {
     host: route.host,
@@ -122,6 +123,7 @@ function view(a: Attempt, id: Address): View {
     included: a.parts.length === 0,
     customerTenths: a.actual?.customer ?? (open(a) && a.parts.length ? a.maximum * 24 : 0),
     ...(a.settlement ? { usage: a.settlement.actual } : {}),
+    ...(a.settlement?.delivery ? { delivery: a.settlement.delivery } : {}),
     state: a.status === "settled" ? (a.settlement?.outcome ?? "failure") : a.status,
   };
 }
@@ -142,7 +144,7 @@ export function gatewayAuthority(
 ): Authority {
   const db = drizzle(identity);
 
-  async function read(token: string, scope: string) {
+  function read(token: string, scope: string, act?: (owner: string, book: Book) => void) {
     return db.transaction(async (tx) => {
       await tx.execute(sql`set local lock_timeout='2s'`);
       await tx.execute(sql`set local statement_timeout='3s'`);
@@ -150,6 +152,9 @@ export function gatewayAuthority(
       requireThat(active?.owner.scope === scope, "owner");
       const owner = z.uuid().parse(active.link.device);
       const { book } = await history(tx, scope, z.string().parse(active.link.session_id));
+      // activeDevice and metering.entries hold the member, device and session
+      // through the synchronous handoff. Never await the transport here.
+      act?.(owner, book);
       return { owner, book };
     });
   }
@@ -161,7 +166,7 @@ export function gatewayAuthority(
       )
     )
       return state;
-    await writer.repair(scope);
+    await writer.repair(scope, true);
     return read(token, scope);
   }
   const record = (scope: string, value: unknown) =>
@@ -181,17 +186,25 @@ export function gatewayAuthority(
       requireThat(a?.request.device === owner && a.request.gateway?.request.scope === scope);
       return view(a, { scope, operation, attempt: a.request.attempt });
     },
-    async record(raw, evidence) {
+    async withStatus(token, raw, act) {
+      const id = address.parse(raw);
+      await read(token, id.scope, (owner, book) => {
+        const a = lookup(book, id);
+        requireThat(a.request.device === owner);
+        act(view(a, id));
+      });
+    },
+    async record(raw, evidence, delivery) {
       const id = address.parse(raw);
       const a = lookup(await writer.inspect(id.scope), id);
       const result = report.parse(evidence);
       const { operation, attempt } = id;
       if (result.state === "void") {
-        if (a.status !== "void")
-          await record(id.scope, { type: "void", operation, attempt, proof: result.proof });
+        if (a.status === "void") requireThat(a.proof === result.proof, "proof");
+        else await record(id.scope, { type: "void", operation, attempt, proof: result.proof });
       } else {
         const { state: _, ...receipt } = result;
-        await record(id.scope, { type: "settle", operation, attempt, ...receipt });
+        await record(id.scope, { type: "settle", operation, attempt, ...receipt, delivery });
       }
     },
     async prepare(token, request, input, attempt, until, previous) {
@@ -233,6 +246,9 @@ export function gatewayAuthority(
           tool: r.tool,
         },
       };
+      let held = false,
+        armed = false,
+        started = false;
       async function check() {
         requireThat(
           (await read(token, scope)).owner === owner &&
@@ -254,27 +270,40 @@ export function gatewayAuthority(
         },
         async hold() {
           await check();
-          requireThat((await record(scope, cmd)).fresh);
+          held = (await record(scope, cmd)).fresh;
+          requireThat(held);
         },
         async arm() {
           await check();
-          return (await record(scope, { type: "dispatch", ...target, device: owner, route })).send;
+          requireThat(held && !armed && !started, "permit");
+          armed = (await record(scope, { type: "dispatch", ...target, device: owner, route })).send;
+          return armed;
         },
-        async ready() {
-          const { owner: acting, book: b } = await authorized(token, scope);
-          const a = b.attempts.get(attempt);
-          // A delayed commit cannot move the dispatch over a reset, rate or session boundary.
-          return acting === owner &&
-            a?.status === "unknown" &&
-            a.candidate === clock() &&
-            current(b).id === term &&
-            !b.incident &&
-            b.policy.revision === policy &&
-            JSON.stringify(chosen) === JSON.stringify(binding())
-            ? a.candidate
-            : undefined;
+        async start(launch) {
+          await read(token, scope, (acting, b) => {
+            const a = b.attempts.get(attempt);
+            requireThat(
+              held &&
+                armed &&
+                !started &&
+                acting === owner &&
+                a?.status === "unknown" &&
+                a.candidate === clock() &&
+                current(b).id === term &&
+                !b.incident &&
+                b.policy.revision === policy &&
+                JSON.stringify(chosen) === JSON.stringify(binding()),
+              "stale",
+            );
+            armed = false;
+            started = launch(a.candidate);
+            requireThat(started, "start");
+          });
         },
         async abandon() {
+          requireThat(!started, "submitted");
+          if (!held) return;
+          armed = false;
           const a = (await writer.inspect(scope)).attempts.get(attempt);
           if (a?.status === "reserved") await record(scope, { type: "cancel", ...target });
           if (a?.status === "unknown")

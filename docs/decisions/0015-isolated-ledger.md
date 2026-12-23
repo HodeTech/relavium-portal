@@ -4,6 +4,8 @@
 
 **2026-12-23 amendment.** [ADR-0016](0016-individual-pilot-policy.md#isolated-implementation-scope) updates the clock, rate conversion, funding order, cadence and safety comparisons for tagged entries. Retain this record for original replay. Follow the [writer transition](../reference/usage-ledger.md#policy-transition) for compatibility and recovery.
 
+**2026-12-23 amendment for P05.** [ADR-0017](0017-isolated-gateway.md) changes replacement authority for paired gateway attempts. Earlier entries retain the same-route rule.
+
 ## Context
 
 A plan ceiling measures provider cost. Purchased or granted USD measures customer spending. A reported price, an old reservation or a cached permission could let an interrupted call spend the wrong balance. The [durability proposal](0004-durable-usage.md) still needs operational evidence. The shared [metering decision](../../../Relavium/docs/decisions/0014-managed-metering-quota-and-billing.md) requires Redis coordination.

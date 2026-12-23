@@ -50,8 +50,8 @@ export type Transport<I, O> = (
   input: I,
   feedback: (cause: Feedback, delayMs?: number) => void,
 ) => Promise<O>;
-type Lease<I, O> = {
-  start(input: I, dispatchAt?: number): { reply: Promise<O> } | undefined;
+export type Lease<I, O> = {
+  start(input: I, dispatchAt: number): { reply: Promise<O> } | undefined;
   close(): void;
   reconciled(): void;
 };
@@ -110,12 +110,16 @@ export class Scheduler<I, O> {
   readonly #routes = new Map<string, number>();
   readonly #waiting = new Set<Waiting<I, O>>();
   #peak = false;
+  #resumeAt: number | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #last = 0;
   constructor(
     pools: Pool[],
     private readonly time: () => number,
+    startup: "empty" | "restart",
   ) {
+    if (startup !== "empty")
+      this.#resumeAt = this.#now() === undefined ? Infinity : this.#last + 300000;
     for (const raw of pools) {
       const p = destination.parse(raw);
       const id = `${p.host}/${p.region}`;
@@ -143,9 +147,29 @@ export class Scheduler<I, O> {
     this.#last = value;
     return value;
   }
+  // The isolated supervisor must inspect every scope served by this instance.
+  // Wait out the longest cooldown as well as the rolling quota before reopening.
+  async resume(drained: () => Promise<boolean>) {
+    const now = this.#now();
+    if (
+      this.#resumeAt === undefined ||
+      now === undefined ||
+      now < this.#resumeAt ||
+      !(await drained())
+    )
+      return false;
+    this.#resumeAt = undefined;
+    return true;
+  }
   rotate(host: string, region: Pool["region"], revision: number, attach: Transport<I, O>) {
     const p = this.#pools.get(`${host}/${region}`);
-    if (!p || !Number.isSafeInteger(revision) || revision <= p.revision) return false;
+    if (
+      !p ||
+      typeof attach !== "function" ||
+      !Number.isSafeInteger(revision) ||
+      revision <= p.revision
+    )
+      return false;
     p.key = { revision, attach };
     p.revision = revision;
     this.tick();
@@ -178,19 +202,21 @@ export class Scheduler<I, O> {
   ): Promise<Ticket<I, O>> {
     const d = demand.parse(raw);
     const pool = this.#pools.get(`${d.host}/${d.region}`);
-    if (!pool?.key || !pool.deployments.includes(d.deployment) || d.tokens > pool.tpm)
+    if (
+      this.#resumeAt !== undefined ||
+      !pool?.key ||
+      !pool.deployments.includes(d.deployment) ||
+      d.tokens > pool.tpm
+    )
       return "unavailable";
     if (signal.aborted) return "cancelled";
     const now = this.#now();
     if (now === undefined) return "unavailable";
     d.until = Math.min(d.until, now + waitMs[d.kind]);
     if (now >= d.until) return "expired";
-    if (this.#waiting.size >= 64) {
-      this.tick();
-      const full =
-        this.#waiting.size >= 512 ||
-        [...this.#waiting].filter((t) => t.request.scope === d.scope).length >= 64;
-      if (full && this.#wait(pool, d, now)) return "busy";
+    if (this.#full(d.scope)) {
+      if (this.#wait(pool, d, now)) return "busy";
+      return this.#lease({ request: d, pool, signal });
     }
     const pending = Promise.withResolvers<Ticket<I, O>>();
     const abort = () => this.tick();
@@ -214,11 +240,19 @@ export class Scheduler<I, O> {
         try {
           notify({ ...wait, estimateMs: Math.min(estimate(pool, d, now, wait), d.until - now) });
         } catch {
-          if (this.#waiting.has(ticket)) ticket.complete("cancelled");
+          // Notifications are advisory. AbortSignal owns cancellation.
         }
       }
     }
     return pending.promise;
+  }
+  #full(scope: string) {
+    if (this.#waiting.size < 64) return false;
+    this.tick();
+    return (
+      this.#waiting.size >= 512 ||
+      [...this.#waiting].filter((t) => t.request.scope === scope).length >= 64
+    );
   }
   tick() {
     clearTimeout(this.#timer);
@@ -241,7 +275,7 @@ export class Scheduler<I, O> {
     }
     if (Number.isFinite(delay)) this.#timer = setTimeout(() => this.tick(), delay);
   }
-  #lease(t: Waiting<I, O>): Lease<I, O> {
+  #lease(t: Pick<Waiting<I, O>, "pool" | "request" | "signal">): Lease<I, O> {
     const { pool: p, request: d } = t;
     const key = p.key;
     const unit: Usage = { tokens: d.tokens };
@@ -270,8 +304,8 @@ export class Scheduler<I, O> {
     };
     const feedback = (cause: Feedback, ms = 1000) => {
       if (cause === "unauthorized" && p.key === key) p.key = undefined;
-      if (cause === "throttle") {
-        const delay = Number.isSafeInteger(ms) && ms > 0 ? ms : 1000;
+      if (cause === "throttle" && p.key === key) {
+        const delay = Number.isSafeInteger(ms) && ms > 0 ? Math.min(ms, 300000) : 1000;
         const at = this.#now();
         if (at === undefined) p.key = undefined;
         else p.until = Math.max(p.until, Math.min(Number.MAX_SAFE_INTEGER, at + delay));
@@ -294,7 +328,7 @@ export class Scheduler<I, O> {
         const now = this.#now();
         if (
           now === undefined ||
-          (dispatchAt !== undefined && dispatchAt !== now) ||
+          dispatchAt !== now ||
           closed ||
           unit.sent !== undefined ||
           !key ||
