@@ -112,13 +112,13 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P05-01 Isolate provider access](p05-inference-gateway.md#p05-01-isolate-provider-access) | P01-06, P03-03 | Planned | — |
-| [P05-02 Schedule work fairly](p05-inference-gateway.md#p05-02-schedule-work-fairly) | P04-05, P03-05, P04-08 | Planned | — |
+| [P05-01 Isolate provider access](p05-inference-gateway.md#p05-01-isolate-provider-access) | P01-06, P03-03 | In progress | Codex · 2026-12-23 · [Isolated scope](../decisions/0017-isolated-gateway.md) |
+| [P05-02 Schedule work fairly](p05-inference-gateway.md#p05-02-schedule-work-fairly) | P04-05, P03-05, P04-08 | In progress | Codex · 2026-12-23 · [Isolated scope](../decisions/0017-isolated-gateway.md) |
 | [P05-03 Stream and finish requests](p05-inference-gateway.md#p05-03-stream-and-finish-requests) | P05-01, P05-02 | In progress | Codex · 2026-12-22 · [Isolated stream input only](p03-evidence.md#releases-and-readback) · Portal to verify full admission, settlement and recovery |
-| [P05-04 Handle media and long-running jobs](p05-inference-gateway.md#p05-04-handle-media-and-long-running-jobs) | P05-03 | Planned | — |
-| [P05-05 Constrain fallback and abuse response](p05-inference-gateway.md#p05-05-constrain-fallback-and-abuse-response) | P05-03, P04-06 | Planned | — |
-| [P05-06 Reconcile actual costs](p05-inference-gateway.md#p05-06-reconcile-actual-costs) | P05-04, P05-05, P04-07 | Planned | — |
-| [P05-07 Prove the first Managed run](p05-inference-gateway.md#p05-07-prove-the-first-managed-run) | P05-06, P03-06, R5-13 | Planned | — |
+| [P05-04 Handle media and long-running jobs](p05-inference-gateway.md#p05-04-handle-media-and-long-running-jobs) | P05-03 | In progress | Codex · 2026-12-23 · [Isolated scope](../decisions/0017-isolated-gateway.md) |
+| [P05-05 Constrain fallback and abuse response](p05-inference-gateway.md#p05-05-constrain-fallback-and-abuse-response) | P05-03, P04-06 | In progress | Codex · 2026-12-23 · [Isolated scope](../decisions/0017-isolated-gateway.md) |
+| [P05-06 Reconcile actual costs](p05-inference-gateway.md#p05-06-reconcile-actual-costs) | P05-04, P05-05, P04-07 | In progress | Codex · 2026-12-23 · [Isolated scope](../decisions/0017-isolated-gateway.md) |
+| [P05-07 Prove the first Managed run](p05-inference-gateway.md#p05-07-prove-the-first-managed-run) | P05-06, P03-06, R5-13 | In progress | Codex · 2026-12-23 · [Isolated scope](../decisions/0017-isolated-gateway.md) |
 
 ## P06
 

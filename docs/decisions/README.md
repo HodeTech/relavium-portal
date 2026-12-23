@@ -22,6 +22,7 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0014 | [Rehearse the official model release offline](0014-isolated-catalog.md) | Accepted · isolated P03 only |
 | Portal ADR-0015 | [Rehearse spending against a single personal journal](0015-isolated-ledger.md) | Accepted · isolated P04 only, amended by [ADR-0016](0016-individual-pilot-policy.md) |
 | Portal ADR-0016 | [Apply the individual pilot decisions at admission and settlement](0016-individual-pilot-policy.md) | Accepted · Portal product policy only · commercial and shared checks pending |
+| Portal ADR-0017 | [Rehearse dispatch against the personal journal](0017-isolated-gateway.md) | Accepted · isolated P05 only |
 
 ## Approved product amendments
 
