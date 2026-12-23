@@ -79,6 +79,11 @@ for (const [kind, limit] of [
   now += limit * 1000;
   active.close();
   assert.equal(await queue, "expired");
+  const blocker = await slot(s);
+  const almost = slot(s, { ...job, kind });
+  now += limit * 1000 - 1;
+  blocker.close();
+  (await almost).close();
 }
 for (const age of [0, 20000]) {
   const s = create();
@@ -168,3 +173,46 @@ assert.equal(
   "unavailable",
 );
 console.log("Private gateway pools, six plan ranges and five queue deadlines passed");
+{
+  const s = create();
+  const first = await slot(s);
+  const abort = new AbortController();
+  const queued = Array.from({ length: 64 }, () => s.acquire(job, abort.signal));
+  assert.equal(await s.acquire(job, signal), "busy");
+  const second = await slot(s, other);
+  second.close();
+  abort.abort();
+  assert.deepEqual(await Promise.all(queued), Array(64).fill("cancelled"));
+  const remaining = s.acquire(job, signal);
+  now--;
+  first.close();
+  assert.equal(await remaining, "unavailable");
+  assert.equal(await s.acquire(job, signal), "unavailable");
+  now++;
+  (await slot(s)).close();
+}
+{
+  const s = create({ streams: 1 });
+  const gate = Promise.withResolvers<number>();
+  s.rotate("sample", "eu", 2, () => gate.promise);
+  const a = await slot(s);
+  const begun = a.start(1);
+  assert(begun);
+  a.close();
+  const notes: Wait[] = [];
+  const next = s.acquire(other, signal, (w) => notes.push(w));
+  assert.equal(notes[0]?.reason, "capacity");
+  gate.reject(new Error("private metadata"));
+  await assert.rejects(begun.reply, { message: "Unknown delivery" });
+  const b = await next;
+  assert(typeof b !== "string");
+  b.close();
+  s.rotate("sample", "eu", 3, () => {
+    throw new Error("private metadata");
+  });
+  const c = await slot(s);
+  const started = c.start(1);
+  assert(started);
+  await assert.rejects(started.reply, { message: "Unknown delivery" });
+  c.close();
+}

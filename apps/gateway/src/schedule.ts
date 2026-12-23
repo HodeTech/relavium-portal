@@ -117,9 +117,13 @@ export class Scheduler<I, O> {
     }
   }
   #now() {
-    const value = this.time();
-    if (!Number.isSafeInteger(value) || value < this.#last)
-      throw new Error("Invalid scheduler clock");
+    let value: number;
+    try {
+      value = this.time();
+    } catch {
+      return;
+    }
+    if (!Number.isSafeInteger(value) || value < this.#last) return;
     this.#last = value;
     return value;
   }
@@ -162,9 +166,16 @@ export class Scheduler<I, O> {
       return "unavailable";
     if (signal.aborted) return "cancelled";
     const now = this.#now();
+    if (now === undefined) return "unavailable";
     d.until = Math.min(d.until, now + waitMs[d.kind]);
     if (now >= d.until) return "expired";
-    if (this.#waiting.size >= 512) return "busy";
+    if (this.#waiting.size >= 64) {
+      this.tick();
+      const full =
+        this.#waiting.size >= 512 ||
+        [...this.#waiting].filter((t) => t.request.scope === d.scope).length >= 64;
+      if (full && this.#wait(pool, d, now)) return "busy";
+    }
     const pending = Promise.withResolvers<Ticket<I, O>>();
     const abort = () => this.tick();
     const ticket: Waiting<I, O> = {
@@ -196,6 +207,10 @@ export class Scheduler<I, O> {
   tick() {
     clearTimeout(this.#timer);
     const now = this.#now();
+    if (now === undefined) {
+      for (const t of this.#waiting) t.complete("unavailable");
+      return;
+    }
     let delay = Infinity;
     const score = (t: Waiting<I, O>) => rank(t.request, t.at, now);
     for (const t of [...this.#waiting].sort((a, b) => score(b) - score(a))) {
@@ -228,11 +243,19 @@ export class Scheduler<I, O> {
     };
     count(1);
     let closed = false;
+    let running = false;
+    const release = () => {
+      p.active--;
+      count(-1);
+      this.tick();
+    };
     const feedback = (cause: Feedback, ms = 1000) => {
       if (cause === "unauthorized" && p.key === key) p.key = undefined;
       if (cause === "throttle") {
         const delay = Number.isSafeInteger(ms) && ms > 0 ? ms : 1000;
-        p.until = Math.max(p.until, Math.min(Number.MAX_SAFE_INTEGER, this.#now() + delay));
+        const at = this.#now();
+        if (at === undefined) p.key = undefined;
+        else p.until = Math.max(p.until, Math.min(Number.MAX_SAFE_INTEGER, at + delay));
       }
       this.tick();
     };
@@ -240,6 +263,7 @@ export class Scheduler<I, O> {
       start: (input) => {
         const now = this.#now();
         if (
+          now === undefined ||
           closed ||
           unit.sent !== undefined ||
           !key ||
@@ -252,11 +276,18 @@ export class Scheduler<I, O> {
         unit.sent = now;
         p.preparing--;
         p.sent.add(unit);
-        try {
-          return { reply: key.attach(d.deployment, input, feedback) };
-        } catch {
-          return { reply: Promise.reject(new Error("Unknown delivery")) };
-        }
+        running = true;
+        const send = async () => {
+          try {
+            return await key.attach(d.deployment, input, feedback);
+          } catch {
+            throw new Error("Unknown delivery");
+          } finally {
+            running = false;
+            if (closed) release();
+          }
+        };
+        return { reply: send() };
       },
       close: () => {
         if (closed) return;
@@ -265,9 +296,7 @@ export class Scheduler<I, O> {
           p.preparing--;
           p.tokens -= unit.tokens;
         }
-        p.active--;
-        count(-1);
-        this.tick();
+        if (!running) release();
       },
     };
   }
