@@ -1,0 +1,274 @@
+import { planName } from "@portal/contracts/access";
+import { modelId } from "@portal/contracts/catalog";
+import { z } from "zod";
+
+const concurrency = {
+  Free: [1, 2],
+  One: [3, 10],
+  Plus: [5, 15],
+  Pro: [10, 20],
+  Ultra: [20, 40],
+  Max: [35, 70],
+} as const;
+export const classes = z.enum(["chat", "agent", "subagent", "workflow", "background"]);
+export const waitMs = {
+  chat: 15000,
+  agent: 30000,
+  subagent: 60000,
+  workflow: 120000,
+  background: 300000,
+};
+const priority = { chat: 3, agent: 2, subagent: 1, workflow: 1, background: 0 };
+const number = z.int().positive();
+const destination = z.strictObject({
+  host: modelId,
+  region: z.enum(["eu", "us"]),
+  deployments: z.array(modelId).min(1).max(256),
+  streams: number.max(1024),
+  rpm: number.max(100000),
+  tpm: number,
+});
+const demand = destination.pick({ host: true, region: true }).extend({
+  deployment: modelId,
+  scope: z.uuid().toLowerCase(),
+  plan: planName,
+  kind: classes,
+  tokens: number,
+  quota: number,
+  until: number,
+});
+export type Demand = z.infer<typeof demand>;
+export type Pool = z.infer<typeof destination>;
+export type Wait = {
+  reason: "account" | "deployment" | "capacity" | "cooldown" | "throughput";
+  estimateMs: number;
+};
+type Feedback = "unauthorized" | "throttle";
+export type Transport<I, O> = (
+  deployment: string,
+  input: I,
+  feedback: (cause: Feedback, delayMs?: number) => void,
+) => Promise<O>;
+type Lease<I, O> = {
+  start(input: I): { reply: Promise<O> } | undefined;
+  close(): void;
+};
+type Ticket<I, O> = Lease<I, O> | "cancelled" | "expired" | "unavailable" | "busy";
+type Usage = { tokens: number; sent?: number };
+type Generation<I, O> = { revision: number; attach: Transport<I, O> };
+type Lane<I, O> = Pool & {
+  active: number;
+  until: number;
+  revision: number;
+  key: Generation<I, O> | undefined;
+  sent: Set<Usage>;
+  tokens: number;
+  preparing: number;
+};
+type Waiting<I, O> = {
+  request: Demand;
+  pool: Lane<I, O>;
+  at: number;
+  signal: AbortSignal;
+  complete: (value: Ticket<I, O>) => void;
+};
+function rank(request: Demand, at: number, now: number) {
+  return priority[request.kind] + Math.floor((now - at) / 5000);
+}
+function prune<I, O>(p: Lane<I, O>, now: number) {
+  // Insert in send order. Preparation consumes the same quota until abandoned.
+  for (const entry of p.sent) {
+    const end = (entry.sent ?? Infinity) + 60000;
+    if (end > now) return end;
+    p.sent.delete(entry);
+    p.tokens -= entry.tokens;
+  }
+  return Infinity;
+}
+
+// One coordinator per isolated environment. A slot protects capacity only.
+// Supply a generation-bound vault adapter, never a key or a caller-provided URL.
+export class Scheduler<I, O> {
+  readonly #pools = new Map<string, Lane<I, O>>();
+  readonly #accounts = new Map<string, number>();
+  readonly #routes = new Map<string, number>();
+  readonly #waiting = new Set<Waiting<I, O>>();
+  #peak = false;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #last = 0;
+  constructor(
+    pools: Pool[],
+    private readonly time: () => number,
+  ) {
+    for (const raw of pools) {
+      const p = destination.parse(raw);
+      const id = `${p.host}/${p.region}`;
+      if (this.#pools.has(id)) throw new Error("Duplicate pool");
+      this.#pools.set(id, {
+        ...p,
+        active: 0,
+        revision: 0,
+        key: undefined,
+        sent: new Set(),
+        tokens: 0,
+        preparing: 0,
+        until: 0,
+      });
+    }
+  }
+  #now() {
+    const value = this.time();
+    if (!Number.isSafeInteger(value) || value < this.#last)
+      throw new Error("Invalid scheduler clock");
+    this.#last = value;
+    return value;
+  }
+  rotate(host: string, region: Pool["region"], revision: number, attach: Transport<I, O>) {
+    const p = this.#pools.get(`${host}/${region}`);
+    if (!p || !Number.isSafeInteger(revision) || revision <= p.revision) return false;
+    p.key = { revision, attach };
+    p.revision = revision;
+    this.tick();
+    return true;
+  }
+  drain(host: string, region: Pool["region"]) {
+    const p = this.#pools.get(`${host}/${region}`);
+    if (p) p.key = undefined;
+    this.tick();
+  }
+  capacity(burst: boolean) {
+    this.#peak = burst;
+    this.tick();
+  }
+  #wait(p: Lane<I, O>, d: Demand, now: number): Wait | undefined {
+    if (p.until > now) return { reason: "cooldown", estimateMs: p.until - now };
+    const max = concurrency[d.plan][this.#peak ? 1 : 0];
+    if ((this.#accounts.get(d.scope) ?? 0) >= max) return { reason: "account", estimateMs: 1000 };
+    if ((this.#routes.get(d.deployment) ?? 0) >= d.quota)
+      return { reason: "deployment", estimateMs: 1000 };
+    if (p.active >= p.streams) return { reason: "capacity", estimateMs: 1000 };
+    const reset = prune(p, now);
+    if (p.sent.size + p.preparing >= p.rpm || p.tokens > p.tpm - d.tokens)
+      return { reason: "throughput", estimateMs: Number.isFinite(reset) ? reset - now : 1000 };
+  }
+  async acquire(
+    raw: Demand,
+    signal: AbortSignal,
+    notify?: (w: Wait) => void,
+  ): Promise<Ticket<I, O>> {
+    const d = demand.parse(raw);
+    const pool = this.#pools.get(`${d.host}/${d.region}`);
+    if (!pool?.key || !pool.deployments.includes(d.deployment) || d.tokens > pool.tpm)
+      return "unavailable";
+    if (signal.aborted) return "cancelled";
+    const now = this.#now();
+    d.until = Math.min(d.until, now + waitMs[d.kind]);
+    if (now >= d.until) return "expired";
+    if (this.#waiting.size >= 512) return "busy";
+    const pending = Promise.withResolvers<Ticket<I, O>>();
+    const abort = () => this.tick();
+    const ticket: Waiting<I, O> = {
+      request: d,
+      pool,
+      at: now,
+      signal,
+      complete: (result) => {
+        this.#waiting.delete(ticket);
+        signal.removeEventListener("abort", abort);
+        pending.resolve(result);
+      },
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    this.#waiting.add(ticket);
+    this.tick();
+    if (this.#waiting.has(ticket) && notify) {
+      const wait = this.#wait(pool, d, now);
+      if (wait) {
+        try {
+          notify({ ...wait, estimateMs: Math.min(wait.estimateMs, d.until - now) });
+        } catch {
+          if (this.#waiting.has(ticket)) ticket.complete("cancelled");
+        }
+      }
+    }
+    return pending.promise;
+  }
+  tick() {
+    clearTimeout(this.#timer);
+    const now = this.#now();
+    let delay = Infinity;
+    const score = (t: Waiting<I, O>) => rank(t.request, t.at, now);
+    for (const t of [...this.#waiting].sort((a, b) => score(b) - score(a))) {
+      if (t.signal.aborted) t.complete("cancelled");
+      else if (now >= t.request.until) t.complete("expired");
+      else if (!t.pool.key) t.complete("unavailable");
+      else {
+        const w = this.#wait(t.pool, t.request, now);
+        if (!w) t.complete(this.#lease(t));
+        else delay = Math.min(delay, t.request.until - now, w.estimateMs);
+      }
+    }
+    if (Number.isFinite(delay)) this.#timer = setTimeout(() => this.tick(), delay);
+  }
+  #lease(t: Waiting<I, O>): Lease<I, O> {
+    const { pool: p, request: d } = t;
+    const key = p.key;
+    const unit: Usage = { tokens: d.tokens };
+    p.preparing++;
+    p.tokens += unit.tokens;
+    p.active++;
+    const adjust = (map: Map<string, number>, id: string, delta: number) => {
+      const count = (map.get(id) ?? 0) + delta;
+      if (count) map.set(id, count);
+      else map.delete(id);
+    };
+    const count = (delta: number) => {
+      adjust(this.#accounts, d.scope, delta);
+      adjust(this.#routes, d.deployment, delta);
+    };
+    count(1);
+    let closed = false;
+    const feedback = (cause: Feedback, ms = 1000) => {
+      if (cause === "unauthorized" && p.key === key) p.key = undefined;
+      if (cause === "throttle") {
+        const delay = Number.isSafeInteger(ms) && ms > 0 ? ms : 1000;
+        p.until = Math.max(p.until, Math.min(Number.MAX_SAFE_INTEGER, this.#now() + delay));
+      }
+      this.tick();
+    };
+    return {
+      start: (input) => {
+        const now = this.#now();
+        if (
+          closed ||
+          unit.sent !== undefined ||
+          !key ||
+          p.key !== key ||
+          t.signal.aborted ||
+          now >= d.until ||
+          p.until > now
+        )
+          return;
+        unit.sent = now;
+        p.preparing--;
+        p.sent.add(unit);
+        try {
+          return { reply: key.attach(d.deployment, input, feedback) };
+        } catch {
+          return { reply: Promise.reject(new Error("Unknown delivery")) };
+        }
+      },
+      close: () => {
+        if (closed) return;
+        closed = true;
+        if (unit.sent === undefined) {
+          p.preparing--;
+          p.tokens -= unit.tokens;
+        }
+        p.active--;
+        count(-1);
+        this.tick();
+      },
+    };
+  }
+}
