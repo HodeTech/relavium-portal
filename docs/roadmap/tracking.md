@@ -108,7 +108,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P05
 
-**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks · [Isolated evidence](p05-evidence.md) on development. Codex started P05-03 with the P03 stream on 2026-12-22 and the remaining work on 2026-12-23. Six private implementations passed. The Portal host rehearsal covers part of P05-07. Apply the [additional prerequisites](#additional-prerequisites) before connected work.
+**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks · [Isolated evidence](p05-evidence.md) and [PR 5 review](p05-evidence.md#pr-5-review) on development. Codex started P05-03 with the P03 stream on 2026-12-22 and the remaining work on 2026-12-23. Six private implementations passed. The Portal host rehearsal covers part of P05-07. Apply the [additional prerequisites](#additional-prerequisites) before connected work.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
