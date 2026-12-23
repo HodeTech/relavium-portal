@@ -12,6 +12,8 @@ Integrate the one approved payment rail. Use the provider selected by the projec
 
 ## Work and acceptance
 
+For the first local checkout, recheck [P01-06 safeguards](p01-evidence.md#safeguards-and-local-receiver) and [P04-02 funding records](p04-evidence.md#pricing-and-funding) on the [merged baseline](p05-evidence.md#pr-5-merge-verification). Use a synthetic provider to identify which event can grant access and which service retries after an interruption. Verify a duplicate delivery creates only one posting. The installed inference client in P05-07 is independent of this rehearsal.
+
 ### P06-01 Bind the payment provider
 
 **Depends on** [P01-06](p01-foundation.md#p01-06-establish-observability-and-safeguards), [P04-02](p04-usage-ledger.md#p04-02-create-auditable-funding-records).

@@ -108,7 +108,9 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P05
 
-**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks · [Isolated evidence](p05-evidence.md) and [PR 5 review](p05-evidence.md#pr-5-review) on development. Codex started P05-03 with the P03 stream on 2026-12-22 and the remaining work on 2026-12-23. Six private implementations passed. The Portal host rehearsal covers part of P05-07. Apply the [additional prerequisites](#additional-prerequisites) before connected work.
+**Isolated implementation · 6 of 7 complete · 2026-12-24.** [PR 5](https://github.com/HodeTech/relavium-portal/pull/5) merged into Master at `ca505b8`. [Merge verification](p05-evidence.md#pr-5-merge-verification) covers P05-01 through P05-06 and the [review corrections](p05-evidence.md#pr-5-review). P05-07 has [Portal rehearsal evidence only](p05-evidence.md#client-handoff). Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p05-inference-gateway.md#phase-exit).
+
+**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks · Codex started P05-03 with the P03 stream on 2026-12-22 and the remaining work on 2026-12-23. The full task column tracks connected use.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
@@ -126,7 +128,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | Planned | — |
+| [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | Planned | [Local inputs](p06-checkout.md#work-and-acceptance) · verify P00-02 and P00-07 before external testing. |
 | [P06-02 Define the billing profile and prices](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | P06-01, P02-02 | Planned | — |
 | [P06-03 Process payment outcomes once](p06-checkout.md#p06-03-process-payment-outcomes-once) | P06-01 | Planned | — |
 | [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | Planned | — |
