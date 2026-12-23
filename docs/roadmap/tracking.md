@@ -91,9 +91,9 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P04
 
-**Isolated implementation complete · 8 of 8 · 2026-12-23.** [Private checks](p04-evidence.md) cover artificial histories and an explicit safety fixture. Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p04-usage-ledger.md#phase-exit).
+**Isolated implementation complete · 8 of 8 · 2026-12-23.** [PR 4](https://github.com/HodeTech/relavium-portal/pull/4) merged into Master at `c78dbf2`. See [merge verification](p04-evidence.md#pr-4-merge-verification) and [review corrections](p04-evidence.md#pr-4-review). Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p04-usage-ledger.md#phase-exit).
 
-**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks · Codex started all eight on 2026-12-22. On 2026-12-23 Codex completed the [isolated P04 changes for K1–K6](p04-evidence.md#policy-application). The original delivery column refers to the 2026-12-22 rehearsal. Full task states remain unchanged.
+**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks · Codex started all eight on 2026-12-22. The completed delivery includes [K1–K6 in isolation](p04-evidence.md#policy-application). The full task column tracks the remaining evidence for connected use.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
@@ -108,7 +108,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P05
 
-**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks
+**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks · [Start with P05-01](current.md#where-to-resume) using local substitutes.
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |

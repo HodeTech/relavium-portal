@@ -14,6 +14,8 @@ Only the selected model request travels through the Managed gateway. Enforce acc
 
 ## Work and acceptance
 
+Start P05-01 with the [local safeguards](p01-evidence.md#safeguards-and-local-receiver) and [synthetic routes](p03-evidence.md#releases-and-readback). For P05-02 and P05-03, use the [merged P04 journal](p04-evidence.md#pr-4-merge-verification) and [hold recovery rules](../reference/usage-ledger.md#held-and-uncertain-work). Test expiry before dispatch separately from a lost reply after dispatch. The [P03 stream exercise](p03-evidence.md#releases-and-readback) covers offer withdrawal. Durable admission, settlement and recovery still need a gateway test.
+
 ### P05-01 Isolate provider access
 
 **Depends on** [P01-06](p01-foundation.md#p01-06-establish-observability-and-safeguards), [P03-03](p03-model-publication.md#p03-03-qualify-deployments-across-families).

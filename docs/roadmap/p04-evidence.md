@@ -1,10 +1,28 @@
 # P04 · Private usage ledger evidence
 
-**Updated 2026-12-23 · Codex · development · [register](tracking.md#p04) · [PR 4 verification](#pr-4-review)**
+**Updated 2026-12-23 · Codex · [PR 4 merge verification](#pr-4-merge-verification) · [register](tracking.md#p04)**
 
 Initial isolated implementation · 2026-12-22 · `23cd366..1dfbbf3`
 
 [ADR-0015](../decisions/0015-isolated-ledger.md) covers the technical decisions delegated for this exercise. [P00-08](entry-review.md#isolated-development) authorizes local substitutes. Read the [journal and limits profile](../reference/usage-ledger.md) for the time basis, units, interfaces, operator powers and recovery procedure. No real identities, external callbacks, model traffic, funds, publication or host changes.
+
+## PR 4 merge verification
+
+**2026-12-23 · Codex · P04-01 through P04-08 · [isolated individual pilot](entry-review.md#isolated-development).** [PR 4](https://github.com/HodeTech/relavium-portal/pull/4) merged at 06:20:58 UTC from `development` head `7b86536ab5cd6a113c3c012e498d37b87f5f4a99` into [Master `c78dbf2`](https://github.com/HodeTech/relavium-portal/commit/c78dbf268e9f4a7a4028c6fe665e0859792eab15). Both revisions have Git tree `98113051d3dfe6deb330d124ec5d029e41b58ee8`. Both review threads were resolved. See the [review corrections](#pr-4-review) and [remaining evidence by task](tracking.md#p04). Earlier results below apply to the named revisions.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/51212775820) | Validation and packaging passed. CodeRabbit completed successfully. The [PR quality gate](https://github.com/HodeTech/relavium-portal/runs/158183726828) passed with 138 issues on PR changes. | PASS |
+| Sourcery · PR | The review exceeded the service's size limit. | NOT RUN |
+| [Master push](https://github.com/HodeTech/relavium-portal/actions/runs/51264883807) · Ubuntu x64 | All five applications passed validation and the static package was built. The receiver suite reported 55 tests with one skip. Upload and deployment were skipped. | PASS |
+| [Master SonarCloud](https://github.com/HodeTech/relavium-portal/runs/158356039129) | The gate passed with 280 issues on the Master new-code baseline. Both analyses reported zero security hotspots and 0.0% new-code coverage. The two issue counts use different baselines. | PASS |
+| Clean merge · Darwin arm64 · Node 22.23.1 and pnpm 10.34.10 | `pnpm run ci` and `pnpm check:preview` passed, including cold storage recovery, journal replay with an in-process mirror, account and device journeys in English and Turkish at 320 and 1180 CSS pixels. The [separate Redis exercise](#pr-4-review) used the ledger implementation before the final browser corrections. | PASS |
+| Static previews | All six paths and SHA-256 values match across PR, Master and local builds. The local archive and its members match the [PR 2 digests](p02-evidence.md#pr-2-preview-digests). The private account and staff desks run in the isolated harness. | PASS |
+| Documentation · local checkouts | Verified links, anchors, rendered tables, 116 task definitions, 34 cross-repository dependencies, 136 product mappings and 48 walkthrough numbers. The graph remained acyclic with conditional inputs. | PASS |
+| Helsinki publication and served files | No dispatch or host readback in this review. Package identity alone cannot establish the active version. | NOT RUN |
+| Connected [phase exit](p04-usage-ledger.md#phase-exit) | Binding rates, provider reconciliation, Redis failover, alert delivery, the CLI comparison and operational containment require the [remaining inputs](tracking.md#p04) and [integration clearance](entry-review.md#real-integration). | BLOCKED |
+
+For the next private run, use the [P05 handoff](p05-inference-gateway.md#work-and-acceptance). Preserve the [operation and attempt identities](../reference/inference.md#identifiers-and-states) from admission through settlement. A missing response permits status lookup while exposure remains protected.
 
 ## Inputs and scope
 
@@ -127,4 +145,4 @@ The previous review checklist missed an existing receipt crossing schema expansi
 
 The [money review](../../.agents/skills/portal-review-money/SKILL.md) now checks for a changed hold between preview and confirmation and for unrelated windows changing at a reset. Replayed both cases under P00-08. Connected checks still require P00-07.
 
-**Local review prompt.** Review `bc1d928..b33c9ea` with the [P04 plan](p04-usage-ledger.md). Trace one held operation from dispatch uncertainty through recovery and settlement. Compare the selected funding and customer explanation when a grant covers only part of a charge. Try to reopen the wrong incident and reconcile the historical report to the original lots. Verify the [handoff](handoffs.md) before R5-11 and P08-01. Resume at [current work](current.md).
+**Local review prompt.** Review `bc1d928..c78dbf2` with the [P04 plan](p04-usage-ledger.md). Trace one held operation from dispatch uncertainty through recovery and settlement. Compare the selected funding and customer explanation when a grant covers only part of a charge. Try to reopen the wrong incident and reconcile the historical report to the original lots. Verify the [handoff](handoffs.md) before R5-11 and P08-01. Resume at [current work](current.md).
