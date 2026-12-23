@@ -52,7 +52,10 @@ type Control = (
   write: (bytes: Uint8Array) => void,
 ) => Promise<Reply>;
 type RecordSample = (value: Sample) => void | Promise<void>;
-const bytes = z.instanceof(Uint8Array).refine((b) => b.byteLength > 0 && b.byteLength <= 1048576);
+const chunkLimit = 1024 * 1024;
+const bytes = z
+  .instanceof(Uint8Array)
+  .refine((b) => b.byteLength > 0 && b.byteLength <= chunkLimit);
 const key = (id: Address) => [id.scope, id.operation, id.attempt].join("/");
 function matches(v: Address, id: Address) {
   return v.scope === id.scope && v.operation === id.operation && v.attempt === id.attempt;
@@ -119,7 +122,7 @@ type Call = {
 };
 type AttemptResult = { value: Outcome; replace?: string };
 // All scoped service adapters sharing a scheduler also share outstanding work.
-const maxTransfer = 10 * 1024 * 1024;
+const maxTransfer = 10 * chunkLimit;
 function stopped(c: Call, signal: AbortSignal): AttemptResult {
   if (c.host.signal.aborted) return { value: { state: "cancelled" } };
   return { value: { state: signal.aborted ? "expired" : "denied" } };
@@ -149,15 +152,18 @@ function finalReceipt(
   const { safeFailure: _, ...ordinary } = proof;
   return ordinary;
 }
-// A waiting host may retain its body during authority checks. Bound the copies
-// before reading the journal, independently of the count-only scheduler queue.
-class Bodies {
+// Transient request copies and pending media have separate scheduler-wide budgets.
+class BufferBudget {
+  constructor(
+    private readonly perScope: number,
+    private readonly limit: number,
+  ) {}
   #total = 0;
   readonly #scopes = new Map<string, number>();
   reserve(scope: string, size: number) {
     const n = Math.max(size, 65536); // Also cap the number of tiny concurrent preparations.
     const used = this.#scopes.get(scope) ?? 0;
-    if (used + n > 8 * 1024 * 1024 || this.#total + n > 32 * 1024 * 1024) return;
+    if (used + n > this.perScope || this.#total + n > this.limit) return;
     this.#scopes.set(scope, used + n);
     this.#total += n;
     return () => {
@@ -175,10 +181,21 @@ class MediaTransfer {
   #size = 0;
   #closed = false;
   #invalid = false;
-  constructor(
-    private readonly signal: AbortSignal,
-    private readonly cancel: boolean,
-  ) {}
+  #release: (() => void) | undefined;
+  constructor(private readonly signal: AbortSignal) {}
+  reserve(budget: BufferBudget, scope: string) {
+    this.signal.throwIfAborted();
+    this.#release = budget.reserve(scope, maxTransfer);
+    if (!this.#release) return false;
+    this.signal.addEventListener("abort", this.dispose, { once: true });
+    return true;
+  }
+  dispose = () => {
+    this.signal.removeEventListener("abort", this.dispose);
+    this.#chunks.length = 0;
+    this.#release?.();
+    this.#release = undefined;
+  };
   get seen() {
     return this.#size > 0 || this.#invalid;
   }
@@ -188,7 +205,7 @@ class MediaTransfer {
   receive = (chunk: Uint8Array) => {
     if (this.#closed) throw new Error("Transfer ended");
     if (
-      this.cancel ||
+      !this.#release ||
       this.signal.aborted ||
       !bytes.safeParse(chunk).success ||
       this.#size + chunk.length > maxTransfer
@@ -196,25 +213,37 @@ class MediaTransfer {
       this.#invalid = true;
       return;
     }
-    if (!this.#invalid) {
-      this.#chunks.push(new Uint8Array(chunk));
-      this.#size += chunk.length;
+    if (this.#invalid) return;
+    // Coalesce tiny writes so each transfer retains at most ten buffers.
+    let offset = 0;
+    while (offset < chunk.length) {
+      const used = this.#size % chunkLimit;
+      const index = Math.floor(this.#size / chunkLimit);
+      this.#chunks[index] ??= new Uint8Array(chunkLimit);
+      const page = this.#chunks[index];
+      const count = Math.min(chunkLimit - used, chunk.length - offset);
+      page.set(chunk.subarray(offset, offset + count), used);
+      offset += count;
+      this.#size += count;
     }
   };
   close() {
     this.#closed = true;
   }
   forward(host: Host) {
-    return (
-      this.available &&
-      this.#chunks.every(
-        (chunk) => !this.signal.aborted && emit(host, { event: "progress", bytes: chunk }),
-      )
-    );
+    if (!this.available) return false;
+    let remaining = this.#size;
+    for (const chunk of this.#chunks) {
+      const data = remaining < chunkLimit ? chunk.slice(0, remaining) : chunk;
+      if (!emit(host, { event: "progress", bytes: data }) || this.signal.aborted) return false;
+      remaining -= data.length;
+    }
+    return remaining === 0;
   }
 }
 class Coordination {
-  readonly bodies = new Bodies();
+  readonly bodies = new BufferBudget(8 * chunkLimit, 32 * chunkLimit);
+  readonly media = new BufferBudget(2 * maxTransfer, 4 * maxTransfer);
   readonly tail = new Map<string, Promise<void>>();
   readonly pending = new Map<string, () => void>();
   readonly active = new Set<string>();
@@ -596,13 +625,15 @@ export class Dispatch {
     signal: AbortSignal,
   ): Promise<Outcome> {
     let authorized = false;
-    const media = new MediaTransfer(signal, cancel);
+    const media = new MediaTransfer(signal);
     let started: Promise<Reply> | undefined;
     try {
       const initial = await this.#status(token, id);
       if (!initial.pending) this.#release(id);
       if (!initial.pending || initial.state === "reserved") return initial;
       authorized = true;
+      if (initial.format === "image" && !cancel && !media.reserve(this.#shared.media, id.scope))
+        return { state: "busy" };
       await this.authority.withStatus(token, id, (raw) => {
         const view = checked(raw, id);
         signal.throwIfAborted();
@@ -621,6 +652,7 @@ export class Dispatch {
       return authorized ? lookup(id) : { state: "denied" };
     } finally {
       media.close();
+      media.dispose();
     }
   }
   async #completeJob(

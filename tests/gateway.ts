@@ -141,10 +141,10 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
       };
     },
   );
-  const make = () =>
+  const make = (fleet = scheduler) =>
     new Dispatch(
       access,
-      scheduler,
+      fleet,
       time,
       (id, cancel, _signal, write) =>
         actions.control(id, cancel, write).then((result) => ({ attempt: id.attempt, result })),
@@ -494,6 +494,7 @@ export async function gatewaySuite(env: Setup) {
     outputEvidence,
     mediaEvidence,
     controlAbort,
+    mediaBudget,
     boundaries,
   ]) {
     await run(env);
@@ -1380,6 +1381,68 @@ async function controlAbort(env: Setup) {
     g.frames.some((f) => f.event === "progress"),
     false,
   );
+}
+
+async function mediaBudget(env: Setup) {
+  const a = await setup(env, "buffer-a"),
+    b = await setup(env, "buffer-b"),
+    c = await setup(env, "buffer-c");
+  for (const g of [a, b, c])
+    g.actions.send = async (x) => {
+      await x.accepted();
+      return { state: "accepted" };
+    };
+  const job = async (g: Lab, name: string) =>
+    target(view(await g.run(name, { format: "image", offer: "terra" })));
+  const release = Promise.withResolvers<Result>();
+  async function block(g: Lab, name: string) {
+    const id = await job(g, name);
+    const start = Promise.withResolvers<void>();
+    const stop = controller();
+    g.actions.control = (_id, _cancel, write) => {
+      write(Uint8Array.of(1));
+      start.resolve();
+      return release.promise;
+    };
+    const poll = g.make(a.scheduler).poll(g.token, id, false, { ...g.host, signal: stop.signal });
+    await Promise.race([start.promise, poll.then(() => assert.fail("expected control"))]);
+    return { id, poll, stop };
+  }
+  const first = await block(a, "first");
+  const others = [await block(a, "second"), await block(b, "third"), await block(b, "fourth")];
+  const one = await job(a, "one"),
+    two = await job(c, "two");
+  const poll = (g: Lab, id: Address) => g.make(a.scheduler).poll(g.token, id, false, g.host);
+  const render = (_id: Address, _cancel: boolean, write: (value: Uint8Array) => void) => {
+    write(Uint8Array.of(3));
+    write(new Uint8Array(1048576).fill(4));
+    return Promise.resolve({
+      state: "settled",
+      receipt: "buffered",
+      outcome: "success",
+      actual: { ...counts(1), media: 1 },
+    } as const);
+  };
+  a.actions.control = render;
+  c.actions.control = render;
+  assert.equal((await poll(c, two)).state, "busy");
+  others[2]?.stop.abort();
+  assert.equal((await others[2]?.poll)?.state, "lookup");
+  assert.equal((await poll(a, one)).state, "busy");
+  assert.equal((await poll(c, two)).state, "success");
+  const chunks = c.frames.filter((f) => f.event === "progress");
+  assert.deepEqual(
+    chunks.map((f) => f.bytes.length),
+    [1048576, 1],
+  );
+  assert.equal(chunks[0]?.bytes[0], 3);
+  assert.equal(chunks[1]?.bytes[0], 4);
+  first.stop.abort();
+  assert.equal((await first.poll).state, "lookup");
+  assert.equal((await poll(a, first.id)).state, "denied");
+  assert.equal((await poll(a, one)).state, "success");
+  release.resolve({ state: "accepted" });
+  await Promise.all(others.map((x) => x.poll));
 }
 
 async function boundaries(env: Setup) {
