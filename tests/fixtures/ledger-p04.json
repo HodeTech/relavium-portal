@@ -1,0 +1,129 @@
+{
+  "rows": [
+    {
+      "sequence": 1,
+      "body": "{\"version\":\"ledger-1\",\"rules\":\"individual-1\",\"guards\":2,\"id\":\"term\",\"at\":1706691600000,\"actor\":\"test\",\"input\":{\"type\":\"term\",\"term\":\"start\",\"plan\":\"Free\",\"anchor\":1706691600000,\"months\":12,\"calendar\":\"utc-clamp-fixture\"}}",
+      "result": "{\"id\":\"start\",\"plan\":\"Free\",\"anchor\":1706691600000,\"months\":12,\"paused\":0}"
+    },
+    {
+      "sequence": 2,
+      "body": "{\"version\":\"ledger-1\",\"rules\":\"individual-1\",\"guards\":2,\"id\":\"reserve\",\"at\":1706691600000,\"actor\":\"00000000-0000-4000-8000-000000000001\",\"input\":{\"type\":\"reserve\",\"operation\":\"test\",\"attempt\":\"test-first\",\"device\":\"00000000-0000-4000-8000-000000000001\",\"route\":{\"model\":\"sample\",\"deployment\":\"fast\",\"release\":1,\"region\":\"eu\",\"rates\":[{\"revision\":1,\"region\":\"eu\",\"starts\":1,\"ends\":4000000000000,\"threshold\":10000000,\"provider\":{\"input\":1,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"longContext\":{\"input\":4,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"reference\":{\"input\":6,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"allowance\":1,\"deduction\":2}],\"mode\":\"eligible\",\"freeUnavailable\":false,\"cacheAllowed\":false},\"maximum\":{\"input\":7,\"output\":0,\"reasoning\":0,\"cacheRead\":0,\"cacheWrite\":0,\"tool\":0,\"media\":0},\"expires\":1706691660000,\"replaces\":null,\"maxUSD\":\"50.000000\",\"policy\":1,\"cache\":\"off\"}}",
+      "result": "{\"status\":\"reserved\",\"term\":\"start\",\"plan\":\"Free\",\"rate\":1,\"maximum\":7,\"parts\":[]}"
+    },
+    {
+      "sequence": 3,
+      "body": "{\"version\":\"ledger-1\",\"rules\":\"individual-1\",\"guards\":2,\"id\":\"dispatch\",\"at\":1706691600000,\"actor\":\"00000000-0000-4000-8000-000000000001\",\"input\":{\"type\":\"dispatch\",\"operation\":\"test\",\"attempt\":\"test-first\",\"device\":\"00000000-0000-4000-8000-000000000001\",\"route\":{\"model\":\"sample\",\"deployment\":\"fast\",\"release\":1,\"region\":\"eu\",\"rates\":[{\"revision\":1,\"region\":\"eu\",\"starts\":1,\"ends\":4000000000000,\"threshold\":10000000,\"provider\":{\"input\":1,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"longContext\":{\"input\":4,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"reference\":{\"input\":6,\"output\":3,\"reasoning\":2,\"cacheRead\":1,\"cacheWrite\":2,\"tool\":5,\"media\":6},\"allowance\":1,\"deduction\":2}],\"mode\":\"eligible\",\"freeUnavailable\":false,\"cacheAllowed\":false}}}",
+      "result": "{\"status\":\"unknown\",\"term\":\"start\",\"plan\":\"Free\",\"rate\":1,\"maximum\":7,\"sentPolicy\":1,\"parts\":[],\"observation\":{\"account\":{\"held\":7,\"confirmed\":0,\"total\":7}}}"
+    },
+    {
+      "sequence": 4,
+      "body": "{\"version\":\"ledger-1\",\"rules\":\"individual-1\",\"guards\":2,\"id\":\"settle\",\"at\":1706691600000,\"actor\":\"test\",\"input\":{\"type\":\"settle\",\"operation\":\"test\",\"attempt\":\"test-first\",\"receipt\":\"test-first-bill\",\"actual\":{\"input\":7,\"output\":0,\"reasoning\":0,\"cacheRead\":0,\"cacheWrite\":0,\"tool\":0,\"media\":0},\"outcome\":\"success\"}}",
+      "result": "{\"status\":\"settled\",\"term\":\"start\",\"plan\":\"Free\",\"rate\":1,\"maximum\":7,\"sentPolicy\":1,\"parts\":[],\"actual\":{\"provider\":7,\"reference\":42,\"customer\":0,\"parts\":[]},\"receipt\":\"test-first-bill\",\"outcome\":\"success\"}"
+    }
+  ],
+  "extended": {
+    "version": "ledger-1",
+    "rules": "individual-1",
+    "guards": 2,
+    "id": "reserve",
+    "at": 1706691600000,
+    "actor": "00000000-0000-4000-8000-000000000001",
+    "input": {
+      "type": "reserve",
+      "operation": "test",
+      "attempt": "test-first",
+      "device": "00000000-0000-4000-8000-000000000001",
+      "route": {
+        "model": "sample",
+        "deployment": "fast",
+        "release": 1,
+        "region": "eu",
+        "rates": [
+          {
+            "revision": 1,
+            "region": "eu",
+            "starts": 1,
+            "ends": 4000000000000,
+            "threshold": 10000000,
+            "provider": {
+              "input": 1,
+              "output": 3,
+              "reasoning": 2,
+              "cacheRead": 1,
+              "cacheWrite": 2,
+              "tool": 5,
+              "media": 6
+            },
+            "longContext": {
+              "input": 4,
+              "output": 3,
+              "reasoning": 2,
+              "cacheRead": 1,
+              "cacheWrite": 2,
+              "tool": 5,
+              "media": 6
+            },
+            "reference": {
+              "input": 6,
+              "output": 3,
+              "reasoning": 2,
+              "cacheRead": 1,
+              "cacheWrite": 2,
+              "tool": 5,
+              "media": 6
+            },
+            "allowance": 1,
+            "deduction": 2
+          }
+        ],
+        "mode": "eligible",
+        "freeUnavailable": false,
+        "cacheAllowed": false
+      },
+      "maximum": {
+        "input": 7,
+        "output": 1,
+        "reasoning": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "tool": 0,
+        "media": 0
+      },
+      "expires": 1706691660000,
+      "replaces": null,
+      "maxUSD": "50.000000",
+      "policy": 1,
+      "cache": "off",
+      "gateway": {
+        "request": {
+          "protocol": "gateway-1",
+          "scope": "00000000-0000-4000-8000-000000000002",
+          "plan": "Free",
+          "operation": "test",
+          "series": "local",
+          "kind": "chat",
+          "release": 1,
+          "version": 1,
+          "policy": 1,
+          "offer": "sample",
+          "access": "included",
+          "alternatives": [],
+          "maxUSD": "50.000000",
+          "region": "eu",
+          "deadline": 1706691660000,
+          "cache": "off",
+          "format": "text",
+          "output": 1,
+          "tool": 0,
+          "reasoning": 0
+        },
+        "country": "DE",
+        "data": "eu",
+        "term": "start",
+        "input": 7,
+        "until": 1706691660000
+      },
+      "series": "local"
+    }
+  }
+}

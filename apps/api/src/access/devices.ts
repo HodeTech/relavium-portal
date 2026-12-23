@@ -136,17 +136,24 @@ async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | 
   return reply({ ...token, receipt: row.challenge });
 }
 
-async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) {
+export async function activeDevice(db: DB, token: string) {
   const [owner] = await db.execute(sql`select principal,scope,sharing from identity.member
- where active and principal=(select "userId" from identity.session where token=${input.token}) for update`);
-  if (!owner) return refuse();
+ where active and principal=(select "userId" from identity.session where token=${token}) for update`);
+  if (!owner) return;
   await expireDevices(db, z.string().parse(owner.principal));
-  if (owner.sharing === "verify") return refuse();
+  if (owner.sharing === "verify") return;
   const [link] =
     await db.execute(sql`update identity.connection c set activity=clock_timestamp() from identity.session s
- where c.principal=${owner.principal} and s.id=c.session_id and s."userId"=c.principal and s.token=${input.token}
+ where c.principal=${owner.principal} and s.id=c.session_id and s."userId"=c.principal and s.token=${token}
  and s."expiresAt">clock_timestamp() and metering.device_active(${owner.scope},c.device) returning c.device,c.session_id`);
-  if (!link) return refuse();
+  if (!link) return;
+  return { owner, link };
+}
+
+async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) {
+  const context = await activeDevice(db, input.token);
+  if (!context) return refuse();
+  const { owner, link } = context;
   if (input.action === "limits") {
     if (input.scope !== owner.scope) return refuse();
     return reply(

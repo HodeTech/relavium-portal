@@ -1,3 +1,4 @@
+import { measures as usage } from "@portal/contracts/gateway";
 import { z } from "zod";
 
 // Exact integer micro-USD per unit. No customer tariff is chosen by this exercise.
@@ -26,16 +27,7 @@ export const tariff = z
   })
   .refine((t) => t.starts < t.ends);
 export type Tariff = z.infer<typeof tariff>;
-const count = z.int().nonnegative().max(10_000_000);
-export const usage = z.strictObject({
-  input: count,
-  output: count,
-  reasoning: count,
-  cacheRead: count,
-  cacheWrite: count,
-  tool: count,
-  media: count,
-});
+export { usage };
 export function basis(rates: Tariff[], region: string, at: number) {
   const definitions = z.array(tariff).safeParse(rates);
   if (

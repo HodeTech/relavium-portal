@@ -1,6 +1,6 @@
 # Repository structure and ownership
 
-**Product Phase 2 · Build Phase 5 · 2026-12-21 · Isolated workspace**
+**Product Phase 2 · Build Phase 5 · 2026-12-23 · Isolated workspace**
 
 ## Present checkout
 
@@ -11,10 +11,10 @@ Root guides serve contributors and agents. [Documents](README.md) hold design, c
 | Path | Current private behavior | Boundary |
 | --- | --- | --- |
 | [portal](../apps/portal) and [admin](../apps/admin) | Separate EN/TR static previews and [in-memory private entries](../tools/accounts.mjs) for customer, model and staff journeys on reserved origins | No real identities, grant decisions, price calculation or server imports |
-| [api](../apps/api) | Scoped account projection, version, readiness, [in-process identity and staff services](reference/access-control.md#private-authority-profile), [private catalog writer](reference/publication.md#private-publication) and [private metering](../apps/api/src/ledger) | No dispatch, external identity or mail service |
-| [gateway](../apps/gateway) | Scoped attempt lookup, version and local readiness. Only the test harness invokes [release admission](../apps/gateway/src/catalog.ts) | No real inference, provider credential or workflow execution |
+| [api](../apps/api) | Scoped account projection, version, readiness, [in-process identity and staff services](reference/access-control.md#private-authority-profile), [private catalog writer](reference/publication.md#private-publication) and [private metering](../apps/api/src/ledger) including [gateway admission](../apps/api/src/ledger/admission.ts) and [daily comparisons](../apps/api/src/ledger/reconcile.ts) | No dispatch, external identity or mail service |
+| [gateway](../apps/gateway) | Scoped attempt lookup, version and local readiness. The harness exercises [release admission](../apps/gateway/src/catalog.ts), [scheduling](../apps/gateway/src/schedule.ts) and [private dispatch](../apps/gateway/src/dispatch.ts) | No real inference, provider credential or workflow execution |
 | [worker](../apps/worker) | Notice validation and asynchronous aggregate handling. Only the test harness schedules [candidate reconciliation](../apps/worker/src/catalog.ts) | No external delivery |
-| [contracts](../packages/contracts) | Strict service and traffic examples, independent permission controls, account, staff and model inputs and views | No ORM, vendor or application types |
+| [contracts](../packages/contracts) | Strict service and traffic examples, independent permission controls, account, staff, model and [gateway](../packages/contracts/src/gateway.ts) inputs and views | No ORM, vendor or application types |
 | [config](../packages/config) and [database](../packages/database) | Closed environment settings, transactional SQL, service roles and intent delivery | No browser dependencies or shared owner session |
 | [ui](../packages/ui) | Localized components, public revision and preview state | No secret, server grant or financial authority |
 | [operations](../packages/operations) | Readiness snapshots, attempt metrics and bounded local export | No raw observations in public or status results |
@@ -22,6 +22,6 @@ Root guides serve contributors and agents. [Documents](README.md) hold design, c
 | [Helsinki workflow](../.github/workflows/helsinki-test.yml) | Validate PRs and Master builds and package six files | Only a separate owner dispatch can publish an eligible Master commit to test |
 | [tests](../tests) and [tools](../tools) | Synthetic consumers, prior reader, builds, isolated execution and restoration | Disposable fixtures only |
 
-Use the [local runbook](runbooks/development-environment.md) to exercise the [P01 contract](reference/pilot-1.json) and [versioned supplement](reference/pilot-2.json) and test a portal-only reversal. Keep identity inside the API under [ADR-0012](decisions/0012-isolated-accounts.md). Exercise metering through [ADR-0015](decisions/0015-isolated-ledger.md) with the authenticated customer and staff projections. The gateway handoff remains private. Keep service releases independent and shared contracts compatible. A gateway worker is never a Portal-hosted agent runner.
+Use the [local runbook](runbooks/development-environment.md) to exercise the [P01 contract](reference/pilot-1.json) and [versioned supplement](reference/pilot-2.json) and test a portal-only reversal. Keep identity inside the API under [ADR-0012](decisions/0012-isolated-accounts.md). Exercise metering through [ADR-0015](decisions/0015-isolated-ledger.md) with the authenticated customer and staff projections. [ADR-0017](decisions/0017-isolated-gateway.md) limits dispatch to private substitutes. Keep service releases independent and shared contracts compatible. A gateway worker is never a Portal-hosted agent runner.
 
 The [Relavium client](../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md) and [Catalog publisher](../../relavium-catalog/docs/roadmap/phase-5-managed-inference.md) ship from separate repositories. Prefer reviewed versioned artifacts and examples over sibling source imports.

@@ -91,9 +91,9 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P04
 
-**Isolated implementation complete · 8 of 8 · 2026-12-23.** [Private checks](p04-evidence.md) cover artificial histories and an explicit safety fixture. Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p04-usage-ledger.md#phase-exit).
+**Isolated implementation complete · 8 of 8 · 2026-12-23.** [PR 4](https://github.com/HodeTech/relavium-portal/pull/4) merged into Master at `c78dbf2`. See [merge verification](p04-evidence.md#pr-4-merge-verification) and [review corrections](p04-evidence.md#pr-4-review). Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p04-usage-ledger.md#phase-exit).
 
-**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks · Codex started all eight on 2026-12-22. On 2026-12-23 Codex completed the [isolated P04 changes for K1–K6](p04-evidence.md#policy-application). The original delivery column refers to the 2026-12-22 rehearsal. Full task states remain unchanged.
+**[Money, usage and entitlements](p04-usage-ledger.md)** · 8 tasks · Codex started all eight on 2026-12-22. The completed delivery includes [K1–K6 in isolation](p04-evidence.md#policy-application). The full task column tracks the remaining evidence for connected use.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
@@ -108,17 +108,17 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P05
 
-**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks
+**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks · [Isolated evidence](p05-evidence.md) and [PR 5 review](p05-evidence.md#pr-5-review) on development. Codex started P05-03 with the P03 stream on 2026-12-22 and the remaining work on 2026-12-23. Six private implementations passed. The Portal host rehearsal covers part of P05-07. Apply the [additional prerequisites](#additional-prerequisites) before connected work.
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P05-01 Isolate provider access](p05-inference-gateway.md#p05-01-isolate-provider-access) | P01-06, P03-03 | Planned | — |
-| [P05-02 Schedule work fairly](p05-inference-gateway.md#p05-02-schedule-work-fairly) | P04-05, P03-05, P04-08 | Planned | — |
-| [P05-03 Stream and finish requests](p05-inference-gateway.md#p05-03-stream-and-finish-requests) | P05-01, P05-02 | In progress | Codex · 2026-12-22 · [Isolated stream input only](p03-evidence.md#releases-and-readback) · Portal to verify full admission, settlement and recovery |
-| [P05-04 Handle media and long-running jobs](p05-inference-gateway.md#p05-04-handle-media-and-long-running-jobs) | P05-03 | Planned | — |
-| [P05-05 Constrain fallback and abuse response](p05-inference-gateway.md#p05-05-constrain-fallback-and-abuse-response) | P05-03, P04-06 | Planned | — |
-| [P05-06 Reconcile actual costs](p05-inference-gateway.md#p05-06-reconcile-actual-costs) | P05-04, P05-05, P04-07 | Planned | — |
-| [P05-07 Prove the first Managed run](p05-inference-gateway.md#p05-07-prove-the-first-managed-run) | P05-06, P03-06, R5-13 | Planned | — |
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P05-01 Isolate provider access](p05-inference-gateway.md#p05-01-isolate-provider-access) | P01-06, P03-03 | In progress | [Complete](p05-evidence.md#capacity-and-custody) | Portal and owner · qualify each permitted destination, KMS custody, rotation and provider limits after P00-03 and P00-07. |
+| [P05-02 Schedule work fairly](p05-inference-gateway.md#p05-02-schedule-work-fairly) | P04-05, P03-05, P04-08 | In progress | [Complete](p05-evidence.md#capacity-and-custody) | Portal · prove shared capacity across processes, failover, load and reviewed R5-00 safeguards. |
+| [P05-03 Stream and finish requests](p05-inference-gateway.md#p05-03-stream-and-finish-requests) | P05-01, P05-02 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Portal · verify authenticated transport, real timing, metering, cache, interruption and recovery per route. |
+| [P05-04 Handle media and long-running jobs](p05-inference-gateway.md#p05-04-handle-media-and-long-running-jobs) | P05-03 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Portal · qualify provider job identity, media transfer, cancellation charges and restart on each supported route. |
+| [P05-05 Constrain fallback and abuse response](p05-inference-gateway.md#p05-05-constrain-fallback-and-abuse-response) | P05-03, P04-06 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Portal and Relavium · repeat the consent and stop cases with approved routes, R5-00 policy and the client. |
+| [P05-06 Reconcile actual costs](p05-inference-gateway.md#p05-06-reconcile-actual-costs) | P05-04, P05-05, P04-07 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Portal and billing reviewer · verify scheduled comparison with actual exports, invoices, escalation and corrections. |
+| [P05-07 Prove the first Managed run](p05-inference-gateway.md#p05-07-prove-the-first-managed-run) | P05-06, P03-06, R5-13 | Blocked | [Portal rehearsal only](p05-evidence.md#client-handoff) | Relavium supplies R5-13. Portal and Relavium repeat on joint staging after P00-07 with a permitted Free route. |
 
 ## P06
 

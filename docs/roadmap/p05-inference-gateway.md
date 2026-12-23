@@ -8,11 +8,13 @@ Only the selected model request travels through the Managed gateway. Enforce acc
 
 **Product decisions** [7–15 and 23](../analysis/private/product-decisions.md#715-and-23-individual-plans-and-usage-windows), [16–17](../analysis/private/product-decisions.md#1617-queues-and-throughput), [18–22](../analysis/private/product-decisions.md#1822-extra-usage-and-top-ups), [35](../analysis/private/product-decisions.md#35-model-access-for-included-free-usage), [36](../analysis/private/product-decisions.md#36-confirmation-for-models-outside-the-free-list), [37](../analysis/private/product-decisions.md#37-paid-fallback-for-free-accounts), [38](../analysis/private/product-decisions.md#38-spending-limit-for-paid-fallback), [73](../analysis/private/product-decisions.md#73-managed-inference-gateway-availability-target), [74](../analysis/private/product-decisions.md#74-model-provider-outages), [81](../analysis/private/product-decisions.md#81-paid-plans-in-the-public-pilot), [88](../analysis/private/product-decisions.md#88-pilot-managed-model-catalog), [103](../analysis/private/product-decisions.md#103-cli-options-at-an-included-limit), [105](../analysis/private/product-decisions.md#105-daily-spending-limit-for-extra-usage), [108](../analysis/private/product-decisions.md#108-sharing-an-individual-account).
 
-**For this phase** [Request lifecycle](../architecture/request-lifecycle.md) · [Dispatch contract](../reference/inference.md) · [Operational measures](../reference/operations.md)
+**For this phase** [Private gateway decision](../decisions/0017-isolated-gateway.md) · [Request lifecycle](../architecture/request-lifecycle.md) · [Dispatch contract](../reference/inference.md) · [Operational measures](../reference/operations.md)
 
 **[Isolated development](entry-review.md#isolated-development).** Use local upstreams only, dummy key references, fabricated usage and synthetic invoices. Rehearse P05-07 with a local CLI and record that result separately. P00-07 and current per-route permission precede any actual provider binding, dispatch or joint staging run, including Free.
 
 ## Work and acceptance
+
+Start P05-01 with the [local safeguards](p01-evidence.md#safeguards-and-local-receiver) and [synthetic routes](p03-evidence.md#releases-and-readback). For P05-02 and P05-03, use the [merged P04 journal](p04-evidence.md#pr-4-merge-verification) and [hold recovery rules](../reference/usage-ledger.md#held-and-uncertain-work). Test expiry before dispatch separately from a lost reply after dispatch. The [P03 stream exercise](p03-evidence.md#releases-and-readback) covers offer withdrawal. The [private gateway results](p05-evidence.md) now cover admission, settlement and recovery. See the [client handoff](p05-evidence.md#client-handoff) for the missing installed run.
 
 ### P05-01 Isolate provider access
 
@@ -78,4 +80,4 @@ Run the installed CLI with a clean Free account against the joint staging releas
 
 ## Phase exit
 
-The complete Free path works in isolation. Each provider route has a proven cost basis, cancellation behavior and privacy boundary. Public traffic still waits for billing, support, operations and joint approval.
+Verify the complete Free path in isolation and repeat the installed client demonstration on approved joint staging. Confirm cost basis, cancellation behavior and privacy boundaries per route. Public traffic still waits for billing, support, operations and joint approval.

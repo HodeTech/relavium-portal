@@ -9,11 +9,11 @@ import { Denied, time } from "./model.ts";
 import { project } from "./projection.ts";
 import { append, instant } from "./store.ts";
 
-async function history(db: DB, scope: string, sid: string) {
+export async function history(db: DB, scope: string, sid: string) {
   const rows = await db.execute<Entry>(
     sql`select sequence,body,result from metering.entries(${scope},${sid}) order by sequence`,
   );
-  return replay(Array.from(rows));
+  return replay(Array.from(rows), scope);
 }
 export async function personal(db: DB, owner: string, scope: string, sid: string) {
   const h = await history(db, scope, sid);

@@ -231,7 +231,11 @@ export function apply(b: Book, { input: c, at, id, rules, guards }: Event) {
   }
 }
 export type Entry = { sequence: number; body: string; result: string };
-export function replay(rows: Entry[]) {
+export function checkScope(input: Event["input"], scope: string | undefined) {
+  if (input.type === "reserve" && input.gateway)
+    requireThat(input.gateway.request.scope === scope, "scope");
+}
+export function replay(rows: Entry[], scope?: string) {
   const book = empty(),
     prior = new Map<string, Event>();
   for (const row of rows) {
@@ -241,6 +245,7 @@ export function replay(rows: Entry[]) {
       "history",
     );
     if ("device" in e.input) requireThat(e.actor === e.input.device, "actor");
+    checkScope(e.input, scope);
     const result = apply(book, e);
     requireThat(JSON.stringify(result) === row.result, "history");
     prior.set(e.id, e);

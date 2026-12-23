@@ -1,6 +1,6 @@
 # Reconcile usage, purchases and credits
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-23 · Design baseline and isolated comparison**
 
 Use after an interrupted operation, late event, restoration or scheduled comparison. A billing reviewer and operating owner should have read access to the authorized evidence. Preserve original records and restrict any correction to a separately granted action.
 
@@ -19,6 +19,13 @@ Choose one merchant environment, owner, period, currency and rate revision. Reco
 | Refund with open reservation | Lot allocations, request time, original method, attempts | Hold disputed lot, retain the claim and resolve the original attempt first. |
 | Campaign payment after timeout | Order, merchant finality, account and both campaign reservations | Honor valid reserved benefits once. Quarantine contradictory final events. |
 | Credit imbalance | Original grant, source, expiry, use and linked corrections | Restore only the evidenced amount to its eligible source. |
+
+## Private gateway comparison
+
+1. Run the [comparison](../../apps/api/src/ledger/reconcile.ts) in the isolated [ledger rehearsal](development-environment.md#reproduce-locally) for one authorized scope. Use one closed UTC dispatch day starting at midnight. Record the export ID, operation and attempt per usage line, receipts, deployment, region, rate revision, quantities, provider micro-USD and invoice precision. Duplicate evidence identities or a mismatched owner stop the comparison.
+2. Set `asOf` at or after the next midnight and no later than writer time. Read journal entries strictly before that cutoff. Attribute costs by the original send in the selected day, excluding the next midnight. Include unresolved exposure from earlier days. Sum distinct invoice references for each deployment, region and revision. Require one precision per group. A zero total needs no invoice. Compare exact amounts or round the group total once to the nearest cent, with ties up, for the synthetic cent invoice. Report rounding separately.
+3. Retain the returned sequence, references, discrepancies, per-attempt pending maximums in provider micro-USD, correction command references and restored customer tenths of a micro-USD. For pending attempts check status on the original identity. Investigate missing, unexpected or conflicting lines and invoice differences with the billing reviewer. Keep aggregate-only costs unattributed. The comparison cannot issue a posting. Preserve the initial result and repeat with a later cutoff and fresh export after verified evidence or a separately authorized correction.
+4. Recheck the [late receipt and rounding examples](../roadmap/p05-evidence.md#delivery-and-accounting). A connected schedule, authenticated supplier exports, escalation delivery and production retention require separate qualification.
 
 ## Close the period
 

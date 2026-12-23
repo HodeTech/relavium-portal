@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p04) · [Verification](verification.md) · [Isolated delivery](p04-evidence.md) · [Journal and limits](../reference/usage-ledger.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p04) · [Verification](verification.md) · [Merged isolated delivery](p04-evidence.md#pr-4-merge-verification) · [Journal and limits](../reference/usage-ledger.md)
 
 Build the usage and financial records before enabling real spending. Use artificial event histories for this phase. Treat a payment, a grant, a usage reservation and final consumption as different events.
 
