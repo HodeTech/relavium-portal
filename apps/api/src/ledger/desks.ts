@@ -4,22 +4,16 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { type DB, refuse, reply } from "../access/common.ts";
 import { portfolio } from "./controls.ts";
-import { type Entry, replay } from "./journal.ts";
+import { apply, type Entry, event, replay } from "./journal.ts";
 import { Denied, time } from "./model.ts";
 import { project } from "./projection.ts";
-import { append } from "./store.ts";
+import { append, instant } from "./store.ts";
 
 async function history(db: DB, scope: string, sid: string) {
   const rows = await db.execute<Entry>(
     sql`select sequence,body,result from metering.entries(${scope},${sid}) order by sequence`,
   );
   return replay(Array.from(rows));
-}
-async function instant(db: DB) {
-  const [row] = await db.execute(
-    sql`select floor(extract(epoch from clock_timestamp())*1000)::float8 as now`,
-  );
-  return time.parse(row?.now);
 }
 export async function personal(db: DB, owner: string, scope: string, sid: string) {
   const h = await history(db, scope, sid);
@@ -57,11 +51,11 @@ export async function spending(
   owner: string,
   sid: string,
   observed: number,
-  c: Extract<CustomerAction, { action: "spending" }>,
+  c: Extract<CustomerAction, { action: "spending" | "preview-spending" }>,
 ) {
   let h = await history(db, c.scope, sid);
-  // A first write has no observed term. Open Free as for a read, then retain the refusal.
-  if (!h.book.term) {
+  // A first write has no observed usage. Open or adopt, then require a fresh view.
+  if (!h.book.term || !h.book.individual) {
     await personal(db, owner, c.scope, sid);
     h = await history(db, c.scope, sid);
     observed = 0;
@@ -69,6 +63,44 @@ export async function spending(
   const id = `pref-${c.operation}`;
   const previous = h.prior.get(id)?.input;
   if (previous && previous.type !== "choice") return refuse("conflict", 409);
+  const now = await instant(db);
+  const intent = JSON.stringify([c.scope, c.revision, c.term, c.expected, c.operation, c.change]);
+  if (c.action === "preview-spending") {
+    if (
+      previous ||
+      c.sequence !== h.book.seq ||
+      observed !== c.revision ||
+      h.book.term?.id !== c.term ||
+      c.expected !== h.book.policy.revision
+    )
+      return refuse("conflict", 409);
+    const expires = project(h.book, c.scope, now).refreshAt;
+    // Project an isolated copy for this request. No consent or journal write.
+    try {
+      apply(h.book, {
+        version: "ledger-1",
+        rules: "individual-1",
+        guards: 2,
+        id,
+        actor: owner,
+        at: now,
+        input: { type: "policy", expected: c.expected, change: c.change },
+      });
+    } catch (error) {
+      if (error instanceof Denied) return refuse("conflict", 409);
+      throw error;
+    }
+    const preview = project(h.book, c.scope, now);
+    await db.execute(sql`insert into identity.spending_preview values(${sid},${intent}::jsonb,${c.sequence},${expires})
+      on conflict(sid) do update set intent=excluded.intent,ordinal=excluded.ordinal,expires=excluded.expires`);
+    return reply(preview);
+  }
+  if (!previous) {
+    const valid = await db.execute(
+      sql`select from identity.spending_preview where sid=${sid} and intent=${intent}::jsonb and ordinal=${h.book.seq} and expires>${now}`,
+    );
+    if (!valid.length) observed = 0;
+  }
   try {
     await append(
       db,
@@ -84,11 +116,11 @@ export async function spending(
         change: c.change,
         expected: c.expected,
       },
-      await instant(db),
+      now,
       sid,
     );
     if (!h.book.decisions.get(id)) return refuse("conflict", 409);
-    return reply({ saved: true, revision: c.expected + 1 });
+    return reply({ saved: true, policyRevision: c.expected + 1 });
   } catch (e) {
     if (e instanceof Denied) return refuse("conflict", 409);
     throw e;
@@ -102,6 +134,13 @@ export async function report(db: DB, sid: string) {
   const { sums, incidents, previous } = z
     .strictObject({ sums: costSums, incidents: cases, previous: pastAlerts })
     .parse(row?.report);
+  if (incidents.length) {
+    const resources = await db.execute(
+      sql`select scope,min(label) as label from workforce.resource group by scope having count(*)=1`,
+    );
+    const labels = new Map(resources.map((r) => [r.scope, z.string().parse(r.label)]));
+    for (const item of incidents) item.label = labels.get(item.scope);
+  }
   return { ...portfolio(sums, now), incidents, previous };
 }
 export async function resolve(
@@ -120,9 +159,11 @@ export async function resolve(
   const respond = (status: unknown) =>
     status === "allowed"
       ? reply({ resolved: true })
-      : status === "denied"
-        ? refuse()
-        : refuse("conflict", 409);
+      : status === "pending"
+        ? refuse("pending-work", 409)
+        : status === "denied"
+          ? refuse()
+          : refuse("conflict", 409);
   async function record(outcome: string) {
     await db.execute(
       sql`insert into workforce.interventions(actor,decision,intent,revision,outcome) values(${actor},${c.decision},${intent}::jsonb,${revision},${outcome})`,
@@ -132,22 +173,19 @@ export async function resolve(
   if (!owner || c.actor !== actor) return prior ? refuse() : record("denied");
   if (prior) return respond(prior.same ? prior.outcome : "conflict");
   if (c.revision !== revision) return record("conflict");
-  const h = await history(db, c.scope, sid);
-  if (h.book.incident !== c.incident) return record("conflict");
-  try {
-    await append(
-      db,
-      c.scope,
-      h,
-      actor,
-      `resolve-${crypto.randomUUID()}`,
-      { type: "release", incident: c.incident, reason: c.reason },
-      await instant(db),
-      sid,
-    );
-    return record("allowed");
-  } catch (e) {
-    if (e instanceof Denied) return record("conflict");
-    throw e;
-  }
+  const input = { type: "release", incident: c.incident, reason: c.reason };
+  const item = event.parse({
+    version: "ledger-1",
+    rules: "individual-1",
+    guards: 2,
+    id: `resolve-${c.decision}`,
+    at: await instant(db),
+    actor,
+    input,
+  });
+  const effect = JSON.stringify({ closed: c.incident, reason: c.reason });
+  const [result] = await db.execute(
+    sql`select metering.close_case(${c.scope},${sid},${JSON.stringify(item)},${effect}) as outcome`,
+  );
+  return record(z.enum(["allowed", "conflict", "pending"]).parse(result?.outcome));
 }

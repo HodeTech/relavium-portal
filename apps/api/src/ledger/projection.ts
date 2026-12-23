@@ -88,7 +88,11 @@ export function project(b: Book, scope: string, now: number): Limits {
   // Only the host can offer a compatible local BYOK connection.
   const actions =
     funding === "review"
-      ? ["support"]
+      ? b.incident
+        ? ["support"]
+        : !w
+          ? ["plan"]
+          : ["wait", "review-spending"]
       : funding === "wait"
         ? ["wait"]
         : funding === "stop"
@@ -102,7 +106,11 @@ export function project(b: Book, scope: string, now: number): Limits {
     asOf: now,
     refreshAt,
     lookup: unknown
-      ? { operation: unknown.request.operation, attempt: unknown.request.attempt }
+      ? {
+          operation: unknown.request.operation,
+          attempt: unknown.request.attempt,
+          until: (unknown.service ?? now) + shortMs + t.paused,
+        }
       : null,
     sequence: b.seq,
     revision: p.revision,

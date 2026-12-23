@@ -15,6 +15,7 @@ const db = connect("p_identity"),
   staff = connect("p_staff");
 try {
   const { request, offer, messages, services } = lab(db, service.privateAccounts);
+  services.ledger = true;
   const office = directory(staff, service.privateStaff);
   const cookie = async (res) => {
     assert.ok(res.ok);
@@ -79,8 +80,34 @@ try {
     const checked = await check();
     assert.ok(checked.ok);
     const { device } = await checked.json();
+    const limits = await host({
+      action: "limits",
+      token,
+      scope: initial.scope,
+      version: "usage-1",
+    });
+    assert.equal((await limits.json()).daily.limitUSD, "1.000000");
     return { device, check };
   };
+  const initial = await (await request(view, session)).json();
+  assert.equal(initial.usage.plan, "Free");
+  const proposal = {
+    operation: crypto.randomUUID(),
+    expected: initial.usage.revision,
+    term: initial.usage.term,
+    version: "usage-1",
+    change: { control: "daily", capUSD: "1.000000" },
+  };
+  const preview = await change({
+    ...proposal,
+    action: "preview-spending",
+    sequence: initial.usage.sequence,
+  });
+  assert.equal(preview.daily.remaining, 10000000);
+  assert.equal(
+    (await change({ ...proposal, action: "spending", consent: "change-control" })).policyRevision,
+    2,
+  );
   const revoked = await connectDevice();
   await change({ action: "revoke", device: revoked.device });
   assert.equal((await revoked.check()).status, 403);

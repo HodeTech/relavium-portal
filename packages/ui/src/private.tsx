@@ -50,6 +50,10 @@ const errors = {
     "Sign out and back in to link a provider.",
     "Hesap bağlamak için çıkış yapıp tekrar giriş yapın.",
   ],
+  "pending-work": [
+    "Cancel queued work and reconcile sent requests in this series before closing the case.",
+    "İncelemeyi kapatmadan önce bu serideki sırada bekleyen işleri iptal edin ve gönderilen isteklerin sonuçlarını doğrulayın.",
+  ],
   conflict: [
     "Something changed. Review the latest details before continuing.",
     "Bilgiler değişti. Devam etmeden önce güncel durumu inceleyin.",
@@ -146,10 +150,13 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         ?.focus();
   }, [busy, checking, user, done, path]);
   const last = useRef<T | undefined>(undefined);
+  const activeAction = useRef(false);
   const generation = useRef(0);
   const peers = useRef<BroadcastChannel | null>(null);
   const refresh = useCallback(
     async (body?: Action, success = "", read = true, background = false): Promise<unknown> => {
+      if (background && activeAction.current) return false;
+      activeAction.current = !!body;
       const run = ++generation.current;
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body) priorFocus.current = active;
@@ -183,7 +190,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           signedIn = true;
           peers.current?.postMessage("reset");
         }
-        if (body?.action === "spending") peers.current?.postMessage("reset");
+        if (body?.action === "spending") peers.current?.postMessage("usage");
         if (read) await apply();
         if (!current()) return;
         if (!background) setDone(success);
@@ -229,6 +236,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (current()) setError(reason);
       } finally {
         if (current()) {
+          activeAction.current = false;
           setBusy(false);
           setChecking(false);
         }
@@ -259,7 +267,14 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     let timer: number | undefined;
     channel.onmessage = (event) => {
       clearTimeout(timer);
-
+      if (event.data === "usage") {
+        const sync = () => {
+          if (activeAction.current) timer = window.setTimeout(sync, 250);
+          else void refresh(undefined, "", true, true);
+        };
+        sync();
+        return;
+      }
       clear();
       if (event.data === "reset") update();
       else timer = window.setTimeout(update, 18000);

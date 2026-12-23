@@ -145,7 +145,7 @@ async function use(db: DB, auth: Auth, input: Extract<Host, { token: string }>) 
   const [link] =
     await db.execute(sql`update identity.connection c set activity=clock_timestamp() from identity.session s
  where c.principal=${owner.principal} and s.id=c.session_id and s."userId"=c.principal and s.token=${input.token}
- and s."expiresAt">clock_timestamp() returning c.device,c.session_id`);
+ and s."expiresAt">clock_timestamp() and metering.device_active(${owner.scope},c.device) returning c.device,c.session_id`);
   if (!link) return refuse();
   if (input.action === "limits") {
     if (input.scope !== owner.scope) return refuse();

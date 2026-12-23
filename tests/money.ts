@@ -25,7 +25,7 @@ export function simulation(plan: Plan = "Free", start = epoch, legacy = false) {
     const b = book();
     const e = event.parse({
       version: "ledger-1",
-      ...(legacy ? {} : { rules: "individual-1" }),
+      ...(legacy ? {} : { rules: "individual-1", guards: 2 }),
       at,
       id: `event-${rows.length}`,
       actor: input && typeof input === "object" && "device" in input ? input.device : "fixture",
@@ -189,7 +189,7 @@ function lots() {
   );
 }
 function refunds() {
-  for (const result of ["abort", "consumed", "pending"]) {
+  for (const result of ["abort", "void", "unused", "consumed", "pending"]) {
     const s = simulation();
     // At 24 customer units per provider micro-USD, 40 grant units leave
     // exactly $8 reserved and $2 consumed on the purchase after partial use.
@@ -210,8 +210,11 @@ function refunds() {
     s.write({ type: "file", ...claim }, filed);
     const refund = { type: "refund", ...claim, reference: "refund" };
     assert.throws(() => s.write(refund, filed));
-    if (result === "abort") {
-      s.write({ type: "cancel", ...target(r) }, filed + 2000);
+    if (result === "abort" || result === "void" || result === "unused") {
+      if (result === "abort") s.write({ type: "cancel", ...target(r) }, filed + 2000);
+      else if (result === "void")
+        s.write({ type: "void", ...target(r), proof: "not-sent" }, filed + 2000);
+      else s.write(settle(r, 0), filed + 2000);
       s.write(refund, epoch + 8 * day);
       s.write(refund, epoch + 8 * day);
       assert.throws(() => s.write({ ...refund, reference: "again" }, epoch + 8 * day));
@@ -247,6 +250,22 @@ function regressions() {
         route: { ...r.route, mode: "manual", model: "paid" },
       }),
     /intent/,
+  );
+  const retry = { ...r, attempt: "retry", replaces: r.attempt };
+  for (const route of [
+    { ...r.route, release: 2 },
+    { ...r.route, freeUnavailable: true },
+  ])
+    assert.throws(() => s.write({ ...retry, route }), /intent/);
+  assert.throws(() => s.write({ ...retry, device: crypto.randomUUID() }), /replacement/);
+  assert.throws(() => s.write({ ...retry, expires: r.expires + 1 }), /expired/);
+  s.write(retry);
+  s.write(dispatch(retry));
+  assert.throws(() => s.write({ type: "void", ...target(retry), proof: "abort" }));
+  s.write({ type: "void", ...target(retry), proof: "abort-retry" });
+  assert.throws(
+    () => s.write({ ...retry, attempt: "third", replaces: retry.attempt }),
+    /replacement/,
   );
   const cash = request(device, "micro", 1, epoch, "manual", 2);
   s.run(cash);

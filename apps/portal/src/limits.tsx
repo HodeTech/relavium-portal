@@ -2,6 +2,7 @@ import {
   type AccountView,
   type CustomerAction,
   type Limits,
+  limits,
   preference,
 } from "@portal/contracts/access";
 import { useEffect, useRef, useState } from "react";
@@ -19,6 +20,7 @@ function money(amount: number, tr: boolean) {
 }
 function date(ms: number, tr: boolean) {
   return new Date(ms).toLocaleString(tr ? "tr-TR" : "en-US", {
+    year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -28,13 +30,27 @@ function date(ms: number, tr: boolean) {
     timeZoneName: "short",
   });
 }
+function resetTime(ms: number, asOf: number, tr: boolean) {
+  const minutes = Math.ceil((ms - asOf) / 60000);
+  const hours = Math.floor(minutes / 60);
+  const duration =
+    hours >= 24
+      ? `${Math.floor(hours / 24)} ${tr ? "g" : "d"} ${hours % 24} ${tr ? "sa" : "h"}`
+      : `${hours} ${tr ? "sa" : "h"} ${minutes % 60} ${tr ? "dk" : "min"}`;
+  return (
+    <>
+      <time dateTime={new Date(ms).toISOString()}>{date(ms, tr)}</time> ·{" "}
+      {tr ? "Son kontrolde kalan" : "Left at last check"} ≈ {duration}
+    </>
+  );
+}
 const nextLabel = {
   included: ["Included usage", "Paket kullanımı"],
   mixed: ["Credits and purchased balance", "Kredi ve satın alınan bakiye"],
   purchased: ["Purchased balance", "Satın alınan bakiye"],
   promotion: ["Promotional credit", "Promosyon kredisi"],
   goodwill: ["Goodwill credit", "Hediye kredisi"],
-  review: ["Under review · Contact support", "İncelemede · Desteğe ulaşın"],
+  review: ["Funding order needs review", "Bakiye sırası incelenmeli"],
   stop: [
     "No eligible funds · Wait or review spending",
     "Uygun bakiye yok · Bekleyin veya harcama ayarlarını inceleyin",
@@ -57,7 +73,7 @@ const blocks = {
     "Fallback is only available on Free.",
     "Bu seçenek yalnızca Free planında kullanılabilir.",
   ],
-  extra: ["Extra Usage is off or paused.", "Ek Kullanım kapalı veya duraklatıldı."],
+  extra: ["Extra Usage is currently unavailable.", "Ek Kullanım şu anda kullanılamıyor."],
   monthly: ["The remaining monthly limit is too low.", "Kalan aylık limit yetersiz."],
   exhausted: ["Your included allowance is exhausted.", "Paket kullanım hakkınız tükendi."],
   pending: [
@@ -75,8 +91,8 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
       <p>
         {user.success
           ? tr
-            ? "İlk istek başarılı"
-            : "First request succeeded"
+            ? "İlk istek tamamlandı"
+            : "First request completed"
           : tr
             ? "Henüz başarılı istek yok"
             : "No successful requests yet"}
@@ -104,28 +120,50 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
               <strong>{labels[key]}</strong>
               {percent && <span>{tr ? `${percent} kullanıldı` : `${percent} used`}</span>}
             </div>
-            {w.usedBps !== null && <meter aria-label={labels[key]} max={10000} value={w.usedBps} />}
+            {w.usedBps !== null && (
+              <meter
+                aria-label={labels[key]}
+                aria-valuetext={percent ?? undefined}
+                max={10000}
+                value={w.usedBps}
+              />
+            )}
             <small>
-              {w.reset
-                ? (tr ? "Sıfırlama · " : "Resets · ") + date(w.reset, tr)
-                : w.state === "uncertain"
-                  ? tr
-                    ? "Gönderim doğrulanıyor"
-                    : "Checking dispatch"
-                  : w.state === "first"
-                    ? tr
-                      ? "İlk paket içi kullanımınızda başlayacak"
-                      : "Starts with your first included request"
-                    : tr
-                      ? "Sonraki paket içi kullanımınızda başlayacak"
-                      : "Starts with your next included request"}
+              {w.reset ? (
+                <>
+                  {tr ? "Sıfırlama · " : "Resets · "}
+                  {resetTime(w.reset, data.asOf, tr)}
+                </>
+              ) : w.state === "uncertain" ? (
+                tr ? (
+                  "Gönderim doğrulanıyor"
+                ) : (
+                  "Checking dispatch"
+                )
+              ) : w.state === "first" ? (
+                tr ? (
+                  "İlk paket içi kullanımınızda başlayacak"
+                ) : (
+                  "Starts with your first included request"
+                )
+              ) : tr ? (
+                "Sonraki paket içi kullanımınızda başlayacak"
+              ) : (
+                "Starts with your next included request"
+              )}
             </small>
-            {w.pending && <small>{tr ? " · Bekleyen kullanım var" : " · Pending usage"}</small>}
+            {w.pending && w.state !== "uncertain" && (
+              <small>{tr ? " · Bekleyen kullanım var" : " · Pending usage"}</small>
+            )}
             {w.notice && (
               <p role="status">
-                {tr
-                  ? `${labels[key]} kullanımınız %${w.notice} sınırına ulaştı.`
-                  : `${labels[key]} usage reached ${w.notice}%.`}
+                {w.notice === 80
+                  ? tr
+                    ? `${labels[key]} kullanımınız %80 uyarı eşiğine ulaştı.`
+                    : `${labels[key]} usage reached the 80% warning threshold.`
+                  : tr
+                    ? `${labels[key]} kullanım hakkınız tükendi. Yenilenmeyi bekleyin veya aşağıdaki harcama ayarlarını kontrol edin.`
+                    : `${labels[key]} allowance exhausted. Wait for a reset or check spending settings below.`}
               </p>
             )}
           </div>
@@ -133,21 +171,44 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
       })}
       <div className="row">
         <span>
-          {tr ? "Sıradaki uygun istek" : "Next eligible request"} ·{" "}
-          <strong>{nextLabel[data.next][tr ? 1 : 0]}</strong>
+          {tr ? "En küçük uygun istek" : "Minimum eligible request"} ·{" "}
+          <strong>
+            {data.safety === "review"
+              ? tr
+                ? "İncelemede"
+                : "Under review"
+              : !data.active
+                ? tr
+                  ? "Plan süresi doldu"
+                  : "Plan expired"
+                : nextLabel[data.next][tr ? 1 : 0]}
+          </strong>
         </span>
         <button type="button" disabled={busy} onClick={() => void refresh()}>
           {tr ? "Yenile" : "Refresh"}
         </button>
       </div>
+      {data.lookup && (
+        <p role="status">
+          {tr
+            ? "Tekrar göndermeyin. Durumu Yenile ile kontrol edin."
+            : "Do not resend. Use Refresh to check status."}{" "}
+          <code>
+            {data.lookup.operation} / {data.lookup.attempt}
+          </code>
+        </p>
+      )}
+      {data.actions.includes("review-spending") && (
+        <a href="#spending">{tr ? "Harcama ayarlarını incele" : "Review spending settings"}</a>
+      )}
       {data.next === "included" && (
         <small>
           {tr
-            ? "Paket hakkınız isteğin tamamına yetmezse bakiyenizden otomatik kesinti yapılmaz. İsteği küçültebilir veya yenilenmeyi bekleyebilirsiniz."
-            : "If a request exceeds your remaining allowance, we won’t automatically charge the difference. Try a smaller request or wait for a reset."}
+            ? "Paket hakkınız yetersizse bu istek için bakiyeniz kullanılmaz. İsteği küçültebilir veya yenilenmeyi bekleyebilirsiniz."
+            : "If your remaining allowance is too small, this request stops before any charge. Try a smaller request or wait for a reset."}
         </small>
       )}
-      {data.extra &&
+      {data.extraState === "allowed" &&
         (data.next === "goodwill" || data.next === "promotion" || data.next === "mixed") && (
           <p>
             {tr
@@ -158,8 +219,8 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
       {data.safety === "review" && (
         <p role="status">
           {tr
-            ? "Tekrarlanan istekler nedeniyle Access geçici olarak duraklatıldı. Destek incelemesi gerekiyor. Kendi anahtarınızla devam edebilirsiniz."
-            : "Access is paused for a review of repeated requests. Contact support or continue with your own key."}
+            ? "Tekrarlanan istekler nedeniyle Access geçici olarak duraklatıldı. İnceleme sonucunu Yenile ile kontrol edebilir veya CLI’da kendi anahtarınızı kullanabilirsiniz."
+            : "Access is paused for a review of repeated requests. Refresh to check the review or use your own key in the CLI."}
         </p>
       )}
     </div>
@@ -169,12 +230,13 @@ function decimal(value: string, tr: boolean) {
   const compact = value.replace(/0+$/, "").replace(/\.$/, "");
   return tr ? compact.replace(".", ",") : compact;
 }
-function amount(input: string) {
+function amount(input: string, tr: boolean) {
+  if (input.includes(tr ? "." : ",")) return "";
   if (!/^(0|[1-9]\d{0,6})([.,]\d{1,6})?$/.test(input)) return "";
   const [integer, fraction = ""] = input.split(/[.,]/);
   return `${integer}.${fraction.padEnd(6, "0")}`;
 }
-function summary(d: Limits["daily"], tr: boolean) {
+function summary(d: Limits["daily"], tr: boolean, asOf: number) {
   return (
     <p>
       {d.limitUSD === null
@@ -191,7 +253,7 @@ function summary(d: Limits["daily"], tr: boolean) {
         </>
       )}
       <br />
-      {tr ? "Sıfırlama" : "Resets"} · {date(d.reset, tr)}
+      {tr ? "Sıfırlama" : "Resets"} · {resetTime(d.reset, asOf, tr)}
     </p>
   );
 }
@@ -199,16 +261,28 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   const tr = user.language === "tr";
   const [daily, setDaily] = useState(decimal(data.daily.limitUSD ?? "", tr));
   const [monthly, setMonthly] = useState(decimal(data.monthly.limitUSD ?? "", tr));
-  const [intent, setIntent] = useState<Change>();
+  const [intent, setIntent] = useState<{ change: Change; operation: string; preview: Limits }>();
+  const stale =
+    !!intent &&
+    (intent.preview.sequence !== data.sequence + 1 || data.asOf >= intent.preview.refreshAt);
   const [error, setError] = useState<"daily" | "fallback">();
   const cashInput = useRef<HTMLInputElement>(null),
     backupInput = useRef<HTMLInputElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
   const previous = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (intent) confirm.current?.focus();
+    if (!intent) return;
+    confirm.current?.focus();
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIntent(undefined);
+        requestAnimationFrame(() => previous.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
   }, [intent]);
-  function review(change: Change) {
+  async function review(change: Change, trigger: HTMLButtonElement) {
     const parsed = preference.safeParse(change);
     setError(undefined);
     if (!parsed.success) {
@@ -217,15 +291,39 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
       (daily ? cashInput : backupInput).current?.focus();
       return;
     }
-    previous.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setIntent(parsed.data);
+    previous.current = trigger;
+    const operation = crypto.randomUUID();
+    const raw = await refresh(
+      {
+        action: "preview-spending",
+        version: "usage-1",
+        scope: user.scope,
+        term: data.term,
+        revision: user.revision,
+        expected: data.revision,
+        sequence: data.sequence,
+        operation,
+        change: parsed.data,
+      },
+      "",
+      false,
+    );
+    const preview = limits.safeParse(raw);
+    if (
+      preview.success &&
+      preview.data.scope === user.scope &&
+      preview.data.term === data.term &&
+      preview.data.revision === data.revision + 1
+    )
+      setIntent({ change: parsed.data, operation, preview: preview.data });
   }
   function cancel() {
     setIntent(undefined);
     requestAnimationFrame(() => previous.current?.focus());
   }
-  async function save(change: Change) {
+  async function save() {
+    if (!intent || stale || busy) return;
+    const { change, operation } = intent;
     setIntent(undefined);
     await refresh(
       {
@@ -235,12 +333,13 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
         scope: user.scope,
         revision: user.revision,
         term: data.term,
-        operation: crypto.randomUUID(),
+        operation,
         expected: data.revision,
         change,
       },
       tr ? "Harcama ayarı kaydedildi." : "Spending preference saved.",
     );
+    requestAnimationFrame(() => document.getElementById("spending")?.focus());
   }
   const on = tr ? "Açık" : "On",
     off = tr ? "Kapalı" : "Off";
@@ -248,42 +347,66 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   const extra = tr ? "Ek Kullanım" : "Extra Usage";
   const label = tr ? "Günlük limit" : "Daily limit";
   const cap = (v: string | null) => (v ? `${decimal(v, tr)} USD` : tr ? "Limit yok" : "No limit");
-  const changeText = !intent
-    ? ""
-    : intent.control === "extra"
-      ? `${extra} · ${intent.enabled ? on : off}`
-      : intent.control === "daily"
-        ? `${label} · ${cap(intent.capUSD)}`
-        : `${fallback} · ${intent.enabled ? on : off} · ${cap(intent.monthlyUSD)}`;
-  const input = (dailyLimit: boolean) => (
-    <label>
-      {dailyLimit ? label : tr ? "Aylık otomatik geçiş limiti" : "Monthly fallback limit"} (USD)
-      <input
-        ref={dailyLimit ? cashInput : backupInput}
-        aria-invalid={error === (dailyLimit ? "daily" : "fallback")}
-        aria-describedby={error === (dailyLimit ? "daily" : "fallback") ? "limit-error" : undefined}
-        inputMode="decimal"
-        maxLength={14}
-        value={dailyLimit ? daily : monthly}
-        onChange={(e) => {
-          setError(undefined);
-          (dailyLimit ? setDaily : setMonthly)(e.target.value);
-        }}
-      />
-      {error === (dailyLimit ? "daily" : "fallback") && (
-        <span role="alert" id="limit-error">
-          {tr ? "Sıfırdan büyük bir USD tutarı girin." : "Enter a USD amount greater than zero."}
-        </span>
-      )}
-    </label>
-  );
+  function describe(view: Limits) {
+    switch (intent?.change.control) {
+      case "extra":
+        return `${extra} · ${view.extra ? on : off}`;
+      case "daily":
+        return `${label} · ${cap(view.daily.limitUSD)}`;
+      default:
+        return `${fallback} · ${view.fallback ? on : off} · ${cap(view.monthly.limitUSD)}`;
+    }
+  }
+  function input(isDaily: boolean) {
+    const id = isDaily ? "daily" : "fallback",
+      invalid = error === id;
+    const value = isDaily ? daily : monthly;
+    const format = tr
+      ? "Ondalık ayırıcı olarak virgül kullanın. Binlik ayırıcı kullanmayın."
+      : "Use a decimal point without thousands separators.";
+    const issue = /^0([.,]0+)?$/.test(value)
+      ? tr
+        ? "Sıfırdan büyük bir tutar girin."
+        : "Enter an amount greater than zero."
+      : value.includes(tr ? "." : ",") || !/^\d+([,.]\d+)?$/.test(value)
+        ? format
+        : tr
+          ? "En fazla 7 tam ve 6 ondalık basamak girin."
+          : "Use up to 7 whole and 6 fractional digits.";
+    return (
+      <div>
+        <label htmlFor={id}>
+          {isDaily ? label : tr ? "Aylık otomatik geçiş limiti" : "Monthly fallback limit"} (USD)
+        </label>
+        <input
+          id={id}
+          ref={isDaily ? cashInput : backupInput}
+          aria-invalid={invalid}
+          aria-describedby={invalid ? `${id}-error` : "amount-format"}
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => {
+            setError(undefined);
+            (isDaily ? setDaily : setMonthly)(e.target.value);
+          }}
+        />
+        {invalid && (
+          <span role="alert" id={`${id}-error`}>
+            {issue}
+          </span>
+        )}
+        {isDaily && <small id="amount-format">{format}</small>}
+      </div>
+    );
+  }
   return (
-    <section className="panel spending">
+    <section className="panel spending" id="spending" tabIndex={-1}>
       <h2>{tr ? "Harcama ayarları" : "Spending preferences"}</h2>
       <p>
-        {tr ? "Satın alınan" : "Purchased"} {money(data.balances.purchased, tr)} ·{" "}
-        {tr ? "Hediye" : "Goodwill"} {money(data.balances.goodwill, tr)} ·{" "}
-        {tr ? "Promosyon" : "Promotional"} {money(data.balances.promotion, tr)}
+        {tr ? "Kullanılabilir bakiye · Satın alınan" : "Available balances · Purchased"}{" "}
+        {money(data.balances.purchased, tr)} · {tr ? "Hediye" : "Goodwill"}{" "}
+        {money(data.balances.goodwill, tr)} · {tr ? "Promosyon" : "Promotional"}{" "}
+        {money(data.balances.promotion, tr)}
       </p>
       <fieldset disabled={busy || !!intent}>
         <legend>
@@ -300,7 +423,10 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
             ? "Önce paket, ardından uygun krediler kullanılır. Bu izin satın aldığınız bakiyeden harcamaya olanak verir. Otomatik yüklemeyi açmaz."
             : "Included usage and eligible credits come first. This allows spending from your purchased balance. Auto-recharge stays separate."}
         </p>
-        <button type="button" onClick={() => review({ control: "extra", enabled: !data.extra })}>
+        <button
+          type="button"
+          onClick={(e) => void review({ control: "extra", enabled: !data.extra }, e.currentTarget)}
+        >
           {data.extra
             ? tr
               ? "Ek Kullanımı kapat"
@@ -309,75 +435,146 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
               ? "Ek Kullanımı aç"
               : "Enable Extra Usage"}
         </button>
-        <h3>{tr ? "Satın alınan bakiyeden günlük harcama" : "Daily purchased spending"}</h3>
-        {summary(data.daily, tr)}
+      </fieldset>
+      <fieldset disabled={busy || !!intent}>
+        <legend>{tr ? "Satın alınan bakiyeden günlük harcama" : "Daily purchased spending"}</legend>
+        {summary(data.daily, tr, data.asOf)}
         <div className="row">
           {input(true)}
-          <button type="button" onClick={() => review({ control: "daily", capUSD: amount(daily) })}>
+          <button
+            type="button"
+            onClick={(e) =>
+              void review({ control: "daily", capUSD: amount(daily, tr) }, e.currentTarget)
+            }
+          >
             {tr ? "Limiti düzenle" : "Set daily limit"}
           </button>
           {data.daily.limitUSD && (
-            <button type="button" onClick={() => review({ control: "daily", capUSD: null })}>
+            <button
+              type="button"
+              onClick={(e) => void review({ control: "daily", capUSD: null }, e.currentTarget)}
+            >
               {tr ? "Günlük limiti kaldır" : "Remove daily limit"}
             </button>
           )}
         </div>
-        {data.plan === "Free" && (
-          <>
-            <h3>
-              {fallback} · {data.fallback ? on : off}
-            </h3>
+      </fieldset>
+      {(data.plan === "Free" || data.fallback || data.monthly.limitUSD) && (
+        <fieldset disabled={busy || !!intent}>
+          <legend>
+            {fallback} · {data.fallback ? on : off}
+          </legend>
+          <p>
+            {tr
+              ? "Paket hakkı varken uygun ücretsiz modeller yanıt vermezse, Ek Kullanım izniyle ücretli modele geçilebilir. Bu aylık limit yalnızca otomatik geçişleri kapsar."
+              : "When included capacity remains but Free options are unavailable, Extra Usage can fund an automatic switch. This monthly limit covers automatic switches only."}
+          </p>
+          {data.fallbackReason && (
             <p>
-              {tr
-                ? "Paket hakkı varken uygun ücretsiz modeller yanıt vermezse, Ek Kullanım izniyle ücretli modele geçilebilir. Bu aylık limit yalnızca otomatik geçişleri kapsar."
-                : "When included capacity remains but Free options are unavailable, Extra Usage can fund an automatic switch. This monthly limit covers automatic switches only."}
+              {tr ? "Otomatik geçiş duraklatıldı." : "Fallback paused."}{" "}
+              {blocks[data.fallbackReason][tr ? 1 : 0]}
             </p>
-            {data.fallbackReason && (
-              <p>
-                {tr ? "Otomatik geçiş duraklatıldı." : "Fallback paused."}{" "}
-                {blocks[data.fallbackReason][tr ? 1 : 0]}
-              </p>
-            )}
-            {summary(data.monthly, tr)}
-            <div className="row">
-              {input(false)}
-              <button
-                type="button"
-                onClick={() =>
-                  review({ control: "fallback", enabled: true, monthlyUSD: amount(monthly) })
-                }
-              >
-                {data.fallback
-                  ? tr
-                    ? "Aylık limiti değiştir"
-                    : "Update monthly limit"
-                  : tr
-                    ? "Limitle etkinleştir"
-                    : "Enable with limit"}
-              </button>
-              {data.fallback && (
+          )}
+          {summary(data.monthly, tr, data.asOf)}
+          <div className="row">
+            {data.plan === "Free" && (
+              <>
+                {input(false)}
                 <button
                   type="button"
-                  onClick={() => review({ control: "fallback", enabled: false, monthlyUSD: null })}
+                  onClick={(e) =>
+                    void review(
+                      { control: "fallback", enabled: true, monthlyUSD: amount(monthly, tr) },
+                      e.currentTarget,
+                    )
+                  }
                 >
-                  {tr ? "Geçişi kapat ve limiti kaldır" : "Disable fallback and remove limit"}
+                  {data.fallback
+                    ? tr
+                      ? "Aylık limiti değiştir"
+                      : "Update monthly limit"
+                    : tr
+                      ? "Limitle etkinleştir"
+                      : "Enable with limit"}
                 </button>
-              )}
-            </div>
-          </>
-        )}
-      </fieldset>
+              </>
+            )}
+            {(data.fallback || data.monthly.limitUSD) && (
+              <button
+                type="button"
+                onClick={(e) =>
+                  void review(
+                    { control: "fallback", enabled: false, monthlyUSD: null },
+                    e.currentTarget,
+                  )
+                }
+              >
+                {tr ? "Geçişi kapat ve limiti kaldır" : "Disable fallback and remove limit"}
+              </button>
+            )}
+          </div>
+        </fieldset>
+      )}
       {intent && (
         <div className="spend-review">
           <h3>{tr ? "Değişikliği inceleyin" : "Review change"}</h3>
           <p id="review-amount">
-            {user.email} · {changeText}
+            {user.email} · {describe(data)} → {describe(intent.preview)}
           </p>
-          <p id="review-effect">
-            {tr
-              ? "Hemen uygulanır. Mevcut harcama ve bekleyen işlemler korunur."
-              : "Applies immediately. Existing spending and pending requests stay recorded."}
-          </p>
+          <div id="review-effect">
+            {stale && (
+              <p role="alert">
+                {tr
+                  ? "Kullanım değişti. Vazgeçip yeniden inceleyin."
+                  : "Usage changed. Cancel and review again."}
+              </p>
+            )}
+            <p>
+              {tr
+                ? "Onayladığınızda hemen uygulanır. Harcanan ve bekleyen tutarlar korunur."
+                : "Applies on confirmation. Spent and pending amounts stay recorded."}
+            </p>
+            {intent.change.control === "extra" && intent.change.enabled && (
+              <p>
+                {tr
+                  ? "Satın alınmış bakiyeden harcamaya izin verir. Otomatik yüklemeyi açmaz."
+                  : "Allows spending from the purchased balance. Auto-recharge remains separate."}
+              </p>
+            )}
+            {intent.change.control !== "extra" &&
+              summary(
+                intent.change.control === "daily" ? intent.preview.daily : intent.preview.monthly,
+                tr,
+                intent.preview.asOf,
+              )}
+            {intent.change.control !== "extra" &&
+              (intent.change.control === "daily" ? intent.preview.daily : intent.preview.monthly)
+                .remaining === 0 && (
+                <p>
+                  {tr
+                    ? "Kalan limit sıfır. Bu limite bağlı yeni harcamalar durur."
+                    : "No limit remains. New spending under this cap will stop."}
+                </p>
+              )}
+            <p>
+              {extra} ·{" "}
+              {intent.preview.extraReason
+                ? blocks[intent.preview.extraReason][tr ? 1 : 0]
+                : intent.preview.extra
+                  ? on
+                  : off}
+            </p>
+            {(data.plan === "Free" || data.fallback) && (
+              <p>
+                {fallback} ·{" "}
+                {intent.preview.fallbackReason
+                  ? blocks[intent.preview.fallbackReason][tr ? 1 : 0]
+                  : intent.preview.fallback
+                    ? on
+                    : off}
+              </p>
+            )}
+          </div>
           <div className="row">
             <button
               type="button"
@@ -390,9 +587,9 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
             <button
               type="button"
               className="primary"
-              disabled={busy}
+              disabled={busy || stale}
               aria-describedby="review-amount review-effect"
-              onClick={() => void save(intent)}
+              onClick={() => void save()}
             >
               {tr ? "Değişikliği onayla" : "Confirm change"}
             </button>

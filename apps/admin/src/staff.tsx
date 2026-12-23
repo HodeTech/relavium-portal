@@ -18,12 +18,12 @@ const alerts = {
   reached: ["Target reached.", "Hedefe ulaşıldı."],
   exceeded: ["Target exceeded.", "Hedef aşıldı."],
 };
-function usd(parts: number, tr: boolean) {
+function usd(parts: number, tr: boolean, perUSD: number) {
   return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: 6,
-  }).format(parts / 24000000);
+    maximumFractionDigits: 8,
+  }).format(parts / perUSD);
 }
 const labels = {
   "catalog.review": ["Review catalog", "Kataloğu incele"],
@@ -289,6 +289,8 @@ function Console({
           : "Access updated.",
     );
   };
+  const budget = user.budget;
+  const cost = (parts: number) => budget && usd(parts, tr, budget.partsPerUSD);
   return (
     <section onChangeCapture={clearStatus}>
       <h1 tabIndex={-1}>{tr ? "Personel erişimi" : "Staff access"}</h1>
@@ -309,94 +311,111 @@ function Console({
           ))}
         </select>
       </label>
-      {user.budget && (
+      {budget && (
         <section>
-          <h2>{tr ? "Free maliyeti" : "Free costs"}</h2>
+          <h2>{tr ? "Sağlayıcı maliyetleri" : "Provider costs"}</h2>
           <p>
-            {new Date(user.budget.asOf).toLocaleString(tr ? "tr-TR" : "en-US", {
+            {new Date(budget.asOf).toLocaleString(tr ? "tr-TR" : "en-US", {
               timeZone: "UTC",
               dateStyle: "medium",
               timeStyle: "short",
             })}{" "}
-            UTC · {usd(user.budget.sums.free, tr)} / {usd(user.budget.target, tr)} ·{" "}
-            {tr ? "Ay sonu tahmini" : "Projected"} {usd(user.budget.projected, tr)}
+            UTC · Free {cost(budget.sums.free)} / {cost(budget.target)}
+            {budget.asOf - budget.start >= 86400000 && (
+              <>
+                {" "}
+                · {tr ? "Ay sonu tahmini" : "Projected"} {cost(budget.projected)}
+              </>
+            )}
           </p>
           <p role="status">
-            {alerts[user.budget.alert][index]}{" "}
+            {alerts[budget.alert][index]}{" "}
             {tr ? "Kayıt ve kullanım açık kalır." : "Sign-up and access remain open."}
           </p>
           <p>
-            {tr ? "Abonelik" : "Subscription"} {usd(user.budget.sums.subscription, tr)} ·{" "}
-            {tr ? "Satın alınan" : "Purchased"} {usd(user.budget.sums.purchased, tr)} ·{" "}
-            {tr ? "Hediye" : "Goodwill"} {usd(user.budget.sums.goodwill, tr)} ·{" "}
-            {tr ? "Promosyon" : "Promotion"} {usd(user.budget.sums.promotion, tr)}
+            {tr ? "Abonelik" : "Subscription"} {cost(budget.sums.subscription)} ·{" "}
+            {tr ? "Satın alınan" : "Purchased"} {cost(budget.sums.purchased)} ·{" "}
+            {tr ? "Hediye" : "Goodwill"} {cost(budget.sums.goodwill)} ·{" "}
+            {tr ? "Promosyon" : "Promotion"} {cost(budget.sums.promotion)}
           </p>
-          {user.budget.previous.map((m) => (
+          {budget.previous.map((m) => (
             <p key={m.month}>
-              {m.month} · {usd(m.parts, tr)} ·{" "}
+              {new Date(`${m.month}-01T00:00:00Z`).toLocaleDateString(tr ? "tr-TR" : "en-US", {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              })}{" "}
+              · {cost(m.parts)} ·{" "}
               {
                 alerts[
-                  m.parts > 12000000000
+                  m.parts > budget.target
                     ? "exceeded"
-                    : m.parts === 12000000000
+                    : m.parts === budget.target
                       ? "reached"
                       : "approaching"
                 ][index]
               }
             </p>
           ))}
-          {user.budget.incidents.map((item) => (
+          {budget.incidents.map((item) => (
             <section key={item.incident}>
               <h3>
-                {tr ? "Tekrarlanan istekler" : "Repeated requests"} · {item.incident}
+                {tr ? "Tekrarlanan istekler" : "Repeated requests"} · {item.label ?? item.scope}
               </h3>
               <p>
-                {item.scope} · {tr ? "Olay anındaki risk" : "Exposure at review"}{" "}
-                {usd(item.atRisk * 24, tr)} · {tr ? "Şu anda bekleyen" : "Currently held"}{" "}
-                {usd(item.pending * 24, tr)}
+                {tr ? "Olay" : "Case"} · {item.incident}
                 <br />
-                {tr ? "İlgili denemeler" : "Attempts"} · {item.evidence.join(", ")}
+                {item.scope} · {tr ? "Olay anındaki risk" : "Exposure at review"}{" "}
+                {cost(item.atRisk * 24)} · {tr ? "Şu anda bekleyen" : "Currently held"}{" "}
+                {cost(item.pending * 24)}
+                <br />
+                {tr ? "İlgili denemeler" : "Attempts"} ·{" "}
+                {item.evidence.map((id) => (
+                  <code key={id}>{id} </code>
+                ))}
               </p>
               <p>
                 {tr
-                  ? "İstekleri ve bekleyen işlemleri doğrulayın. Onay bu hesabı yeniden açar."
-                  : "Verify requests and outstanding work. Confirmation resumes this account."}
+                  ? "İstekleri ve bekleyen işlemleri doğrulayın. Onay yalnızca bu duraklatmayı kaldırır. İstekler tekrarlanmaz."
+                  : "Verify requests and outstanding work. Confirmation clears only this pause. No request is retried."}
               </p>
-              {(["false-positive", "loop-stopped"] as const).map((reason) => (
-                <button
-                  disabled={busy}
-                  aria-label={`${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"} · ${item.scope}`}
-                  key={reason}
-                  type="button"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `${tr ? "Erişimi yeniden aç" : "Restore access"} · ${item.scope} · ${item.incident} · ${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"}`,
+              <div className="actions">
+                {(["false-positive", "loop-stopped"] as const).map((reason) => (
+                  <button
+                    disabled={busy}
+                    aria-label={`${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"} · ${item.scope}`}
+                    key={reason}
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `${tr ? "Duraklatmayı kaldır. İstekler tekrarlanmaz" : "Clear this pause without resending work"} · ${item.scope} · ${item.incident} · ${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"}`,
+                        )
                       )
-                    )
-                      void refresh(
-                        {
-                          action: "resolve",
-                          decision: crypto.randomUUID(),
-                          actor: user.actor,
-                          revision: user.revision,
-                          scope: item.scope,
-                          incident: item.incident,
-                          reason,
-                        },
-                        tr ? "İnceleme tamamlandı." : "Review completed.",
-                      );
-                  }}
-                >
-                  {reason === "false-positive"
-                    ? tr
-                      ? "Yanlış alarm"
-                      : "False positive"
-                    : tr
-                      ? "Döngü durduruldu"
-                      : "Loop stopped"}
-                </button>
-              ))}
+                        void refresh(
+                          {
+                            action: "resolve",
+                            decision: crypto.randomUUID(),
+                            actor: user.actor,
+                            revision: user.revision,
+                            scope: item.scope,
+                            incident: item.incident,
+                            reason,
+                          },
+                          tr ? "İnceleme tamamlandı." : "Review completed.",
+                        );
+                    }}
+                  >
+                    {reason === "false-positive"
+                      ? tr
+                        ? "Yanlış alarm"
+                        : "False positive"
+                      : tr
+                        ? "Döngü durduruldu"
+                        : "Loop stopped"}
+                  </button>
+                ))}
+              </div>
             </section>
           ))}
         </section>

@@ -61,6 +61,9 @@ function reserve(b: Book, c: Input<"reserve">, now: number) {
         c.series === prev.request.series &&
         c.route.model === prev.request.route.model &&
         c.route.mode === prev.request.route.mode &&
+        (!b.guards ||
+          (c.route.release === prev.request.route.release &&
+            c.route.freeUnavailable === prev.request.route.freeUnavailable)) &&
         c.route.deployment === prev.request.route.deployment &&
         c.route.region === prev.request.route.region &&
         prev.term === current(b).id,
@@ -132,7 +135,7 @@ function sent(b: Book, a: Attempt) {
 function settle(b: Book, a: Attempt, c: Input<"settle">) {
   if (a.status === "unknown") sent(b, a);
   requireThat(a.status === "sent");
-  once(b.proofs, c.receipt);
+  once(b.receipts, c.receipt);
   requireThat(
     usage.keyof().options.every((k) => c.actual[k] <= a.request.maximum[k]),
     "overrun",

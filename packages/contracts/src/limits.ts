@@ -70,6 +70,7 @@ export const limits = o({
   asOf: pos,
   refreshAt: pos,
   lookup: o({
+    until: pos,
     operation: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
     attempt: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   }).nullable(),
@@ -118,6 +119,7 @@ export const limits = o({
   }
   if (
     (w.five?.state === "uncertain") !== !!x.lookup ||
+    (x.lookup && (x.lookup.until < x.refreshAt || x.lookup.until > x.asOf + 18000000)) ||
     x.refreshAt <= x.asOf ||
     x.effectiveAt > x.asOf ||
     [w.five?.reset, w.weekly?.reset, w.monthly?.reset, x.daily.reset, x.monthly.reset].some(
@@ -135,6 +137,16 @@ export const limits = o({
     return false;
   if ((x.next === "promotion" || x.next === "goodwill") && !x.balances[x.next]) return false;
   const credits = x.balances.promotion + x.balances.goodwill;
+  if (
+    x.next === "stop" &&
+    (credits >= 24 ||
+      (x.extra &&
+        x.extraReason !== "order" &&
+        x.balances.purchased >= 24 - credits &&
+        (x.daily.remaining ?? Infinity) >= 24 - credits))
+  )
+    return false;
+  if (x.next === "review" && x.active && x.safety !== "review" && !anyLimit) return false;
   if (x.next === "mixed" && (!credits || credits >= 24 || x.extraState !== "allowed")) return false;
   if ((x.next === "promotion" || x.next === "goodwill") && credits < 24) return false;
   if (x.next === "purchased" && credits) return false;
@@ -178,7 +190,11 @@ export const limits = o({
   if (x.next === "purchased" && x.extraState !== "allowed") return false;
   const expected =
     x.next === "review"
-      ? ["support"]
+      ? x.safety === "review"
+        ? ["support"]
+        : !x.active
+          ? ["plan"]
+          : ["wait", "review-spending"]
       : x.next === "wait"
         ? ["wait"]
         : x.next === "stop"
@@ -215,6 +231,28 @@ export function readLimits(value: unknown, scope: string, previous?: Limits) {
       (l.sequence === previous.sequence &&
         ((l.asOf < previous.refreshAt &&
           JSON.stringify({ ...l, asOf: previous.asOf }) !== JSON.stringify(previous)) ||
+          (!previous.active && l.active) ||
+          (previous.active &&
+            !l.active &&
+            l.asOf < (previous.windows.monthly?.reset ?? Infinity)) ||
+          (l.active &&
+            (["five", "weekly", "monthly"] as const).some((k) => {
+              const old = previous.windows[k],
+                next = l.windows[k];
+              const reset = old?.reset ?? (k === "five" ? previous.lookup?.until : undefined);
+              if (!reset || l.asOf < reset)
+                return (
+                  JSON.stringify(old) !== JSON.stringify(next) ||
+                  (k === "five" && JSON.stringify(previous.lookup) !== JSON.stringify(l.lookup))
+                );
+              // With no entry, time can only clear settled usage. It cannot start a five-hour window.
+              return (
+                next?.usedBps !== 0 ||
+                (k === "five" &&
+                  next.state !== (previous.lookup ? "first" : "next") &&
+                  !(previous.lookup && next.state === "next"))
+              );
+            })) ||
           l.safety !== previous.safety ||
           l.balances.purchased !== previous.balances.purchased ||
           l.balances.promotion > previous.balances.promotion ||

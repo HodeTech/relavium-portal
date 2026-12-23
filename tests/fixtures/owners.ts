@@ -22,9 +22,11 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "identity.notice",
     "identity.allowance",
     "identity.observations",
+    "identity.spending_preview",
     "pilot.owners",
     "pilot.devices",
     "pilot.authority",
+    "pilot.access_history",
     "workforce.principal",
     "workforce.session",
     "workforce.interventions",
@@ -42,6 +44,11 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     const rows = await db`select to_jsonb(t)::text as item from ${db(table)} t order by 1`;
     digest.update(JSON.stringify([table, rows.map((r) => r.item)]));
   }
+  const definitions = await db`select pg_get_functiondef(oid) as body, proacl::text as privileges
+    from pg_proc where pronamespace='metering'::regnamespace order by 1`;
+  const triggers = await db`select pg_get_triggerdef(oid) as body, tgenabled from pg_trigger
+    where tgrelid='metering.journal'::regclass and not tgisinternal order by 1`;
+  digest.update(JSON.stringify([definitions, triggers]));
   const hash = digest.digest("hex");
   if (seed) writeFileSync(file, hash, { mode: 0o600, flag: "wx" });
   else assert.equal(readFileSync(file, "utf8"), hash);

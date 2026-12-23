@@ -93,9 +93,65 @@ function contentType(file) {
   return "text/html";
 }
 
+// Render otherwise unreachable states without fabricating journal writes.
+function usageExample(view, example) {
+  const u = view.usage;
+  const until = u.asOf + 3600000;
+  u.refreshAt = Math.min(u.refreshAt, until);
+  if (example === "expired" || example === "review") {
+    u.next = "review";
+    u.actions = [example === "expired" ? "plan" : "support"];
+    u.extraReason = example;
+    if (example === "review") u.safety = "review";
+    else {
+      delete view.catalogEnabled;
+      delete view.inventory;
+      view.plan = u.plan = "Plus";
+      u.active = false;
+      u.windows = { monthly: null, weekly: null, five: null };
+      u.fallbackReason = "plan";
+    }
+  } else if (example === "pending") {
+    u.lookup = { operation: "probe", attempt: "pending-attempt", until };
+    u.windows.five = {
+      state: "uncertain",
+      reset: null,
+      usedBps: null,
+      notice: null,
+      pending: true,
+    };
+    u.next = "wait";
+    u.actions = ["wait"];
+  } else {
+    const full = example === "full";
+    u.windows.five = {
+      state: full ? "exhausted" : "active",
+      reset: until,
+      usedBps: full ? 10000 : 8000,
+      notice: full ? 100 : 80,
+      pending: false,
+    };
+    if (full) {
+      u.next = "stop";
+      u.actions = ["wait", "review-spending", "plan"];
+    }
+  }
+  return view;
+}
+
 async function privateRequest(route, service, delivery) {
   const req = route.request();
   const action = req.postDataJSON().action;
+  if (delivery.incident && action === "resolve") {
+    const { reason, scope, incident } = req.postDataJSON();
+    assert.equal(scope, delivery.incident.scope);
+    assert.equal(incident, delivery.incident.incident);
+    if (reason === "loop-stopped")
+      return route.fulfill({ status: 409, json: { error: "pending-work" } });
+    assert.equal(reason, "false-positive");
+    delivery.incident = undefined;
+    return route.fulfill({ json: { resolved: true } });
+  }
   if (delivery.readFailure && action === "exercise")
     return route.fulfill({ status: 409, json: { error: "conflict" } });
   if (delivery.readFailure && action === "view")
@@ -149,6 +205,14 @@ async function privateRequest(route, service, delivery) {
       report[field] += delivery.clockOffset ?? 0;
     if (view.catalog) view.catalog.checked += delivery.clockOffset ?? 0;
     if (delivery.extraChoice) report.economical.push("opus");
+    return route.fulfill({ headers, json: view });
+  }
+  if (action === "view" && delivery.example && res.ok)
+    return route.fulfill({ headers, json: usageExample(await res.json(), delivery.example) });
+  if (action === "view" && delivery.incident && res.ok) {
+    const view = await res.json();
+    view.budget.incidents = [delivery.incident];
+    view.budget.previous = [{ month: "2025-01", parts: 9600000000 }];
     return route.fulfill({ headers, json: view });
   }
   if (action === "view" && delivery.paid && res.ok) {
@@ -471,7 +535,12 @@ async function customer(browser, tr, width) {
   const allow = button(tr ? "Ek Kullanımı aç" : "Enable Extra Usage");
   await allow.focus();
   await page.keyboard.press("Enter");
-  await button(tr ? "Vazgeç" : "Cancel").click();
+  const cancelSpend = button(tr ? "Vazgeç" : "Cancel");
+  await cancelSpend.waitFor();
+  assert.ok(await focused(cancelSpend));
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.closest(".spending fieldset"));
+  assert.ok(await focused(allow));
   await allow.tap();
   const confirmButton = button(tr ? "Değişikliği onayla" : "Confirm change");
   assert.ok(
@@ -485,9 +554,16 @@ async function customer(browser, tr, width) {
       )
     ).includes(email),
   );
-  await confirmSpend();
+  await confirmButton.press("Enter");
   await button(tr ? "Ek Kullanımı kapat" : "Disable Extra Usage").waitFor();
-  await page.getByLabel(tr ? "Günlük limit (USD)" : "Daily limit (USD)").fill(tr ? "2,75" : "2.75");
+  const daily = page.getByLabel(tr ? "Günlük limit (USD)" : "Daily limit (USD)");
+  await daily.fill(tr ? "1.000" : "1,000");
+  await button(tr ? "Limiti düzenle" : "Set daily limit").tap();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: tr ? /virgül/ : /decimal point/ })
+    .waitFor();
+  await daily.fill(tr ? "2,75" : "2.75");
   await button(tr ? "Limiti düzenle" : "Set daily limit").tap();
   await confirmSpend();
   await button(tr ? "Günlük limiti kaldır" : "Remove daily limit").waitFor();
@@ -559,16 +635,34 @@ async function customer(browser, tr, width) {
   await page.reload();
   await heading(usage);
   await page
-    .getByText(tr ? "İlk istek başarılı" : "First request succeeded", { exact: true })
+    .getByText(tr ? "İlk istek tamamlandı" : "First request completed", { exact: true })
     .waitFor();
   assert.equal(await page.getByRole("slider").count(), 0);
   await button(tr ? "Aylık limiti değiştir" : "Update monthly limit").waitFor();
   assert.equal(await page.locator("meter").count(), 3);
   await fits();
+  for (const [example, expected] of [
+    ["near", tr ? /uyarı eşiğine/ : /warning threshold/],
+    ["full", tr ? /kullanım hakkınız tükendi/ : /allowance exhausted/],
+    ["pending", /probe \/ pending-attempt/],
+    ["expired", tr ? /Plan süresi doldu/ : /Plan expired/],
+    ["review", tr ? /Tekrarlanan istekler nedeniyle/ : /Access is paused/],
+  ]) {
+    delivery.example = example;
+    await page.reload();
+    await heading(usage);
+    await page.getByText(expected).first().waitFor();
+    await fits();
+  }
+  delivery.example = undefined;
   delivery.paid = true;
   await page.reload();
   await heading(usage);
   assert.equal(await page.locator("meter").count(), 1);
+  await button(
+    tr ? "Geçişi kapat ve limiti kaldır" : "Disable fallback and remove limit",
+  ).waitFor();
+  await fits();
   await button(tr ? "Planı incele" : "View plan").tap();
   await page.getByRole("heading", { name: tr ? "Max planı" : "Max plan" }).waitFor();
   await button(tr ? "Faturaları görüntüle" : "View invoices").tap();
@@ -897,18 +991,40 @@ async function adminBrowser(browser) {
     await view.heading(tr ? "Personel erişimi" : "Staff access");
     await view.fits();
   }
+  owner.delivery.incident = {
+    scope: crypto.randomUUID(),
+    incident: crypto.randomUUID(),
+    label: "Sample account",
+    evidence: ["a", "b", "c"],
+    atRisk: 3000000,
+    pending: 10000,
+  };
   await login(owner, "owner", false);
   await login(worker, "staff", true);
   await owner.page.getByRole("heading", { name: "Model review" }).waitFor();
   await owner.page.getByText("64,000", { exact: true }).waitFor();
   await owner.page.getByText("Withdrawn · flash").waitFor();
   assert.equal(await worker.page.getByRole("heading", { name: "Model incelemesi" }).count(), 0);
+  assert.equal(
+    await worker.page.getByRole("heading", { name: "Sağlayıcı maliyetleri" }).count(),
+    0,
+  );
+  await owner.page.getByText(/January 2025/).waitFor();
+  await owner.page.getByText(/Repeated requests · Sample account/).waitFor();
+  owner.page.once("dialog", (dialog) => dialog.accept());
+  await owner.page.getByRole("button", { name: /Loop stopped/ }).click();
+  await owner.page.getByText(/Cancel queued work/).waitFor();
   const reason = owner.page.getByLabel("Reason for action");
   await reason.selectOption("access-review");
   await owner.page.setViewportSize({ width: 320, height: 850 });
   await owner.button("Türkçe").click();
   await owner.page.getByRole("heading", { name: "Model incelemesi" }).waitFor();
   await owner.page.getByText("64.000", { exact: true }).waitFor();
+  await owner.page.getByText(/Ocak 2025/).waitFor();
+  await owner.fits();
+  owner.page.once("dialog", (dialog) => dialog.accept());
+  await owner.page.getByRole("button", { name: /Yanlış alarm/ }).click();
+  await owner.page.getByText("İnceleme tamamlandı.").waitFor();
   await owner.page.getByText("16. sürümü onayla").waitFor();
   await owner.page.getByText("Geri çekilenler · flash").waitFor();
   await owner.page.getByText(/İşlem kapsamı · Model catalog/).waitFor();

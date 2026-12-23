@@ -53,8 +53,9 @@ export const pastAlerts = z.array(
 );
 export const cases = z.array(
   z.strictObject({
-    scope: z.uuid(),
+    scope: z.uuid().toLowerCase(),
     incident: z.uuid().toLowerCase(),
+    label: z.string().optional(),
     atRisk: amount,
     pending: amount,
     evidence: z.array(principal).length(3),
@@ -80,7 +81,7 @@ export const staffAction = z.discriminatedUnion("action", [
     decision: z.uuid().toLowerCase(),
     actor: principal,
     revision: z.int().positive(),
-    scope: z.uuid(),
+    scope: z.uuid().toLowerCase(),
     incident: z.uuid().toLowerCase(),
     reason: z.enum(["false-positive", "loop-stopped"]),
   }),

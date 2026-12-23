@@ -53,7 +53,15 @@ export const accountView = z
     x.usage ? x.usage.scope === x.scope && x.usage.plan === x.plan : x.plan === "Free",
   );
 export type AccountView = z.infer<typeof accountView>;
-const owned = { scope: z.uuid(), revision: z.int().positive() };
+const owned = { scope: z.uuid().toLowerCase(), revision: z.int().positive() };
+const proposal = {
+  version: z.literal("usage-1"),
+  term: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  operation: z.uuid().toLowerCase(),
+  expected: z.int().positive(),
+  change: preference,
+  ...owned,
+};
 export const customerAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({ action: z.literal("send"), email: mailbox, language, recovery: z.boolean() }),
@@ -68,13 +76,13 @@ export const customerAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("link"), issuer, ...owned }),
   z.strictObject({
     action: z.literal("spending"),
-    version: z.literal("usage-1"),
     consent: z.literal("change-control"),
-    term: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-    operation: z.uuid().toLowerCase(),
-    expected: z.int().positive(),
-    change: preference,
-    ...owned,
+    ...proposal,
+  }),
+  z.strictObject({
+    action: z.literal("preview-spending"),
+    sequence: z.int().positive(),
+    ...proposal,
   }),
   z.strictObject({ action: z.literal("preferences"), currency, language, ...owned }),
   z.strictObject({
@@ -115,6 +123,7 @@ export const workspaceError = z.strictObject({
     "wait",
     "recent",
     "throttled",
+    "pending-work",
   ]),
 });
 const signedIn = z.strictObject({ signedIn: z.literal(true) });
@@ -124,7 +133,8 @@ export const customerReplies = {
   verify: signedIn,
   send: z.strictObject({ sent: z.literal(true) }),
   link: z.strictObject({ linked: z.literal(true) }),
-  spending: z.strictObject({ saved: z.literal(true), revision: z.int().positive() }),
+  "preview-spending": limits,
+  spending: z.strictObject({ saved: z.literal(true), policyRevision: z.int().positive() }),
   preferences: z.strictObject({ saved: z.literal(true) }),
   review,
   devices: devicePage,
@@ -142,7 +152,7 @@ export const hostAction = z.discriminatedUnion("action", [
     label,
     version: z.literal("pilot-2"),
     client_id: z.literal("relavium-cli"),
-    target: z.uuid().optional(),
+    target: z.uuid().toLowerCase().optional(),
   }),
   z.strictObject({
     action: z.literal("poll"),
@@ -155,7 +165,7 @@ export const hostAction = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("limits"),
     ...token,
-    scope: z.uuid(),
+    scope: z.uuid().toLowerCase(),
     version: z.literal("usage-1"),
   }),
   z.strictObject({ action: z.literal("check"), ...token }),

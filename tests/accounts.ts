@@ -242,7 +242,7 @@ async function identity() {
 }
 async function permissions() {
   const tables =
-    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce')`;
+    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering')`;
   for (const [role, schema, fn] of [
     ["p_identity", "identity", null],
     ["p_staff", "workforce", null],
@@ -257,7 +257,7 @@ async function permissions() {
         await assert.rejects(client`select * from ${relation} limit 0`, { code: "42501" });
       }
       const extra =
-        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce')
+        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering')
       and n.nspname is distinct from ${schema} and c.relkind='r' and
       (has_table_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or
       has_any_column_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`;
@@ -293,6 +293,7 @@ try {
       ["010-ledger", "identity.member", "metering.journal"],
       ["011-limits", "metering.journal", "metering.ledger_month"],
       ["012-activation", "identity.history", "identity.personal_activation"],
+      ["013-journal-guards", "metering.journal", "metering.ledger_settlement"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
@@ -303,6 +304,17 @@ try {
       await migration(file);
     }
     await permissions();
+    for (const [role, allowed] of [
+      ["p_staff", ["close_case", "report"]],
+      ["p_identity", ["activation", "device_active", "entries", "write_entry"]],
+    ] as const) {
+      const grants =
+        await root`select proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='metering' and has_function_privilege(${role},p.oid,'EXECUTE') order by proname`;
+      assert.deepEqual(
+        grants.map((g) => g.proname),
+        allowed,
+      );
+    }
     await identity();
     await staffSuite(root, db, staff);
     await catalogSuite(root, staff);

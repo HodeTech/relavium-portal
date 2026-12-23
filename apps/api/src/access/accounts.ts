@@ -231,7 +231,7 @@ export async function customer(
     );
   }
   if (!("scope" in input) || input.scope !== member.scope) return refuse("conflict", 409);
-  if (input.action === "spending")
+  if (input.action === "spending" || input.action === "preview-spending")
     return services.ledger
       ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
       : refuse();

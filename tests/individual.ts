@@ -133,6 +133,87 @@ function pendingClock() {
   }
 }
 
+function integrity() {
+  const s = simulation();
+  s.write(purchase());
+  s.write(enable);
+  for (const id of ["charge-one", "charge-two"]) {
+    const r = request(device, id, 500, epoch, "manual", 2);
+    s.run(r);
+    s.write({
+      type: "correct",
+      lot: "cash",
+      attempt: r.attempt,
+      verifiedOvercharge: "0.000200",
+      amountUSD: "0.000100",
+      reason: "meter-error",
+    });
+    assert.throws(
+      () =>
+        s.write({
+          type: "correct",
+          lot: "cash",
+          attempt: r.attempt,
+          verifiedOvercharge: "0.000200",
+          amountUSD: "0.000050",
+          reason: "meter-error",
+        }),
+      /conflict/,
+    );
+  }
+  const lot = s.book().lots.get("cash");
+  assert.equal(lot?.spent, 24000);
+  assert.equal(lot.restored, 2000);
+  for (const field of ["actor", "id", "body", "result"]) {
+    const bad = structuredClone(s.rows);
+    const row = bad[3];
+    assert.ok(row);
+    const e = event.parse(JSON.parse(row.body));
+    if (field === "actor") row.body = JSON.stringify({ ...e, actor: crypto.randomUUID() });
+    if (field === "id") row.body = JSON.stringify({ ...e, id: "event-0" });
+    if (field === "body") row.body += " ";
+    if (field === "result") row.result = "{}";
+    assert.throws(() => replay(bad), field === "actor" ? /actor/ : /history/);
+  }
+}
+function legacyRenewal() {
+  const anchor = epoch + 500,
+    end = anniversary(anchor, 12);
+  // Old individual-1 writers allowed renewal later in the same second.
+  const original = simulation("Plus", anchor, true);
+  const body = event.parse({
+    version: "ledger-1",
+    rules: "individual-1",
+    id: "previous",
+    actor: "fixture",
+    at: end + 200,
+    input: { type: "renew", term: "start", months: 1 },
+  });
+  const result = JSON.stringify(apply(original.book(), body));
+  original.rows.push({ sequence: 2, body: JSON.stringify(body), result });
+  assert.equal(original.book().term?.months, 13);
+  original.switchRules();
+  original.write(enable, end + 201);
+  assert.throws(() => apply(original.book(), { ...body, at: end + 202 }), /rules/);
+  for (const delta of [-1, 0, 1, 200, 1000]) {
+    const s = simulation("Plus", anchor, true);
+    s.switchRules();
+    s.write({ type: "adopt" });
+    const renew = () => s.write({ type: "renew", term: "start", months: 1 }, end + delta);
+    const replace = () => s.write({ ...term("Plus", end + delta), term: "new" }, end + delta);
+    if (delta === 0) {
+      assert.throws(replace, /term/);
+      renew();
+    } else {
+      assert.throws(renew, /renewal/);
+      if (delta < 0) assert.throws(replace, /term/);
+      else {
+        replace();
+        assert.ok((s.book().term?.anchor ?? 0) > end);
+      }
+    }
+  }
+}
 function renewalBoundary() {
   const end = anniversary(epoch, 12);
   for (const offset of [1, 999, 1000]) {
@@ -290,6 +371,31 @@ function filing() {
   }
 }
 
+function signalTiming() {
+  for (const [outcome, cost, expected] of [
+    ["success", 100000, [-1, -1]],
+    ["cancelled", 100000, [-1, -1]],
+    ["failure", 100000, [25, 50]],
+    ["failure", 50000, [25, -1]],
+  ] as const) {
+    const s = simulation("Max");
+    const first = [-1, -1];
+    for (let i = 0; i <= 10; i++) {
+      const at = epoch + 5000 * i;
+      const r = { ...request(device, `job-${i}`, cost, at), series: "job" };
+      s.write(r, at);
+      s.write(dispatch(r), at);
+      const last = s.rows.at(-1);
+      assert.ok(last);
+      const view = JSON.parse(last.result).observation;
+      if (view.sensitive.candidate && first[0] === -1) first[0] = i * 5;
+      if (view.selective.candidate && first[1] === -1) first[1] = i * 5;
+      s.write({ ...settle(r), outcome }, at);
+    }
+    assert.deepEqual(first, expected);
+    assert.equal(s.book().incident, null);
+  }
+}
 function observationBounds() {
   for (const [profile, calls, unitCost] of [
     ["sensitive", 5, 50000],
@@ -308,6 +414,8 @@ function observationBounds() {
           const pending = observe(s.book(), "edge", epoch);
           assert.equal(pending[profile]?.candidate, false);
           assert.equal(pending.account.held, unitCost);
+          assert.equal(pending[profile]?.attempts, calls - 1);
+          assert.equal(pending[profile]?.cost, (calls - 1) * unitCost + delta);
         }
         s.write({ ...settle(r), outcome: "failure" });
       }
@@ -355,6 +463,7 @@ function comparisons() {
     assert.equal(observed.selective.candidate, outcome === "failure");
     assert.equal(s.book().incident, null);
     assert.equal(observe(s.book(), "unrelated", at).sensitive?.cost, 0);
+    assert.equal(observe(s.book(), "sequence", start + 59999).sensitive?.attempts, 10);
     assert.equal(observe(s.book(), "sequence", start + 60000).sensitive?.attempts, 0);
     assert.equal(observe(s.book(), "sequence", start + 120000).selective?.attempts, 0);
   }
@@ -385,12 +494,15 @@ export function individualSuite() {
   transitionHistory();
   activation();
   precision();
+  integrity();
+  legacyRenewal();
   renewalBoundary();
   pendingClock();
   exactRates();
   funding();
   cadence();
   filing();
+  signalTiming();
   observationBounds();
   comparisons();
 }

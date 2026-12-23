@@ -227,9 +227,28 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   const stale = { ...change, operation: crypto.randomUUID() };
   const future = { ...change, expected: 2, operation: crypto.randomUUID() };
   assert.equal((await request(future, owner)).status, 409);
+  const { consent: _consent, ...proposal } = change;
+  const first = await request(
+    { ...proposal, action: "preview-spending", sequence: (await view()).usage?.sequence },
+    owner,
+  );
+  assert.ok(first.ok);
+  // A separate command changes the observed sequence without changing consent.
+  assert.equal((await request({ ...change, operation: crypto.randomUUID() }, owner)).status, 409);
+  assert.equal((await request(change, owner)).status, 409);
+  change.operation = crypto.randomUUID();
+  proposal.operation = change.operation;
+  const preview = await request(
+    { ...proposal, action: "preview-spending", sequence: (await view()).usage?.sequence },
+    owner,
+  );
+  assert.ok(preview.ok);
+  assert.equal((await preview.json()).extra, true);
+  assert.equal((await view()).usage?.extra, false);
   const writes = await Promise.all([request(change, owner), request(change, owner)]);
   assert.equal((await request(future, owner)).status, 409);
   assert.ok(writes.every((x) => x.ok));
+  for (const res of writes) assert.deepEqual(await res.json(), { saved: true, policyRevision: 2 });
   assert.equal((await request(stale, owner)).status, 409);
   assert.equal(
     (await request({ ...change, change: { control: "extra", enabled: false } }, owner)).status,
@@ -384,6 +403,28 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   const activity = (await view()).devices.find((d) => d.device === device)?.activity;
   const original = six.devices.find((d) => d.device === device)?.activity;
   assert.ok(original && activity && activity > original);
+  services.ledger = true;
+  await root`update pilot.devices set active=false where device=${device}`;
+  for (const operation of [
+    { action: "check" },
+    { action: "limits", version: "usage-1", scope },
+    { action: "rotate" },
+    { action: "admit", operation: crypto.randomUUID(), selected: true },
+  ]) {
+    assert.equal((await host({ ...operation, token: tokens[0] })).status, 403);
+  }
+  assert.equal(
+    (
+      await host({
+        action: "limits",
+        version: "usage-1",
+        scope: scope.toUpperCase(),
+        token: tokens[1],
+      })
+    ).status,
+    200,
+  );
+  delete services.ledger;
   assert.equal((await browser({ action: "revoke", device }, other)).status, 403);
   assert.equal((await browser({ action: "revoke", device })).status, 200);
   assert.equal((await check(tokens[0])).status, 403);

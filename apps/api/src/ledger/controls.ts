@@ -55,7 +55,8 @@ export function intervene(b: Book, c: Input<"isolate" | "release">, at: number) 
     if (c.reason === "loop-stopped")
       requireThat(
         !Array.from(b.attempts.values()).some(
-          (a) => a.status === "reserved" && a.request.series === b.isolatedLoop,
+          (a) =>
+            (b.guards ? open(a) : a.status === "reserved") && a.request.series === b.isolatedLoop,
         ),
         "queued",
       );

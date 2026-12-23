@@ -111,7 +111,42 @@ function fundingPreview() {
   u.write(r);
   u.write(dispatch(r));
   const unknown = project(u.book(), scope, epoch);
-  assert.deepEqual(unknown.lookup, target(r));
+  assert.deepEqual(unknown.lookup, { ...target(r), until: epoch + 18000000 });
+  const later = project(u.book(), scope, epoch + 18000000);
+  assert.deepEqual(readLimits(later, scope, unknown), later);
+  assert.equal(later.lookup, null);
+  assert.equal(later.windows.monthly?.pending, true);
+  const across = simulation("Free", epoch);
+  const midnight = before.daily.reset;
+  const q = request(device, "roll", 1, midnight - 1000);
+  across.write(q, midnight - 1000);
+  across.write(dispatch(q), midnight - 1000);
+  const previous = project(across.book(), scope, midnight - 1000);
+  const current = project(across.book(), scope, midnight);
+  assert.deepEqual(readLimits(current, scope, previous), current);
+  assert.equal(
+    readLimits(
+      { ...current, lookup: { ...current.lookup, attempt: "different" } },
+      scope,
+      previous,
+    ),
+    "stale",
+  );
+  assert.equal(
+    readLimits(
+      {
+        ...current,
+        windows: { ...current.windows, weekly: { ...current.windows.weekly, usedBps: 71 } },
+      },
+      scope,
+      previous,
+    ),
+    "stale",
+  );
+  assert.equal(
+    readLimits({ ...before, next: "stop", actions: ["wait", "review-spending", "plan"] }, scope),
+    "unsupported",
+  );
   assert.equal(readLimits({ ...unknown, lookup: null }, scope), "unsupported");
   assert.deepEqual(readLimits(unknown, scope, unknown), unknown);
 }
@@ -170,6 +205,13 @@ function permissions() {
   assert.equal(project(s.book(), scope, epoch + day).monthly.paid, 0);
   s.run(request(device, "included", 15000, epoch, "eligible", view().revision));
   assert.equal(view().windows.five?.notice, 80);
+  s.write({ ...term("Plus"), term: "paid" });
+  assert.equal(view().fallbackReason, "plan");
+  assert.throws(() => fallback("5.000000"), /fallback/);
+  fallback(null);
+  s.write({ type: "pause", term: "paid", free: "back" });
+  assert.equal(view().fallback, false);
+  assert.equal(view().monthly.limitUSD, null);
 }
 function behavior() {
   const s = simulation("Max"),
@@ -195,7 +237,12 @@ function behavior() {
   assert.equal(project(s.book(), scope, epoch).next, "included");
   const queued = { ...request(device, "queued", 1), series: "task" };
   s.write(queued);
+  const unrelated = { ...request(device, "other-series", 1), series: "separate" };
+  s.write(unrelated);
+  const separate = simulation("Max");
   s.write(c);
+  assert.equal(separate.run(request(device, "unrelated", 1))?.customer, 0);
+  assert.equal(project(s.book(), scope, epoch).fallback, false);
   assert.throws(
     () => s.write({ type: "release", incident: c.incident, reason: "loop-stopped" }),
     /queued/,
@@ -206,8 +253,11 @@ function behavior() {
   const v = project(s.book(), scope, epoch + day);
   assert.equal(v.safety, "review");
   assert.deepEqual(v.actions, ["support"]);
-  assert.equal(exposure(s.book(), epoch + day).held, 10000);
-  s.write({ type: "release", incident: c.incident, reason: "false-positive" }, epoch + day);
+  assert.equal(exposure(s.book(), epoch + day).held, 10001);
+  const close = { type: "release", incident: c.incident, reason: "loop-stopped" };
+  assert.throws(() => s.write(close, epoch + day), /queued/);
+  s.write(settle(request(device, "loop-3", 10000)), epoch + day);
+  s.write(close, epoch + day);
   s.run(next, epoch + day);
   assert.equal(project(s.book(), scope, epoch + day).safety, "clear");
 }
@@ -225,6 +275,7 @@ function portfolioCheck() {
           actor: device,
           version: "ledger-1",
           rules: "individual-1",
+          guards: 2,
           at,
           id: `e-${b.seq}`,
         });
@@ -252,7 +303,8 @@ function portfolioCheck() {
     const view = portfolio(sums, start + 28 * day);
     assert.equal(view.sums.free / view.partsPerUSD, cost === 200000 ? 500 : 1250);
     assert.equal(view.alert, cost === 200000 ? "reached" : "exceeded");
-    assert.ok(view.projected > view.sums.free);
+    assert.equal(view.projected, Math.round((view.sums.free * 31) / 28));
+    assert.equal(portfolio(sums, start + day).projected, view.sums.free * 31);
   }
   const existing = simulation("Free", start);
   existing.run(request(device, "after", 1, start), start);

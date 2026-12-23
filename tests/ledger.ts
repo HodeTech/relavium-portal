@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { personal } from "../apps/api/src/ledger/desks.ts";
+import { personal, spending } from "../apps/api/src/ledger/desks.ts";
 import { event } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
@@ -221,9 +221,28 @@ async function races() {
   await root
     .unsafe(readFileSync("packages/database/migrations/012-activation.sql", "utf8"))
     .simple();
+  await root
+    .unsafe(readFileSync("packages/database/migrations/013-journal-guards.sql", "utf8"))
+    .simple();
   assert.deepEqual(await a.inspect(owner), prior);
   // The deterministic projection can be replayed without a second effect.
   await root`select metering.attribute(j) from metering.journal j where j.result::jsonb->>'status'='settled'`;
+  const gap = JSON.stringify({
+    ...opening,
+    rules: "individual-1",
+    guards: 2,
+    id: "gap",
+    input: { type: "adopt" },
+  });
+  await assert.rejects(
+    identity`select metering.write_entry(${legacy},'legacy',3,${gap},'{"rules":"individual-1"}')`,
+    { code: "23514" },
+  );
+  await assert.rejects(
+    db`insert into metering.journal select scope,(select max(sequence)+1 from metering.journal where scope=${owner}),
+  jsonb_set(jsonb_set(body::jsonb,'{id}','"duplicate"'),'{at}',to_jsonb(${now}::bigint))::text,result from metering.journal where scope=${owner} and result::jsonb->>'status'='settled'`,
+    { code: "23505" },
+  );
   const readOld = () =>
     drizzle(identity).transaction((db) => personal(db, "legacy", legacy, "legacy"));
   const [old, otherRead] = await Promise.all([readOld(), readOld()]);
@@ -286,6 +305,19 @@ async function races() {
     identity`select metering.write_entry(${funded},'funded',4,${oldWriter},'{}')`,
     { code: "42501" },
   );
+  const beforeUpgrade = now;
+  now = Date.now() + 2000;
+  const account = service("funded", "account");
+  await account.record(funded, "upgrade", { ...term("Plus", now), term: "paid" });
+  now += 1000;
+  await account.record(funded, "pause", { type: "pause", term: "paid", free: "back" });
+  const returned = await service("funded", "gateway").inspect(funded);
+  assert.equal(returned.term?.anchor, activation.anchor);
+  assert.equal(returned.term?.plan, "Free");
+  assert.equal(windows(returned, now).weekly?.reset, fundedView.windows.weekly?.reset);
+  now = beforeUpgrade;
+  await spendingRace(identity);
+  await expireReservations();
   await tiedReservations();
   now = Date.now() - 86400000;
   const pro = await seed("pro");
@@ -326,6 +358,118 @@ async function races() {
   await assert.rejects(aPro.record(pro, "normal", request(d, "normal", 1, now)), /review/);
   await root`insert into workforce.principal(id,name,email,owner,"emailVerified","createdAt","updatedAt")
  select x,x,x||'@staff.invalid',x='owner',true,now(),now() from unnest(array['owner','staff']) x`;
+  const staff = connect("p_staff");
+  pools.push(staff);
+  const office = directory(staff, undefined, false);
+  office.verify("staff");
+  const cookie = sessionCookie(await office.request({ action: "signin" }), "staff");
+  assert.equal(
+    (
+      await office.request(
+        {
+          action: "resolve",
+          actor: "staff",
+          revision: 1,
+          decision: crypto.randomUUID(),
+          scope: pro,
+          incident: alert.incident,
+          reason: "false-positive",
+        },
+        cookie,
+      )
+    ).status,
+    403,
+  );
+  assert.equal((await root`select from workforce.interventions where outcome='denied'`).length, 1);
+}
+async function spendingRace(identity: postgres.Sql) {
+  const scope = await seed("preview");
+  const [device] = await devices("preview");
+  const pool = connect("preview_gateway");
+  pools.push(pool);
+  const gateway = meter(pool, cache);
+  const desk = drizzle(identity);
+  const read = () => desk.transaction((db) => personal(db, "preview", scope, "preview"));
+  await service("preview", "receipts").record(scope, "deposit", purchase());
+  await service("preview", "account").record(scope, "consent", enable);
+  const view = await read();
+  const proposal = {
+    version: "usage-1",
+    scope,
+    term: view.term,
+    expected: view.revision,
+    revision: 1,
+    change: { control: "daily", capUSD: "1.000000" },
+  } as const;
+  const propose = async (sid: string) => {
+    const operation = crypto.randomUUID();
+    const sequence = (await read()).sequence;
+    const result = await desk.transaction((db) =>
+      spending(db, "preview", sid, 1, {
+        ...proposal,
+        operation,
+        action: "preview-spending",
+        sequence,
+      }),
+    );
+    assert.ok(result.ok);
+    return {
+      projected: await result.json(),
+      confirm: () =>
+        desk.transaction((db) =>
+          spending(db, "preview", sid, 1, {
+            ...proposal,
+            operation,
+            action: "spending",
+            consent: "change-control",
+          }),
+        ),
+    };
+  };
+  const stale = await propose("preview");
+  await gateway.repair(scope);
+  const hold = request(device, "open", 1000000, Date.now(), "manual", 2);
+  await gateway.record(scope, "reserve", hold);
+  assert.equal((await stale.confirm()).status, 409);
+  const [a, b] = await Promise.all([propose("preview"), propose("preview-other")]);
+  assert.equal(a.projected.daily.pending, 24000000);
+  assert.equal(a.projected.daily.remaining, 0);
+  assert.equal((await read()).daily.limitUSD, null);
+  const results = await Promise.all([a.confirm(), b.confirm()]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  const saved = await read();
+  assert.deepEqual(saved.daily, a.projected.daily);
+  assert.equal(saved.balances.purchased, 96000000);
+  await assert.rejects(gateway.record(scope, "submit", dispatch(hold)));
+  await gateway.record(scope, "release", { type: "cancel", ...target(hold) });
+}
+async function expireReservations() {
+  const scope = await seed("expired");
+  const [device] = await devices("expired");
+  const gateway = service("expired", "gateway"),
+    account = service("expired", "account");
+  await account.record(scope, "open", term("Free", now));
+  await account.record(scope, "allow", enable);
+  await service("expired", "receipts").record(scope, "cash", purchase());
+  await gateway.repair(scope);
+  const included = request(device, "hold", 18750, now, "eligible", 2);
+  const cash = request(device, "cash-hold", 500, now, "manual", 2);
+  const unknown = request(device, "unknown", 10, now, "manual", 2);
+  for (const r of [included, cash, unknown]) await gateway.record(scope, r.operation, r);
+  await gateway.record(scope, "send", dispatch(unknown));
+  now = included.expires;
+  const before = await gateway.inspect(scope);
+  assert.equal(windows(before, now).available, 0);
+  assert.equal(periods(before, now).daily.pending, 510 * 24);
+  await gateway.repair(scope);
+  await gateway.repair(scope);
+  const after = await gateway.inspect(scope);
+  assert.equal(after.seq, before.seq + 2);
+  assert.equal(after.attempts.get(unknown.attempt)?.status, "unknown");
+  assert.equal(windows(after, now).available, 18750);
+  assert.equal(periods(after, now).daily.pending, 10 * 24);
+  await gateway.record(scope, "void", { type: "void", ...target(unknown), proof: "no-send" });
+  assert.equal(periods(await gateway.inspect(scope), now).daily.pending, 0);
 }
 async function tiedReservations() {
   const scope = await seed("tied");
@@ -372,6 +516,24 @@ async function staffReview() {
   assert.equal(alert.evidence.length, 3);
   const [sid] = await root`select id from workforce.session where "userId"='owner'`;
   assert.ok(sid);
+  // Test the SQL boundary independently of the optional 2,500-account run.
+  await assert.rejects(
+    root.begin(async (tx) => {
+      await tx`insert into metering.costs values
+      (${alert.scope},1,${Date.UTC(2000, 0, 1)},9599999999,0,0,0,0),
+      (${alert.scope},2,${Date.UTC(2000, 1, 1)},9600000000,0,0,0,0),
+      (${alert.scope},3,${Date.UTC(2000, 2, 1)},30000000000,0,0,0,0)`;
+      await tx`set local session authorization p_staff`;
+      const [result] =
+        await tx`select metering.report(${sid.id},${Date.UTC(2000, 3, 1)},${epoch}) as report`;
+      assert.deepEqual(result?.report.previous, [
+        { month: "2000-03", parts: 30000000000 },
+        { month: "2000-02", parts: 9600000000 },
+      ]);
+      throw new Error("discard synthetic cost rows");
+    }),
+    /discard synthetic cost rows/,
+  );
   const [item] =
     await staff`select metering.report(${sid.id},${epoch},${epoch + 86400000}) as report`;
   assert.deepEqual(item?.report.sums, {
@@ -429,7 +591,26 @@ async function staffReview() {
   await gateway.repair(alert.scope);
   await assert.rejects(gateway.record(alert.scope, "resume", resume), /review/);
   assert.equal((await gateway.inspect(alert.scope)).incident, alert.incident);
+  await assert.rejects(staff`select * from metering.entries(${alert.scope},${sid.id})`, {
+    code: "42501",
+  });
+  const pending = await office.request(
+    { ...command, decision: crypto.randomUUID(), reason: "loop-stopped" },
+    owner,
+  );
+  assert.equal(pending.status, 409);
+  assert.deepEqual(await pending.json(), { error: "pending-work" });
+  await root`update identity.member set active=false where scope=${alert.scope}`;
   assert.ok((await office.request(command, owner)).ok);
+  const [release] =
+    await root`select body::jsonb->>'id' as id,active from metering.journal join identity.member using(scope) where scope=${alert.scope} and result::jsonb ? 'closed'`;
+  assert.equal(release?.id, `resolve-${command.decision}`);
+  assert.equal(release?.active, false);
+  await root`update identity.member set active=true where scope=${alert.scope}`;
+  await root`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values('after-review','pro','after-review',now()+interval '1 hour',now(),now())`;
+  const [live] =
+    await root`insert into identity.connection(principal,label,challenge,proof,session_id) values('pro','pro',gen_random_uuid(),gen_random_uuid()::text::bytea,'after-review') returning device`;
+  assert.ok(live);
   assert.ok((await office.request(command, owner)).ok);
   assert.equal(
     (await office.request({ ...exercise, operation: command.decision }, owner)).status,
@@ -438,8 +619,12 @@ async function staffReview() {
   assert.equal((await current()).budget?.incidents.length, 0);
   assert.equal((await gateway.inspect(alert.scope)).incident, null);
   now = Date.now();
-  assert.equal((await gateway.record(alert.scope, "resume", resume)).fresh, true);
-  assert.equal((await root`select * from workforce.interventions`).length, 3);
+  assert.equal(
+    (await gateway.record(alert.scope, "resume", request(String(live.device), "resume", 1, now)))
+      .fresh,
+    true,
+  );
+  assert.equal((await root`select * from workforce.interventions`).length, 5);
   if (process.argv.includes("--portfolio")) {
     const identity = connect("p_identity");
     pools.push(identity);
@@ -466,8 +651,9 @@ async function restore() {
   assert.equal((await a.inspect(s)).operations.get("pending")?.status, "unknown");
   assert.equal((await root`select from identity.session`).length, 0);
   await root`update identity.member set active=false where principal='left'`;
-  await assert.rejects(b.record(s, "redelivery", settle(pending)));
-  await b.record(s, "paid", settle(pending));
+  await assert.rejects(b.record(s, "redelivery", settle(pending)), /conflict/);
+  const result = await b.record(s, "paid", settle(pending));
+  assert.equal(result.settlement?.provider, 18750);
   await root`update identity.member set active=true where principal='left'`;
   const book = await a.inspect(s);
   assert.equal(windows(book, now).monthly.used, 18750);
@@ -489,7 +675,7 @@ try {
     limitsSuite();
     individualSuite();
     for (const file of readdirSync("packages/database/migrations").sort()) {
-      if (file === "011-limits.sql" || file === "012-activation.sql") continue;
+      if (file >= "011-") break;
       await root.unsafe(readFileSync(`packages/database/migrations/${file}`, "utf8")).simple();
     }
     await races();

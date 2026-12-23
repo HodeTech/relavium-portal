@@ -32,6 +32,7 @@ export async function append(
   const e = event.parse({
     version: "ledger-1",
     rules: "individual-1",
+    guards: 2,
     actor,
     id,
     input: value,
@@ -57,7 +58,14 @@ export async function append(
 }
 // Trusted private producers supply verified funding, route and delivery evidence.
 // The browser can only submit a scoped policy change via its authenticated service.
-export function meter(client: postgres.Sql, cache: Mirror, clock: () => number) {
+export async function instant(db: DB) {
+  const [row] = await db.execute(
+    sql`select floor(extract(epoch from clock_timestamp())*1000)::float8 as now`,
+  );
+  return time.parse(row?.now);
+}
+export function meter(client: postgres.Sql, cache: Mirror, fixtureClock?: () => number) {
+  const clock = (db: DB) => (fixtureClock ? time.parse(fixtureClock()) : instant(db));
   const store = drizzle(client);
   async function locked<T>(
     owner: string,
@@ -80,8 +88,27 @@ export function meter(client: postgres.Sql, cache: Mirror, clock: () => number) 
     inspect: (owner: string) =>
       locked(owner, null, "inspect", async (db, s) => (await readBook(db, s)).book),
     repair: (owner: string) =>
-      locked(owner, null, "repair", async (db, s, k) => {
-        const { book } = await readBook(db, s);
+      locked(owner, null, "repair", async (db, s, k, actor) => {
+        const history = await readBook(db, s);
+        const { book } = history;
+        const now = await clock(db);
+        // Only a reservation with no committed dispatch is proven unsent.
+        for (const { status, request } of book.attempts.values()) {
+          if (status !== "reserved" || request.expires > now) continue;
+          await append(
+            db,
+            s,
+            history,
+            actor,
+            `expired-${crypto.randomUUID()}`,
+            {
+              type: "cancel",
+              operation: request.operation,
+              attempt: request.attempt,
+            },
+            now,
+          );
+        }
         const holds = projection(book);
         await cache.set(k, holds);
         requireThat((await cache.get(k)) === holds, "cache");
@@ -94,7 +121,7 @@ export function meter(client: postgres.Sql, cache: Mirror, clock: () => number) 
       return locked(owner, device, c.type, async (db, s, k, actor) => {
         const history = await readBook(db, s);
         const before = projection(history.book);
-        const now = time.parse(clock());
+        const now = await clock(db);
         const old = c.type === "settle" ? history.book.attempts.get(c.attempt) : undefined;
         if (!(await append(db, s, history, device ?? actor, id, c, now)))
           return { fresh: false, send: false, settlement: old?.actual };

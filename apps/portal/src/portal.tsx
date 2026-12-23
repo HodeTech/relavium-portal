@@ -75,9 +75,18 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   useLayoutEffect(() => {
     const live = user?.usage;
     if (!live || busy || checking) return;
+    let cancelled = false;
+    let timer: number;
+    async function reload() {
+      const ok = await refresh(undefined, "", true, true);
+      if (!cancelled && ok === false) timer = window.setTimeout(reload, 15000);
+    }
     const delay = live.refreshAt - live.asOf - state.elapsed();
-    const timer = window.setTimeout(() => void refresh(), Math.max(200, delay));
-    return () => window.clearTimeout(timer);
+    timer = window.setTimeout(reload, Math.max(200, live.lookup ? Math.min(15000, delay) : delay));
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [user, busy, checking, state.elapsed, refresh]);
   const area = currentPage ?? (location.pathname === "/device" ? "devices" : home);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {

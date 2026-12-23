@@ -155,6 +155,7 @@ export function empty() {
   return {
     seq: 0,
     individual: false,
+    guards: false,
     free: undefined as Term | undefined,
     freeTerms: new Set<string>(),
     legacyClocks: new Set<string>(),
@@ -174,6 +175,7 @@ export function empty() {
     effects: new Map<string, { intent: string; id: string }>(),
     origins: new Set<string>(),
     proofs: new Set<string>(),
+    receipts: new Set<string>(),
     rates: new Map<string, string>(),
     lots: new Map<string, Lot>(),
     attempts: new Map<string, Attempt>(),
@@ -203,7 +205,9 @@ export function exact(n: number) {
   return n;
 }
 export function units(amount: string) {
-  return exact(Number(amount.replace(".", "")) * (amount.at(-8) === "." ? 1 : 10));
+  requireThat(/^(0|[1-9]\d{0,6})\.\d{6,7}$/.test(amount), "precision");
+  const [whole, fraction] = amount.split(".");
+  return exact(Number(whole + (fraction ?? "").padEnd(7, "0")));
 }
 export function open(a: Attempt) {
   return a.status === "reserved" || a.status === "unknown" || a.status === "sent";

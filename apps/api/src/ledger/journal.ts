@@ -20,6 +20,7 @@ import { anniversary, clock, valid } from "./windows.ts";
 export const event = z.strictObject({
   version: z.literal("ledger-1"),
   rules: z.literal("individual-1").optional(),
+  guards: z.literal(2).optional(),
   id: ref,
   at: time,
   actor: z.string().min(1).max(128),
@@ -60,7 +61,10 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
     const t = current(b);
     const end = anniversary(t.anchor, t.months) + t.paused;
     requireThat(
-      t.plan !== "Free" && t.id === c.term && at >= end && clock(b, at) === clock(b, end),
+      t.plan !== "Free" &&
+        t.id === c.term &&
+        at >= end &&
+        clock(b, at, b.guards ? t : undefined) === clock(b, end, b.guards ? t : undefined),
       "renewal",
     );
     t.months += c.months;
@@ -72,15 +76,19 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
       b.individual && !b.term && c.plan === "Free" && c.months === 1 && c.anchor % 1000 === 0,
       "activation",
     );
+  let anchor = clock(b, c.anchor);
   if (b.term) {
     const old = b.term;
     const active = valid(old, at);
+    const end = anniversary(old.anchor, old.months) + old.paused;
+    // Do not backdate a new term into a fractional legacy period.
+    if (b.guards && !active && anchor < end) anchor = at;
     if (b.individual && active && old.plan !== "Free" && b.cadence === 12)
       requireThat(c.months === 12, "cadence");
     requireThat(
       c.anchor === at &&
         (!active
-          ? clock(b, at) > anniversary(old.anchor, old.months) + old.paused || old.plan !== c.plan
+          ? clock(b, at, b.guards ? old : undefined) > end || old.plan !== c.plan
           : plans.options.indexOf(c.plan) > plans.options.indexOf(old.plan) ||
             (b.individual &&
               old.plan !== "Free" &&
@@ -90,7 +98,6 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
       "term",
     );
   }
-  const anchor = clock(b, c.anchor);
   if (!b.term) {
     if (!b.policy.at) b.policy.at = anchor;
     // A paid-first synthetic history supplies its activation with the fixture.
@@ -100,7 +107,7 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
   b.cadence = c.months;
   if (c.plan === "Free") openFree(b, c.term, anchor, c.months);
   else {
-    if (!b.individual) b.legacyClocks.add(c.term);
+    if (!b.individual || anchor % 1000) b.legacyClocks.add(c.term);
     b.term = { id: c.term, plan: c.plan, anchor, months: c.months, paused: 0 };
   }
   requireThat(valid(current(b), at), "term");
@@ -112,7 +119,11 @@ function edit(b: Book, c: Input<"policy">, at: number) {
   if (d.control === "extra") p.extra = d.enabled;
   if (d.control === "daily") p.daily = d.capUSD;
   if (d.control === "fallback") {
-    requireThat(current(b).plan === "Free" && (!d.enabled || d.monthlyUSD), "fallback");
+    requireThat(
+      (current(b).plan === "Free" && (!d.enabled || d.monthlyUSD)) ||
+        (b.guards && !d.enabled && !d.monthlyUSD && (p.fallback || p.monthly)),
+      "fallback",
+    );
     p.fallback = d.enabled;
     p.monthly = d.monthlyUSD;
   }
@@ -138,8 +149,9 @@ function economicKey(c: Event["input"]) {
       return null;
   }
 }
-export function apply(b: Book, { input: c, at, id, rules }: Event) {
-  requireThat(!b.individual || rules, "rules");
+export function apply(b: Book, { input: c, at, id, rules, guards }: Event) {
+  requireThat((!b.individual || rules) && (!b.guards || guards) && (!guards || rules), "rules");
+  b.guards = guards === 2;
   if (c.type === "adopt") requireThat(rules && !b.individual && b.term, "rules");
   b.individual = rules === "individual-1";
   requireThat(at >= b.at, "clock");
@@ -172,7 +184,12 @@ export function apply(b: Book, { input: c, at, id, rules }: Event) {
         b.term?.id === c.term &&
         c.expected === b.policy.revision &&
         c.revision === c.observed &&
-        (c.change.control !== "fallback" || b.term?.plan === "Free");
+        (c.change.control !== "fallback" ||
+          b.term?.plan === "Free" ||
+          (b.guards &&
+            !c.change.enabled &&
+            !c.change.monthlyUSD &&
+            (b.policy.fallback || !!b.policy.monthly)));
       b.decisions.set(id, accepted);
       const before = { ...b.policy };
       if (accepted) edit(b, { type: "policy", change: c.change, expected: c.expected }, at);
