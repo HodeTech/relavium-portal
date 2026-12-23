@@ -207,6 +207,11 @@ async function privateRequest(route, service, delivery) {
     if (delivery.extraChoice) report.economical.push("opus");
     return route.fulfill({ headers, json: view });
   }
+  if (action === "preview-spending" && delivery.shortPreview && res.ok) {
+    const preview = await res.json();
+    preview.refreshAt = Math.min(preview.refreshAt, preview.asOf + 1500);
+    return route.fulfill({ headers, json: preview });
+  }
   if (action === "view" && delivery.example && res.ok)
     return route.fulfill({ headers, json: usageExample(await res.json(), delivery.example) });
   if (action === "view" && delivery.incident && res.ok) {
@@ -541,8 +546,20 @@ async function customer(browser, tr, width) {
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.closest(".spending fieldset"));
   assert.ok(await focused(allow));
-  await allow.tap();
   const confirmButton = button(tr ? "Değişikliği onayla" : "Confirm change");
+  if (width === 320) {
+    delivery.shortPreview = true;
+    await allow.tap();
+    await confirmButton.waitFor();
+    assert.ok(await confirmButton.isEnabled());
+    await page
+      .getByText(tr ? /Önizleme artık geçerli değil/ : /preview is no longer valid/)
+      .waitFor();
+    assert.ok(await confirmButton.isDisabled());
+    await cancelSpend.click();
+    delivery.shortPreview = false;
+  }
+  await allow.tap();
   assert.ok(
     (
       await confirmButton.evaluate((el) =>

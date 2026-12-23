@@ -5,6 +5,7 @@ import {
   limits,
   preference,
 } from "@portal/contracts/access";
+import { viewTimer } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "./portal.tsx";
 import "./limits.css";
@@ -261,10 +262,18 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   const tr = user.language === "tr";
   const [daily, setDaily] = useState(decimal(data.daily.limitUSD ?? "", tr));
   const [monthly, setMonthly] = useState(decimal(data.monthly.limitUSD ?? "", tr));
-  const [intent, setIntent] = useState<{ change: Change; operation: string; preview: Limits }>();
+  const [intent, setIntent] = useState<{
+    change: Change;
+    operation: string;
+    preview: Limits;
+    remaining: () => number;
+  }>();
+  const [expired, setExpired] = useState(false);
   const stale =
     !!intent &&
-    (intent.preview.sequence !== data.sequence + 1 || data.asOf >= intent.preview.refreshAt);
+    (expired ||
+      intent.preview.sequence !== data.sequence + 1 ||
+      data.asOf >= intent.preview.refreshAt);
   const [error, setError] = useState<"daily" | "fallback">();
   const cashInput = useRef<HTMLInputElement>(null),
     backupInput = useRef<HTMLInputElement>(null);
@@ -273,6 +282,10 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   useEffect(() => {
     if (!intent) return;
     confirm.current?.focus();
+    const timer = window.setTimeout(
+      () => setExpired(true),
+      Math.max(0, Math.ceil(intent.remaining())),
+    );
     const onEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setIntent(undefined);
@@ -280,7 +293,10 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
       }
     };
     window.addEventListener("keydown", onEscape);
-    return () => window.removeEventListener("keydown", onEscape);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onEscape);
+    };
   }, [intent]);
   async function review(change: Change, trigger: HTMLButtonElement) {
     const parsed = preference.safeParse(change);
@@ -293,6 +309,7 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
     }
     previous.current = trigger;
     const operation = crypto.randomUUID();
+    const elapsed = viewTimer();
     const raw = await refresh(
       {
         action: "preview-spending",
@@ -314,8 +331,11 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
       preview.data.scope === user.scope &&
       preview.data.term === data.term &&
       preview.data.revision === data.revision + 1
-    )
-      setIntent({ change: parsed.data, operation, preview: preview.data });
+    ) {
+      const remaining = () => preview.data.refreshAt - preview.data.asOf - elapsed();
+      setExpired(remaining() <= 0);
+      setIntent({ change: parsed.data, operation, preview: preview.data, remaining });
+    }
   }
   function cancel() {
     setIntent(undefined);
@@ -323,6 +343,10 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   }
   async function save() {
     if (!intent || stale || busy) return;
+    if (intent.remaining() <= 0) {
+      setExpired(true);
+      return;
+    }
     const { change, operation } = intent;
     setIntent(undefined);
     await refresh(
@@ -525,8 +549,8 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
             {stale && (
               <p role="alert">
                 {tr
-                  ? "Kullanım değişti. Vazgeçip yeniden inceleyin."
-                  : "Usage changed. Cancel and review again."}
+                  ? "Önizleme artık geçerli değil. Vazgeçip yeniden inceleyin."
+                  : "This preview is no longer valid. Cancel and review again."}
               </p>
             )}
             <p>

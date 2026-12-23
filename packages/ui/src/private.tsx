@@ -113,7 +113,7 @@ async function send(path: "account" | "staff", body: Action) {
   return result.data;
 }
 // Start before sending so a slow response can only shorten a server deadline.
-function viewTimer() {
+export function viewTimer() {
   const start = performance.now();
   const wall = Date.now();
   return () => Math.max(performance.now() - start, Date.now() - wall);

@@ -108,6 +108,8 @@ The [comparison tests](../../tests/individual.ts) reproduce the additional local
 | Clean checkout · `a5084c4` | Rebuilt all five applications, checked the six web artifacts with `pnpm check:preview` and ran `node tools/customer-preview.mjs --check` in English and Turkish. | PASS |
 | [GitHub validation](https://github.com/HodeTech/relavium-portal/actions/runs/51208811476) · `a5084c4` | An early timeout was misreported as a surviving browser directory before the probe reached the deliberate timeout. | FAIL |
 | [Browser probe](../../tools/web-probe.mjs) · local follow-up | Kept the 30-second outer deadline and allowed 15 seconds for cold launch. `pnpm test:stack` exercised the deliberate timeout. A simulated launch timeout propagated unchanged and its temporary directory was removed. | PASS |
+| [Hosted validation](https://github.com/HodeTech/relavium-portal/actions/runs/51209335387) · `b777f4c` | Validate and package passed after the probe correction. The local `pnpm run ci` and clean preview also passed. | PASS |
+| [Preview expiry](../../tools/accounts.mjs) · follow-up | `pnpm test:accounts` covered a short preview without a new view at 320 px in both languages. Confirmation started enabled, expired locally and worked again with fresh consent. | PASS |
 | Separate [Redis check](../runbooks/development-environment.md#reproduce-locally) | Verified the pinned source hash and built both targets with one make invocation. Used `--portfolio` for cold recovery, the 2,500-account $1,250 alert and continued enrollment. | PASS |
 | Real providers, payments, live delivery and automatic intervention | Existing [entry gates](entry-review.md) and R5-00 still apply. | BLOCKED |
 
