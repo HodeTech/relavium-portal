@@ -21,7 +21,7 @@ export type Frame =
 export type Host = { signal: AbortSignal; emit: (frame: Frame) => void };
 export type Outcome =
   | View
-  | { state: "lookup"; id: Address }
+  | { state: "lookup" | "interrupted" | "timeout"; id: Address }
   | { state: "denied" | "cancelled" | "expired" | "busy" | "unavailable" };
 export type Submission = {
   attempt: string;
@@ -110,6 +110,7 @@ type AttemptResult = { value: Outcome; replace?: string };
 class Coordination {
   readonly tail = new Map<string, Promise<void>>();
   readonly pending = new Map<string, () => void>();
+  readonly active = new Set<string>();
   readonly checking = new Set<string>();
 }
 const coordinators = new WeakMap<Fleet, Coordination>();
@@ -127,7 +128,7 @@ export class Dispatch {
   }
   #sample(s: Sample) {
     try {
-      this.observe(s);
+      void Promise.resolve(this.observe(s)).catch(never);
     } catch {
       /* Independent local observation. */
     }
@@ -180,8 +181,7 @@ export class Dispatch {
         if ("usage" in first.value && first.value.usage)
           emit(host, { event: "usage", view: structuredClone(first.value) });
         const second = await this.#attempt(call, first.replace);
-        if ("attempt" in second.value || second.value.state === "lookup")
-          return delivery(host, second.value);
+        if ("attempt" in second.value || "id" in second.value) return delivery(host, second.value);
         emit(host, { event: "terminal", status: first.value.state });
         return first.value;
       }
@@ -194,15 +194,12 @@ export class Dispatch {
     const { r, signal } = c;
     const id = { scope: r.scope, operation: r.operation, attempt: `a-${crypto.randomUUID()}` };
     const queued = this.time();
+    const wait = deadline(signal, Math.max(0, c.until - queued));
     try {
       if (signal.aborted) return { value: { state: "cancelled" } };
-      const permit = await this.authority.prepare(
-        c.token,
-        r,
-        c.body.length,
-        id.attempt,
-        c.until,
-        previous,
+      const permit = await bounded(
+        this.authority.prepare(c.token, r, c.body.length, id.attempt, c.until, previous),
+        wait.signal,
       );
       const t = permit.ticket;
       const slot = await this.scheduler.acquire(
@@ -221,7 +218,7 @@ export class Dispatch {
         (wait) => emit(c.host, { event: "waiting", wait }),
       );
       if (typeof slot === "string") return { value: { state: slot } };
-      const wait = deadline(signal, Math.max(0, c.until - this.time()));
+
       let leave: () => void = never;
       let armed = false;
       let started = false;
@@ -241,15 +238,17 @@ export class Dispatch {
         armed = true;
         await permit.hold();
         wait.signal.throwIfAborted();
-        if (!(await permit.arm()) || !(await permit.ready())) throw new Error("Denied");
+        const at = (await permit.arm()) ? await permit.ready() : undefined;
+        if (at === undefined) throw new Error("Denied");
         wait.signal.throwIfAborted();
         wait.clear();
-        const timing = { at: this.time(), queueMs, model: t.model };
+        const timing = { at, queueMs, model: t.model };
         const upstream = this.#submission(c, permit, leave);
-        const send = slot.start(upstream.input);
+        const send = slot.start(upstream.input, at);
         if (!send) throw new Error("Not submitted");
         started = true;
-        this.#shared.pending.set(key(id), slot.close);
+        this.#shared.active.add(key(id));
+        this.#shared.pending.set(key(id), slot.reconciled);
         emit(c.host, { event: "ack", id: { ...id }, model: t.model });
         return await this.#finish(c, id, send.reply, upstream, timing);
       } catch {
@@ -266,11 +265,15 @@ export class Dispatch {
         return { value: { state: signal.aborted ? "cancelled" : "denied" } };
       } finally {
         wait.clear();
+        this.#shared.active.delete(key(id));
         if (!started) slot.close();
         leave();
       }
     } catch {
-      return { value: { state: "denied" } };
+      if (c.host.signal.aborted) return { value: { state: "cancelled" } };
+      return { value: { state: wait.signal.aborted ? "expired" : "denied" } };
+    } finally {
+      wait.clear();
     }
   }
   #submission(c: Call, a: Admission, leave: () => void) {
@@ -344,18 +347,28 @@ export class Dispatch {
       if (proof.state === "void" && p.accepted) throw new Error("Conflicting evidence");
       await this.authority.record(id, proof);
       this.#release(id);
-      const value = await this.authority.status(c.token, id);
       if (proof.state === "void") {
         result = proof.reason === "throttle" ? "throttle" : "supplier";
+        const value = await this.authority.status(c.token, id);
         return { value, replace: id.attempt };
       }
       output = proof.actual.output;
+      if (finished >= r.deadline) {
+        result = "timeout";
+        return { value: { state: "timeout", id } };
+      }
+      if (proof.outcome === "success" && output > 0 && p.first === undefined) {
+        result = "interrupted";
+        return { value: { state: "interrupted", id } };
+      }
       result =
         proof.outcome === "success" ? "ok" : proof.outcome === "cancelled" ? "cancel" : "supplier";
+      const value = await this.authority.status(c.token, id);
       return proof.safeFailure && p.first === undefined
         ? { value, replace: id.attempt }
         : { value };
     } catch {
+      if (result !== "uncertain") return { value: lookup(id) };
       if (this.time() >= r.deadline || (signal.aborted && !c.host.signal.aborted))
         result = "timeout";
       else if (p.first !== undefined) result = "interrupted";
@@ -394,6 +407,7 @@ export class Dispatch {
   async poll(token: string, raw: unknown, cancel: boolean, host: Host): Promise<Outcome> {
     const id = address.safeParse(raw).data;
     if (!id || this.#shared.checking.has(key(id))) return { state: "denied" };
+    if (this.#shared.active.has(key(id))) return this.status(token, id);
     this.#shared.checking.add(key(id));
     const timer = deadline(host.signal, 30000);
     let active = false,

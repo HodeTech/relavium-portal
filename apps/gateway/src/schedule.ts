@@ -51,8 +51,9 @@ export type Transport<I, O> = (
   feedback: (cause: Feedback, delayMs?: number) => void,
 ) => Promise<O>;
 type Lease<I, O> = {
-  start(input: I): { reply: Promise<O> } | undefined;
+  start(input: I, dispatchAt?: number): { reply: Promise<O> } | undefined;
   close(): void;
+  reconciled(): void;
 };
 type Ticket<I, O> = Lease<I, O> | "cancelled" | "expired" | "unavailable" | "busy";
 type Usage = { tokens: number; sent?: number };
@@ -259,7 +260,10 @@ export class Scheduler<I, O> {
     count(1);
     let closed = false;
     let running = false;
+    let released = false;
     const release = () => {
+      if (released) return;
+      released = true;
       p.active--;
       count(-1);
       this.tick();
@@ -286,10 +290,11 @@ export class Scheduler<I, O> {
     };
     t.signal.addEventListener("abort", close, { once: true });
     return {
-      start: (input) => {
+      start: (input, dispatchAt) => {
         const now = this.#now();
         if (
           now === undefined ||
+          (dispatchAt !== undefined && dispatchAt !== now) ||
           closed ||
           unit.sent !== undefined ||
           !key ||
@@ -317,6 +322,11 @@ export class Scheduler<I, O> {
         return { reply: send() };
       },
       close,
+      // Only a verified terminal receipt can free an abandoned transport early.
+      reconciled: () => {
+        close();
+        release();
+      },
     };
   }
 }

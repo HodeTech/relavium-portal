@@ -38,13 +38,21 @@ const success = (input = 1, output = 1): Report => ({
   actual: { ...counts(input), output },
   outcome: "success",
 });
-function state() {
+function state(cacheProfile: boolean) {
   const source = candidate(11);
   const rules = deployments();
+  source.revision = 101;
+  rules.revision = cacheProfile ? 103 : 102;
   for (const m of source.models) if (m.id === "terra") m.media = true;
   for (const route of rules.routes) {
     if (route.model.id === "terra") route.model.media = true;
     route.checks.quota = 24;
+    if (cacheProfile)
+      for (const rate of route.rates) {
+        rate.revision = 2;
+        rate.provider.input = 2;
+        rate.provider.cacheWrite = 3;
+      }
   }
   return promote(approve({ ...receive(undefined, source, 1), rules }));
 }
@@ -66,10 +74,13 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
   const receipts = env.service(token, "receipts");
   await account.record(scope, "open", term(plan, time()));
   await writer.repair(scope);
-  const s = state();
+  const s = state(name === "cost");
   assert(s.active);
   const profile: Profile = {
     state: s,
+    readbackRelease: s.active.release,
+    readbackVersion: s.version,
+    series: () => "local",
     checked: time(),
     readbackUntil: time() + 300000,
     country: "DE",
@@ -211,6 +222,16 @@ async function lifecycle(env: Setup) {
   assert.deepEqual(await run("wrong-region", { region: "us" }), denied);
   assert.deepEqual(await run("unpriced", { offer: "sonnet", access: "extra" }), denied);
   assert.deepEqual(await run("features", { format: "image" }), denied);
+  assert.deepEqual(await run("spoof", { series: "other" }), denied);
+  profile.readbackRelease++;
+  assert.deepEqual(await run("old-readback"), denied);
+  profile.readbackRelease--;
+  profile.readbackVersion++;
+  assert.deepEqual(await run("unmatched"), denied);
+  profile.readbackVersion--;
+  profile.readbackUntil = env.time();
+  assert.deepEqual(await run("expired-readback"), denied);
+  profile.readbackUntil += 300000;
   profile.country = "US";
   assert.deepEqual(await run("territory"), denied);
   profile.country = "DE";
@@ -289,29 +310,58 @@ async function lifecycle(env: Setup) {
 }
 async function parallel(env: Setup) {
   const g = await setup(env, "parallel", "Pro");
+  const devices = [g.token, `${g.token}-other`];
+  for (let i = 2; i < 6; i++) {
+    const id = `${g.token}-${i}`;
+    await env.root`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values(${id},${g.token},${id},now()+interval '1 hour',now(),now())`;
+    await env.root`insert into identity.connection(principal,label,challenge,proof,session_id) values(${g.token},'sample',gen_random_uuid(),gen_random_uuid()::text::bytea,${id})`;
+    devices.push(id);
+  }
+  const full = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<void>();
   let active = 0;
   g.actions.send = async (x) => {
     await x.accepted();
     if (++active === 15) ready.resolve();
+    if (active === 20) full.resolve();
     await gate.promise;
+    x.outputBytes(Uint8Array.of(23));
     return success();
   };
   const started = env.time();
   const batch = Promise.all(
-    Array.from({ length: 15 }, (_, i) =>
-      g.run(`parallel-${i}`, {}, 1, g.host, i % 2 ? g.token : `${g.token}-other`),
-    ),
+    Array.from({ length: 15 }, (_, i) => g.run(`parallel-${i}`, {}, 1, g.host, devices[i % 6])),
   );
   await Promise.race([ready.promise, batch.then(() => assert.fail("no concurrency"))]);
   const book = await g.book();
   assert.equal(book.attempts.size, 15);
   assert.equal(windows(book, started).five?.reset, Math.floor(started / 1000) * 1000 + 18000000);
   assert.equal(windows(book, started).five?.held, 60);
+  assert.equal(new Set(Array.from(book.attempts.values(), (a) => a.request.device)).size, 6);
+  const extra = Promise.all(
+    devices.slice(0, 5).map((token, i) => g.run(`burst-${i}`, {}, 1, g.host, token)),
+  );
+  await Promise.race([full.promise, extra.then(() => assert.fail("expected peak capacity"))]);
+  const cancel = controller();
+  const waiting = await g.run(
+    "over-peak",
+    {},
+    1,
+    {
+      signal: cancel.signal,
+      emit: (f) => {
+        if (f.event === "waiting") cancel.abort();
+      },
+    },
+    devices[5],
+  );
+  assert.equal(waiting.state, "cancelled");
+  assert.equal((await g.book()).attempts.size, 20);
   gate.resolve();
+  assert((await extra).every((o) => o.state === "success"));
   assert((await batch).every((o) => o.state === "success"));
-  assert.equal(windows(await g.book(), started).five?.used, 60);
+  assert.equal(windows(await g.book(), started).five?.used, 80);
 }
 async function funding(g: Lab, at: number) {
   await g.receipts.record(g.scope, "fund", purchase("lot", "5.000000", at));
@@ -338,6 +388,7 @@ async function fallback(env: Setup) {
       return send(x);
     }
     await x.accepted();
+    x.outputBytes(Uint8Array.of(23));
     return success();
   };
   const safe = view(await g.run("alternate", { ...opts, alternatives: ["sonnet", "luna"] }));
@@ -359,6 +410,7 @@ async function fallback(env: Setup) {
         receipt: "billed-failure",
         actual: counts(1),
       };
+    x.outputBytes(Uint8Array.of(23));
     return success();
   };
   const fallback = { ...opts, alternatives: ["sonnet"] };
@@ -404,6 +456,8 @@ export async function gatewaySuite(env: Setup) {
     interruption,
     localClient,
     authorityChanges,
+    recoveryEdges,
+    missingEvidence,
   ]) {
     await run(env);
     await env.disconnect();
@@ -483,6 +537,12 @@ async function media(env: Setup) {
   assert.equal((await g.book()).operations.get("cancel-job")?.actual?.provider, 7);
   assert.equal(g.samples.filter((s) => s.result === "completed").length, 1);
   assert.equal(g.sends.length, 2);
+  const monitor = observations(Math.floor(env.time() / 60000) * 60000, () => true);
+  for (const sample of g.samples) monitor.observe(sample);
+  const { internal, observation } = monitor.close(env.time() + 60000);
+  assert.equal(internal.accepted, 2);
+  assert.equal(internal.completed, 1);
+  assert.equal(observation.counts.ok, 0);
   assert(view(await g.run("recover-job", request)).pending);
 }
 async function cacheAndInvoice(env: Setup) {
@@ -491,10 +551,10 @@ async function cacheAndInvoice(env: Setup) {
   const day = 86400000,
     start = Math.floor(env.time() / day) * day;
   const lines = [];
-  const base = { deployment: "demo-haiku-11", revision: 1, region: "eu" };
-  const costs = [2053, 4101, 2053, 4101, 4101];
+  const base = { deployment: "demo-haiku-11", revision: 2, region: "eu" };
+  const costs = [4101, 6149, 2053, 6149, 4101];
   for (const [index, kind] of (
-    ["input", "cacheWrite", "cacheRead", "cacheWrite", "cacheWrite"] as const
+    ["input", "cacheWrite", "cacheRead", "cacheWrite", "input"] as const
   ).entries()) {
     if (index === 3) {
       env.advance(301000);
@@ -508,6 +568,7 @@ async function cacheAndInvoice(env: Setup) {
     g.actions.send = async (x) => {
       assert.equal(x.cache, index === 0 ? "off" : "5m");
       await x.accepted();
+      x.outputBytes(Uint8Array.of(23));
       return { state: "settled", outcome: "success", actual: usage, receipt };
     };
     const v = view(
@@ -518,6 +579,20 @@ async function cacheAndInvoice(env: Setup) {
     lines.push({ ...base, operation, attempt: v.attempt, receipt, usage, providerMicroUSD });
   }
   assert.equal((await g.run("unsupported", { cache: "5m", offer: "luna" })).state, "denied");
+  const qualified = g.profile.state;
+  for (const field of ["cacheWrite", "cacheRead"] as const) {
+    const broken = structuredClone(qualified);
+    const rate = broken.rules?.routes.find((r) => r.model.id === "haiku")?.rates[0];
+    assert(rate);
+    Reflect.deleteProperty(rate.provider, field);
+    g.profile.state = broken;
+    assert.equal(
+      (await g.run(`missing-${field.toLowerCase()}`, { cache: "5m" }, 2048)).state,
+      "denied",
+    );
+    g.profile.state = qualified;
+  }
+  assert.equal(g.sends.length, 5);
   const bill = { ...base, reference: "round", providerMicroUSD: 20000, precision: "cent" };
   const body = {
     scope: g.scope,
@@ -528,9 +603,11 @@ async function cacheAndInvoice(env: Setup) {
     invoices: [bill],
   };
   const run = (raw: unknown) => nightly(g.writer, g.scope, raw);
+  await assert.rejects(run(body), /cutoff/);
+  env.advance(start + day - env.time());
   const report = await run(body);
   assert.deepEqual(report.findings, []);
-  assert.equal(report.comparisons[0]?.rounding, 3591);
+  assert.equal(report.comparisons[0]?.rounding, -2553);
   assert.deepEqual(await run(body), report);
   const before = await g.book();
   assert.equal((await run({ ...body, lines: [] })).findings.length, 5);
@@ -735,6 +812,7 @@ async function interruption(env: Setup) {
   const after = controller();
   g.actions.send = async (x) => {
     await x.accepted();
+    x.outputBytes(Uint8Array.of(23));
     return success();
   };
   const settled = view(
@@ -808,7 +886,11 @@ async function authorityChanges(env: Setup) {
   assert.equal((await g.run("no-key", { policy: 2 })).state, "void");
   assert.equal((await g.book()).operations.get("no-key")?.status, "void");
   assert.equal(g.sends.length, 1);
-  install(g.scheduler, { ...handles, revision: 3 }, () => async () => success());
+  install(g.scheduler, { ...handles, revision: 3 }, () => async (_, x) => {
+    await x.accepted();
+    x.outputBytes(Uint8Array.of(1));
+    return success();
+  });
   assert.equal((await g.run("renewed", { policy: 2 })).state, "success");
   const original = g.access.prepare;
   let change = async () => {
@@ -836,4 +918,152 @@ async function authorityChanges(env: Setup) {
     (await g.gateway.status(g.token, { scope: g.scope, operation: "renewed" })).state,
     "denied",
   );
+}
+
+async function recoveryEdges(env: Setup) {
+  const g = await setup(env, "recovery");
+  g.scheduler.capacity(false);
+  const until = env.time() + 100;
+  const lease = await g.access.prepare(g.token, g.request("abandoned"), 1, "unused", until, null);
+  await lease.hold();
+  env.advance(100);
+  const id = { scope: g.scope, operation: "abandoned", attempt: "unused" };
+  assert.equal((await g.gateway.status(g.token, id)).state, "cancelled");
+  const seq = (await g.book()).seq;
+  assert.equal((await g.gateway.status(g.token, id)).state, "cancelled");
+  assert.equal((await g.book()).seq, seq);
+  const prepare = g.access.prepare;
+  g.access.prepare = async (...args) => {
+    const a = await prepare(...args);
+    return {
+      ...a,
+      ready: async () => {
+        const at = await a.ready();
+        env.advance(1);
+        return at;
+      },
+    };
+  };
+  assert.equal((await g.run("drift")).state, "denied");
+  assert.equal((await g.book()).operations.get("drift")?.status, "void");
+  assert.equal(g.sends.length, 0);
+  const cancel = controller();
+  g.access.prepare = () => new Promise(() => {});
+  const preparing = g.run("stop", {}, 1, { ...g.host, signal: cancel.signal });
+  cancel.abort();
+  assert.equal((await preparing).state, "cancelled");
+  g.access.prepare = prepare;
+  const blocked = Promise.withResolvers<Result>();
+  const begun = Promise.withResolvers<void>();
+  const abort = controller();
+  g.actions.send = async (x) => {
+    await x.accepted();
+    begun.resolve();
+    return blocked.promise;
+  };
+  const active = g.run("blocked", {}, 1, { ...g.host, signal: abort.signal });
+  await Promise.race([begun.promise, active.then(() => assert.fail("missing accepted stream"))]);
+  const ack = g.frames.find((f) => f.event === "ack");
+  assert(ack);
+  g.actions.control = async () => success();
+  assert.equal((await g.gateway.poll(g.token, ack.id, true, g.host)).state, "sent");
+  abort.abort();
+  assert.equal((await active).state, "lookup");
+  assert.equal((await g.gateway.poll(g.token, ack.id, false, g.host)).state, "success");
+  g.actions.send = async () => success();
+  assert.equal((await g.run("no-bytes")).state, "interrupted");
+  assert.equal((await g.book()).operations.get("no-bytes")?.actual?.provider, 4);
+  blocked.resolve(success());
+  g.actions.send = async (x) => {
+    await x.accepted();
+    x.outputBytes(Uint8Array.of(1));
+    env.advance(250);
+    return success();
+  };
+  assert.equal((await g.run("late-proof", { deadline: env.time() + 250 })).state, "timeout");
+  assert.equal((await g.book()).operations.get("late-proof")?.actual?.provider, 4);
+  g.actions.observe = async (sample) => {
+    g.samples.push(sample);
+    throw new Error("offline");
+  };
+  const status = g.access.status;
+  g.access.status = async () => {
+    throw new Error("revoked view");
+  };
+  assert.equal((await g.run("lost-view")).state, "lookup");
+  assert.equal(g.samples.at(-1)?.result, "ok");
+  g.access.status = status;
+  assert.equal(
+    (await g.gateway.status(g.token, { scope: g.scope, operation: "lost-view" })).state,
+    "success",
+  );
+}
+async function missingEvidence(env: Setup) {
+  const g = await setup(env, "late-report");
+  const day = 86400000,
+    start = Math.floor(env.time() / day) * day;
+  await funding(g, env.time());
+  g.actions.send = async (x) => {
+    await x.accepted();
+    throw new Error("lost");
+  };
+  const pending = await g.run("paid-late", {
+    offer: "sonnet",
+    access: "extra",
+    policy: 3,
+    maxUSD: "1.000000",
+  });
+  assert(pending.state === "lookup");
+  const input = {
+    scope: g.scope,
+    start,
+    asOf: start + day,
+    export: "incomplete",
+    lines: [],
+    invoices: [],
+  };
+  env.advance(start + day - env.time());
+  const before = await nightly(g.writer, g.scope, input);
+  assert.equal(before.exposure, 4);
+  assert.equal(before.findings[0]?.reason, "pending");
+  const receipt = {
+    state: "settled",
+    actual: { ...counts(1), output: 1 },
+    receipt: "late",
+    outcome: "success",
+  } as const;
+  g.actions.control = async () => receipt;
+  assert.equal((await g.gateway.poll(g.token, pending.id, false, g.host)).state, "success");
+  const correction = env.service(person("late-report"), "correct");
+  await correction.record(g.scope, "fix", {
+    type: "correct",
+    attempt: pending.id.attempt,
+    reason: "meter-error",
+    verifiedOvercharge: "0.000001",
+    amountUSD: "0.000001",
+    lot: "lot",
+  });
+  env.advance(1);
+  assert.deepEqual(await nightly(g.writer, g.scope, input), before);
+  const base = { deployment: "demo-sonnet-11", region: "eu", revision: 1, providerMicroUSD: 4 };
+  const next = {
+    ...input,
+    export: "final",
+    asOf: env.time(),
+    lines: [
+      {
+        ...base,
+        receipt: "late",
+        attempt: pending.id.attempt,
+        operation: "paid-late",
+        usage: receipt.actual,
+      },
+    ],
+    invoices: [{ ...base, precision: "microUSD", reference: "complete" }],
+  };
+  const after = await nightly(g.writer, g.scope, next);
+  assert.equal(after.corrections[0]?.restoredTenths, 10);
+  assert.equal(after.exposure, 0);
+  assert.deepEqual(after.findings, []);
+  assert.deepEqual(await nightly(g.writer, g.scope, next), after);
 }

@@ -95,7 +95,7 @@ export type Admission = {
   ticket: Ticket;
   hold(): Promise<void>;
   arm(): Promise<boolean>;
-  ready(): Promise<boolean>;
+  ready(): Promise<number | undefined>;
   abandon(): Promise<void>;
   sent(): Promise<void>;
 };

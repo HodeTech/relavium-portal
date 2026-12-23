@@ -87,8 +87,9 @@ export function meter(client: postgres.Sql, cache: Mirror, fixtureClock?: () => 
   return {
     inspectAt: (owner: string, cutoff: number) =>
       locked(owner, null, "inspect", async (db, s) => {
+        requireThat(time.parse(cutoff) <= (await clock(db)), "cutoff");
         const rows = await db.execute<{ sequence: number; body: string; result: string }>(
-          sql`select sequence,body,result from metering.journal where scope=${s} and (body::jsonb->>'at')::bigint<=${time.parse(cutoff)} order by sequence`,
+          sql`select sequence,body,result from metering.journal where scope=${s} and (body::jsonb->>'at')::bigint<${cutoff} order by sequence`,
         );
         return replay(Array.from(rows)).book;
       }),

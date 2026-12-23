@@ -7,6 +7,7 @@ import {
   report,
   type View,
 } from "@portal/contracts/gateway";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import type postgres from "postgres";
 import { z } from "zod";
@@ -23,6 +24,9 @@ export type Profile = {
   state: State;
   checked: number;
   readbackUntil: number;
+  readbackRelease: number;
+  readbackVersion: number;
+  series: (operation: string) => string;
   country: string;
   data: "eu" | "general" | "regulated" | "unknown";
   allowed: (country: string, route: Route) => boolean;
@@ -36,6 +40,9 @@ function choose(r: Intent, p: Profile, now: number, input: number, previous?: st
   const s = p.state;
   requireThat(
     !p.stopped &&
+      p.series(r.operation) === r.series &&
+      p.readbackRelease === r.release &&
+      p.readbackVersion === r.version &&
       p.data !== "unknown" &&
       fresh(p.checked, now) &&
       now < p.readbackUntil &&
@@ -134,21 +141,28 @@ export function gatewayAuthority(
   profile: (scope: string) => Profile,
 ): Authority {
   const db = drizzle(identity);
-  async function device(token: string, scope: string) {
-    const active = await db.transaction((tx) =>
-      activeDevice(tx, z.string().min(20).max(128).parse(token)),
-    );
-    requireThat(active?.owner.scope === scope, "owner");
-    return z.uuid().parse(active.link.device);
-  }
-  async function authorized(token: string, scope: string) {
+
+  async function read(token: string, scope: string) {
     return db.transaction(async (tx) => {
+      await tx.execute(sql`set local lock_timeout='2s'`);
+      await tx.execute(sql`set local statement_timeout='3s'`);
       const active = await activeDevice(tx, z.string().min(20).max(128).parse(token));
       requireThat(active?.owner.scope === scope, "owner");
       const owner = z.uuid().parse(active.link.device);
       const { book } = await history(tx, scope, z.string().parse(active.link.session_id));
       return { owner, book };
     });
+  }
+  async function authorized(token: string, scope: string) {
+    const state = await read(token, scope);
+    if (
+      !Array.from(state.book.attempts.values()).some(
+        (a) => a.status === "reserved" && a.request.expires <= clock(),
+      )
+    )
+      return state;
+    await writer.repair(scope);
+    return read(token, scope);
   }
   const record = (scope: string, value: unknown) =>
     writer.record(scope, `g-${crypto.randomUUID()}`, value);
@@ -184,12 +198,6 @@ export function gatewayAuthority(
       const r = intent.parse(request);
       const { scope, operation, policy, series, maxUSD } = r;
       const { owner, book } = await authorized(token, scope);
-      if (
-        Array.from(book.attempts.values()).some(
-          (a) => a.status === "reserved" && a.request.expires <= clock(),
-        )
-      )
-        await writer.repair(scope);
       const prior = book.operations.get(operation);
       requireThat(
         (prior?.request.attempt ?? null) === previous &&
@@ -227,7 +235,7 @@ export function gatewayAuthority(
       };
       async function check() {
         requireThat(
-          (await device(token, scope)) === owner &&
+          (await read(token, scope)).owner === owner &&
             clock() < until &&
             JSON.stringify(chosen) === JSON.stringify(binding()),
           "stale",
@@ -256,15 +264,15 @@ export function gatewayAuthority(
           const { owner: acting, book: b } = await authorized(token, scope);
           const a = b.attempts.get(attempt);
           // A delayed commit cannot move the dispatch over a reset, rate or session boundary.
-          return (
-            acting === owner &&
+          return acting === owner &&
             a?.status === "unknown" &&
             a.candidate === clock() &&
             current(b).id === term &&
             !b.incident &&
             b.policy.revision === policy &&
             JSON.stringify(chosen) === JSON.stringify(binding())
-          );
+            ? a.candidate
+            : undefined;
         },
         async abandon() {
           const a = (await writer.inspect(scope)).attempts.get(attempt);
