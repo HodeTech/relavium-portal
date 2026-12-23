@@ -25,7 +25,8 @@ export async function withChromium(check) {
       handleSIGINT: false,
       handleSIGTERM: false,
       handleSIGHUP: false,
-      timeout: 8000,
+      // Allow a cold Chrome start on the hosted runner within the 30s probe deadline.
+      timeout: 15000,
     });
     if (interrupted) throw new Error("Interrupted during browser launch");
     await check(browser, home);

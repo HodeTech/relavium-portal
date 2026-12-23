@@ -22,5 +22,9 @@ const probe = withChromium(async (browser, home) => {
   scratch = home;
   await page.getByText("missing control").waitFor({ timeout: 50 });
 });
-await assert.rejects(probe, { name: "TimeoutError" });
-assert.ok(scratch && !existsSync(scratch), "Browser scratch directory survived cleanup");
+await assert.rejects(probe, (error) => {
+  // Only the deliberate missing-control timeout exercises cleanup on failure.
+  if (scratch === undefined) throw error;
+  return error.name === "TimeoutError";
+});
+assert.ok(!existsSync(scratch), "Browser scratch directory survived cleanup");
