@@ -126,15 +126,17 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Checkout, payment events and purchases](p06-checkout.md)** · 7 tasks
 
+Portal engineering · started 2026-12-25 under [ADR-0018](../decisions/0018-isolated-checkout.md).
+
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | Planned | [Local inputs](p06-checkout.md#work-and-acceptance) · verify P00-02 and P00-07 before external testing. |
-| [P06-02 Define the billing profile and prices](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | P06-01, P02-02 | Planned | — |
-| [P06-03 Process payment outcomes once](p06-checkout.md#p06-03-process-payment-outcomes-once) | P06-01 | Planned | — |
-| [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | Planned | — |
-| [P06-05 Accept manual top-ups](p06-checkout.md#p06-05-accept-manual-top-ups) | P06-02, P06-03, P04-04 | Planned | — |
-| [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | Planned | — |
-| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | Planned | — |
+| [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | In progress | [Local inputs](p06-checkout.md#work-and-acceptance) · verify P00-02 and P00-07 before external testing. |
+| [P06-02 Define the billing profile and prices](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | P06-01, P02-02 | In progress | Portal · isolated implementation in progress. |
+| [P06-03 Process payment outcomes once](p06-checkout.md#p06-03-process-payment-outcomes-once) | P06-01 | In progress | Portal · isolated implementation in progress. |
+| [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | In progress | Portal · isolated implementation in progress. |
+| [P06-05 Accept manual top-ups](p06-checkout.md#p06-05-accept-manual-top-ups) | P06-02, P06-03, P04-04 | In progress | Portal · isolated implementation in progress. |
+| [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | In progress | Portal · isolated implementation in progress. |
+| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | Portal · isolated implementation in progress. |
 
 ## P07
 
