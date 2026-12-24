@@ -37,9 +37,12 @@ const order = z.object({
   quote,
   payment: z.uuid(),
   state: status,
+  authorized: z.coerce.number().int().positive(),
+  observed: z.coerce.number().int().positive().nullable(),
   captured: z.coerce.number().int().positive().nullable(),
   serial: z.int(),
   disputed: z.boolean(),
+  deferred: z.boolean(),
 });
 export type Order = z.infer<typeof order>;
 export type Context = {
@@ -73,7 +76,7 @@ export function transactions(
     sid: string | null,
     work: (ctx: Context) => Promise<T>,
   ) {
-    z.uuid().parse(scope);
+    scope = z.uuid().toLowerCase().parse(scope);
     return pools[action].transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
@@ -99,15 +102,19 @@ export function transactions(
         history,
         prices: prices(),
       };
-      let refunds = 0;
+      const refunded = new Set<string>();
       for (const e of history.prior.values())
         if (
           e.input.type === "purchase" &&
           e.input.source === "automatic" &&
           book.lots.get(e.input.lot)?.refunded
         )
-          refunds++;
-      if (refunds > s.refunds || (s.recharge && lifecycle(book, s, now).ended)) {
+          refunded.add(e.input.lot);
+      const refunds = refunded.size;
+      const { ended } = lifecycle(book, s, now);
+      const retire = ended && current(book).plan === "Free" && s.paidTerm !== null;
+      if (refunds > s.refunds || (s.recharge && ended) || retire) {
+        if (retire) s.paidTerm = null;
         s.recharge = null;
         s.armed = false;
         s.preview = null;
@@ -235,7 +242,7 @@ export async function reserve(ctx: Context, q: Order["quote"], c?: CheckoutActio
   s.preview = null;
   await save(ctx, c);
   await db.execute(
-    sql`insert into checkout.orders(scope,id,sequence,payment,quote) values(${scope},${q.id},${s.revision},${payment},${JSON.stringify(q)}::jsonb)`,
+    sql`insert into checkout.orders(scope,id,sequence,payment,authorized,quote) values(${scope},${q.id},${s.revision},${payment},${ctx.now},${JSON.stringify(q)}::jsonb)`,
   );
   return q.id;
 }

@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { current, requireThat, time } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
+import { anniversary } from "../ledger/windows.ts";
 import { above, ready } from "./policy.ts";
 import { type Context, type Order, save } from "./store.ts";
 
@@ -78,19 +79,24 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
   const q = r.quote;
   const e = outcome.parse(raw);
   requireThat(JSON.stringify(e.intent) === JSON.stringify(instruction(r)), "match");
-  requireThat(!e.captured || (e.captured >= q.created && e.captured <= now), "time");
+  requireThat(!e.captured || (e.captured >= r.authorized && e.captured <= now), "time");
   const body = JSON.stringify(e);
   const inserted = await db.execute(
     sql`insert into checkout.evidence(scope,event,id,body) values(${scope},${e.event},${q.id},${body}::jsonb) on conflict do nothing`,
   );
+  let collision = false;
   if (!inserted.count) {
     const [same] = await db.execute(
       sql`select 1 from checkout.evidence where scope=${scope} and event=${e.event} and body=${body}::jsonb`,
     );
-    requireThat(same, "event");
+    collision = !same;
   }
   if (r.state !== "pending" && r.state !== "review") {
-    if (e.state !== "unknown" && (r.state !== e.state || r.captured !== e.captured)) {
+    if (
+      collision ||
+      r.disputed ||
+      (e.state !== "unknown" && (r.state !== e.state || r.captured !== e.captured))
+    ) {
       await db.execute(
         sql`update checkout.orders set disputed=true where scope=${scope} and id=${q.id}`,
       );
@@ -102,15 +108,25 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
     e.state === "paid" &&
     q.item.kind === "subscription" &&
     (!ready(book, now, q.item) || current(book).id !== q.term);
-  const result = e.state === "unknown" || e.serial <= r.serial || blocked ? "review" : e.state;
-  // Blocked postings keep their previous high-water mark so the same paid
-  // record can be retried once competing ledger reservations are closed.
-  const serial = blocked ? r.serial : Math.max(r.serial, e.serial);
+  // A known capture fences every older or contradictory final, even while
+  // an open reservation temporarily prevents posting the paid term.
+  const serial = Math.max(r.serial, e.serial);
+  const observed = r.observed ?? e.captured;
+  const matches = observed === e.captured;
+  const retry = r.deferred && matches && e.state === "paid";
+  const stale = e.serial < r.serial || (e.serial === r.serial && !retry);
+  const held = collision || !matches || stale || e.state === "unknown";
+  const deferred = e.serial < r.serial ? r.deferred : blocked && !held;
+  const result = held || blocked ? "review" : e.state;
   if (result === "paid" && e.captured !== null) {
     await post(ctx, r, e.captured);
+    if (q.item.kind === "subscription") {
+      const t = current(book);
+      s.paidTerm = { id: t.id, end: anniversary(t.anchor, t.months) };
+    }
     if (above(book, s)) s.armed = true;
   }
-  await db.execute(sql`update checkout.orders set state=${result},serial=${serial},captured=${result === "paid" ? e.captured : null}
+  await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},captured=${result === "paid" ? e.captured : null}
  where scope=${scope} and id=${q.id}`);
   if (result !== "review") {
     if (result === "paid" || q.item.kind === "automatic")

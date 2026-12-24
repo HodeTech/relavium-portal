@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { environment } from "./environment.ts";
+
+const proofFile = () => join(environment().socket, "merchant-fixture");
+
 import type postgres from "postgres";
 import { charge } from "../apps/api/src/checkout/policy.ts";
 import { checkout } from "../apps/api/src/checkout/service.ts";
@@ -110,6 +116,7 @@ async function outcomes(l: Lab, root: postgres.Sql) {
   l.rates.taxBps = 5;
   await assert.rejects(submit({ kind: "confirm", order: q.id, consent: "pay-usd" }));
   l.rates.taxBps = 0;
+  l.advance(1000);
   const pay = l.action({ kind: "confirm", order: q.id, consent: "pay-usd" }, q.revision);
   rail.interrupted = true;
   await assert.rejects(service.customer(sid, pay), /lost acknowledgement/);
@@ -120,6 +127,8 @@ async function outcomes(l: Lab, root: postgres.Sql) {
   await assert.rejects(preview(manual));
   assert.equal(await service.poll(scope, q.id), "pending");
   assert.equal((await usage.inspect(scope)).lots.size, 0);
+  rail.event(q.id, "paid", q.created);
+  await assert.rejects(service.poll(scope, q.id), /time/);
   const unknown = rail.event(q.id, "unknown", clock(), 2);
   assert.equal(await service.poll(scope, q.id), "review");
   const paid = rail.event(q.id, "paid", clock(), 1);
@@ -136,8 +145,10 @@ async function outcomes(l: Lab, root: postgres.Sql) {
     rail.records.set(q.id, { ...success, intent: { ...success.intent, ...change } });
     await assert.rejects(service.poll(scope, q.id));
   }
-  rail.records.set(q.id, { ...success, event: unknown.event });
-  await assert.rejects(service.poll(scope, q.id), /event/);
+  rail.records.set(q.id, { ...success, event: unknown.event, serial: 2 });
+  assert.equal(await service.poll(scope, q.id), "review");
+  rail.event(q.id, "paid", clock(), 2);
+  for (let i = 0; i < 2; i++) assert.equal(await service.poll(scope, q.id), "review");
   rail.records.set(q.id, success);
   l.advance(5000);
   // Fail after the journal append. All dependent rows must roll back.
@@ -175,7 +186,7 @@ async function outcomes(l: Lab, root: postgres.Sql) {
   rail.interrupted = true;
   await assert.rejects(service.deliver(scope));
   rail.interrupted = false;
-  await service.deliver(scope);
+  await service.deliver(scope.toUpperCase());
   assert.equal(rail.notices.size, 1);
   assert.equal(
     rail.notices.get(`${scope}/${q.id}`)?.link,
@@ -198,7 +209,7 @@ async function planMatrix(setup: Setup, foreign: string) {
           await service.poll(scope, aborted.id);
           assert.equal((await usage.inspect(scope)).term?.plan, "Free");
         }
-        const q = await l.pay(item);
+        const q = n === 1 ? await blockedCapture(l, setup.root, item) : await l.pay(item);
         assert.equal(
           q.total,
           Number([1000, 2000, 5000, 10000, 20000][Math.floor((n - 1) / 2)]) *
@@ -222,6 +233,8 @@ async function planMatrix(setup: Setup, foreign: string) {
         assert(end);
         if (n === 1) await service.cancellation(scope, `paid-${q.id}`);
         l.advance(end - l.clock());
+        if (n <= 2)
+          await l.plans.record(scope, "return", { ...term("Free", l.clock()), term: "returned" });
         const state = await read();
         if (n === 1) assert.equal(state.recharge, null);
         else {
@@ -297,6 +310,32 @@ async function automatic(l: Lab, root: postgres.Sql) {
   assert.equal(after.recharge, null);
   await submit({ kind: "remove", method: backup });
   assert.equal((await read()).backup, null);
+  l.advance(32 * day);
+  await submit({ kind: "recharge", rule: { ...rule, threshold: 1350 } });
+  const first = rail.sent.get(id);
+  assert(first);
+  await l.funds.record(scope, "retry-refunded", {
+    type: "purchase",
+    source: "automatic",
+    currency: "USD",
+    purpose: "prepaid",
+    amountUSD: "5.000000",
+    lot,
+    origin: `payment-${first.payment}`,
+    issued: clock() - 32 * day,
+  });
+  assert((await read()).recharge);
+  const next = request(String(row.device), "again", 500000, clock(), "manual", 2);
+  await usage.record(scope, "another", next);
+  await usage.record(scope, "send-again", dispatch(next));
+  await usage.record(scope, "bill-again", settle(next));
+  const failure = await service.trigger(scope);
+  assert(failure);
+  rail.event(failure, "declined", clock());
+  assert.equal(await service.poll(scope, failure), "declined");
+  assert.equal(await service.trigger(scope), undefined);
+  await service.deliver(scope);
+  assert.equal(rail.notices.get(`${scope}/${failure}`)?.purpose, "recharge-failed");
 }
 export async function checkoutSuite(setup: Setup) {
   assert.equal(charge(manual, 5).total, 1000);
@@ -315,8 +354,26 @@ export async function checkoutSuite(setup: Setup) {
     const id = await outcomes(lab, setup.root);
     await automatic(lab, setup.root);
     await planMatrix(setup, id);
+    const check = await fixture(setup, "check");
+    try {
+      const { service, scope, rail, clock } = check;
+      const first = await check.order(manual);
+      const decline = rail.event(first.id, "declined", clock());
+      assert.equal(await service.poll(scope, first.id), "declined");
+      const changed = rail.event(first.id, "paid", clock(), 2);
+      rail.records.set(first.id, { ...changed, event: decline.event });
+      assert.equal(await service.poll(scope, first.id), "review");
+      assert((await check.read()).dispute);
+      await assert.rejects(check.preview(manual));
+    } finally {
+      await check.close();
+    }
     const q = await lab.order({ ...manual, cents: 20000 });
     assert.equal((await lab.read()).inFlight?.order, q.id);
+    writeFileSync(proofFile(), JSON.stringify(lab.rail.event(q.id, "paid", lab.clock())), {
+      flag: "wx",
+      mode: 0o600,
+    });
   } finally {
     await lab.close();
   }
@@ -346,26 +403,53 @@ export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "
     await assert.rejects(service.customer("buyer-web", read));
     await session(root, "buyer", "new-browser");
     assert.equal((await service.customer("new-browser", read)).inFlight?.order, id);
-    rail.records.set(id, {
-      event: crypto.randomUUID(),
-      intent: {
-        scope,
-        order: id,
-        payment: String(row.payment),
-        environment: "private",
-        purpose: q.item,
-        currency: "USD",
-        total: q.total,
-        method: q.method,
-      },
-      captured: q.created,
-      state: "paid",
-      serial: 1,
+    await root`update identity.member set active=false where scope=${scope}`;
+    await assert.rejects(service.poll(scope, id));
+    await assert.rejects(service.deliver(scope));
+    await root`update identity.member set active=true where scope=${scope}`;
+    await assert.rejects(service.customer("new-browser", read));
+    await session(root, "buyer", "restored-browser");
+    rail.records.set(id, JSON.parse(readFileSync(proofFile(), "utf8")));
+    for (let i = 0; i < 2; i++) {
+      assert.equal(await service.poll(scope, id), "paid");
+      await service.deliver(scope);
+    }
+    const doc = await service.customer("restored-browser", {
+      ...read,
+      command: { kind: "document", order: id },
     });
-    assert.equal(await service.poll(scope, id), "paid");
-    assert.equal((await service.customer("new-browser", read)).history[0]?.total, 20000);
+    assert.equal(doc.document?.quote.total, 20000);
+    const postings =
+      await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${`paid-${id}`}`;
+    assert.equal(postings.length, 1);
+    assert(rail.notices.has(`${scope}/${id}`));
+    await assert.rejects(r`update checkout.notices set delivered=true where scope=${scope}`);
+    await assert.rejects(r`insert into checkout.orders select * from checkout.orders limit 0`);
     assert.equal(rail.sent.size, 0);
   } finally {
     await Promise.all([a.end(), r.end()]);
   }
+}
+async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
+  const { scope, usage, rail, clock, service } = l;
+  const q = await l.order(item);
+  await assert.rejects(l.submit({ kind: "remove", method: q.method }));
+  const [row] = await root`select device from identity.connection where principal='plan0' limit 1`;
+  assert(row);
+  const r = request(String(row.device), "active", 1, clock());
+  await usage.repair(scope);
+  await usage.record(scope, "hold", r);
+  const paid = rail.event(q.id, "paid", clock(), 3);
+  assert.equal(await service.poll(scope, q.id), "review");
+  rail.event(q.id, "declined", clock(), 2);
+  assert.equal(await service.poll(scope, q.id), "review");
+  await assert.rejects(l.preview(item));
+  await usage.record(scope, "cancel", {
+    type: "cancel",
+    operation: r.operation,
+    attempt: r.attempt,
+  });
+  rail.records.set(q.id, paid);
+  assert.equal(await service.poll(scope, q.id), "paid");
+  return q;
 }

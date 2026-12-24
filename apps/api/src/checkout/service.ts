@@ -58,6 +58,8 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   if (op.kind === "preview" || op.kind === "confirm") {
     const { inFlight, dispute } = await exposure(ctx);
     requireThat(!inFlight && !dispute, "pending");
+    if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
+      requireThat(!lifecycle(book, s, now).retryUntil, "pending");
     if (op.kind === "confirm") {
       const q = s.preview;
       requireThat(
@@ -76,6 +78,8 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
     s.preview = preview(s, book, scope, now, op.item, ctx.prices.taxBps);
   } else {
     s.preview = null;
+    if (op.kind === "remove" && op.method === s.primary)
+      requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
     edit(s, op, book, now);
   }
   await save(ctx, c);
@@ -108,7 +112,7 @@ export function checkout(
     });
   }
   async function poll(scope: string, id: string) {
-    z.uuid().parse(id);
+    id = z.uuid().toLowerCase().parse(id);
     const kind = await locked(
       scope,
       "term",
@@ -117,7 +121,7 @@ export function checkout(
     );
     return locked(scope, kind === "subscription" ? "term" : "purchase", null, async (ctx) => {
       const r = await find(ctx, id);
-      const raw = rail.lookup(scope, id);
+      const raw = rail.lookup(ctx.scope, id);
       if (raw == null) return r.state;
       return applyOutcome(ctx, r, raw);
     });
@@ -184,8 +188,9 @@ export function checkout(
           now,
           history: { book },
         } = ctx;
+        if ((await exposure(ctx)).dispute) return null;
         const { retryUntil } = lifecycle(book, s, now);
-        return term === current(book).id &&
+        return term === (current(book).plan === "Free" ? s.paidTerm?.id : current(book).id) &&
           retryUntil &&
           outcome === "declined" &&
           s.revision === revision &&

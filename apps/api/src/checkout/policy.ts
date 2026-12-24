@@ -22,6 +22,7 @@ export const settings = z.strictObject({
   recharge: recharge.nullable(),
   armed: z.boolean(),
   preview: quote.nullable(),
+  paidTerm: z.strictObject({ id: z.string(), end: time }).nullable(),
   cancelled: z.string().nullable(),
   refunds: z.int().nonnegative(),
 });
@@ -37,6 +38,7 @@ export function initial(now: number): Settings {
     recharge: null,
     armed: false,
     preview: null,
+    paidTerm: null,
     cancelled: null,
     refunds: 0,
   };
@@ -89,8 +91,14 @@ export function preview(
 }
 export function lifecycle(book: Book, s: Settings, now: number) {
   const t = current(book);
-  const renewal = t.plan === "Free" ? null : anniversary(t.anchor, t.months) + t.paused;
-  const cancelled = s.cancelled === t.id;
+  const renewal =
+    t.plan === "Free"
+      ? book.paused
+        ? null
+        : (s.paidTerm?.end ?? null)
+      : anniversary(t.anchor, t.months) + t.paused;
+  const cancelled =
+    s.cancelled !== null && s.cancelled === (t.plan === "Free" ? s.paidTerm?.id : t.id);
   const expired = renewal !== null && now >= renewal;
   const retryUntil = expired && !cancelled && now < renewal + 3 * day ? renewal + 3 * day : null;
   return { renewal: cancelled ? null : renewal, retryUntil, ended: expired && !retryUntil };
@@ -135,6 +143,7 @@ export function edit(s: Settings, c: CheckoutAction["command"], book: Book, now:
       break;
     case "recharge":
       requireThat(!c.rule || (s.primary && s.profile && !lifecycle(book, s, now).ended));
+
       s.recharge = c.rule;
       s.armed = above(book, s);
       break;

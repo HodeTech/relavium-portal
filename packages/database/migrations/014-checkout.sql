@@ -39,7 +39,7 @@ CREATE TABLE checkout.settings (
 CREATE TABLE checkout.orders (
  scope uuid REFERENCES identity.member(scope),id uuid NOT NULL, sequence integer NOT NULL,
  payment uuid NOT NULL,quote jsonb NOT NULL,state text NOT NULL DEFAULT 'pending',
- captured bigint, serial integer NOT NULL DEFAULT 0, disputed boolean NOT NULL DEFAULT false,
+ deferred boolean NOT NULL DEFAULT false, authorized bigint NOT NULL, observed bigint, captured bigint, serial integer NOT NULL DEFAULT 0, disputed boolean NOT NULL DEFAULT false,
  PRIMARY KEY(scope,id), UNIQUE(scope,payment), UNIQUE(scope,sequence),
  CHECK (state IN ('pending','review','declined','paid','cancelled')),
  CHECK ((state='paid')=(captured IS NOT NULL))
@@ -58,9 +58,12 @@ FOREACH t IN ARRAY ARRAY['settings','orders','evidence','notices'] LOOP
  EXECUTE format('ALTER TABLE checkout.%I ENABLE ROW LEVEL SECURITY',t);
  EXECUTE format('ALTER TABLE checkout.%I FORCE ROW LEVEL SECURITY',t);
  EXECUTE format('CREATE POLICY scoped ON checkout.%I USING (checkout.bound(scope))',t);
- EXECUTE format('GRANT SELECT,INSERT ON checkout.%I TO p_account,p_receipts',t);
+ EXECUTE format('GRANT SELECT ON checkout.%I TO p_account,p_receipts',t);
 END LOOP;
-GRANT UPDATE(state,captured,serial,disputed) ON checkout.orders TO p_account,p_receipts;
-GRANT UPDATE(delivered) ON checkout.notices TO p_account,p_receipts;
+GRANT INSERT ON checkout.settings,checkout.evidence,checkout.notices TO p_account,p_receipts;
+GRANT INSERT ON checkout.orders TO p_account;
+GRANT UPDATE(state,captured,serial,disputed,observed,deferred) ON checkout.orders TO p_account,p_receipts;
+GRANT UPDATE(delivered) ON checkout.notices TO p_account;
+CREATE INDEX checkout_disputes ON checkout.orders(scope) WHERE disputed;
 END
 $migration$;
