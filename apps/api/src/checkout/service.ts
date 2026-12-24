@@ -39,6 +39,7 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
     now,
   } = ctx;
   const op = c.command;
+  if (op.kind === "status") return view(ctx);
   if (op.kind === "read") return view(ctx, {}, op.before);
   if (op.kind === "document") {
     const r = await find(ctx, op.order);
@@ -85,7 +86,7 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
       s.preview = null;
       if (op.kind === "remove" && op.method === s.primary)
         requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
-      edit(s, op, book, now);
+      edit(s, op, book, now, ctx.prices.taxBps);
     }
   } catch (error) {
     if (!(error instanceof Denied)) throw error;
@@ -152,6 +153,12 @@ export function checkout(
       const c = checkoutAction.parse(input);
       const result = await locked(c.scope, "term", sid, (ctx) => customer(ctx, c));
       if (result instanceof Denied) throw result;
+      if (c.command.kind === "status" && typeof result !== "string" && result.inFlight) {
+        // A browser can ask for a lookup of its own pending intent. Neither
+        // the merchant reference nor the outcome comes from this request.
+        await poll(c.scope, result.inFlight.order);
+        return locked(c.scope, "term", sid, (ctx) => view(ctx));
+      }
       if (typeof result !== "string") return result;
       await send(c.scope, result, sid);
       return locked(c.scope, "term", sid, (ctx) => view(ctx, { receipt: c.expected + 1 }));

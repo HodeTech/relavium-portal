@@ -1,7 +1,7 @@
 import {
   billing,
   type CheckoutAction,
-  prices,
+  charge,
   profile,
   type Quote,
   quote,
@@ -21,6 +21,7 @@ export const settings = z.strictObject({
   backup: id.nullable(),
   recharge: recharge.nullable(),
   armed: z.boolean(),
+  approvedTax: quote.shape.taxBps.nullable(),
   preview: quote.nullable(),
   paidTerm: z.strictObject({ id: z.string(), end: time }).nullable(),
   cancelled: z.string().nullable(),
@@ -37,6 +38,7 @@ export function initial(now: number): Settings {
     backup: null,
     recharge: null,
     armed: false,
+    approvedTax: null,
     preview: null,
     paidTerm: null,
     cancelled: null,
@@ -46,16 +48,7 @@ export function initial(now: number): Settings {
 export const schedule = z.strictObject({ rates: billing.shape.rates, taxBps: quote.shape.taxBps });
 export type Schedule = z.infer<typeof schedule>;
 
-// Exact basis in 1/10000 cent. Round collection once, retaining the signed delta.
-export function charge(item: Quote["item"], taxBps: number) {
-  const principal =
-    item.kind === "subscription" ? prices[item.plan] * (item.months === 12 ? 10 : 1) : item.cents;
-  const raw = exact(principal * (10000 + taxBps));
-  const floor = Math.floor(raw / 10000),
-    tail = raw % 10000;
-  const total = floor + Number(tail > 5000 || (tail === 5000 && floor % 2 === 1));
-  return { principal, total, taxBps, rounding: total * 10000 - raw };
-}
+export { charge };
 export function ready(book: Book, now: number, item: Quote["item"]) {
   const t = current(book);
   return (
@@ -110,7 +103,13 @@ export function above(b: Book, s: Settings) {
       settled = exact(settled + l.amount + l.restored - l.spent);
   return !!s.recharge && settled > s.recharge.threshold * 100000;
 }
-export function edit(s: Settings, c: CheckoutAction["command"], book: Book, now: number) {
+export function edit(
+  s: Settings,
+  c: CheckoutAction["command"],
+  book: Book,
+  now: number,
+  tax: number,
+) {
   switch (c.kind) {
     case "profile":
       s.profile = c.profile;
@@ -144,6 +143,13 @@ export function edit(s: Settings, c: CheckoutAction["command"], book: Book, now:
     case "recharge":
       requireThat(!c.rule || (s.primary && s.profile && !lifecycle(book, s, now).ended));
 
+      if (c.rule)
+        requireThat(
+          c.rule.cap >= charge({ kind: "automatic", cents: c.rule.cents }, tax).total &&
+            c.taxBps === tax,
+          "stale",
+        );
+      s.approvedTax = c.rule ? tax : null;
       s.recharge = c.rule;
       s.armed = above(book, s);
       break;

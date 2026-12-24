@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import postgres from "postgres";
 import { build } from "vite";
@@ -1263,6 +1264,9 @@ async function checkoutBrowser(browser, width) {
     await page.locator("select[name=country]").selectOption("DE");
     await button(t("Save profile", "Profili kaydet")).click();
     const info = button(t("Exchange rate information", "Kur bilgisi"));
+    await page.locator(".estimate").filter({ hasText: "EUR" }).waitFor();
+    await info.hover();
+    await page.getByRole("tooltip").waitFor();
     await info.focus();
     await page.getByRole("tooltip").waitFor();
     await page.keyboard.press("Escape");
@@ -1274,13 +1278,33 @@ async function checkoutBrowser(browser, width) {
     await button(t("Add test method", "Deneme yöntemi ekle")).click();
     await button(t("Authorize renewal backup", "Yenileme yedeği yap")).tap();
     await button(t("Revoke backup", "Yedek iznini kaldır")).waitFor();
+    const peer = await page.context().newPage();
+    await peer.goto(`${portal}/account#billing`);
+    const enable = t("Authorize auto-recharge", "Otomatik yüklemeye izin ver");
+    await peer.getByRole("button", { name: enable }).waitFor();
     await page.locator("input[name=threshold]").fill("2");
     await page.locator("input[name=cents]").fill("5");
     await page.locator("input[name=cap]").fill("10");
     await button(t("Authorize auto-recharge", "Otomatik yüklemeye izin ver")).tap();
+    await peer
+      .getByRole("button", { name: t("Disable auto-recharge", "Otomatik yüklemeyi kapat") })
+      .waitFor();
     await button(t("Disable auto-recharge", "Otomatik yüklemeyi kapat")).click();
+    await peer.getByRole("button", { name: enable }).waitFor();
+    await peer.close();
     await page.locator(".commerce > .row select").first().selectOption("TRY");
-    await page.locator(".estimate").filter({ hasText: "TRY" }).waitFor();
+    await page
+      .locator(".estimate")
+      .filter({ hasText: /TRY.*350|350.*TRY/ })
+      .waitFor();
+    rates.rates.TRY = 360000;
+    await button(t("Türkçe", "English")).click();
+    await page
+      .locator(".estimate")
+      .filter({ hasText: /TRY.*360|360.*TRY/ })
+      .waitFor();
+    await button(t("English", "Türkçe")).click();
+    await button(t("Review top-up", "Yüklemeyi incele")).waitFor();
     await button(t("Review top-up", "Yüklemeyi incele")).click();
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
@@ -1294,33 +1318,85 @@ async function checkoutBrowser(browser, width) {
     assert.equal(rail.sent.size, 1);
     const id = [...rail.sent.keys()][0];
     rail.event(id, "paid", Date.now());
-    await service.poll(scope, id);
-    await service.deliver(scope);
+
     await button(t("Check payment status", "Ödeme durumunu kontrol et")).tap();
     await button(t("Open receipt", "Makbuzu aç")).waitFor();
+    await service.deliver(scope);
     const notice = rail.notices.get(`${scope}/${id}`);
+    assert.equal(rail.sent.get(id).total, 1000);
+    await page.locator("input[name=recipient]").fill("New Example");
+    await button(t("Save profile", "Profili kaydet")).click();
+    await page.getByText(t("Profile saved.", "Profil kaydedildi."), { exact: true }).waitFor();
     assert.equal(notice.language, tr ? "tr" : "en");
     await page.goto(notice.link);
     await dialog.getByText("Sample Company", { exact: false }).waitFor();
     const transfer = page.waitForEvent("download");
     await button(t("Download document", "Belgeyi indir")).click();
-    assert.equal((await transfer).suggestedFilename(), `relavium-${id}.txt`);
+    const receipt = await transfer;
+    assert.equal(receipt.suggestedFilename(), `relavium-${id}.txt`);
+    const downloaded = readFileSync(await receipt.path(), "utf8");
+    assert(
+      downloaded.includes(id) &&
+        downloaded.includes("Sample Company") &&
+        !downloaded.includes("New Example") &&
+        downloaded.includes("USD"),
+    );
     await page.keyboard.press("Escape");
     await button(t("Explore plans", "Planları incele")).click();
     await button(t("Annual", "Yıllık")).tap();
     await fits();
-    await button(t("Review Plus", "Plus planını incele")).tap();
+    const review = button(t("Review Plus", "Plus planını incele"));
+    await review.focus();
+    await review.press("Enter");
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes("Plus"));
+    await review.tap();
     await dialog.locator("button.primary").press("Enter");
     const pending = button(t("Check payment status", "Ödeme durumunu kontrol et"));
     await pending.waitFor();
-    const order = [...rail.sent.keys()][1];
+    const declined = [...rail.sent.keys()][1];
+    rail.event(declined, "declined", Date.now());
+    await pending.click();
+    await page.getByText(t(/Payment declined/, /Ödeme reddedildi/)).waitFor();
+    await review.tap();
+    await dialog.locator("button.primary").press("Enter");
+    await pending.waitFor();
+    const order = [...rail.sent.keys()][2];
     assert.equal(rail.sent.get(order).total, 20000);
     rail.event(order, "paid", Date.now());
-    await service.poll(scope, order);
+    await verifyInventory();
     await pending.click();
     await page.locator(".owner").getByText(/Plus/).waitFor();
     await button(t("Manage billing", "Ödemeleri yönet")).click();
     await button(t("Open invoice", "Faturayı aç")).waitFor();
+    const current = await page.evaluate(async () =>
+      (
+        await fetch("/private/v1/account", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "view" }),
+        })
+      ).json(),
+    );
+    assert.equal(current.usage.plan, "Plus");
+    assert.equal(current.inventory.plan, "plus");
+    assert(
+      current.inventory.offers.length &&
+        current.inventory.offers.every((o) => o.access === "included"),
+    );
+    await service.deliver(scope);
+    await page.goto(rail.notices.get(`${scope}/${order}`).link);
+    await dialog.getByText("New Example", { exact: false }).waitFor();
+    const pdf = page.waitForEvent("download");
+    await button(t("Download document", "Belgeyi indir")).click();
+    const invoice = readFileSync(await (await pdf).path(), "utf8");
+    assert(
+      invoice.includes(order) &&
+        invoice.includes("New Example") &&
+        invoice.includes("200") &&
+        invoice.includes("USD"),
+    );
     await fits();
     await close();
     console.log("Private checkout and authorized document passed", width);

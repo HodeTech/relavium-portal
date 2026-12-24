@@ -1,6 +1,12 @@
 .customer .commerce {
   --gap: 1.2rem;
   font-variant-numeric: tabular-nums;
+  & .shortcuts {
+    gap: 0.25rem 1.1rem;
+  }
+  & h2[id] {
+    scroll-margin-top: 6rem;
+  }
   & section {
     border-top: 1px solid var(--border);
     padding-block: 1.55rem 0.35rem;

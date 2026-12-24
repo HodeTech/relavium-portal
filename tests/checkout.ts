@@ -228,9 +228,15 @@ async function planMatrix(setup: Setup, foreign: string) {
         const backup = second.methods[1];
         assert(backup && second.primary);
         await submit({ kind: "backup", method: backup });
-        await submit({ kind: "recharge", rule });
+        await submit({ kind: "recharge", taxBps: 0, rule });
         const end = (await read()).renewal;
         assert(end);
+        assert.equal(end, months === 1 ? Date.UTC(2026, 1, 28, 9) : Date.UTC(2027, 0, 31, 9));
+        if (n === 1) {
+          assert.equal(book.operations.get("active")?.plan, "Free");
+          assert.equal(book.operations.get("active")?.actual?.provider, 1);
+          assert.equal(windows(book, l.clock()).monthly.used, 0);
+        }
         if (n === 1) await service.cancellation(scope, `paid-${q.id}`);
         l.advance(end - l.clock());
         if (n <= 2)
@@ -247,7 +253,7 @@ async function planMatrix(setup: Setup, foreign: string) {
             await service.backup(scope, `paid-${q.id}`, second.primary, "declined", state.revision),
             backup,
           );
-          if (n === 2) await submit({ kind: "recharge", rule: null });
+          if (n === 2) await submit({ kind: "recharge", taxBps: 0, rule: null });
           l.advance(3 * day);
           assert.equal((await read()).recharge, null);
         }
@@ -265,8 +271,14 @@ async function automatic(l: Lab, root: postgres.Sql) {
   const backup = second.methods[1];
   assert(backup && second.primary);
   await submit({ kind: "backup", method: backup });
-  await submit({ kind: "recharge", rule });
-  assert.deepEqual((await submit({ kind: "default", method: backup })).recharge, rule);
+  l.rates.taxBps = 2000;
+  await assert.rejects(submit({ kind: "recharge", taxBps: 2000, rule }));
+  const taxable = { ...rule, cap: 600 };
+  await submit({ kind: "recharge", taxBps: 2000, rule: taxable });
+  l.rates.taxBps = 2100;
+  assert.equal((await read()).reason, "tax");
+  l.rates.taxBps = 2000;
+  assert.deepEqual((await submit({ kind: "default", method: backup })).recharge, taxable);
   await submit({ kind: "default", method: second.primary });
   await submit({ kind: "backup", method: backup });
   await plans.record(scope, "enable", enable);
@@ -283,18 +295,20 @@ async function automatic(l: Lab, root: postgres.Sql) {
   const id = orders[0];
   assert(id);
   assert.equal(rail.sent.get(id)?.method, second.primary);
-  assert.equal((await read()).pending, 500);
+  assert.equal((await read()).pending, 600);
   l.advance(day);
   assert.equal((await read()).remaining, 0);
-  await submit({ kind: "recharge", rule: null });
+  await submit({ kind: "recharge", taxBps: 0, rule: null });
   rail.event(id, "paid", clock());
   await service.poll(scope, id);
   assert.equal((await read()).recharge, null);
-  const cap = await submit({ kind: "recharge", rule });
-  assert.equal(cap.committed, 500);
+  assert.equal((await usage.inspect(scope)).lots.get(`paid-${id}`)?.amount, 50000000);
+  l.rates.taxBps = 0;
+  const cap = await submit({ kind: "recharge", taxBps: 0, rule });
+  assert.equal(cap.committed, 600);
   assert.equal(cap.reason, "cap");
   await l.pay({ ...manual, cents: 500 });
-  assert.equal((await read()).committed, 500);
+  assert.equal((await read()).committed, 600);
   await service.deliver(scope);
   assert.equal(rail.notices.get(`${scope}/${id}`)?.purpose, "recharge-paid");
   const lot = `paid-${id}`;
@@ -313,8 +327,8 @@ async function automatic(l: Lab, root: postgres.Sql) {
       await service.payout(scope, id, {
         payment: rail.sent.get(id)?.payment,
         currency: "USD",
-        gross: 500,
-        refunds: 500,
+        gross: 600,
+        refunds: 600,
         fees: 20,
         chargebacks: 0,
         transfers: 0,
@@ -328,7 +342,7 @@ async function automatic(l: Lab, root: postgres.Sql) {
   await submit({ kind: "remove", method: backup });
   assert.equal((await read()).backup, null);
   l.advance(32 * day);
-  await submit({ kind: "recharge", rule: { ...rule, threshold: 1350 } });
+  await submit({ kind: "recharge", taxBps: 0, rule: { ...rule, threshold: 1350 } });
   const first = rail.sent.get(id);
   assert(first);
   await l.funds.record(scope, "retry-refunded", {
@@ -378,7 +392,7 @@ export async function checkoutSuite(setup: Setup) {
         term: "previous",
         months: 1,
       });
-      await prior.submit({ kind: "recharge", rule });
+      await prior.submit({ kind: "recharge", taxBps: 0, rule });
       await prior.service.cancellation(prior.scope, "previous");
       prior.advance(28 * day);
       await prior.plans.record(prior.scope, "returned", {
@@ -411,6 +425,15 @@ export async function checkoutSuite(setup: Setup) {
     } finally {
       await check.close();
     }
+    for (const amount of shortcuts) await lab.pay({ ...manual, cents: amount });
+    const first = await lab.read();
+    assert.equal(first.history.length, 8);
+    assert(first.next);
+    const tail = await lab.submit({ kind: "read", before: first.next });
+    assert(
+      tail.history.length &&
+        tail.history.every((r) => first.history.every((old) => old.order !== r.order)),
+    );
     const q = await lab.order({ ...manual, cents: 20000 });
     assert.equal((await lab.read()).inFlight?.order, q.id);
     writeFileSync(proofFile(), JSON.stringify(lab.rail.event(q.id, "paid", lab.clock())), {
@@ -487,11 +510,8 @@ async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   rail.event(q.id, "declined", clock(), 2);
   assert.equal(await service.poll(scope, q.id), "review");
   await assert.rejects(l.preview(item));
-  await usage.record(scope, "cancel", {
-    type: "cancel",
-    operation: r.operation,
-    attempt: r.attempt,
-  });
+  await usage.record(scope, "send", dispatch(r));
+  await usage.record(scope, "bill", settle(r));
   rail.records.set(q.id, paid);
   assert.equal(await service.poll(scope, q.id), "paid");
   return q;

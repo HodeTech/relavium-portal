@@ -62,7 +62,19 @@ export const quote = o({
   total: positive,
 });
 export type Quote = z.infer<typeof quote>;
+// Exact basis in 1/10000 cent. Round collection once, retaining the signed delta.
+export function charge(item: Quote["item"], taxBps: number) {
+  const principal =
+    item.kind === "subscription" ? prices[item.plan] * (item.months === 12 ? 10 : 1) : item.cents;
+  const raw = principal * (10000 + taxBps);
+  if (!Number.isSafeInteger(raw) || raw < 0) throw new Error("precision");
+  const floor = Math.floor(raw / 10000),
+    tail = raw % 10000;
+  const total = floor + Number(tail > 5000 || (tail === 5000 && floor % 2 === 1));
+  return { principal, total, taxBps, rounding: total * 10000 - raw };
+}
 export const command = z.discriminatedUnion("kind", [
+  o({ kind: tag("status") }),
   o({ kind: tag("read"), before: positive.optional() }),
   o({ kind: tag("document"), order: id }),
   o({ kind: tag("profile"), profile }),
@@ -70,7 +82,7 @@ export const command = z.discriminatedUnion("kind", [
   o({ kind: tag("default"), method: id }),
   o({ kind: tag("remove"), method: id }),
   o({ kind: tag("backup"), method: id.nullable() }),
-  o({ kind: tag("recharge"), rule: recharge.nullable() }),
+  o({ kind: tag("recharge"), rule: recharge.nullable(), taxBps: quote.shape.taxBps.optional() }),
   o({ kind: tag("preview"), item }),
   o({ kind: tag("confirm"), consent: tag("pay-usd"), order: id }),
 ]);
@@ -103,6 +115,7 @@ export const billing = o({
   profile: profile.nullable(),
   currency,
   rate: positive,
+  taxBps: quote.shape.taxBps,
   rates: o({ USD: tag(10000), EUR: positive, TRY: positive, GBP: positive }),
   methods: z.array(id).max(8),
   primary: id.nullable(),
@@ -110,7 +123,7 @@ export const billing = o({
   renewal: positive.nullable(),
   retryUntil: positive.nullable(),
   recharge: recharge.nullable(),
-  reason: z.enum(["disabled", "retry", "paused", "method", "cap", "pending", "allowed"]),
+  reason: z.enum(["disabled", "retry", "paused", "method", "tax", "cap", "pending", "allowed"]),
   period: positive,
   reset: positive,
   committed: amount,

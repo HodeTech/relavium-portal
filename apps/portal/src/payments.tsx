@@ -1,4 +1,4 @@
-import { type Billing, profile, type Quote, recharge } from "@portal/contracts/checkout";
+import { type Billing, charge, profile, type Quote, recharge } from "@portal/contracts/checkout";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { type Actions, cents, Price, usd } from "./checkout-ui.tsx";
 
@@ -26,7 +26,10 @@ function recipient(q: Quote, tr: boolean) {
 function breakdown(q: Quote, tr: boolean) {
   return [
     [tr ? "Tutar" : "Subtotal", usd(q.principal, tr)],
-    [`${tr ? "Vergi" : "Tax"} (${q.taxBps / 100}%)`, usd(q.total - q.principal, tr)],
+    [
+      `${tr ? "Vergi" : "Tax"} (${new Intl.NumberFormat(tr ? "tr-TR" : "en-US", { style: "percent", maximumFractionDigits: 2 }).format(q.taxBps / 10000)})`,
+      usd(q.total - q.principal, tr),
+    ],
     [tr ? "Toplam" : "Total", usd(q.total, tr)],
   ] as const;
 }
@@ -68,12 +71,14 @@ function Sheet({
 }
 export function Review({
   quote: q,
+  owner,
+  planName,
   tr,
   busy,
   data,
   run,
   close,
-}: Actions & Dialog & { quote: Quote }) {
+}: Actions & Dialog & { quote: Quote; owner: string; planName: string }) {
   const [expired, set] = useState(() => Date.now() >= q.expires);
   useLayoutEffect(() => {
     const timer = setTimeout(() => set(true), Math.max(0, q.expires - Date.now()));
@@ -84,6 +89,9 @@ export function Review({
     <Sheet tr={tr} title={tr ? "Ödemeyi incele" : "Review payment"} busy={busy} close={close}>
       <div>
         <h3>{name(q.item, tr)}</h3>
+        <p>
+          {owner} · {planName}
+        </p>
         <p>{recipient(q, tr)}</p>
         <small>{method(q.method, tr)}</small>
       </div>
@@ -104,8 +112,8 @@ export function Review({
       {plan ? (
         <p>
           {tr
-            ? "Onayınızla aboneliğiniz aynı dönem ve fiyat üzerinden otomatik yenilenir. Kullanım hakları aylık verilir."
-            : "Confirm to renew automatically at this price and cadence. Allowances refresh monthly."}
+            ? "Ödeme doğrulanınca plan başlar. İptal edene kadar aynı fiyat ve dönemle yenilenir. Kullanım hakları aylıktır."
+            : "Your plan starts after payment verification and renews at this price and cadence until cancelled. Allowances refresh monthly."}
         </p>
       ) : (
         <p>
@@ -116,7 +124,7 @@ export function Review({
       )}
       <small>
         {tr ? "Deneme ödemesi · Gerçek tahsilat yapılmaz" : "Test checkout · No real charge"} ·{" "}
-        {when(q.expires, tr)}
+        {tr ? "Teklif sonu" : "Quote expires"} · {when(q.expires, tr)}
       </small>
       {expired ? (
         <p role="alert">
@@ -158,7 +166,10 @@ export function Document({ doc, tr, busy, run, close }: Actions & Dialog & { doc
         : "Test receipt";
   async function download() {
     const current = (await run({ kind: "document", order: doc.quote.id }))?.document;
-    if (!current || current.quote.id !== doc.quote.id) return;
+    if (!current || current.quote.id !== doc.quote.id) {
+      close();
+      return;
+    }
     const body = [title, ...rows(current, tr).map((row) => row.join(" · "))].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([body], { type: "text/plain;charset=utf-8" }));
@@ -193,7 +204,9 @@ export function History({ tr, data, busy, run }: Actions) {
   return (
     <section className="panel stack">
       <div className="row between">
-        <h2>{tr ? "Ödeme geçmişi" : "Payment history"}</h2>
+        <h2 id="billing-history" tabIndex={-1}>
+          {tr ? "Ödeme geçmişi" : "Payment history"}
+        </h2>
         <button type="button" disabled={busy} onClick={() => void run({ kind: "read" })}>
           {tr ? "En yeni işlemler" : "Latest payments"}
         </button>
@@ -247,7 +260,9 @@ function Profile({ tr, busy, data, run }: Actions) {
   const [error, set] = useState(false);
   return (
     <section className="panel stack">
-      <h2>{tr ? "Fatura profili" : "Billing profile"}</h2>
+      <h2 id="billing-profile" tabIndex={-1}>
+        {tr ? "Fatura profili" : "Billing profile"}
+      </h2>
       <p>
         {tr
           ? "Sadece örnek bilgi girin. İşletme adına fatura almak hesabınızı bireysel olarak bırakır."
@@ -303,10 +318,16 @@ function Profile({ tr, busy, data, run }: Actions) {
 function Automatic({ tr, busy, data, run }: Actions) {
   const [error, set] = useState(false);
   const rule = data.recharge;
+  const [amount, setAmount] = useState(rule?.cents ?? 0);
+  const gross =
+    amount >= 500 && amount <= 20000
+      ? charge({ kind: "automatic", cents: amount }, data.taxBps).total
+      : 0;
   const reasons = {
     allowed: tr ? "Açık" : "Enabled",
     pending: tr ? "Ödeme bekliyor" : "Payment pending",
     method: tr ? "Yöntem gerekli" : "Method required",
+    tax: tr ? "Vergi değişti. İzni yenileyin." : "Tax changed. Review consent.",
     cap: tr ? "Limit yetersiz" : "Cap reached",
     retry: tr ? "Yenileme bekleniyor" : "Renewal pending",
     paused: tr ? "Duraklatıldı" : "Paused",
@@ -315,12 +336,14 @@ function Automatic({ tr, busy, data, run }: Actions) {
   return (
     <section className="panel stack">
       <div className="row between">
-        <h2>{tr ? "Otomatik yükleme" : "Auto-recharge"}</h2>
+        <h2 id="billing-auto" tabIndex={-1}>
+          {tr ? "Otomatik yükleme" : "Auto-recharge"}
+        </h2>
         <b>{reasons[data.reason]}</b>
       </div>
       <p>
         {tr
-          ? "Satın alınmış bakiyeniz yukarıdan eşiğe veya altına indiğinde varsayılan yöntemle yükleme yapılır. Aylık limite vergi dahildir."
+          ? "Bakiyeniz eşik değerine veya altına düştüğünde varsayılan yöntemle yükleme yapılır. Aylık limite vergi dahildir."
           : "When purchased funds fall to or below the threshold, charge the default method. Tax counts toward the monthly cap."}
       </p>
       <div className="row between">
@@ -339,6 +362,12 @@ function Automatic({ tr, busy, data, run }: Actions) {
       <small>
         {tr ? "Limit yenileme" : "Cap resets"} · {when(data.reset, tr)}
       </small>
+      {!!gross && data.primary && (
+        <p aria-live="polite">
+          {method(data.primary, tr)} ·{" "}
+          {tr ? "Vergi dahil her yükleme" : "Each charge including tax"} · {usd(gross, tr)}
+        </p>
+      )}
       {(rule || (data.primary && data.profile)) && (
         <form
           className="checkout-form"
@@ -348,12 +377,15 @@ function Automatic({ tr, busy, data, run }: Actions) {
             const result = recharge.safeParse(
               Object.fromEntries(Array.from(fields, ([k, v]) => [k, cents(String(v))])),
             );
-            set(!result.success);
-            if (result.success)
-              void run(
-                { kind: "recharge", rule: result.data },
-                tr ? "Yükleme izni kaydedildi." : "Recharge authorized.",
-              );
+            if (!result.success || result.data.cap < gross) {
+              set(true);
+              return;
+            }
+            set(false);
+            void run(
+              { kind: "recharge", rule: result.data, taxBps: data.taxBps },
+              tr ? "Yükleme izni kaydedildi." : "Recharge authorized.",
+            );
           }}
         >
           {(
@@ -368,6 +400,7 @@ function Automatic({ tr, busy, data, run }: Actions) {
               <input
                 required
                 name={k}
+                onChange={k === "cents" ? (e) => setAmount(cents(e.target.value)) : undefined}
                 inputMode="decimal"
                 maxLength={8}
                 defaultValue={rule ? rule[k] / 100 : ""}
@@ -388,8 +421,8 @@ function Automatic({ tr, busy, data, run }: Actions) {
       {error && (
         <p role="alert">
           {tr
-            ? "0–10.000 USD eşik, 5–200 USD yükleme ve yüklemeyi karşılayan en fazla 10.000 USD limit girin."
-            : "Use a threshold of 0–10,000 USD, an amount of 5–200 USD and a cap covering it up to 10,000 USD."}
+            ? "0–10.000 USD eşik, 5–200 USD yükleme ve vergi dahil tutarı karşılayan en fazla 10.000 USD limit girin."
+            : "Use a threshold of 0–10,000 USD, an amount of 5–200 USD and a cap covering the total with tax up to 10,000 USD."}
         </p>
       )}
       {rule && (
@@ -431,7 +464,9 @@ export function BillingControls(props: Actions) {
       <Profile {...props} key={JSON.stringify(data.profile)} />
       <section className="panel stack">
         <div className="row between">
-          <h2>{tr ? "Ödeme yöntemleri" : "Payment methods"}</h2>
+          <h2 id="billing-methods" tabIndex={-1}>
+            {tr ? "Ödeme yöntemleri" : "Payment methods"}
+          </h2>
           <button
             type="button"
             disabled={busy || data.methods.length >= 8}

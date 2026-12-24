@@ -194,6 +194,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         }
         if (
           body?.action === "spending" ||
+          (body?.action === "preferences" &&
+            last.current &&
+            "checkoutEnabled" in last.current &&
+            last.current.checkoutEnabled === true) ||
           (body?.action === "checkout" && !["read", "document"].includes(body.command.kind))
         )
           peers.current?.postMessage("usage");
@@ -276,7 +280,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       if (event.data === "usage") {
         const sync = () => {
           if (activeAction.current) timer = window.setTimeout(sync, 250);
-          else void refresh(undefined, "", true, true);
+          else
+            void refresh(undefined, "", true, true).then((ok) => {
+              if (ok === true) window.dispatchEvent(new Event("private-checkout"));
+            });
         };
         sync();
         return;

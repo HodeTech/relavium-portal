@@ -122,6 +122,7 @@ export function transactions(
       if (refunds > s.refunds || (s.recharge && ended) || retire) {
         if (retire) s.paidTerm = null;
         s.recharge = null;
+        s.approvedTax = null;
         s.armed = false;
         s.preview = null;
         s.refunds = refunds;
@@ -182,6 +183,7 @@ export async function exposure(ctx: Context) {
     if (retryUntil) return "retry";
     if (book.paused || ctx.member.verify || ended || dispute) return "paused";
     if (inFlight) return "pending";
+    if (s.approvedTax !== ctx.prices.taxBps) return "tax";
     if (!s.primary) return "method";
     if (
       (remaining ?? 0) <
@@ -234,6 +236,7 @@ export async function view(
     recharge,
     currency: code,
     rate: rates[code],
+    taxBps: ctx.prices.taxBps,
     rates,
     ...limits,
     ...opts,
