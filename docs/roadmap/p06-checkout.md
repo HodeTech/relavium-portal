@@ -12,6 +12,8 @@ Integrate the one approved payment rail. Use the provider selected by the projec
 
 ## Work and acceptance
 
+**2026-12-25 · [Isolated implementation](p06-evidence.md)** covers P06-01 through P06-07 under [ADR-0018](../decisions/0018-isolated-checkout.md). See the [capability and retry matrix](../reference/commerce.md#isolated-checkout) before repeating any check. Real integration, written terms and live release have separate gates.
+
 For the first local checkout, recheck [P01-06 safeguards](p01-evidence.md#safeguards-and-local-receiver) and [P04-02 funding records](p04-evidence.md#pricing-and-funding) on the [merged baseline](p05-evidence.md#pr-5-merge-verification). Use a synthetic provider to identify which event can grant access and which service retries after an interruption. Verify a duplicate delivery creates only one posting. The installed inference client in P05-07 is independent of this rehearsal.
 
 ### P06-01 Bind the payment provider

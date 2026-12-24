@@ -8,6 +8,8 @@
 
 The [private API](../../apps/api/src/access/common.ts) captures typed local intentions for sign-in, recovery and [device changes](../../apps/api/src/access/devices.ts). Only the [test fixture](../../tests/fixtures/identity.ts) renders sample messages. Code captures occur after the private transaction. Device notices use a bounded local outbox and the test sink deduplicates by notice ID. Its `delivered` flag means local capture. Neither mechanism is a durable HodeMail submission, and neither can be replaced with a network call inside the current transaction.
 
+The [checkout outbox](../../apps/api/src/checkout/outcomes.ts) captures a synthetic owner reference, language, outcome and protected Portal link. It rechecks active membership before capture. The local sink deduplicates lost acknowledgements. Only the browser session can open the original record. A successful recharge uses one combined receipt notice. A failed recharge links to Billing. Qualify templates, recipient resolution and duplicate ownership with the merchant before connecting HodeMail.
+
 The [pilot mailbox validator](../../packages/contracts/src/access.ts) restricts addresses to synthetic users and lowercases them. Keep this isolation. Before real binding, agree the verified address and account matching policy with identity. Preserve the confirmed delivery address, including local-part case, dots and tags. HodeMail permits an ASCII mailbox and lowercases the domain only. Never broaden the pilot validator as a shortcut.
 
 ## Coverage and producer requests

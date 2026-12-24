@@ -1,6 +1,6 @@
 # Current development position
 
-**Product Phase 2 · Build Phase 5 · 2026-12-24**
+**Product Phase 2 · Build Phase 5 · 2026-12-25**
 
 [Option A](../decisions/0007-isolated-development.md) authorizes isolated development of the individual pilot. The [workspace](../project-structure.md) now supports private builds and local rehearsals. Commercial permissions, real integrations and release remain separate.
 
@@ -12,7 +12,9 @@
 
 [PR 5](p05-evidence.md#pr-5-merge-verification) merged the isolated gateway into Master at `ca505b8`. P05-01 through P05-06 cover local provider access, capacity, streams, media, spending controls and cost comparison. The [private gateway profile](../reference/inference.md#private-gateway-profile) uses synthetic providers. The [gateway entry point](../../apps/gateway/src/main.ts) exposes readiness and version only.
 
-1. **Start [P06-01](p06-checkout.md#p06-01-bind-the-payment-provider) locally.** Recheck the [two technical inputs](p06-checkout.md#work-and-acceptance). List the supported payment operations, which event confirms each outcome and which service retries it. Use synthetic checkout events. Use that mapping for P06-02 billing profiles and P06-03 payment processing. Require P00-02 and P00-07 before any merchant binding or external sandbox.
+[P06 private checkout](p06-evidence.md) implements the seven [isolated tasks](tracking.md#p06) on development, pending PR review. It uses a local payment simulator, private account views and captured notices. The public preview has no checkout. Keep merchant access and external sandboxes closed until P00-02 and P00-07. Verify commercial money rules at P00-06.
+
+1. **Resume with [P07-01](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) after private review.** Recheck [P06 paid terms](p06-evidence.md#terms-and-funds) and [P04 reservations](p04-usage-ledger.md#p04-05-reserve-and-settle-once). Reproduce the monthly Plus to Pro charges of $40 and $46 and the annual month-six example of $396.67. Keep upgrades, renewal collection and refunds synthetic.
 2. **Return to [P05-07](p05-evidence.md#client-handoff) with Relavium.** R5-08 through R5-12 consume the [gateway handoff](handoffs.md). R5-13 supplies the installed CLI with Relavium Access. Repeat the Free and existing BYOK journeys on approved joint staging after P00-07 with P00-03 permission for each route. Track [remaining connected work](tracking.md#p05) separately.
 3. **Keep the outstanding handoffs visible.** Relavium owns R5-00 amendments from the [P00-05 change list](p00-reconciliation.md). [P02 integration checks](tracking.md#p02) cover real identities and devices. [Team and Enterprise examples](p02-evidence.md#personal-context-and-organization-design-review) remain design studies for P11 and P12.
 

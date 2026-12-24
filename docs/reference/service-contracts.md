@@ -48,6 +48,12 @@ Authenticate the billing owner on every read and write. Bind each change to the 
 
 Serialize policy changes with admission and purchase authorization. Recheck at dispatch, replacement, renewal retry and recharge execution, including after queueing or reserving. A revoked permission or insufficient cap stops unsent work. Release only proven unused holds. Reconcile already submitted work against its recorded authority. Edits, toggling permissions and top-ups never reset period totals or release outstanding holds. A lower cap can leave zero available without reducing prior spend. Record the time basis and period boundaries in the reviewed contract.
 
+## Private checkout reader
+
+[checkout-1](../../packages/contracts/src/checkout.ts) is an isolated Portal browser profile under [ADR-0018](../decisions/0018-isolated-checkout.md). An authenticated account action supplies the revision of membership, the expected billing revision, a unique operation and one strict command. A status request looks up only the caller’s existing pending order. No browser request carries a merchant outcome. See [order semantics and units](commerce.md#isolated-checkout). The read response carries the journal sequence as well as billing revision. Refresh on either change, peer invalidation, resume, a pending result or the next applicable deadline. Revalidate every document access. A link conveys no authority.
+
+Upgrade migration 014 first, then pair the private account API and browser reader. Keep checkout disabled for older strict readers that reject added fields or paid inventory. Do not change the host, pilot-2 or usage-1 envelopes. When an older private settings record lacks explicit tax confirmation, hold automatic purchases until fresh consent and keep previous payments reconcilable. A change in the tax rate also requires fresh automatic consent. Roll back by closing creation and preserving a compatible reader for outstanding payments, as in [checkout recovery](data-ownership.md#private-checkout-recovery).
+
 ## Shared behavior
 
 The [P02 private actions](access-control.md#private-authority-profile) belong to the isolated Portal harness. The host fixture names the pilot-2 profile for local device approval. Keep its JSON requests separate from the published examples and qualify the actual client before any wire compatibility claim.
