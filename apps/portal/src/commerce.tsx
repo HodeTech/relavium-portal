@@ -22,6 +22,24 @@ type Props = Readonly<{
   navigate: (id: Area) => void;
   preferences: (lang: Language, code: string) => void;
 }>;
+function paymentNote(result: Billing["history"][number], tr: boolean) {
+  const status = result?.status;
+  const note =
+    status === "paid"
+      ? tr
+        ? "Ödeme onaylandı."
+        : "Payment confirmed."
+      : status === "declined"
+        ? tr
+          ? "Ödeme reddedildi. Ödeme yönteminizi kontrol edin."
+          : "Payment declined. Check your payment method."
+        : status === "cancelled"
+          ? tr
+            ? "Ödeme iptal edildi."
+            : "Payment cancelled."
+          : "";
+  return note ? `${note} · ${usd(result.total, tr)}` : "";
+}
 function Shortcuts({ tr }: { tr: boolean }) {
   const labels = {
     fund: tr ? "Bakiye" : "Balance",
@@ -201,7 +219,28 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
   );
   const sequence = user.usage?.sequence;
   const [invalidated, invalidate] = useState(false);
-  const [outcome, announce] = useState("");
+  const [submitted, observe] = useState<string>();
+  const pendingOrder = data?.inFlight?.order;
+  useEffect(() => {
+    if (pendingOrder) observe(pendingOrder);
+  }, [pendingOrder]);
+  const result = data?.history.find((r) => r.order === submitted);
+  const outcome = result && paymentNote(result, tr);
+  const stale = !!data && sequence !== data.sequence;
+  useEffect(() => {
+    if (!stale || busy || state.checking) return;
+    let timer: number | undefined;
+    let cancelled = false;
+    async function update() {
+      const ok = await refresh(undefined, "", true, true);
+      if (!cancelled && ok === false) timer = window.setTimeout(update, 15000);
+    }
+    void update();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [stale, busy, state.checking, refresh]);
   const initialLink = useRef(link);
   useEffect(() => {
     const update = () => invalidate(true);
@@ -220,40 +259,29 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
     };
   }, [data]);
   useEffect(() => {
+    if (sequence && revision) invalidate(true);
+  }, [sequence, revision]);
+  const [changed, setChanged] = useState(false);
+  useEffect(() => {
     if (!invalidated || busy || state.checking || document.hidden) return;
     invalidate(false);
-    void request({ kind: "read" }, 1).then((next) =>
-      set((prev) => {
-        if (
-          !prev ||
-          !next ||
-          next.revision !== prev.revision ||
-          next.taxBps !== prev.taxBps ||
-          next.dispute
-        )
-          return next;
-        return { ...next, preview: prev.preview, document: prev.document };
-      }),
-    );
-  }, [invalidated, busy, state.checking, request]);
-  useEffect(() => {
-    if (!sequence) return;
-    let active = true;
     const id = initialLink.current.startsWith("#receipt=") ? initialLink.current.slice(9) : null;
     initialLink.current = "";
     const command: Command = id ? { kind: "document", order: id } : { kind: "read" };
-    void request(command, 1).then((result) => {
-      if (active) {
-        set(result);
-        setLoaded(true);
-      }
+    void request(command, 1).then((next) => {
+      const same =
+        data &&
+        next &&
+        next.revision === data.revision &&
+        next.taxBps === data.taxBps &&
+        !next.dispute;
+      if (!same && !dismissed && (data?.preview || data?.document)) setChanged(true);
+      set(same && !id ? { ...next, preview: data.preview, document: data.document } : next);
+      setLoaded(true);
     });
-    return () => {
-      active = false;
-    };
-  }, [request, sequence]);
+  }, [invalidated, busy, state.checking, request, data, dismissed]);
   const origin = useRef<HTMLElement | null>(null);
-  const submitted = useRef<string | undefined>(undefined);
+
   function close() {
     dismiss(true);
     requestAnimationFrame(() => {
@@ -264,7 +292,9 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
     });
   }
   async function run(command: Command, message = "") {
-    if (command.kind === "confirm") submitted.current = command.order;
+    setChanged(false);
+    if (command.kind === "confirm") observe(command.order);
+    if (command.kind === "preview") observe(undefined);
     if (
       (command.kind === "preview" || command.kind === "document") &&
       document.activeElement instanceof HTMLElement &&
@@ -276,26 +306,8 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
       set(next);
       dismiss(false);
       if (command.kind === "status" || command.kind === "confirm") {
-        const order = data?.inFlight?.order ?? submitted.current;
-        const result = next.history.find((r) => r.order === order);
-        const status = result?.status;
-        const note =
-          status === "paid"
-            ? tr
-              ? "Ödeme onaylandı."
-              : "Payment confirmed."
-            : status === "declined"
-              ? tr
-                ? "Ödeme reddedildi. Ödeme yönteminizi kontrol edin."
-                : "Payment declined. Check your payment method."
-              : status === "cancelled"
-                ? tr
-                  ? "Ödeme iptal edildi."
-                  : "Payment cancelled."
-                : "";
-        announce(note && result ? `${note} · ${usd(result.total, tr)}` : "");
         await refresh();
-      } else announce("");
+      }
     } else {
       set(undefined);
       setLoaded(true);
@@ -310,7 +322,7 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
     ) : null;
   const props = { data, tr, busy, run };
   const missing = !data.primary || !data.profile;
-  const blocked = missing || !!data.inFlight || data.dispute;
+  const blocked = stale || missing || !!data.inFlight || data.dispute;
   const plans = area === "plans";
   return (
     <div className="commerce stack">
@@ -335,6 +347,21 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
           </select>
         </label>
       </div>
+      {changed && (
+        <p role="status">
+          {tr
+            ? "Ödeme bilgileri değişti. Devam etmeden önce tekrar inceleyin."
+            : "Billing details changed. Review them again before continuing."}
+        </p>
+      )}
+      {stale && (
+        <div className="row" role="status">
+          <p>{tr ? "Plan ve bakiye güncelleniyor." : "Refreshing plan and balance."}</p>
+          <button type="button" disabled={busy} onClick={() => void refresh()}>
+            {tr ? "Hesabı yenile" : "Refresh account"}
+          </button>
+        </div>
+      )}
       {outcome && <p role="status">{outcome}</p>}
       {data.dispute && (
         <div role="alert">
@@ -395,7 +422,7 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
               <small>
                 {tr ? "Kullanılabilir satın alınmış bakiye" : "Available purchased funds"}
               </small>
-              <h2>{usd((user.usage?.balances.purchased ?? 0) / 100000, tr)}</h2>
+              <h2>{stale ? "…" : usd((user.usage?.balances.purchased ?? 0) / 100000, tr)}</h2>
             </div>
             <button type="button" onClick={() => navigate("plans")}>
               {tr ? "Planları incele" : "Explore plans"}

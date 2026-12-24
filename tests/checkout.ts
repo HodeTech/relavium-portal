@@ -137,6 +137,8 @@ async function outcomes(l: Lab, root: postgres.Sql) {
   for (const change of [
     { total: 0 },
     { total: 500 },
+    { purpose: { kind: "subscription", plan: "One", months: 1 } },
+    { order: crypto.randomUUID() },
     { payment: crypto.randomUUID() },
     { scope: crypto.randomUUID() },
     { currency: "EUR" },
@@ -435,7 +437,11 @@ export async function checkoutSuite(setup: Setup) {
         tail.history.every((r) => first.history.every((old) => old.order !== r.order)),
     );
     const q = await lab.order({ ...manual, cents: 20000 });
-    assert.equal((await lab.read()).inFlight?.order, q.id);
+    // Rehearse the earlier settings shape with an already submitted payment.
+    await setup.root`update checkout.settings set body=body-'approvedTax' where scope=${lab.scope}`;
+    const priorShape = await lab.read();
+    assert.equal(priorShape.inFlight?.order, q.id);
+    assert.equal(priorShape.reason, "pending");
     writeFileSync(proofFile(), JSON.stringify(lab.rail.event(q.id, "paid", lab.clock())), {
       flag: "wx",
       mode: 0o600,
@@ -485,6 +491,7 @@ export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "
       command: { kind: "document", order: id },
     });
     assert.equal(doc.document?.quote.total, 20000);
+    assert.equal(doc.reason, "tax");
     const postings =
       await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${`paid-${id}`}`;
     assert.equal(postings.length, 1);
@@ -504,6 +511,8 @@ async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   assert(row);
   const r = request(String(row.device), "active", 1, clock());
   await usage.repair(scope);
+  const paidOnly = request(String(row.device), "larger", 18751, clock());
+  await assert.rejects(usage.record(scope, "too-large", paidOnly));
   await usage.record(scope, "hold", r);
   const paid = rail.event(q.id, "paid", clock(), 3);
   assert.equal(await service.poll(scope, q.id), "review");
@@ -514,6 +523,13 @@ async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   await usage.record(scope, "bill", settle(r));
   rail.records.set(q.id, paid);
   assert.equal(await service.poll(scope, q.id), "paid");
+  await usage.record(scope, "after-payment", paidOnly);
+  assert.equal((await usage.inspect(scope)).operations.get("larger")?.plan, "One");
+  await usage.record(scope, "close-hold", {
+    type: "cancel",
+    operation: paidOnly.operation,
+    attempt: paidOnly.attempt,
+  });
   return q;
 }
 async function revokedBeforeHandoff(setup: Setup) {

@@ -53,7 +53,8 @@ export function Price({
               if (!e.currentTarget.matches(":focus")) setOpen(false);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
+              if (open && e.key === "Escape") {
+                e.preventDefault();
                 setOpen(false);
                 e.stopPropagation();
               }

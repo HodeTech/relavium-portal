@@ -111,6 +111,7 @@ export const billing = o({
   scope: id,
   revision: positive,
   effective: positive,
+  sequence: positive,
   receipt: positive.optional(),
   profile: profile.nullable(),
   currency,

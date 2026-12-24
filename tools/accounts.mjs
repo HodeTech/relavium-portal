@@ -1349,6 +1349,12 @@ async function checkoutBrowser(browser, width) {
     await review.focus();
     await review.press("Enter");
     await dialog.waitFor();
+    await dialog
+      .getByRole("button", { name: t("Exchange rate information", "Kur bilgisi") })
+      .focus();
+    await dialog.getByRole("tooltip").waitFor();
+    await page.keyboard.press("Escape");
+    assert(await dialog.isVisible());
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.activeElement?.textContent?.includes("Plus"));
     await review.tap();
@@ -1366,7 +1372,9 @@ async function checkoutBrowser(browser, width) {
     assert.equal(rail.sent.get(order).total, 20000);
     rail.event(order, "paid", Date.now());
     await verifyInventory();
-    await pending.click();
+    // The worker can finish without a browser status request.
+    await service.poll(scope, order);
+    await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await page.locator(".owner").getByText(/Plus/).waitFor();
     await button(t("Manage billing", "Ödemeleri yönet")).click();
     await button(t("Open invoice", "Faturayı aç")).waitFor();
@@ -1388,9 +1396,9 @@ async function checkoutBrowser(browser, width) {
     await service.deliver(scope);
     await page.goto(rail.notices.get(`${scope}/${order}`).link);
     await dialog.getByText("New Example", { exact: false }).waitFor();
-    const pdf = page.waitForEvent("download");
+    const invoiceFile = page.waitForEvent("download");
     await button(t("Download document", "Belgeyi indir")).click();
-    const invoice = readFileSync(await (await pdf).path(), "utf8");
+    const invoice = readFileSync(await (await invoiceFile).path(), "utf8");
     assert(
       invoice.includes(order) &&
         invoice.includes("New Example") &&
@@ -1398,6 +1406,15 @@ async function checkoutBrowser(browser, width) {
         invoice.includes("USD"),
     );
     await fits();
+    // A document already displayed must still require a fresh download check.
+    let secondDownload = false;
+    page.on("download", () => {
+      secondDownload = true;
+    });
+    await root`update identity.member set active=false where scope=${scope}`;
+    await button(t("Download document", "Belgeyi indir")).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(secondDownload, false);
     await close();
     console.log("Private checkout and authorized document passed", width);
   } finally {

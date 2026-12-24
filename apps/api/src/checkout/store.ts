@@ -226,6 +226,7 @@ export async function view(
   const { revision, effective, methods, primary, backup, profile, recharge } = s;
   return billing.parse({
     version: "checkout-1",
+    sequence: ctx.history.book.seq,
     scope,
     revision,
     effective,

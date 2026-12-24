@@ -21,7 +21,8 @@ export const settings = z.strictObject({
   backup: id.nullable(),
   recharge: recharge.nullable(),
   armed: z.boolean(),
-  approvedTax: quote.shape.taxBps.nullable(),
+  // Before tax confirmation was captured, no automatic mandate covered tax.
+  approvedTax: quote.shape.taxBps.nullable().default(null),
   preview: quote.nullable(),
   paidTerm: z.strictObject({ id: z.string(), end: time }).nullable(),
   cancelled: z.string().nullable(),
