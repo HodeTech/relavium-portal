@@ -186,7 +186,13 @@ export function checkout(
     deliver: (scope: string) =>
       locked(scope, "term", null, (ctx) => deliver(ctx, (n) => rail.capture(n))),
     payout: (scope: string, id: string, value: unknown) =>
-      locked(scope, "term", null, async (ctx) => reconcile(ctx, await find(ctx, id), value)),
+      locked(
+        scope,
+        "term",
+        null,
+        async (ctx) => reconcile(ctx, await find(ctx, id), value),
+        "compare",
+      ),
     // P07 supplies the verified lifecycle. There is no renewal transport in P06.
     cancellation: (scope: string, term: string) =>
       locked(scope, "term", null, async (ctx) => {

@@ -305,6 +305,23 @@ async function automatic(l: Lab, root: postgres.Sql) {
     claim: "claim",
     reference: "reference",
   });
+  const count = async () =>
+    (await root`select count(*) from checkout.settings where scope=${scope}`)[0]?.count;
+  const before = await count();
+  for (let i = 0; i < 2; i++)
+    assert(
+      await service.payout(scope, id, {
+        payment: rail.sent.get(id)?.payment,
+        currency: "USD",
+        gross: 500,
+        refunds: 500,
+        fees: 20,
+        chargebacks: 0,
+        transfers: 0,
+        payout: -20,
+      }),
+    );
+  assert.equal(await count(), before);
   const after = await read();
   assert.equal(after.history.find((x) => x.order === id)?.refunded, true);
   assert.equal(after.recharge, null);

@@ -78,6 +78,7 @@ export function transactions(
     action: keyof typeof pools,
     sid: string | null,
     work: (ctx: Context) => Promise<T>,
+    mode: "maintain" | "compare" = "maintain",
   ) {
     scope = z.uuid().toLowerCase().parse(scope);
     return pools[action].transaction(async (db) => {
@@ -106,6 +107,7 @@ export function transactions(
         history,
         prices: prices(),
       };
+      if (mode === "compare") return work(ctx);
       const refunded = new Set<string>();
       for (const e of history.prior.values())
         if (
