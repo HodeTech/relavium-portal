@@ -6,7 +6,10 @@ export { type Limits, limits, planName, preference, readLimits } from "./limits.
 import { accountInventory } from "./catalog.ts";
 export const language = z.enum(["en", "tr"]);
 export type Language = z.infer<typeof language>;
-export const currency = z.enum(["USD", "EUR", "TRY", "GBP"]);
+
+import { currency } from "./checkout.ts";
+
+export { currency };
 export const mailbox = z
   .email()
   .max(128)

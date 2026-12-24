@@ -1,0 +1,144 @@
+import {
+  billing,
+  type CheckoutAction,
+  prices,
+  profile,
+  type Quote,
+  quote,
+  recharge,
+} from "@portal/contracts/checkout";
+import { z } from "zod";
+import { type Book, current, day, exact, open, requireThat, time } from "../ledger/model.ts";
+import { anniversary, valid } from "../ledger/windows.ts";
+
+const id = z.uuid();
+export const settings = z.strictObject({
+  revision: z.int().positive(),
+  effective: time,
+  profile: profile.nullable(),
+  primary: id.nullable(),
+  methods: z.array(id).max(8),
+  backup: id.nullable(),
+  recharge: recharge.nullable(),
+  armed: z.boolean(),
+  preview: quote.nullable(),
+  cancelled: z.string().nullable(),
+  refunds: z.int().nonnegative(),
+});
+export type Settings = z.infer<typeof settings>;
+export function initial(now: number): Settings {
+  return {
+    revision: 1,
+    effective: now,
+    profile: null,
+    primary: null,
+    methods: [],
+    backup: null,
+    recharge: null,
+    armed: false,
+    preview: null,
+    cancelled: null,
+    refunds: 0,
+  };
+}
+export const schedule = z.strictObject({ rates: billing.shape.rates, taxBps: quote.shape.taxBps });
+export type Schedule = z.infer<typeof schedule>;
+
+// Exact basis in 1/10000 cent. Round collection once, retaining the signed delta.
+export function charge(item: Quote["item"], taxBps: number) {
+  const principal =
+    item.kind === "subscription" ? prices[item.plan] * (item.months === 12 ? 10 : 1) : item.cents;
+  const raw = exact(principal * (10000 + taxBps));
+  const floor = Math.floor(raw / 10000),
+    tail = raw % 10000;
+  const total = floor + Number(tail > 5000 || (tail === 5000 && floor % 2 === 1));
+  return { principal, total, taxBps, rounding: total * 10000 - raw };
+}
+export function ready(book: Book, now: number, item: Quote["item"]) {
+  const t = current(book);
+  return (
+    !book.paused &&
+    valid(t, now) &&
+    !Array.from(book.attempts.values()).some(open) &&
+    (item.kind !== "subscription" || t.plan === "Free")
+  );
+}
+export function preview(
+  s: Settings,
+  book: Book,
+  scope: string,
+  now: number,
+  item: Quote["item"],
+  tax: number,
+): Quote {
+  requireThat(s.profile && s.primary && ready(book, now, item));
+  return quote.parse({
+    scope,
+    id: crypto.randomUUID(),
+    revision: s.revision + 1,
+    policy: "individual-1",
+    term: current(book).id,
+    method: s.primary,
+    item,
+    profile: s.profile,
+    created: now,
+    expires: now + 300000,
+    currency: "USD",
+    ...charge(item, tax),
+  });
+}
+export function lifecycle(book: Book, s: Settings, now: number) {
+  const t = current(book);
+  const renewal = t.plan === "Free" ? null : anniversary(t.anchor, t.months) + t.paused;
+  const cancelled = s.cancelled === t.id;
+  const expired = renewal !== null && now >= renewal;
+  const retryUntil = expired && !cancelled && now < renewal + 3 * day ? renewal + 3 * day : null;
+  return { renewal: cancelled ? null : renewal, retryUntil, ended: expired && !retryUntil };
+}
+export function above(b: Book, s: Settings) {
+  let settled = 0;
+  for (const l of b.lots.values())
+    if (l.source === "purchased" && !l.refunded)
+      settled = exact(settled + l.amount + l.restored - l.spent);
+  return !!s.recharge && settled > s.recharge.threshold * 100000;
+}
+export function edit(s: Settings, c: CheckoutAction["command"], book: Book, now: number) {
+  switch (c.kind) {
+    case "profile":
+      s.profile = c.profile;
+      break;
+    case "save": {
+      requireThat(s.methods.length < 8);
+      const method = crypto.randomUUID();
+      s.methods.push(method);
+      s.primary ??= method;
+      break;
+    }
+    case "default":
+      requireThat(s.methods.includes(c.method));
+      s.primary = c.method;
+      if (s.primary === s.backup) s.backup = null;
+      break;
+    case "remove":
+      requireThat(s.methods.includes(c.method));
+      if (s.primary === c.method) {
+        // A backup may never silently become the default.
+        requireThat(s.methods.length === 1 && !s.recharge && !lifecycle(book, s, now).renewal);
+        s.primary = null;
+      }
+      if (s.backup === c.method) s.backup = null;
+      s.methods = s.methods.filter((x) => x !== c.method);
+      break;
+    case "backup":
+      requireThat(!c.method || (s.primary !== c.method && s.methods.includes(c.method)));
+      s.backup = c.method;
+      break;
+    case "recharge":
+      requireThat(!c.rule || (s.primary && s.profile && !lifecycle(book, s, now).ended));
+      s.recharge = c.rule;
+      s.armed = above(book, s);
+      break;
+    default:
+      requireThat(false);
+  }
+}

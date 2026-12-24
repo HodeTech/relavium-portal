@@ -294,6 +294,7 @@ try {
       ["011-limits", "metering.journal", "metering.ledger_month"],
       ["012-activation", "identity.history", "identity.personal_activation"],
       ["013-journal-guards", "metering.journal", "metering.ledger_settlement"],
+      ["014-checkout", "identity.member", "checkout.orders"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;

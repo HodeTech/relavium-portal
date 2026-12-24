@@ -1,0 +1,198 @@
+import { type Billing, type CheckoutAction, checkoutAction } from "@portal/contracts/checkout";
+import { sql } from "drizzle-orm";
+import type postgres from "postgres";
+import { z } from "zod";
+import { current, requireThat } from "../ledger/model.ts";
+import {
+  applyOutcome,
+  deliver,
+  type Intent,
+  instruction,
+  type Notice,
+  reconcile,
+} from "./outcomes.ts";
+import { above, edit, lifecycle, preview, ready, type Schedule, schedule } from "./policy.ts";
+import {
+  type Context,
+  eligible,
+  exposure,
+  find,
+  reserve,
+  save,
+  transactions,
+  view,
+} from "./store.ts";
+
+// Private synchronous substitutes only. No vendor client or network I/O inside a transaction.
+export interface LocalRail {
+  handoff(intent: Intent): void;
+  lookup(scope: string, order: string): unknown;
+  capture(notice: Notice): void;
+}
+async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string> {
+  const {
+    scope,
+    member,
+    db,
+    s,
+    history: { book },
+    now,
+  } = ctx;
+  const op = c.command;
+  if (op.kind === "read") return view(ctx, {}, op.before);
+  if (op.kind === "document") {
+    const r = await find(ctx, op.order);
+    requireThat(r.state === "paid" && r.captured, "document");
+    return view(ctx, { document: { quote: r.quote, captured: r.captured } });
+  }
+  const [previous] = await db.execute(
+    sql`select revision,intent=${JSON.stringify(c)}::jsonb as same from checkout.settings where scope=${scope} and operation=${c.operation}`,
+  );
+  if (previous) {
+    requireThat(previous.same, "operation");
+    return view(ctx, { receipt: z.int().parse(previous.revision) });
+  }
+  requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
+  const revoke = (op.kind === "recharge" && !op.rule) || (op.kind === "backup" && !op.method);
+  requireThat(!member.verify || revoke, "owner");
+  if (op.kind === "preview" || op.kind === "confirm") {
+    const { inFlight, dispute } = await exposure(ctx);
+    requireThat(!inFlight && !dispute, "pending");
+    if (op.kind === "confirm") {
+      const q = s.preview;
+      requireThat(
+        q &&
+          q.id === op.order &&
+          q.revision === s.revision &&
+          q.expires > now &&
+          q.term === current(book).id &&
+          q.taxBps === ctx.prices.taxBps &&
+          q.method === s.primary &&
+          ready(book, now, q.item),
+        "stale",
+      );
+      return reserve(ctx, q, c);
+    }
+    s.preview = preview(s, book, scope, now, op.item, ctx.prices.taxBps);
+  } else {
+    s.preview = null;
+    edit(s, op, book, now);
+  }
+  await save(ctx, c);
+  return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
+}
+
+export function checkout(
+  account: postgres.Sql,
+  receipts: postgres.Sql,
+  rail: LocalRail,
+  prices: () => Schedule,
+  clock?: () => number,
+) {
+  const locked = transactions(account, receipts, () => schedule.parse(prices()), clock);
+
+  // Only a newly committed reservation returns an ID here. Lost acknowledgements
+  // cannot reach this call a second time, even when the caller repeats its command.
+  async function send(scope: string, id: string, sid: string | null) {
+    return locked(scope, "term", sid, async (ctx) => {
+      const r = await find(ctx, id);
+      if (r.state !== "pending") return;
+      const { dispute } = await exposure(ctx);
+      if (dispute || !eligible(ctx, r) || !ready(ctx.history.book, ctx.now, r.quote.item)) {
+        await ctx.db.execute(
+          sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
+        );
+        return;
+      }
+      rail.handoff(instruction(r));
+    });
+  }
+  async function poll(scope: string, id: string) {
+    z.uuid().parse(id);
+    const kind = await locked(
+      scope,
+      "term",
+      null,
+      async (ctx) => (await find(ctx, id)).quote.item.kind,
+    );
+    return locked(scope, kind === "subscription" ? "term" : "purchase", null, async (ctx) => {
+      const r = await find(ctx, id);
+      const raw = rail.lookup(scope, id);
+      if (raw == null) return r.state;
+      return applyOutcome(ctx, r, raw);
+    });
+  }
+  return {
+    async customer(sid: string, input: unknown) {
+      z.string().min(1).parse(sid);
+      const c = checkoutAction.parse(input);
+      const result = await locked(c.scope, "term", sid, (ctx) => customer(ctx, c));
+      if (typeof result !== "string") return result;
+      await send(c.scope, result, sid);
+      return locked(c.scope, "term", sid, (ctx) => view(ctx, { receipt: c.expected + 1 }));
+    },
+    poll,
+    async trigger(scope: string) {
+      const id = await locked(scope, "term", null, async (ctx) => {
+        const {
+          s,
+          history: { book },
+          now,
+        } = ctx;
+        if (!s.recharge) return;
+        if (above(book, s)) {
+          if (!s.armed) {
+            s.armed = true;
+            s.preview = null;
+            await save(ctx);
+          }
+          return;
+        }
+        const item = { kind: "automatic" as const, cents: s.recharge.cents };
+        if (!s.armed || (await exposure(ctx)).reason !== "allowed" || !ready(book, now, item))
+          return;
+        const q = preview(s, book, scope, now, item, ctx.prices.taxBps);
+        s.armed = false;
+        return reserve(ctx, q);
+      });
+      if (id) await send(scope, id, null);
+      return id;
+    },
+    deliver: (scope: string) =>
+      locked(scope, "term", null, (ctx) => deliver(ctx, (n) => rail.capture(n))),
+    payout: (scope: string, id: string, value: unknown) =>
+      locked(scope, "term", null, async (ctx) => reconcile(ctx, await find(ctx, id), value)),
+    // P07 supplies the verified lifecycle. There is no renewal transport in P06.
+    cancellation: (scope: string, term: string) =>
+      locked(scope, "term", null, async (ctx) => {
+        const active = current(ctx.history.book);
+        requireThat(active.id === term && active.plan !== "Free");
+        ctx.s.cancelled = term;
+        ctx.s.preview = null;
+        await save(ctx);
+      }),
+    backup: (
+      scope: string,
+      term: string,
+      method: string,
+      outcome: "declined" | "unknown",
+      revision: number,
+    ) =>
+      locked(scope, "term", null, async (ctx) => {
+        const {
+          s,
+          now,
+          history: { book },
+        } = ctx;
+        const { retryUntil } = lifecycle(book, s, now);
+        return term === current(book).id &&
+          retryUntil &&
+          outcome === "declined" &&
+          s.revision === revision &&
+          s.primary === method &&
+          !ctx.member.verify
+          ? s.backup
+          : null;
+      }),
+  };
+}

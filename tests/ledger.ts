@@ -7,6 +7,7 @@ import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
+import { checkoutSuite, restoredCheckout } from "./checkout.ts";
 import { environment } from "./environment.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
 import {
@@ -720,6 +721,10 @@ try {
       },
     });
     assert.equal(await requiresGatewayReader(), true);
+    await root
+      .unsafe(readFileSync("packages/database/migrations/014-checkout.sql", "utf8"))
+      .simple();
+    await checkoutSuite({ root, seed, connect, cache });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {
@@ -729,6 +734,7 @@ try {
     await restoredGateway(root, service);
     now = previousTime;
     await staffReview();
+    await restoredCheckout({ root, connect });
   }
   console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");
 } finally {

@@ -1,0 +1,117 @@
+import { z } from "zod";
+import { planName } from "./limits.ts";
+
+const o = z.strictObject,
+  tag = z.literal,
+  id = z.uuid().toLowerCase(),
+  amount = z.int().nonnegative(),
+  positive = z.int().positive();
+export const currency = z.enum(["USD", "EUR", "TRY", "GBP"]);
+export const countries = { US: "USD", DE: "EUR", GB: "GBP", TR: "TRY" } as const;
+export const profile = o({
+  kind: z.enum(["personal", "business"]),
+  recipient: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[\p{L}\p{M}\p{N} .,'&()-]+$/u),
+  country: z.enum(["US", "DE", "GB", "TR"]),
+});
+export const prices = { One: 1000, Plus: 2000, Pro: 5000, Ultra: 10000, Max: 20000 } as const;
+export const shortcuts = [500, 1000, 2000, 5000, 10000, 20000] as const;
+const purchase = amount.min(500).max(20000);
+export const item = z.discriminatedUnion("kind", [
+  o({
+    kind: tag("subscription"),
+    plan: planName.exclude(["Free"]),
+    months: z.union([tag(1), tag(12)]),
+  }),
+  o({ kind: tag("manual"), cents: purchase }),
+]);
+export type Item = z.infer<typeof item>;
+export const recharge = o({
+  threshold: amount.max(1000000),
+  cents: purchase,
+  cap: positive.max(1000000),
+}).refine((x) => x.cents <= x.cap);
+export const quote = o({
+  id,
+  scope: id,
+  revision: positive,
+  policy: tag("individual-1"),
+  term: z.string().max(64),
+  method: id,
+  item: z.union([item, o({ kind: tag("automatic"), cents: purchase })]),
+  profile,
+  created: positive,
+  expires: positive,
+  currency: tag("USD"),
+  principal: positive,
+  taxBps: amount.max(10000),
+  rounding: z.int().min(-5000).max(5000),
+  total: positive,
+});
+export type Quote = z.infer<typeof quote>;
+export const command = z.discriminatedUnion("kind", [
+  o({ kind: tag("read"), before: positive.optional() }),
+  o({ kind: tag("document"), order: id }),
+  o({ kind: tag("profile"), profile }),
+  o({ kind: tag("save") }),
+  o({ kind: tag("default"), method: id }),
+  o({ kind: tag("remove"), method: id }),
+  o({ kind: tag("backup"), method: id.nullable() }),
+  o({ kind: tag("recharge"), rule: recharge.nullable() }),
+  o({ kind: tag("preview"), item }),
+  o({ kind: tag("confirm"), consent: tag("pay-usd"), order: id }),
+]);
+export const checkoutAction = o({
+  action: tag("checkout"),
+  version: tag("checkout-1"),
+  scope: id,
+  revision: positive,
+  expected: positive,
+  operation: id,
+  command,
+});
+export type CheckoutAction = z.infer<typeof checkoutAction>;
+export const status = z.enum(["pending", "review", "paid", "declined", "cancelled"]);
+export const historyLine = o({
+  order: id,
+  item: quote.shape.item,
+  total: positive,
+  status,
+  created: positive,
+  captured: positive.nullable(),
+  refunded: z.boolean(),
+});
+export const billing = o({
+  version: tag("checkout-1"),
+  scope: id,
+  revision: positive,
+  effective: positive,
+  receipt: positive.optional(),
+  profile: profile.nullable(),
+  currency,
+  rate: positive,
+  rates: o({ USD: tag(10000), EUR: positive, TRY: positive, GBP: positive }),
+  methods: z.array(id).max(8),
+  primary: id.nullable(),
+  backup: id.nullable(),
+  renewal: positive.nullable(),
+  retryUntil: positive.nullable(),
+  recharge: recharge.nullable(),
+  reason: z.enum(["disabled", "retry", "paused", "method", "cap", "pending", "allowed"]),
+  period: positive,
+  reset: positive,
+  committed: amount,
+  pending: amount,
+  remaining: amount.nullable(),
+  dispute: z.boolean(),
+  inFlight: historyLine.nullable(),
+  history: z.array(historyLine).max(8),
+  next: positive.nullable(),
+  preview: quote.optional(),
+  document: o({ quote, captured: positive }).optional(),
+}).refine((x) => [x.preview, x.document?.quote].every((q) => !q || q.scope === x.scope));
+export type Billing = z.infer<typeof billing>;
