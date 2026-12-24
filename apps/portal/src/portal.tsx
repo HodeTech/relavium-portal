@@ -3,6 +3,7 @@ import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Account, SignIn } from "./account.tsx";
 import { Brand, Icon } from "./art.tsx";
+import { Commerce } from "./commerce.tsx";
 import { Devices, Warning } from "./devices.tsx";
 import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
@@ -88,7 +89,18 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       window.clearTimeout(timer);
     };
   }, [user, busy, checking, state.elapsed, refresh]);
-  const area = currentPage ?? (location.pathname === "/device" ? "devices" : home);
+  const [link, setLink] = useState(() => location.hash);
+  useLayoutEffect(() => {
+    function update() {
+      setLink(location.hash);
+      setPage(undefined);
+    }
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  const linked = user?.checkoutEnabled && (link === "#billing" || link.startsWith("#receipt="));
+  const area =
+    currentPage ?? (location.pathname === "/device" ? "devices" : linked ? "billing" : home);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
     heading.current = title;
     if (title) {
@@ -99,13 +111,17 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   function navigate(id: Area) {
     if (busy) return;
     drawer.current?.close();
+    if (link) {
+      history.replaceState(null, "", location.pathname + location.search);
+      setLink("");
+    }
     setPage(id);
 
     setDone("");
     setError("");
     if (id === area) heading.current?.focus();
   }
-  function preferences(language: "tr" | "en", code: string) {
+  function preferences(language: "tr" | "en", code?: string) {
     if (!user) return;
     void refresh(
       {
@@ -113,14 +129,15 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
         scope: user.scope,
         revision: user.revision,
         language,
-        currency: currency.parse(code),
+        currency: currency.parse(code || user.currency),
+        display: code === undefined ? "keep" : code ? "manual" : "country",
       },
       language === "tr" ? "Tercihler kaydedildi." : "Preferences saved.",
     );
   }
   function toggle() {
     const next = tr ? "en" : "tr";
-    if (user) preferences(next, user.currency);
+    if (user) preferences(next);
     else {
       setDone("");
       setLang(next);
@@ -290,6 +307,16 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                     <Devices offline={Boolean(sample)} key={user.scope} {...controls} />
                   ) : area === "account" ? (
                     <Account state={state} preferences={preferences} />
+                  ) : (area === "plans" || area === "billing") && user.checkoutEnabled ? (
+                    <Commerce
+                      key={`${user.scope}-${area}-${link}`}
+                      area={area}
+                      user={user}
+                      state={state}
+                      link={link}
+                      navigate={navigate}
+                      preferences={preferences}
+                    />
                   ) : area === "setup" ? (
                     <Guide
                       plan={user.plan}

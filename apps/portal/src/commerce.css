@@ -1,0 +1,134 @@
+.customer .commerce {
+  --gap: 1.2rem;
+  font-variant-numeric: tabular-nums;
+  & section {
+    border-top: 1px solid var(--border);
+    padding-block: 1.55rem 0.35rem;
+  }
+  & .simulation {
+    font-weight: 560;
+    color: var(--accent);
+  }
+  & .checkout-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.95fr);
+    align-items: center;
+    gap: 1rem;
+    padding-block: 1.2rem;
+    border-bottom: 1px solid var(--border);
+  }
+  & .checkout-row button:where(:not(.info)) {
+    justify-self: end;
+  }
+  & button[aria-pressed="true"] {
+    background: var(--selected);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  & .checkout-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    align-items: end;
+    gap: 0.85rem;
+  }
+  & label {
+    min-width: 0;
+  }
+  & label select {
+    margin-top: 0.42rem;
+  }
+  & .checkout-form select {
+    display: block;
+    width: 100%;
+  }
+  & .options button {
+    flex: 1 1 5rem;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  & .money {
+    display: grid;
+    align-content: center;
+    min-width: 0;
+  }
+  & .money strong {
+    color: var(--ink);
+    font-size: 1rem;
+  }
+  & .estimate {
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  & button.info {
+    margin-left: 0.3rem;
+    width: 1.85rem;
+    min-height: 1.85rem;
+    padding: 0;
+    border-radius: 50%;
+    color: var(--accent);
+    font: italic 600 1rem var(--serif);
+  }
+  & .estimate small[hidden] {
+    display: none;
+  }
+  & .estimate small:not([hidden]) {
+    margin-top: 0.5rem;
+    color: var(--ink);
+    max-width: 28rem;
+    background: var(--tint);
+    padding: 0.65rem;
+    border-radius: 0.4rem;
+  }
+  & dialog.payment-sheet {
+    max-width: min(calc(100vw - 2rem), 30rem);
+    box-sizing: border-box;
+    width: 100%;
+    max-height: 90dvh;
+    margin: auto;
+    padding: clamp(1rem, 4vw, 2rem);
+    background: var(--sheet);
+    color: var(--ink);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    overflow: auto;
+  }
+  & .payment-sheet::backdrop {
+    background: rgb(10 26 21 / 0.48);
+  }
+  & .sum {
+    border-top: 1px solid var(--control);
+    padding-top: 0.85rem;
+    margin-top: 0.85rem;
+  }
+  & dl {
+    padding: 0;
+    margin: 0;
+  }
+  & dl div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+    border-bottom: 1px solid var(--border);
+    padding-block: 0.6rem;
+  }
+  & dt {
+    color: var(--muted);
+  }
+  & dd {
+    margin: 0;
+  }
+  @media (max-width: 42rem) {
+    & .checkout-row {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 0.75rem;
+    }
+    & .checkout-row button:where(:not(.info)) {
+      grid-column: 1 / -1;
+      justify-self: stretch;
+    }
+    & .checkout-form {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

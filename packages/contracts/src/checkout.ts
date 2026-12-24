@@ -18,6 +18,15 @@ export const profile = o({
     .regex(/^[\p{L}\p{M}\p{N} .,'&()-]+$/u),
   country: z.enum(["US", "DE", "GB", "TR"]),
 });
+export const concurrency = {
+  Free: [1, 2],
+  One: [3, 10],
+  Plus: [5, 15],
+  Pro: [10, 20],
+  Ultra: [20, 40],
+  Max: [35, 70],
+} as const;
+
 export const prices = { One: 1000, Plus: 2000, Pro: 5000, Ultra: 10000, Max: 20000 } as const;
 export const shortcuts = [500, 1000, 2000, 5000, 10000, 20000] as const;
 const purchase = amount.min(500).max(20000);

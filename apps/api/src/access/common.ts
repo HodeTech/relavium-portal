@@ -12,6 +12,9 @@ export interface LocalServices {
   catalog?: (signal: AbortSignal) => Promise<unknown>;
   catalogDesk?: boolean;
   ledger?: boolean;
+  checkout?: (
+    scope: string,
+  ) => Pick<ReturnType<typeof import("../checkout/service.ts").checkout>, "customer"> | undefined;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
   // Synchronous test capture only. Never substitute network I/O here.
@@ -52,8 +55,7 @@ export async function claim(db: DB, event: string) {
 // Throw to roll back a partially provisioned identity on a concurrent conflict.
 export class IdentityConflict extends Error {}
 export class InactiveMember extends Error {}
-// Free inventory is the same for every rehearsal user. Fetch it before
-// acquiring identity locks and release it only inside an authorized view.
+// Fetch the shared snapshot outside identity locks. Select a plan only in the authorized view.
 // Bound actual work even when a reader ignores abort. A replacement reader
 // starts with its own capacity, independent of the retired reader's promises.
 type CatalogReader = NonNullable<LocalServices["catalog"]>;
