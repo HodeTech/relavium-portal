@@ -3,7 +3,6 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { current, requireThat, time } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
-import { anniversary } from "../ledger/windows.ts";
 import { above, ready } from "./policy.ts";
 import { type Context, type Order, save } from "./store.ts";
 
@@ -90,6 +89,9 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
       sql`select 1 from checkout.evidence where scope=${scope} and event=${e.event} and body=${body}::jsonb`,
     );
     collision = !same;
+    if (collision)
+      await db.execute(sql`insert into checkout.conflicts(scope,event,id,body,observed)
+    values(${scope},${e.event},${q.id},${body}::jsonb,${now}) on conflict do nothing`);
   }
   if (r.state !== "pending" && r.state !== "review") {
     if (
@@ -120,10 +122,6 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
   const result = held || blocked ? "review" : e.state;
   if (result === "paid" && e.captured !== null) {
     await post(ctx, r, e.captured);
-    if (q.item.kind === "subscription") {
-      const t = current(book);
-      s.paidTerm = { id: t.id, end: anniversary(t.anchor, t.months) };
-    }
     if (above(book, s)) s.armed = true;
   }
   await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},captured=${result === "paid" ? e.captured : null}

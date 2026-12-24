@@ -23,7 +23,7 @@ BEGIN
    PERFORM FROM identity.session s WHERE s.id=sid AND s."userId"=member.principal
     AND s."expiresAt">clock_timestamp()
     AND NOT EXISTS(SELECT FROM identity.connection WHERE session_id=s.id) FOR SHARE;
-   IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+   IF NOT FOUND THEN RETURN NULL; END IF;
  END IF;
  RETURN jsonb_build_object('language',member.language,'currency',member.currency,
    'chosen',member.chosen_currency,'revision',member.revision,'verify',member.sharing='verify');
@@ -35,6 +35,10 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA checkout TO p_account,p_receipts;
 CREATE TABLE checkout.settings (
  scope uuid REFERENCES identity.member(scope),revision integer NOT NULL,body jsonb NOT NULL, actor text NOT NULL, operation uuid, intent jsonb, UNIQUE(scope,operation),
  PRIMARY KEY(scope,revision)
+);
+CREATE TABLE checkout.refusals (
+ scope uuid REFERENCES identity.member(scope),operation uuid NOT NULL,intent jsonb NOT NULL,
+ refused bigint NOT NULL,reason text NOT NULL,PRIMARY KEY(scope,operation)
 );
 CREATE TABLE checkout.orders (
  scope uuid REFERENCES identity.member(scope),id uuid NOT NULL, sequence integer NOT NULL,
@@ -50,18 +54,22 @@ CREATE TABLE checkout.evidence (
  scope uuid NOT NULL, event uuid NOT NULL, id uuid NOT NULL, body jsonb NOT NULL,
  PRIMARY KEY(scope,event), FOREIGN KEY(scope,id) REFERENCES checkout.orders
 );
+CREATE TABLE checkout.conflicts (
+ scope uuid NOT NULL,event uuid NOT NULL,id uuid NOT NULL,body jsonb NOT NULL,observed bigint NOT NULL,
+ PRIMARY KEY(scope,event,id,body), FOREIGN KEY(scope,id) REFERENCES checkout.orders
+);
 CREATE TABLE checkout.notices (
  scope uuid NOT NULL, id uuid NOT NULL, delivered boolean NOT NULL DEFAULT false,
  PRIMARY KEY(scope,id), FOREIGN KEY(scope,id) REFERENCES checkout.orders
 );
-FOREACH t IN ARRAY ARRAY['settings','orders','evidence','notices'] LOOP
+FOREACH t IN ARRAY ARRAY['settings','refusals','orders','evidence','conflicts','notices'] LOOP
  EXECUTE format('ALTER TABLE checkout.%I ENABLE ROW LEVEL SECURITY',t);
  EXECUTE format('ALTER TABLE checkout.%I FORCE ROW LEVEL SECURITY',t);
  EXECUTE format('CREATE POLICY scoped ON checkout.%I USING (checkout.bound(scope))',t);
  EXECUTE format('GRANT SELECT ON checkout.%I TO p_account,p_receipts',t);
 END LOOP;
-GRANT INSERT ON checkout.settings,checkout.evidence,checkout.notices TO p_account,p_receipts;
-GRANT INSERT ON checkout.orders TO p_account;
+GRANT INSERT ON checkout.settings,checkout.evidence,checkout.conflicts,checkout.notices TO p_account,p_receipts;
+GRANT INSERT ON checkout.refusals,checkout.orders TO p_account;
 GRANT UPDATE(state,captured,serial,disputed,observed,deferred) ON checkout.orders TO p_account,p_receipts;
 GRANT UPDATE(delivered) ON checkout.notices TO p_account;
 CREATE INDEX checkout_disputes ON checkout.orders(scope) WHERE disputed;

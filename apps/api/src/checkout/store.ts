@@ -15,6 +15,7 @@ import { z } from "zod";
 import type { DB } from "../access/common.ts";
 import { current, requireThat, time } from "../ledger/model.ts";
 import { instant, readBook } from "../ledger/store.ts";
+import { anniversary } from "../ledger/windows.ts";
 import {
   above,
   charge,
@@ -57,6 +58,8 @@ export type Context = {
 };
 export async function save(ctx: Context, c?: CheckoutAction) {
   const { db, scope, s, now, actor } = ctx;
+  const t = current(ctx.history.book);
+  if (t.plan !== "Free") s.paidTerm = { id: t.id, end: anniversary(t.anchor, t.months) + t.paused };
   s.revision++;
   s.effective = now;
   settings.parse(s);
@@ -86,7 +89,8 @@ export function transactions(
       requireThat(auth?.allowed, "owner");
       const [row] = await db.execute(sql`select checkout.owner(${scope},${sid}) as member,
    (select body from checkout.settings where scope=${scope} order by revision desc limit 1) as body`);
-      const member = owner.parse(row?.member);
+      requireThat(row?.member, "session");
+      const member = owner.parse(row.member);
       const history = await readBook(db, scope);
       const now = fixture ? time.parse(fixture()) : await instant(db);
       const s = row?.body ? settings.parse(row.body) : initial(now);
@@ -139,7 +143,7 @@ function line(ctx: Context, r: Order) {
     item,
     total,
     created,
-    status: r.state,
+    status: r.disputed ? "review" : r.state,
     captured: r.captured,
     refunded: !!ctx.history.book.lots.get(`paid-${id}`)?.refunded,
   });

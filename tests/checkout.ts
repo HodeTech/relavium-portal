@@ -354,6 +354,25 @@ export async function checkoutSuite(setup: Setup) {
     const id = await outcomes(lab, setup.root);
     await automatic(lab, setup.root);
     await planMatrix(setup, id);
+    const prior = await fixture(setup, "prior");
+    try {
+      await prior.plans.record(prior.scope, "previous", {
+        ...term("Plus", prior.clock()),
+        term: "previous",
+        months: 1,
+      });
+      await prior.submit({ kind: "recharge", rule });
+      await prior.service.cancellation(prior.scope, "previous");
+      prior.advance(28 * day);
+      await prior.plans.record(prior.scope, "returned", {
+        ...term("Free", prior.clock()),
+        term: "returned",
+      });
+      assert.equal((await prior.read()).recharge, null);
+    } finally {
+      await prior.close();
+    }
+    await revokedBeforeHandoff(setup);
     const check = await fixture(setup, "check");
     try {
       const { service, scope, rail, clock } = check;
@@ -364,6 +383,13 @@ export async function checkoutSuite(setup: Setup) {
       rail.records.set(first.id, { ...changed, event: decline.event });
       assert.equal(await service.poll(scope, first.id), "review");
       assert((await check.read()).dispute);
+      rail.records.clear();
+      assert.equal(await service.poll(scope, first.id), "review");
+      assert.equal((await check.read()).history[0]?.status, "review");
+      assert.equal(
+        (await setup.root`select * from checkout.conflicts where scope=${scope}`).length,
+        1,
+      );
       await assert.rejects(check.preview(manual));
     } finally {
       await check.close();
@@ -452,4 +478,50 @@ async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   rail.records.set(q.id, paid);
   assert.equal(await service.poll(scope, q.id), "paid");
   return q;
+}
+async function revokedBeforeHandoff(setup: Setup) {
+  const l = await fixture(setup, "signout");
+  const { scope, service, rail, clock, usage, sid } = l;
+  const root = setup.root;
+  try {
+    const q = await l.preview(manual);
+    const [row] =
+      await root`select device from identity.connection where principal='signout' limit 1`;
+    assert(row);
+    const r = request(String(row.device), "queued", 1, clock());
+    await usage.repair(scope);
+    await usage.record(scope, "hold", r);
+    const pay = l.action({ kind: "confirm", order: q.id, consent: "pay-usd" }, q.revision);
+    await assert.rejects(service.customer(sid, pay), /stale/);
+    await usage.record(scope, "cancel", {
+      type: "cancel",
+      operation: r.operation,
+      attempt: r.attempt,
+    });
+    await assert.rejects(service.customer(sid, pay), /stale/);
+    await assert.rejects(service.customer(sid, { ...pay, command: { kind: "save" } }), /operation/);
+    await root`create function checkout.expire_test_session() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
+ begin delete from identity.session where id='signout-web';return new;end $$`;
+    await root`create trigger expire_test_session after insert on checkout.orders for each row execute function checkout.expire_test_session()`;
+    await assert.rejects(
+      service.customer(sid, { ...pay, operation: crypto.randomUUID() }),
+      /session/,
+    );
+    await root`drop function checkout.expire_test_session() cascade`;
+    assert.equal(rail.sent.size, 0);
+    await session(root, "signout", "fresh-checkout");
+    const result = await service.customer("fresh-checkout", l.action({ kind: "read" }));
+    assert.equal(result.inFlight, null);
+    assert.equal(result.history[0]?.status, "cancelled");
+    assert(
+      (
+        await service.customer(
+          "fresh-checkout",
+          l.action({ kind: "preview", item: manual }, result.revision),
+        )
+      ).preview,
+    );
+  } finally {
+    await l.close();
+  }
 }

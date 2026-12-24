@@ -2,7 +2,7 @@ import { type Billing, type CheckoutAction, checkoutAction } from "@portal/contr
 import { sql } from "drizzle-orm";
 import type postgres from "postgres";
 import { z } from "zod";
-import { current, requireThat } from "../ledger/model.ts";
+import { current, Denied, requireThat } from "../ledger/model.ts";
 import {
   applyOutcome,
   deliver,
@@ -29,7 +29,7 @@ export interface LocalRail {
   lookup(scope: string, order: string): unknown;
   capture(notice: Notice): void;
 }
-async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string> {
+async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string | Denied> {
   const {
     scope,
     member,
@@ -52,35 +52,47 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
     requireThat(previous.same, "operation");
     return view(ctx, { receipt: z.int().parse(previous.revision) });
   }
-  requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
-  const revoke = (op.kind === "recharge" && !op.rule) || (op.kind === "backup" && !op.method);
-  requireThat(!member.verify || revoke, "owner");
-  if (op.kind === "preview" || op.kind === "confirm") {
-    const { inFlight, dispute } = await exposure(ctx);
-    requireThat(!inFlight && !dispute, "pending");
-    if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
-      requireThat(!lifecycle(book, s, now).retryUntil, "pending");
-    if (op.kind === "confirm") {
-      const q = s.preview;
-      requireThat(
-        q &&
-          q.id === op.order &&
-          q.revision === s.revision &&
-          q.expires > now &&
-          q.term === current(book).id &&
-          q.taxBps === ctx.prices.taxBps &&
-          q.method === s.primary &&
-          ready(book, now, q.item),
-        "stale",
-      );
-      return reserve(ctx, q, c);
+  const [refused] = await db.execute(
+    sql`select reason,intent=${JSON.stringify(c)}::jsonb as same from checkout.refusals where scope=${scope} and operation=${c.operation}`,
+  );
+  if (refused) return new Denied(refused.same ? String(refused.reason) : "operation");
+  try {
+    requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
+    const revoke = (op.kind === "recharge" && !op.rule) || (op.kind === "backup" && !op.method);
+    requireThat(!member.verify || revoke, "owner");
+    if (op.kind === "preview" || op.kind === "confirm") {
+      const { inFlight, dispute } = await exposure(ctx);
+      requireThat(!inFlight && !dispute, "pending");
+      if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
+        requireThat(!lifecycle(book, s, now).retryUntil, "pending");
+      if (op.kind === "confirm") {
+        const q = s.preview;
+        requireThat(
+          q &&
+            q.id === op.order &&
+            q.revision === s.revision &&
+            q.expires > now &&
+            q.term === current(book).id &&
+            q.taxBps === ctx.prices.taxBps &&
+            q.method === s.primary &&
+            ready(book, now, q.item),
+          "stale",
+        );
+        return reserve(ctx, q, c);
+      }
+      s.preview = preview(s, book, scope, now, op.item, ctx.prices.taxBps);
+    } else {
+      s.preview = null;
+      if (op.kind === "remove" && op.method === s.primary)
+        requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
+      edit(s, op, book, now);
     }
-    s.preview = preview(s, book, scope, now, op.item, ctx.prices.taxBps);
-  } else {
-    s.preview = null;
-    if (op.kind === "remove" && op.method === s.primary)
-      requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
-    edit(s, op, book, now);
+  } catch (error) {
+    if (!(error instanceof Denied)) throw error;
+    await db.execute(
+      sql`insert into checkout.refusals(scope,operation,intent,refused,reason) values(${scope},${c.operation},${JSON.stringify(c)}::jsonb,${now},${error.message})`,
+    );
+    return error;
   }
   await save(ctx, c);
   return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
@@ -98,11 +110,19 @@ export function checkout(
   // Only a newly committed reservation returns an ID here. Lost acknowledgements
   // cannot reach this call a second time, even when the caller repeats its command.
   async function send(scope: string, id: string, sid: string | null) {
-    return locked(scope, "term", sid, async (ctx) => {
+    return locked(scope, "term", null, async (ctx) => {
       const r = await find(ctx, id);
       if (r.state !== "pending") return;
       const { dispute } = await exposure(ctx);
-      if (dispute || !eligible(ctx, r) || !ready(ctx.history.book, ctx.now, r.quote.item)) {
+      const [authority] = await ctx.db.execute(
+        sql`select checkout.owner(${scope},${sid}) is not null as valid`,
+      );
+      if (
+        !authority?.valid ||
+        dispute ||
+        !eligible(ctx, r) ||
+        !ready(ctx.history.book, ctx.now, r.quote.item)
+      ) {
         await ctx.db.execute(
           sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
         );
@@ -122,7 +142,7 @@ export function checkout(
     return locked(scope, kind === "subscription" ? "term" : "purchase", null, async (ctx) => {
       const r = await find(ctx, id);
       const raw = rail.lookup(ctx.scope, id);
-      if (raw == null) return r.state;
+      if (raw == null) return r.disputed ? "review" : r.state;
       return applyOutcome(ctx, r, raw);
     });
   }
@@ -131,6 +151,7 @@ export function checkout(
       z.string().min(1).parse(sid);
       const c = checkoutAction.parse(input);
       const result = await locked(c.scope, "term", sid, (ctx) => customer(ctx, c));
+      if (result instanceof Denied) throw result;
       if (typeof result !== "string") return result;
       await send(c.scope, result, sid);
       return locked(c.scope, "term", sid, (ctx) => view(ctx, { receipt: c.expected + 1 }));
