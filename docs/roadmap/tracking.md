@@ -37,7 +37,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
 | [P00-01 Confirm seller and territory coverage](p00-entry-conditions.md#p00-01-confirm-seller-and-territory-coverage) | — | Owner review | — |
-| [P00-02 Secure one payment agreement](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) | — | Owner review | — |
+| [P00-02 Secure one payment agreement](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) | — | Owner review | [Dodo first](../decisions/0019-merchant-boundary.md) · written acceptance pending |
 | [P00-03 Qualify provider rights](p00-entry-conditions.md#p00-03-qualify-provider-rights) | — | Owner review | — |
 | [P00-04 Document data and operating controls](p00-entry-conditions.md#p00-04-document-data-and-operating-controls) | P00-01, P00-03 | Planned | — |
 | [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Accepted | Codex · 2026-12-22 · [R5-00 handoff](p00-reconciliation.md) · two independent review rounds, shared amendments remain with Relavium |
@@ -130,7 +130,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
-| [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | In progress | [Complete](p06-evidence.md#payment-authority-and-recovery) | Owner · confirm P00-02 and P00-07. Portal · qualify merchant capabilities and retries. |
+| [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | In progress | [Complete](p06-evidence.md#payment-authority-and-recovery) | Codex · 2026-12-25 · [Dodo offline profile](../decisions/0019-merchant-boundary.md). Owner · confirm P00-02 and P00-07. Portal · qualify merchant capabilities and retries. |
 | [P06-02 Define the billing profile and prices](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | P06-01, P02-02 | In progress | [Complete](p06-evidence.md#profile-and-prices) | Portal and merchant · verify recipient fields, tax, FX and written USD terms at P00-06. |
 | [P06-03 Process payment outcomes once](p06-checkout.md#p06-03-process-payment-outcomes-once) | P06-01 | In progress | [Complete](p06-evidence.md#payment-authority-and-recovery) | Portal · verify authentic sandbox notifications, recovery and processor settlement. |
 | [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Portal · repeat all ten combinations on the approved rail with the supported client. |
