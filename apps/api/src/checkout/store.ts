@@ -16,6 +16,7 @@ import type { DB } from "../access/common.ts";
 import { current, requireThat, time } from "../ledger/model.ts";
 import { instant, readBook } from "../ledger/store.ts";
 import { anniversary } from "../ledger/windows.ts";
+import { binding, type Merchant, pin } from "./merchant.ts";
 import {
   above,
   charge,
@@ -55,6 +56,7 @@ export type Context = {
   history: Awaited<ReturnType<typeof readBook>>;
   s: Settings;
   prices: Schedule;
+  merchant: Merchant | undefined;
 };
 export async function save(ctx: Context, c?: CheckoutAction) {
   const { db, scope, s, now, actor } = ctx;
@@ -71,6 +73,7 @@ export function transactions(
   receipts: postgres.Sql,
   prices: () => Schedule,
   fixture?: () => number,
+  merchant?: Merchant,
 ) {
   const pools = { term: drizzle(account), purchase: drizzle(receipts) };
   return async function locked<T>(
@@ -106,7 +109,9 @@ export function transactions(
         actor: String(auth.actor),
         history,
         prices: prices(),
+        merchant,
       };
+      await binding(ctx, merchant);
       if (mode === "compare") return work(ctx);
       const refunded = new Set<string>();
       for (const e of history.prior.values())
@@ -224,7 +229,27 @@ export async function view(
   const { dispute, ...limits } = await exposure(ctx);
   const code = !member.chosen && s.profile ? countries[s.profile.country] : member.currency;
   const { revision, effective, methods, primary, backup, profile, recharge } = s;
+  const hosted = ctx.merchant
+    ? (
+        await db.execute(
+          sql`select method from checkout.methods where scope=${scope} and reference is null`,
+        )
+      )
+        .map((r) => String(r.method))
+        .filter((id) => methods.includes(id))
+    : undefined;
+  let continuation: string | undefined;
+  if (ctx.merchant && !dispute && !member.verify && limits.inFlight?.status === "pending") {
+    const [link] =
+      await db.execute(sql`select reference from checkout.links l where l.scope=${scope} and l.id=${limits.inFlight.order}
+      and kind='session' and not exists(select from checkout.links where scope=l.scope and id=l.id and kind='payment')
+      and not exists(select from checkout.deliveries where scope=l.scope and id=l.id)`);
+    if (link) continuation = ctx.merchant.continuation(String(link.reference), ctx.now);
+  }
   return billing.parse({
+    ...(hosted ? { hosted } : {}),
+    ...(continuation ? { continuation } : {}),
+    ...(ctx.merchant && opts.document ? { issuerPdf: true } : {}),
     version: "checkout-1",
     sequence: ctx.history.book.seq,
     scope,
@@ -254,6 +279,7 @@ export async function reserve(ctx: Context, q: Order["quote"], c?: CheckoutActio
   await db.execute(
     sql`insert into checkout.orders(scope,id,sequence,payment,authorized,quote) values(${scope},${q.id},${s.revision},${payment},${ctx.now},${JSON.stringify(q)}::jsonb)`,
   );
+  if (ctx.merchant) await pin(ctx, ctx.merchant, q);
   return q.id;
 }
 export function eligible(ctx: Context, r: Order) {

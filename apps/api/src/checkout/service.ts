@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import type postgres from "postgres";
 import { z } from "zod";
 import { current, Denied, requireThat } from "../ledger/model.ts";
+import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
 import {
   applyOutcome,
   deliver,
@@ -12,6 +13,7 @@ import {
   reconcile,
 } from "./outcomes.ts";
 import { above, edit, lifecycle, preview, ready, type Schedule, schedule } from "./policy.ts";
+import { merchantOperations } from "./settlement.ts";
 import {
   type Context,
   eligible,
@@ -86,6 +88,13 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
       s.preview = null;
       if (op.kind === "remove" && op.method === s.primary)
         requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
+      if (ctx.merchant) {
+        if (op.kind === "recharge" && op.rule)
+          requireThat(s.primary && (await selected(ctx, s.primary)), "method");
+        if (op.kind === "backup" && op.method)
+          requireThat(await selected(ctx, op.method), "method");
+        if (op.kind === "default" && op.method !== s.primary) requireThat(!s.recharge, "method");
+      }
       edit(s, op, book, now, ctx.prices.taxBps);
     }
   } catch (error) {
@@ -95,6 +104,11 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
     );
     return error;
   }
+  if (ctx.merchant && op.kind === "save") {
+    const method = s.methods.at(-1);
+    requireThat(method);
+    await associate(ctx, ctx.merchant, method);
+  }
   await save(ctx, c);
   return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
 }
@@ -102,16 +116,19 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
 export function checkout(
   account: postgres.Sql,
   receipts: postgres.Sql,
-  rail: LocalRail,
+  rail: LocalRail | { merchant: Merchant; capture: LocalRail["capture"] },
   prices: () => Schedule,
   clock?: () => number,
 ) {
-  const locked = transactions(account, receipts, () => schedule.parse(prices()), clock);
+  const m = "merchant" in rail ? rail.merchant : undefined;
+  const locked = transactions(account, receipts, () => schedule.parse(prices()), clock, m);
+  const routed = m ? merchantOperations(m, locked) : undefined;
 
   // Only a newly committed reservation returns an ID here. Lost acknowledgements
   // cannot reach this call a second time, even when the caller repeats its command.
   async function send(scope: string, id: string, sid: string | null) {
-    return locked(scope, "term", null, async (ctx) => {
+    const prepared = routed ? await routed.prepare(scope, id) : true;
+    const started = await locked(scope, "term", null, async (ctx) => {
       const r = await find(ctx, id);
       if (r.state !== "pending") return;
       const { dispute } = await exposure(ctx);
@@ -119,6 +136,7 @@ export function checkout(
         sql`select checkout.owner(${scope},${sid}) is not null as valid`,
       );
       if (
+        !prepared ||
         !authority?.valid ||
         dispute ||
         !eligible(ctx, r) ||
@@ -129,11 +147,21 @@ export function checkout(
         );
         return;
       }
-      rail.handoff(instruction(r));
+      if ("handoff" in rail) return rail.handoff(instruction(r));
+      const p = await purchase(ctx, rail.merchant, r);
+      // Enqueue in process under authority. Do not await the exchange under lock.
+      const result = rail.merchant.start(p).catch(() => null);
+      return { result };
     });
+    if (started && m) {
+      const refs = await started.result;
+      if (refs) await locked(scope, "term", null, (ctx) => remember(ctx, m, id, refs));
+    }
   }
   async function poll(scope: string, id: string) {
     id = z.uuid().toLowerCase().parse(id);
+    if (routed) return routed.poll(scope, id);
+    requireThat("lookup" in rail);
     const kind = await locked(
       scope,
       "term",
@@ -164,6 +192,7 @@ export function checkout(
       return locked(c.scope, "term", sid, (ctx) => view(ctx, { receipt: c.expected + 1 }));
     },
     poll,
+    routed,
     async trigger(scope: string) {
       const id = await locked(scope, "term", null, async (ctx) => {
         const {

@@ -17,6 +17,7 @@ import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
 import { environment } from "../tests/environment.ts";
 import { row } from "../tests/fixtures/catalog.ts";
+import { DodoFixture } from "../tests/fixtures/dodo.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
 import { reading } from "../tests/fixtures/observe.ts";
@@ -197,6 +198,8 @@ async function privateRequest(route, service, delivery) {
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
   const headers = Object.fromEntries(res.headers);
+  if (headers["content-type"] === "application/pdf")
+    return route.fulfill({ headers, body: Buffer.from(await res.arrayBuffer()) });
   const cookies = res.headers.getSetCookie();
   if (cookies.length) headers["set-cookie"] = cookies.join("\n");
   if (action === "view") delivery.views++;
@@ -1206,7 +1209,10 @@ async function adminBrowser(browser) {
 try {
   await renew();
   await withChromium(async (browser) => {
-    for (const width of [320, 1180]) await checkoutBrowser(browser, width);
+    for (const width of [320, 1180]) {
+      await checkoutBrowser(browser, width);
+      await checkoutBrowser(browser, width, true);
+    }
     await adminBrowser(browser);
     console.log("Staff access and live role changes passed");
     for (const width of [320, 1180]) {
@@ -1224,13 +1230,13 @@ try {
   await staff.end();
   await signals.end();
 }
-async function checkoutBrowser(browser, width) {
+async function checkoutBrowser(browser, width, routed = false) {
   const tr = width === 320;
   const t = (en, local) => (tr ? local : en);
   const { page, button, heading, fits, close } = await workspace(browser, "portal", width);
-  const email = `checkout-${width}@example.invalid`;
+  const email = `checkout-${routed ? "hosted" : "local"}-${width}@example.invalid`;
   const root = connect("pilot");
-  const name = `shop${width}`;
+  const name = `${routed ? "hosted" : "shop"}${width}`;
   const account = connect(`${name}_account`),
     receipts = connect(`${name}_receipts`);
   const rail = new Rail(),
@@ -1253,7 +1259,13 @@ async function checkoutBrowser(browser, width) {
       await root`create role ${root(role)} login in role ${root(group)}`;
       await root`insert into pilot.authority(principal,scope,purpose) values(${role},${scope},${group})`;
     }
-    const service = checkout(account, receipts, rail, () => rates);
+    const fixture = new DodoFixture(scope, Date.now, true);
+    const service = checkout(
+      account,
+      receipts,
+      routed ? { merchant: fixture.adapter(), capture: rail.capture.bind(rail) } : rail,
+      () => rates,
+    );
     services.checkout = (s) => (s === scope ? service : undefined);
     await page.reload();
     await heading(t("Get started", "Başlangıç"));
@@ -1276,6 +1288,39 @@ async function checkoutBrowser(browser, width) {
     await button(t("Add test method", "Deneme yöntemi ekle")).click();
     await page.getByText(t("Default", "Varsayılan"), { exact: true }).waitFor();
     await button(t("Add test method", "Deneme yöntemi ekle")).click();
+    if (routed) {
+      await page
+        .getByText(
+          t(
+            "Select a saved method for auto-recharge.",
+            "Otomatik yükleme için kayıtlı bir yöntem seçin.",
+          ),
+        )
+        .waitFor();
+      await button(t("Review top-up", "Yüklemeyi incele")).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.locator("button.primary").press("Enter");
+      const link = page.getByRole("link", {
+        name: t("Continue to test checkout", "Deneme ödemesine devam et"),
+      });
+      await link.waitFor();
+      assert.equal(await link.getAttribute("href"), `https://checkout.invalid/${fixture.session}`);
+      await fits();
+      await page.reload();
+      await link.waitFor();
+      assert.equal(fixture.creates, 1);
+      assert.equal(await service.routed.ingest(fixture.event(), Date.now()), "paid");
+      await button(t("Check payment status", "Ödeme durumunu kontrol et")).click();
+      await button(t("Open receipt", "Makbuzu aç")).click();
+      const transfer = page.waitForEvent("download");
+      await button(t("Download document", "Belgeyi indir")).click();
+      const pdf = await transfer;
+      assert(pdf.suggestedFilename().endsWith(".pdf"));
+      assert(readFileSync(await pdf.path(), "utf8").startsWith("%PDF-"));
+      await close();
+      console.log("Hosted checkout continuation and scoped issuer PDF passed", width);
+      return;
+    }
     await button(t("Authorize renewal backup", "Yenileme yedeği yap")).tap();
     await button(t("Revoke backup", "Yedek iznini kaldır")).waitFor();
     const peer = await page.context().newPage();

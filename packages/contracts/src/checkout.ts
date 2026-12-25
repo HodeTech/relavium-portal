@@ -113,6 +113,13 @@ export const billing = o({
   effective: positive,
   sequence: positive,
   receipt: positive.optional(),
+  continuation: z
+    .string()
+    .max(1024)
+    .regex(/^https:\/\/checkout\.invalid\/[A-Za-z0-9_-]+$/)
+    .optional(),
+  issuerPdf: tag(true).optional(),
+  hosted: z.array(id).max(8).optional(),
   profile: profile.nullable(),
   currency,
   rate: positive,

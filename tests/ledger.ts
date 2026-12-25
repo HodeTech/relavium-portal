@@ -724,6 +724,9 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/014-checkout.sql", "utf8"))
       .simple();
+    await root
+      .unsafe(readFileSync("packages/database/migrations/015-merchant.sql", "utf8"))
+      .simple();
     await checkoutSuite({ root, seed, connect, cache });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);

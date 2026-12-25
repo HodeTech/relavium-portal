@@ -14,7 +14,9 @@ export interface LocalServices {
   ledger?: boolean;
   checkout?: (
     scope: string,
-  ) => Pick<ReturnType<typeof import("../checkout/service.ts").checkout>, "customer"> | undefined;
+  ) =>
+    | Pick<ReturnType<typeof import("../checkout/service.ts").checkout>, "customer" | "routed">
+    | undefined;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
   // Synchronous test capture only. Never substitute network I/O here.
@@ -115,6 +117,7 @@ export function endpoint(
     const body = decodeObject(new Uint8Array(await req.arrayBuffer()));
     if (!body || typeof body !== "object") return refuse("invalid", 400);
     const headers = new Headers({ cookie: req.headers.get("cookie") ?? "", origin });
+    if (req.headers.get("accept") === "application/pdf") headers.set("accept", "application/pdf");
     const mail: LocalMail[] = [];
     const intent =
       origin === portal && "action" in body && (body.action === "send" || body.action === "verify")

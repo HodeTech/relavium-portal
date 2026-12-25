@@ -379,6 +379,11 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
               ? "Sonuç kesinleşene kadar tekrar ödeme yapmayın."
               : "Wait for confirmation before making another payment."}
           </p>
+          {data.continuation && !stale && !busy && (
+            <a href={data.continuation} rel="noreferrer noopener" referrerPolicy="no-referrer">
+              {tr ? "Deneme ödemesine devam et" : "Continue to test checkout"}
+            </a>
+          )}
           <button type="button" disabled={busy} onClick={() => void run({ kind: "status" })}>
             {tr ? "Ödeme durumunu kontrol et" : "Check payment status"}
           </button>
@@ -444,7 +449,9 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
           quote={data.preview}
         />
       )}
-      {!dismissed && data.document && <Document {...props} close={close} doc={data.document} />}
+      {!dismissed && data.document && (
+        <Document {...props} revision={revision} close={close} doc={data.document} />
+      )}
     </div>
   );
 }

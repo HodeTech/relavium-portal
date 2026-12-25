@@ -15,7 +15,8 @@ function name(item: Quote["item"], tr: boolean) {
   const period = item.months === 12 ? (tr ? "Yıllık" : "Annual") : tr ? "Aylık" : "Monthly";
   return `${item.plan} · ${period}`;
 }
-function method(id: string, tr: boolean) {
+function method(id: string, tr: boolean, hosted?: string[]) {
+  if (hosted?.includes(id)) return tr ? "Güvenli ödeme sayfası" : "Hosted checkout";
   return `${tr ? "Deneme" : "Test"} · ${id.slice(0, 6).toUpperCase()}`;
 }
 function recipient(q: Quote, tr: boolean) {
@@ -93,7 +94,7 @@ export function Review({
           {owner} · {planName}
         </p>
         <p>{recipient(q, tr)}</p>
-        <small>{method(q.method, tr)}</small>
+        <small>{method(q.method, tr, data.hosted)}</small>
       </div>
       <div>
         {breakdown(q, tr)
@@ -155,7 +156,15 @@ function rows({ quote: q, captured }: Issued, tr: boolean) {
     ...breakdown(q, tr),
   ] as const;
 }
-export function Document({ doc, tr, busy, run, close }: Actions & Dialog & { doc: Issued }) {
+export function Document({
+  doc,
+  revision,
+  tr,
+  busy,
+  run,
+  close,
+  data,
+}: Actions & Dialog & { doc: Issued; revision: number }) {
   const title =
     doc.quote.item.kind === "subscription"
       ? tr
@@ -164,7 +173,50 @@ export function Document({ doc, tr, busy, run, close }: Actions & Dialog & { doc
       : tr
         ? "Deneme makbuzu"
         : "Test receipt";
+  const [downloading, loading] = useState(false);
+  const [failed, fail] = useState(false);
+  const ref = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => ref.current?.abort(), []);
   async function download() {
+    if (data.issuerPdf) {
+      loading(true);
+      fail(false);
+      const controller = new AbortController();
+      ref.current = controller;
+      try {
+        const res = await fetch("/private/v1/account", {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          redirect: "error",
+          headers: { "content-type": "application/json", accept: "application/pdf" },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+          body: JSON.stringify({
+            action: "checkout",
+            version: data.version,
+            scope: data.scope,
+            operation: crypto.randomUUID(),
+            revision,
+            expected: data.revision,
+            command: { kind: "document", order: doc.quote.id },
+          }),
+        });
+        if (!res.ok || res.headers.get("content-type") !== "application/pdf")
+          throw new Error("document");
+        const file = await res.blob();
+        if (controller.signal.aborted) return;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(file);
+        a.download = `relavium-${doc.quote.id}.pdf`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } catch {
+        fail(true);
+      } finally {
+        loading(false);
+      }
+      return;
+    }
     const current = (await run({ kind: "document", order: doc.quote.id }))?.document;
     if (!current || current.quote.id !== doc.quote.id) {
       close();
@@ -187,7 +239,19 @@ export function Document({ doc, tr, busy, run, close }: Actions & Dialog & { doc
           </div>
         ))}
       </dl>
-      <button type="button" className="primary" disabled={busy} onClick={() => void download()}>
+      {failed && (
+        <p role="alert">
+          {tr
+            ? "Belge indirilemedi. Erişiminizi kontrol edin."
+            : "Download failed. Check your access."}
+        </p>
+      )}
+      <button
+        type="button"
+        className="primary"
+        disabled={busy || downloading}
+        onClick={() => void download()}
+      >
         {tr ? "Belgeyi indir" : "Download document"}
       </button>
     </Sheet>
@@ -444,6 +508,7 @@ function Automatic({ tr, busy, data, run }: Actions) {
 }
 export function BillingControls(props: Actions) {
   const { tr, data, busy, run } = props;
+  const hosted = !!data.primary && data.hosted?.includes(data.primary);
   const done = tr ? "Ödeme yöntemleri güncellendi." : "Payment methods updated.";
   return (
     <>
@@ -480,12 +545,19 @@ export function BillingControls(props: Actions) {
             ? "Varsayılan yöntem yenileme ve otomatik yükleme için kullanılır. Yedek yöntem yalnızca yenileme reddedilirse denenebilir."
             : "The default covers renewals and authorized auto-recharges. A backup may be used only after a declined renewal."}
         </p>
+        {data.hosted && data.recharge && (
+          <small>
+            {tr
+              ? "Varsayılanı değiştirmeden önce otomatik yüklemeyi kapatın."
+              : "Disable auto-recharge before changing the default."}
+          </small>
+        )}
         {data.methods.map((id) => {
           const primary = id === data.primary;
           return (
             <div className="row between" key={id}>
               <div>
-                {method(id, tr)}
+                {method(id, tr, data.hosted)}
                 <small>
                   {primary
                     ? tr
@@ -503,26 +575,28 @@ export function BillingControls(props: Actions) {
                   <>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !!(data.hosted && data.recharge)}
                       onClick={() => void run({ kind: "default", method: id }, done)}
                     >
                       {tr ? "Varsayılan yap" : "Make default"}
                     </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        void run({ kind: "backup", method: id === data.backup ? null : id }, done)
-                      }
-                    >
-                      {id === data.backup
-                        ? tr
-                          ? "Yedek iznini kaldır"
-                          : "Revoke backup"
-                        : tr
-                          ? "Yenileme yedeği yap"
-                          : "Authorize renewal backup"}
-                    </button>
+                    {!data.hosted?.includes(id) && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void run({ kind: "backup", method: id === data.backup ? null : id }, done)
+                        }
+                      >
+                        {id === data.backup
+                          ? tr
+                            ? "Yedek iznini kaldır"
+                            : "Revoke backup"
+                          : tr
+                            ? "Yenileme yedeği yap"
+                            : "Authorize renewal backup"}
+                      </button>
+                    )}
                   </>
                 )}
                 {(!primary ||
@@ -543,7 +617,15 @@ export function BillingControls(props: Actions) {
           );
         })}
       </section>
-      <Automatic {...props} key={JSON.stringify(data.recharge)} />
+      {hosted && !data.recharge ? (
+        <p>
+          {tr
+            ? "Otomatik yükleme için kayıtlı bir yöntem seçin."
+            : "Select a saved method for auto-recharge."}
+        </p>
+      ) : (
+        <Automatic {...props} key={JSON.stringify(data.recharge)} />
+      )}
     </>
   );
 }

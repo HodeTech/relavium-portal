@@ -198,6 +198,20 @@ export async function customer(
     const desk = services.ledger && services.checkout?.(input.scope);
     if (!desk) return refuse();
     try {
+      if (headers.get("accept") === "application/pdf") {
+        if (input.command.kind !== "document" || desk.routed?.scope !== input.scope)
+          return refuse();
+        const bytes = await desk.routed.invoice(login.session.id, input.command.order);
+        return new Response(new Uint8Array(bytes), {
+          headers: {
+            "content-type": "application/pdf",
+            "content-disposition": "attachment; filename=invoice.pdf",
+            "x-content-type-options": "nosniff",
+            "cache-control": "private, no-store",
+            "content-security-policy": "sandbox",
+          },
+        });
+      }
       return reply(await desk.customer(login.session.id, input));
     } catch (error) {
       if (!(error instanceof Denied)) throw error;
