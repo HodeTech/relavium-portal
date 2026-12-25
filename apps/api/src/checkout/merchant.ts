@@ -35,6 +35,7 @@ export const signal = z.strictObject({
 });
 export type Signal = z.infer<typeof signal>;
 export type Notification = {
+  customer?: string;
   correlation?: string;
   delivery: string;
   fingerprint: string;
@@ -62,8 +63,8 @@ export interface Merchant {
   verify(envelope: Envelope, now: number): Notification;
   inspect(p: Purchase, claim: Claim): Promise<Finding>;
   compare(p: Purchase, batch: unknown): Promise<boolean>;
-  invoice(p: Purchase): Promise<Uint8Array>;
-  continuation(session: string, now: number): string | undefined;
+  invoice(p: Purchase): Promise<{ reference: string; bytes: Uint8Array }>;
+  continuation(session: string, authorized: number, now: number): string | undefined;
 }
 
 export async function binding(ctx: Context, m: Merchant | undefined) {
@@ -155,17 +156,18 @@ export async function remember(ctx: Context, m: Merchant, id: string, refs: Link
   return true;
 }
 
-export async function receive(ctx: Context, m: Merchant, id: string, n: Notification) {
+export async function receive(ctx: Context, m: Merchant, id: string | null, n: Notification) {
   const { scope, db } = ctx;
   const body = JSON.stringify(signal.parse(n.signal));
   const event = crypto.randomUUID();
   await db.execute(sql`insert into checkout.deliveries(scope,id,issuer,delivery,fingerprint,event,signal)
  values(${scope},${id},${m.issuer},${reference.parse(n.delivery)},${n.fingerprint},${event},${body}::jsonb) on conflict do nothing`);
   const [same] =
-    await db.execute(sql`select 1 from checkout.deliveries where scope=${scope} and id=${id}
+    await db.execute(sql`select 1 from checkout.deliveries where scope=${scope} and (id is null or id=${id})
  and issuer=${m.issuer} and delivery=${n.delivery} and fingerprint=${n.fingerprint} and signal=${body}::jsonb`);
   if (!same) {
-    await dispute(ctx, id);
+    if (id) await dispute(ctx, id);
+    else requireThat(false, "delivery");
     return false;
   }
   return true;
@@ -174,7 +176,11 @@ export async function receive(ctx: Context, m: Merchant, id: string, n: Notifica
 export async function evidence(ctx: Context, id: string) {
   const rows =
     await ctx.db.execute(sql`select distinct on (signal->>'kind',signal->>'payment') signal,event from checkout.deliveries
- where scope=${ctx.scope} and id=${id} order by signal->>'kind',signal->>'payment',(signal->>'at')::bigint,event limit 2`);
+ where scope=${ctx.scope} and (id=${id} or (id is null and signal->>'payment' in (
+ select reference from checkout.links where scope=${ctx.scope} and id=${id} and kind='payment'
+ union all select signal->>'payment' from checkout.deliveries where scope=${ctx.scope} and id=${id})))
+ order by signal->>'kind',signal->>'payment',position limit 2`);
+  // A replay with a different delivery time cannot rewrite the first observation.
   if (rows.length > 1) return "conflict";
   const row = rows[0];
   return row ? { signal: signal.parse(row.signal), event: z.uuid().parse(row.event) } : null;

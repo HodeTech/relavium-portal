@@ -66,7 +66,10 @@ export function verifier(business: string, brand: string, keys: readonly Uint8Ar
     requireThat(msg.business_id === business, "merchant");
     const at = Date.parse(msg.timestamp);
     const fingerprint = createHash("sha256").update(body).digest("hex");
-    const base = { delivery, fingerprint };
+    const customer = z
+      .object({ customer: z.object({ customer_id: reference }).optional() })
+      .parse(msg.data).customer;
+    const base = { delivery, fingerprint, ...(customer ? { customer: customer.customer_id } : {}) };
     if (msg.type.startsWith("payment.")) {
       const data = charge.parse(msg.data);
       const status = z.enum(["succeeded", "failed", "cancelled"]).parse(data.status);

@@ -178,7 +178,7 @@ export function Document({
   const ref = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => ref.current?.abort(), []);
   async function download() {
-    if (data.issuerPdf) {
+    if (doc.issuerPdf==="available") {
       loading(true);
       fail(false);
       const controller = new AbortController();
@@ -239,6 +239,7 @@ export function Document({
           </div>
         ))}
       </dl>
+      {doc.issuerPdf==="held"&&<p role="status">{tr?"Belge inceleme süresince indirilemez.":"Document download is on hold during review."}</p>}
       {failed && (
         <p role="alert">
           {tr
@@ -249,7 +250,7 @@ export function Document({
       <button
         type="button"
         className="primary"
-        disabled={busy || downloading}
+        disabled={busy || downloading || doc.issuerPdf==="held"}
         onClick={() => void download()}
       >
         {tr ? "Belgeyi indir" : "Download document"}
@@ -545,11 +546,11 @@ export function BillingControls(props: Actions) {
             ? "Varsayılan yöntem yenileme ve otomatik yükleme için kullanılır. Yedek yöntem yalnızca yenileme reddedilirse denenebilir."
             : "The default covers renewals and authorized auto-recharges. A backup may be used only after a declined renewal."}
         </p>
-        {data.hosted && data.recharge && (
+        {!!data.hosted?.length && data.recharge && (
           <small>
             {tr
-              ? "Varsayılanı değiştirmeden önce otomatik yüklemeyi kapatın."
-              : "Disable auto-recharge before changing the default."}
+              ? "Ödeme sayfasını varsayılan yapmak için önce otomatik yüklemeyi kapatın."
+              : "Disable auto-recharge before switching to hosted checkout."}
           </small>
         )}
         {data.methods.map((id) => {
@@ -575,7 +576,7 @@ export function BillingControls(props: Actions) {
                   <>
                     <button
                       type="button"
-                      disabled={busy || !!(data.hosted && data.recharge)}
+                      disabled={busy || !!(data.hosted?.includes(id) && data.recharge)}
                       onClick={() => void run({ kind: "default", method: id }, done)}
                     >
                       {tr ? "Varsayılan yap" : "Make default"}

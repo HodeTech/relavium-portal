@@ -1260,6 +1260,7 @@ async function checkoutBrowser(browser, width, routed = false) {
       await root`insert into pilot.authority(principal,scope,purpose) values(${role},${scope},${group})`;
     }
     const fixture = new DodoFixture(scope, Date.now, true);
+    fixture.config.recipient.name = "Sample Company";
     const service = checkout(
       account,
       receipts,
@@ -1312,6 +1313,8 @@ async function checkoutBrowser(browser, width, routed = false) {
       assert.equal(await service.routed.ingest(fixture.event(), Date.now()), "paid");
       await button(t("Check payment status", "Ödeme durumunu kontrol et")).click();
       await button(t("Open receipt", "Makbuzu aç")).click();
+      await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+      await dialog.waitFor();
       const transfer = page.waitForEvent("download");
       await button(t("Download document", "Belgeyi indir")).click();
       const pdf = await transfer;

@@ -18,7 +18,6 @@ const created = z.object({
 export function dodo(input: unknown, exchange: Exchange, keys: readonly Uint8Array[]): Merchant {
   const c = configuration.parse(input);
   const call = channel(exchange);
-  const sessions = new Map<string, { until: number; url: string }>();
   const version = createHash("sha256")
     .update(JSON.stringify([c.brand, c.plans, c.topup]))
     .digest("hex");
@@ -33,27 +32,22 @@ export function dodo(input: unknown, exchange: Exchange, keys: readonly Uint8Arr
       return grant;
     },
     product: (q) => product(c, q),
-    prepare: (p) => preflight(call, p),
+    prepare: (p) => preflight(call, c, p),
     async start(p) {
-      const response = created.parse(await call("/checkouts", request(p), p.payment));
+      const response = created.parse(await call("/checkouts", request(c, p), p.payment));
       const session = response.session_id;
       if (p.method) {
         requireThat(!response.checkout_url && response.payment_id, "merchant");
         return { session, payment: response.payment_id };
       }
-      const url = response.checkout_url;
       requireThat(
-        !response.payment_id && url && /^https:\/\/checkout\.invalid\/[A-Za-z0-9_-]+$/.test(url),
+        !response.payment_id && response.checkout_url === `https://checkout.invalid/${session}`,
         "merchant",
       );
-      sessions.clear();
-      sessions.set(session, { url, until: p.authorized + 15 * 60000 });
       return { session };
     },
-    continuation(id, now) {
-      const row = sessions.get(id);
-      if (!row || row.until <= now) return;
-      return row.url;
+    continuation(id, authorized, now) {
+      return now < authorized + 15 * 60000 ? `https://checkout.invalid/${id}` : undefined;
     },
     verify: verifier(c.business, c.brand, keys),
     async read(p, proof) {

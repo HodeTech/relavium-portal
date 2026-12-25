@@ -35,9 +35,13 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
       const proof = await evidence(ctx, id);
       if (proof === "conflict" || r.disputed || proof?.signal.kind === "review")
         return dispute(ctx, id);
+      if (r.state !== "pending" && r.state !== "review") {
+        if (proof && proof.signal.kind !== r.state) return dispute(ctx, id);
+        return r.state;
+      }
       return { p: await purchase(ctx, m, r), proof };
     });
-    if (snapshot === "review") return snapshot;
+    if (typeof snapshot === "string") return snapshot;
     const { p, proof } = snapshot;
     const result = await m.read(p, proof?.signal);
     return locked(
@@ -47,11 +51,17 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
       async (ctx) => {
         const r = await find(ctx, id);
         const current = await evidence(ctx, id);
-        if (current === "conflict" || r.disputed) return dispute(ctx, id);
+        if (current === "conflict" || current?.signal.kind === "review" || r.disputed)
+          return dispute(ctx, id);
         if (current?.event !== proof?.event) return "pending";
         if (result.state === "review" || !(await remember(ctx, m, id, result.links)))
           return dispute(ctx, id);
+        if (!proof && result.links.payment) {
+          const joined = await evidence(ctx, id);
+          if (joined === "conflict" || joined?.signal.kind === "review") return dispute(ctx, id);
+        }
         if (!proof || result.state === "pending") return r.state;
+        if (proof.signal.at < r.authorized || proof.signal.at > ctx.now) return dispute(ctx, id);
         if (result.state !== proof.signal.kind || result.links.payment !== proof.signal.payment)
           return dispute(ctx, id);
         // There is one independently verified final outcome per initial purchase.
@@ -77,7 +87,14 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
         : await ctx.db.execute(
             sql`select id from checkout.links where scope=${scope} and issuer=${m.issuer} and kind='payment' and reference=${n.signal.payment}`,
           );
-      const id = z.uuid().parse(row?.id);
+      if (n.customer) requireThat(n.customer === m.customer, "owner");
+      if (!row) {
+        // A signed reversal can arrive before a hosted payment can be looked up.
+        requireThat(!n.correlation && n.customer === m.customer && n.signal.at <= ctx.now, "order");
+        await receive(ctx, m, null, n);
+        return null;
+      }
+      const id = z.uuid().parse(row.id);
       const r = await find(ctx, id);
       const p = await purchase(ctx, m, r);
       if (
@@ -108,17 +125,18 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
         const r = await find(ctx, id);
         requireThat(r.state === "paid" && !r.disputed, "document");
         const p = await purchase(ctx, m, r);
-        requireThat(p.links.payment && p.links.invoice, "document");
+        requireThat(p.links.payment, "document");
         return p;
       });
     const p = await check();
-    const bytes = await m.invoice(p);
-    const after = await check();
-    requireThat(
-      after.links.invoice === p.links.invoice && after.links.payment === p.links.payment,
-      "document",
-    );
-    return bytes;
+    const file = await m.invoice(p);
+    const bound = await locked(m.scope, "term", sid, async (ctx) => {
+      const r = await find(ctx, id);
+      requireThat(r.state === "paid" && !r.disputed, "document");
+      return remember(ctx, m, id, { invoice: file.reference });
+    });
+    requireThat(bound, "document");
+    return file.bytes;
   }
   async function inspect(delivery: string) {
     const snapshot = await locked(
@@ -127,7 +145,9 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
       null,
       async (ctx) => {
         const [row] = await ctx.db.execute(
-          sql`select id,signal from checkout.deliveries where issuer=${m.issuer} and scope=${m.scope} and delivery=${reference.parse(delivery)}`,
+          sql`select coalesce(d.id,l.id) as id,d.signal from checkout.deliveries d
+            left join checkout.links l on l.scope=d.scope and l.issuer=d.issuer and l.kind='payment' and l.reference=d.signal->>'payment'
+            where d.issuer=${m.issuer} and d.scope=${m.scope} and d.delivery=${reference.parse(delivery)}`,
         );
         const proof = signal.parse(row?.signal);
         requireThat(proof.claim, "case");

@@ -163,10 +163,13 @@ export async function read(
 
 export async function invoice(call: Channel, c: Config, p: Purchase) {
   const id = p.links.payment;
-  requireThat(id && p.links.invoice, "document");
+  requireThat(id, "document");
   const x = payment.parse(await call(`/payments/${id}`));
   requireThat(
-    identity(c, p, x, id) && x.status === "succeeded" && x.invoice_id === p.links.invoice,
+    identity(c, p, x, id) &&
+      x.status === "succeeded" &&
+      x.invoice_id &&
+      (!p.links.invoice || x.invoice_id === p.links.invoice),
     "document",
   );
   const bytes = await call(`/invoices/payments/${id}`, undefined, undefined, true);
@@ -176,5 +179,5 @@ export async function invoice(call: Channel, c: Config, p: Purchase) {
       new TextDecoder().decode(bytes.subarray(0, 5)) === "%PDF-",
     "document",
   );
-  return bytes;
+  return { reference: x.invoice_id, bytes };
 }

@@ -30,11 +30,14 @@ CREATE TABLE checkout.links (
  FOREIGN KEY(scope,id,issuer) REFERENCES checkout.routes(scope,id,issuer)
 );
 CREATE TABLE checkout.deliveries (
- scope uuid NOT NULL, id uuid NOT NULL, issuer text NOT NULL, delivery text NOT NULL,
+ position bigint GENERATED ALWAYS AS IDENTITY,
+ scope uuid NOT NULL, id uuid, issuer text NOT NULL, delivery text NOT NULL,
  fingerprint text NOT NULL, event uuid NOT NULL, signal jsonb NOT NULL,
  PRIMARY KEY(issuer,delivery), UNIQUE(scope,event),
+ FOREIGN KEY(scope,issuer) REFERENCES checkout.merchants(scope,issuer),
  FOREIGN KEY(scope,id,issuer) REFERENCES checkout.routes(scope,id,issuer)
 );
+CREATE INDEX merchant_unmatched ON checkout.deliveries(scope,(signal->>'payment')) WHERE id IS NULL;
 CREATE INDEX merchant_inbox ON checkout.deliveries(scope,id);
 FOREACH t IN ARRAY ARRAY['merchants','methods','routes','links','deliveries'] LOOP
  EXECUTE format('ALTER TABLE checkout.%I ENABLE ROW LEVEL SECURITY',t);

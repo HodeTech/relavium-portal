@@ -92,6 +92,11 @@ export async function compare(call: Channel, p: Purchase, input: unknown) {
     for (const row of x.items) {
       const value = row.original_amount;
       if (
+        !row.reference_object_id ||
+        !(
+          (row.event_type === "payment" && value > 0) ||
+          (row.event_type === "payment_fees" && value < 0)
+        ) ||
         seen.has(row.id) ||
         row.payout_currency_amount !== value ||
         row.usd_equivalent_amount !== value

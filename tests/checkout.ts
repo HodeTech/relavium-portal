@@ -655,12 +655,19 @@ async function merchantSuite(setup: Setup) {
     assert(await routed.compare(q.id, batch));
     assert(!(await routed.compare(q.id, { ...batch, total: 949 })));
     assert(!(await routed.compare(q.id, { ...batch, fees: 49 })));
+    m.unknownEntry = true;
+    assert(!(await routed.compare(q.id, { ...batch, total: 850 })));
+    m.unknownEntry = false;
     await assert.rejects(routed.invoice("routed", q.id));
     assert((await routed.invoice(sid, q.id)).length > 0);
     const [device] =
       await setup.root`select device from identity.connection where principal='routed' limit 1`;
     assert(device);
     await submit({ kind: "recharge", taxBps: 0, rule: { ...rule, threshold: 999 } });
+    const another = (await submit({ kind: "save" })).methods[1];
+    assert(another);
+    const switched = await submit({ kind: "default", method: another });
+    assert.equal(switched.recharge?.threshold, 999);
     await l.plans.record(scope, "enable", enable);
     await usage.repair(scope);
     const op = request(String(device.device), "trigger", 500000, clock(), "manual", 2);
@@ -671,6 +678,7 @@ async function merchantSuite(setup: Setup) {
     const automatic = await Promise.all([service.trigger(scope), service.trigger(scope)]);
     assert.equal(automatic.filter(Boolean).length, 1);
     assert.equal(m.creates, 2);
+    assert.equal(m.result.payment_method_id, m.config.grants[1]);
     assert.equal(await routed.ingest(m.event(), clock()), "paid");
     assert.equal((await read()).committed, 500);
     await submit({ kind: "recharge", rule: null, taxBps: 0 });
@@ -679,6 +687,10 @@ async function merchantSuite(setup: Setup) {
     await order(item);
     assert.equal(m.creates, 2);
     m.method = true;
+    m.wrongCadence = true;
+    await order(item);
+    assert.equal(m.creates, 2);
+    m.wrongCadence = false;
     const annual = await order(item);
     assert.equal(m.creates, 3);
     assert.equal(m.result.total_amount, 20000);
@@ -695,6 +707,9 @@ async function merchantSuite(setup: Setup) {
     );
     assert.equal(await routed.ingest(m.event(), clock()), "paid");
     assert.equal((await read()).renewal, Date.UTC(2027, 0, 31, 9));
+    m.sub.cancel_at_next_billing_date = true;
+    assert.equal(await routed.ingest(m.event(), clock()), "paid");
+    assert(!(await read()).dispute);
     const invoice = await routed.invoice(sid, annual.id);
     assert(invoice.length);
     assert.equal(
@@ -740,17 +755,56 @@ async function merchantSuite(setup: Setup) {
     assert(flow);
     await assert.rejects(h.submit({ kind: "recharge", rule, taxBps: 0 }));
     const q = await h.order(manual);
-    assert((await h.read()).continuation);
+    const original = (await h.read()).continuation;
+    assert(original);
+    const again = checkout(
+      h.account,
+      h.receipts,
+      { merchant: h.merchant.adapter(), capture: () => {} },
+      fixturePrices,
+      h.clock,
+    );
+    assert.equal((await again.customer(h.sid, h.action({ kind: "read" }))).continuation, original);
     assert.equal(await h.service.poll(h.scope, q.id), "pending");
     h.advance(16 * 60000);
     assert.equal((await h.read()).continuation, undefined);
+    h.merchant.result.invoice_id = null;
+    const earlier = h.merchant.event();
+    h.advance(1000);
     assert.equal(await flow.ingest(h.merchant.event(), h.clock()), "paid");
+    assert.equal(await flow.ingest(earlier, h.clock()), "paid");
+    assert(!(await h.read()).dispute);
+    await assert.rejects(flow.invoice(h.sid, q.id), /document/);
+    h.merchant.result.invoice_id = "inv_late";
+    assert((await flow.invoice(h.sid, q.id)).length);
     h.merchant.afterInvoice = async () => {
       await setup.root`delete from identity.session where id=${h.sid}`;
     };
     await assert.rejects(flow.invoice(h.sid, q.id), /session/);
   } finally {
     await h.close();
+  }
+  const early = await fixture(setup, "early", "hosted");
+  try {
+    const flow = early.service.routed;
+    assert(flow);
+    await early.order(manual);
+    const m = early.merchant;
+    const envelope = m.send(
+      {
+        payload_type: "Refund",
+        refund_id: "ref_test",
+        payment_id: m.id,
+        customer: m.result.customer,
+      },
+      "refund.succeeded",
+    );
+    assert.equal(await flow.ingest(envelope, early.clock()), "review");
+    assert.equal(await flow.ingest(m.event(), early.clock()), "review");
+    assert.equal((await early.usage.inspect(early.scope)).lots.size, 0);
+    assert((await early.read()).dispute);
+  } finally {
+    await early.close();
   }
   const rows = [
     { currency: "EUR" },

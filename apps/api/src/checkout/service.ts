@@ -46,7 +46,15 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   if (op.kind === "document") {
     const r = await find(ctx, op.order);
     requireThat(r.state === "paid" && r.captured, "document");
-    return view(ctx, { document: { quote: r.quote, captured: r.captured } });
+    return view(ctx, {
+      document: {
+        quote: r.quote,
+        captured: r.captured,
+        ...(ctx.merchant
+          ? { issuerPdf: r.disputed ? ("held" as const) : ("available" as const) }
+          : {}),
+      },
+    });
   }
   const [previous] = await db.execute(
     sql`select revision,intent=${JSON.stringify(c)}::jsonb as same from checkout.settings where scope=${scope} and operation=${c.operation}`,
@@ -93,7 +101,8 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
           requireThat(s.primary && (await selected(ctx, s.primary)), "method");
         if (op.kind === "backup" && op.method)
           requireThat(await selected(ctx, op.method), "method");
-        if (op.kind === "default" && op.method !== s.primary) requireThat(!s.recharge, "method");
+        if (op.kind === "default" && s.recharge)
+          requireThat(await selected(ctx, op.method), "method");
       }
       edit(s, op, book, now, ctx.prices.taxBps);
     }
@@ -145,6 +154,8 @@ export function checkout(
         await ctx.db.execute(
           sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
         );
+        if (r.quote.item.kind === "automatic")
+          await ctx.db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${id})`);
         return;
       }
       if ("handoff" in rail) return rail.handoff(instruction(r));

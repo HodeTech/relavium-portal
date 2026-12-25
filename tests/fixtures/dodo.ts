@@ -18,7 +18,8 @@ function sku(plan: string) {
 const intent = z.object({
   customer: z.object({ customer_id: z.string() }),
   metadata: z.object({ portal_payment: z.uuid() }),
-  billing_address: z.object({ country: z.string() }),
+  billing_address: z.object({ country: z.string(), zipcode: z.string().min(2) }),
+  minimal_address: z.literal(true),
   billing_currency: z.literal("USD"),
   product_cart: z.tuple([
     z.object({ product_id: z.string(), quantity: z.literal(1), amount: z.int().optional() }),
@@ -40,6 +41,8 @@ export class DodoFixture {
   readonly clock: () => number;
   tax = 0;
   wrongPreview = false;
+  wrongCadence = false;
+  unknownEntry = false;
   lost = false;
   unavailable = false;
   method = true;
@@ -57,6 +60,7 @@ export class DodoFixture {
       business: "bus_test",
       brand: "br_test",
       customer: `cus_${this.token}`,
+      recipient: { name: "Sample Shop", country: "DE", zipcode: "00000", taxId: "TEST_ONLY" },
       grants: [hosted ? null : `pm_${this.token}`, `pm_other_${this.token}`],
       plans: {
         One: sku("One"),
@@ -104,6 +108,29 @@ export class DodoFixture {
     this.calls.push(cmd);
     const { path, body } = cmd;
     const json = (body: unknown) => ({ status: 200, media: "application/json", body });
+    if (path.startsWith("/products/")) {
+      const product = path.slice("/products/".length);
+      const [, plan, freq] = product.split("_");
+      const year = freq === "year";
+      return json({
+        product_id: product,
+        business_id: this.config.business,
+        brand_id: this.config.brand,
+        is_recurring: !!freq,
+        license_key_enabled: false,
+        entitlements: [],
+        credit_entitlements: [],
+        price: freq
+          ? {
+              type: "recurring_price",
+              price: (cents.get(plan ?? "") ?? 0) * (year ? 10 : 1),
+              currency: "USD",
+              payment_frequency_count: 1,
+              payment_frequency_interval: year ? "Year" : "Month",
+            }
+          : { type: "one_time_price", pay_what_you_want: true, price: 500, currency: "USD" },
+      });
+    }
     if (path === "/checkouts/preview" || path === "/checkouts") {
       const x = intent.parse(body);
       const [cart] = x.product_cart;
@@ -122,6 +149,10 @@ export class DodoFixture {
           billing_country: x.billing_address.country,
           currency: "USD",
           total_price: principal,
+          tax_id_business_name: this.config.recipient.name,
+          next_billing_date: recurring
+            ? new Date(anniversary(this.clock(), year && !this.wrongCadence ? 12 : 1)).toISOString()
+            : null,
           total_tax: this.tax,
           is_byop: false,
           payment_method_required: true,
@@ -129,6 +160,7 @@ export class DodoFixture {
             {
               ...cart,
               currency: "USD",
+              og_currency: "USD",
               tax_inclusive: false,
               is_subscription: recurring,
               is_usage_based: false,
@@ -259,7 +291,11 @@ export class DodoFixture {
         payout_currency_amount: value,
       });
       return json({
-        items: [entry("payment", Number(this.result.total_amount)), entry("payment_fees", -50)],
+        items: [
+          entry("payment", Number(this.result.total_amount)),
+          entry("payment_fees", -50),
+          ...(this.unknownEntry ? [{ ...entry("dispute", -100), reference_object_id: null }] : []),
+        ],
         unattributed: 0,
       });
     }

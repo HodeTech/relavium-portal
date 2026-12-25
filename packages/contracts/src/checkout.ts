@@ -118,7 +118,6 @@ export const billing = o({
     .max(1024)
     .regex(/^https:\/\/checkout\.invalid\/[A-Za-z0-9_-]+$/)
     .optional(),
-  issuerPdf: tag(true).optional(),
   hosted: z.array(id).max(8).optional(),
   profile: profile.nullable(),
   currency,
@@ -142,6 +141,6 @@ export const billing = o({
   history: z.array(historyLine).max(8),
   next: positive.nullable(),
   preview: quote.optional(),
-  document: o({ quote, captured: positive }).optional(),
+  document: o({ quote, captured: positive, issuerPdf:z.enum(["available","held"]).optional() }).optional(),
 }).refine((x) => [x.preview, x.document?.quote].every((q) => !q || q.scope === x.scope));
 export type Billing = z.infer<typeof billing>;

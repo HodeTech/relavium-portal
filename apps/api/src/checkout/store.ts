@@ -241,15 +241,19 @@ export async function view(
   let continuation: string | undefined;
   if (ctx.merchant && !dispute && !member.verify && limits.inFlight?.status === "pending") {
     const [link] =
-      await db.execute(sql`select reference from checkout.links l where l.scope=${scope} and l.id=${limits.inFlight.order}
+      await db.execute(sql`select l.reference,o.authorized from checkout.links l join checkout.orders o using(scope,id) where l.scope=${scope} and l.id=${limits.inFlight.order}
       and kind='session' and not exists(select from checkout.links where scope=l.scope and id=l.id and kind='payment')
       and not exists(select from checkout.deliveries where scope=l.scope and id=l.id)`);
-    if (link) continuation = ctx.merchant.continuation(String(link.reference), ctx.now);
+    if (link)
+      continuation = ctx.merchant.continuation(
+        String(link.reference),
+        Number(link.authorized),
+        ctx.now,
+      );
   }
   return billing.parse({
     ...(hosted ? { hosted } : {}),
     ...(continuation ? { continuation } : {}),
-    ...(ctx.merchant && opts.document ? { issuerPdf: true } : {}),
     version: "checkout-1",
     sequence: ctx.history.book.seq,
     scope,
