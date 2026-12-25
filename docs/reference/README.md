@@ -13,6 +13,7 @@ The contracts describe required behavior. The isolated [service examples](servic
 | [Private usage journal](usage-ledger.md) | Scoped writer, `usage-1` limits, historical receipts, recovery and operator alerts |
 | [Money and entitlements](money-and-entitlements.md) | Units, funding, daily controls, team limits and credit |
 | [Commerce](commerce.md) | Orders, plan changes, renewals, refunds and campaigns |
+| [Dodo Payments](dodo-payments.md) | Private checkout protocol, original merchant, product mapping, delivery and [qualification](../runbooks/merchant-qualification.md) |
 | [Data ownership](data-ownership.md) | Writers, scope, evidence, visibility and recovery |
 | [Events and errors](events-and-errors.md) | Repeatability and caller recovery actions |
 | [Operations](operations.md) | Monitoring, availability, capacity and recovery measurements |

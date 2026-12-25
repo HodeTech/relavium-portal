@@ -45,3 +45,23 @@ View and download the original receipt and invoice through a newly authorized re
 **External sandbox · BLOCKED.** The owner must provide the approved merchant and accepted P00-07 integration record. Portal must qualify the matrix and written financial rules, verify event authenticity, match processor fees, refunds, disputes and bank settlement, and qualify HodeMail suppression and protected delivery. Live collection is reserved for P10-05. This private result supplies only isolated P07 inputs.
 
 **Review prompt.** Inspect the diff from `8896f5b`. Interrupt immediately before handoff and again after merchant acceptance. Confirm a new order is available only in the proven unsent case. Repeat lookup after restore, then change the recipient and verify the old document and one posting. Check the absence of a second recharge across two tabs.
+
+## Dodo protocol rehearsal
+
+**2026-12-25 · development · private · P06-01 through P06-07.** Starting from `2a496bc`, [ADR-0019](../decisions/0019-merchant-boundary.md) records the owner's choice of Dodo. The [merchant contract](../../apps/api/src/checkout/merchant.ts) and [Dodo adapter](../../apps/api/src/checkout/dodo) in `a18f964` use an in-process exchange and reserved origins. See the [protocol assumptions](../reference/dodo-payments.md) and [remaining work](../runbooks/merchant-qualification.md). No merchant system was connected.
+
+Two independent review rounds covered the protocol, posting, failure recovery, scope, documents and product rules. Round one (`f9f223f`) retained early claims, kept completed purchases stable across later subscription changes and checked the product before handoff. Round two (`53b9949`) hid continuation after submission, held future service periods and mismatched methods, preserved claim lookup and excluded reversed lots from clean settlement.
+
+| Environment and check | Observed result | Verdict |
+| --- | --- | --- |
+| Local types and input checks · `pnpm typecheck` | Both private profiles and their strict browser contracts compile. No merchant SDK or host configuration in the browser | PASS |
+| Disposable PostgreSQL · `pnpm test:ledger` | [Order tests](../../tests/checkout.ts) and [synthetic issuer](../../tests/fixtures/dodo.ts). Lost response, signed duplicate and restart yield a single $10 lot. A $9.50 payout matches a $0.50 fee. An unsupported adjustment or a reversed lot prevents a match. Two triggers yield one $5 purchase. A failed method check before start creates one failure notice and no charge | PASS |
+| Dodo protocol matrix · `720231f` | All ten subscription prices and all six funding shortcuts at a synthetic 20% tax agree with the fixture. A change to EUR or a one-cent tax difference returns review for each item | PASS |
+| Same private suite · compatibility and recovery | A separate test issuer settles through the same ledger. Wrong seller and legacy fallback fail before lookup. An early refund holds fulfillment. An incomplete processing result stays pending. A future service period cannot start a plan. A repeated initial purchase after a cancellation keeps the original posting | PASS |
+| Offline Chromium · `pnpm build` and `pnpm test:accounts` | [Private browser journeys](../../tools/accounts.mjs) cover a reserved checkout link and authorized PDF download at 320 px in Turkish and 1180 px in English. No external navigation | PASS |
+| Dodo test environment | Written eligibility and accepted integration record are outstanding. Synthetic events cannot establish merchant behavior | BLOCKED |
+| Live merchant, legal invoices, HodeMail and bank settlement | No credentials, real customers, delivery or cash movement | NOT RUN |
+
+**Workflow review.** The [money review](../../.agents/skills/portal-review-money/SKILL.md) now exercises pre-association refunds, lifecycle changes and original-issuer recovery. Replaying a normal payment alone had missed those orderings. Local replay with the verified P01-06 and P04-02 inputs remains permitted under P00-08. Real integration still stops at the [entry review](entry-review.md#real-integration), including an external sandbox. The main procedure and its compatibility entry are unchanged.
+
+**Review prompt.** Compare the diff from `2a496bc`. Deliver the refund before the payment can be associated. Inspect the retained case and the absence of a posted lot. Restart a second pending purchase with another issuer, verify no request reaches it, then recover the original order exactly once.

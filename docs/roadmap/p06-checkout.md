@@ -22,6 +22,8 @@ For the first local checkout, recheck [P01-06 safeguards](p01-evidence.md#safegu
 
 **Scope.** Use local event fixtures for P06-01 through P06-07, including retries, declines, documents and refunds. Before provider binding or external sandbox access verify [P00-02](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) and [P00-07](entry-review.md#real-integration). Repeat against the approved sandbox and reconcile outcomes. Keep live charges off until P10-05.
 
+Start with [Dodo Payments](../reference/dodo-payments.md) under [ADR-0019](../decisions/0019-merchant-boundary.md). Repeat the [isolated evidence](p06-evidence.md#dodo-protocol-rehearsal) and use the [qualification and cutover checklist](../runbooks/merchant-qualification.md). Keep historical orders bound to their original issuer.
+
 Map checkout, saved methods, mandates, subscription, invoices, credit notes, adjustments, refunds and disputes to the selected provider. Keep raw card details out of Relavium. Establish the source of truth for transaction outcomes and the retry owner.
 
 **Acceptance.** Capture a capability matrix and sandbox results. Escalate missing capabilities to the owner before changing any promise. Optional wallets or Link appear only when supported.
