@@ -178,7 +178,7 @@ export function Document({
   const ref = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => ref.current?.abort(), []);
   async function download() {
-    if (doc.issuerPdf==="available") {
+    if (doc.issuerPdf === "available") {
       loading(true);
       fail(false);
       const controller = new AbortController();
@@ -239,7 +239,13 @@ export function Document({
           </div>
         ))}
       </dl>
-      {doc.issuerPdf==="held"&&<p role="status">{tr?"Belge inceleme süresince indirilemez.":"Document download is on hold during review."}</p>}
+      {doc.issuerPdf === "held" && (
+        <p role="status">
+          {tr
+            ? "Belge inceleme süresince indirilemez."
+            : "Document download is on hold during review."}
+        </p>
+      )}
       {failed && (
         <p role="alert">
           {tr
@@ -250,7 +256,7 @@ export function Document({
       <button
         type="button"
         className="primary"
-        disabled={busy || downloading || doc.issuerPdf==="held"}
+        disabled={busy || downloading || doc.issuerPdf === "held"}
         onClick={() => void download()}
       >
         {tr ? "Belgeyi indir" : "Download document"}

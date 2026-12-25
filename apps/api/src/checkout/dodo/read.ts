@@ -106,7 +106,21 @@ async function confirmsProduct(call: Channel, c: Config, p: Purchase, x: z.infer
     );
   }
   if (x.charge_type !== "new" || x.product_cart?.length) return false;
-  if (x.status !== "succeeded") return !x.service_periods.length;
+  if (x.status !== "succeeded") {
+    if (x.service_periods.length || (x.subscription_id ?? undefined) !== x.subscription_ids[0])
+      return false;
+    if (!x.subscription_id) return true;
+    const related = subscription
+      .pick({ subscription_id: true, brand_id: true, customer: true, product_id: true })
+      .safeParse(await call(`/subscriptions/${x.subscription_id}`));
+    return (
+      related.success &&
+      related.data.subscription_id === x.subscription_id &&
+      related.data.brand_id === c.brand &&
+      related.data.customer.customer_id === p.customer &&
+      related.data.product_id === p.product
+    );
+  }
   const sub = x.subscription_id,
     period = x.service_periods[0];
   if (!sub || x.subscription_ids[0] !== sub || period?.subscription_id !== sub) return false;
@@ -118,7 +132,8 @@ async function confirmsProduct(call: Channel, c: Config, p: Purchase, x: z.infer
     s.product_id === p.product &&
     s.customer.customer_id === p.customer &&
     s.brand_id === c.brand &&
-    (!p.method || s.payment_method_id === p.method) &&
+    !!x.payment_method_id &&
+    s.payment_method_id === x.payment_method_id &&
     s.payment_frequency_interval === (item.months === 1 ? "Month" : "Year") &&
     s.recurring_pre_tax_amount === p.quote.principal &&
     Date.parse(period.ends_at) === Date.parse(s.next_billing_date) &&
@@ -143,12 +158,25 @@ export async function read(
   }
   if (!id) return pending;
   if (proof && proof.payment !== id) return hold;
-  const result = payment.safeParse(await call(`/payments/${id}`));
+  const waiting: Observation = {
+    state: "pending",
+    links: p.links.session ? { submitted: p.links.session } : {},
+  };
+  let raw: unknown;
+  try {
+    raw = await call(`/payments/${id}`);
+  } catch {
+    return waiting;
+  }
+  const attempt = z.object({ payment_id: reference, status: z.string().nullish() }).safeParse(raw);
+  if (!attempt.success || attempt.data.payment_id !== id) return hold;
+  const status = z.enum(["succeeded", "failed", "cancelled"]).safeParse(attempt.data.status);
+  if (!status.success) return waiting;
+  const result = payment.safeParse(raw);
   if (!result.success || !identity(c, p, result.data, id)) return hold;
   const x = result.data;
-  const status = z.enum(["succeeded", "failed", "cancelled"]).safeParse(x.status);
-  // A processing state can lag the webhook. Do not bind a retryable attempt.
-  if (!status.success) return pending;
+  const period = x.service_periods[0];
+  if (period && proof && Date.parse(period.starts_at) > proof.at) return hold;
   if (!(await confirmsProduct(call, c, p, x))) return hold;
   const refs = {
     session: x.checkout_session_id,

@@ -6,6 +6,7 @@ import { environment } from "./environment.ts";
 const proofFile = () => join(environment().socket, "merchant-fixture");
 
 import type postgres from "postgres";
+import type { Merchant } from "../apps/api/src/checkout/merchant.ts";
 import { charge } from "../apps/api/src/checkout/policy.ts";
 import { checkout } from "../apps/api/src/checkout/service.ts";
 import { day } from "../apps/api/src/ledger/model.ts";
@@ -36,7 +37,7 @@ async function session(db: postgres.Sql, name: string, sid: string) {
 async function fixture(
   { root, connect, seed, cache }: Setup,
   name: string,
-  routed?: "saved" | "hosted",
+  routed?: "saved" | "hosted" | ((scope: string) => Merchant),
 ) {
   let now = Date.UTC(2026, 0, 31, 9);
   const clock = () => now;
@@ -52,7 +53,12 @@ async function fixture(
     service = checkout(
       account,
       receipts,
-      routed ? { merchant: merchant.adapter(), capture: rail.capture.bind(rail) } : rail,
+      routed
+        ? {
+            merchant: typeof routed === "function" ? routed(scope) : merchant.adapter(),
+            capture: rail.capture.bind(rail),
+          }
+        : rail,
       () => rates,
       clock,
     );
@@ -397,6 +403,7 @@ export async function checkoutSuite(setup: Setup) {
     updated: 10,
   });
   await merchantSuite(setup);
+  await otherSeller(setup);
   const lab = await fixture(setup, "buyer");
   try {
     const id = await outcomes(lab, setup.root);
@@ -681,6 +688,18 @@ async function merchantSuite(setup: Setup) {
     assert.equal(m.result.payment_method_id, m.config.grants[1]);
     assert.equal(await routed.ingest(m.event(), clock()), "paid");
     assert.equal((await read()).committed, 500);
+    await submit({ kind: "recharge", rule: { ...rule, threshold: 1350, cap: 1500 }, taxBps: 0 });
+    const repeat = request(String(device.device), "again", 500000, clock(), "manual", 2);
+    await usage.record(scope, "reserve2", repeat);
+    await usage.record(scope, "submit2", dispatch(repeat));
+    await usage.record(scope, "settle2", settle(repeat));
+    m.method = false;
+    const unsent = await service.trigger(scope);
+    assert(unsent);
+    assert.equal(m.creates, 2);
+    await service.deliver(scope);
+    assert.equal(l.rail.notices.get(`${scope}/${unsent}`)?.purpose, "recharge-failed");
+    assert.equal(await service.trigger(scope), undefined);
     await submit({ kind: "recharge", rule: null, taxBps: 0 });
     m.method = false;
     const item = { kind: "subscription", months: 12, plan: "Plus" } as const;
@@ -766,6 +785,13 @@ async function merchantSuite(setup: Setup) {
     );
     assert.equal((await again.customer(h.sid, h.action({ kind: "read" }))).continuation, original);
     assert.equal(await h.service.poll(h.scope, q.id), "pending");
+    h.merchant.submitted = true;
+    const full = h.merchant.result;
+    h.merchant.result = { payment_id: h.merchant.id, status: "processing" };
+    assert.equal(await h.service.poll(h.scope, q.id), "pending");
+    assert(!(await h.read()).continuation);
+    assert(!(await again.customer(h.sid, h.action({ kind: "read" }))).continuation);
+    h.merchant.result = full;
     h.advance(16 * 60000);
     assert.equal((await h.read()).continuation, undefined);
     h.merchant.result.invoice_id = null;
@@ -798,11 +824,13 @@ async function merchantSuite(setup: Setup) {
         customer: m.result.customer,
       },
       "refund.succeeded",
+      "msg_early",
     );
     assert.equal(await flow.ingest(envelope, early.clock()), "review");
     assert.equal(await flow.ingest(m.event(), early.clock()), "review");
     assert.equal((await early.usage.inspect(early.scope)).lots.size, 0);
     assert((await early.read()).dispute);
+    assert.equal((await flow.inspect("msg_early")).id, "ref_test");
   } finally {
     await early.close();
   }
@@ -832,6 +860,58 @@ async function merchantSuite(setup: Setup) {
       await test.close();
     }
   }
+  for (const issue of ["future", "different", "contradictory"]) {
+    const lab = await fixture(setup, issue, "hosted");
+    try {
+      const m = lab.merchant,
+        flow = lab.service.routed;
+      assert(flow);
+      await lab.order({ kind: "subscription", months: 1, plan: "Plus" });
+      m.result.payment_method_id = "pm_first";
+      m.sub.payment_method_id = issue === "different" ? "pm_other" : "pm_first";
+      if (issue === "future") {
+        const end = "2027-02-28T09:00:00.000Z";
+        m.result.service_periods = [
+          {
+            subscription_id: m.sub.subscription_id,
+            starts_at: "2027-01-31T09:00:00.000Z",
+            ends_at: end,
+            proration_factor: "1",
+          },
+        ];
+        m.sub.next_billing_date = end;
+      }
+      if (issue === "contradictory") {
+        m.result.service_periods = [];
+        m.result.subscription_ids = ["sub_other"];
+      }
+      assert.equal(
+        await flow.ingest(m.event(issue === "contradictory" ? "failed" : "succeeded"), lab.clock()),
+        "review",
+      );
+      assert(!(await lab.read()).renewal);
+    } finally {
+      await lab.close();
+    }
+  }
+  const reversed = await fixture(setup, "reversed", "saved");
+  try {
+    const flow = reversed.service.routed;
+    assert(flow);
+    const q = await reversed.order(manual);
+    assert.equal(await flow.ingest(reversed.merchant.event(), reversed.clock()), "paid");
+    const lot = `paid-${q.id}`;
+    await reversed.funds.record(reversed.scope, "file", { type: "file", lot, claim: "claim" });
+    await reversed.funds.record(reversed.scope, "refund", {
+      type: "refund",
+      lot,
+      claim: "claim",
+      reference: "ref",
+    });
+    assert(!(await flow.compare(q.id, { currency: "USD", payout: "batch", total: 950, fees: 50 })));
+  } finally {
+    await reversed.close();
+  }
   const race = await fixture(setup, "prepared", "saved");
   try {
     race.merchant.beforeStart = async () => {
@@ -845,4 +925,73 @@ async function merchantSuite(setup: Setup) {
   console.log(
     "Isolated merchant binding, Dodo checkout, signed recovery, receipt and scope checks passed",
   );
+}
+
+// Minimal second issuer to prove the posting path needs no Dodo data types.
+// This fixture only sells one item. There is no merchant switch in customer input.
+async function otherSeller(setup: Setup) {
+  const sent = new Set<string>();
+  function unsupported(): never {
+    throw new Error("unsupported");
+  }
+  const desk = await fixture(setup, "alternative", (scope) => ({
+    scope,
+    issuer: "other_private",
+    version: "v1",
+    customer: "account",
+    method: () => "instrument",
+    product: () => "credits",
+    async prepare(p) {
+      assert.equal(p.quote.item.kind, "manual");
+      assert.equal(p.quote.total, 1000);
+    },
+    async start(p) {
+      sent.add(p.payment);
+      return { payment: "other_ref" };
+    },
+    async read(p, proof) {
+      assert(sent.has(p.payment));
+      return {
+        state: proof ? "paid" : "pending",
+        links: { payment: "other_ref", invoice: "document" },
+      };
+    },
+    verify(body, now) {
+      assert.equal(body.body[0], 1);
+      return {
+        delivery: "example",
+        fingerprint: "private",
+        signal: { kind: "paid", payment: "other_ref", at: now },
+      };
+    },
+    continuation: () => undefined,
+    invoice: unsupported,
+    compare: unsupported,
+    inspect: unsupported,
+  }));
+  try {
+    const flow = desk.service.routed;
+    assert(flow);
+    const q = await desk.order(manual);
+    const switched = checkout(
+      desk.account,
+      desk.receipts,
+      { merchant: desk.merchant.adapter(), capture: () => {} },
+      fixturePrices,
+      desk.clock,
+    );
+    await assert.rejects(switched.poll(desk.scope, q.id), /merchant/);
+    assert.equal(desk.merchant.calls.length, 0);
+    assert.equal(
+      await flow.ingest({ body: new Uint8Array([1]), headers: new Headers() }, desk.clock()),
+      "paid",
+    );
+    assert.equal(
+      (await desk.usage.inspect(desk.scope)).lots.get(`paid-${q.id}`)?.amount,
+      100000000,
+    );
+    assert.equal(sent.size, 1);
+  } finally {
+    await desk.close();
+  }
 }

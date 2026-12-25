@@ -53,6 +53,7 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
         const current = await evidence(ctx, id);
         if (current === "conflict" || current?.signal.kind === "review" || r.disputed)
           return dispute(ctx, id);
+        if (r.state !== "pending" && r.state !== "review") return r.state;
         if (current?.event !== proof?.event) return "pending";
         if (result.state === "review" || !(await remember(ctx, m, id, result.links)))
           return dispute(ctx, id);
@@ -106,6 +107,15 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
         return null;
       }
       if (!(await receive(ctx, m, id, n))) return null;
+      // Preserve the signed customer and payment association for case inspection
+      // even when an earlier reversal bars settlement.
+      if (
+        !p.links.payment &&
+        n.correlation &&
+        n.customer === m.customer &&
+        !(await remember(ctx, m, id, { payment: n.signal.payment }))
+      )
+        return null;
       const proof = await evidence(ctx, id);
       if (proof === "conflict" || n.signal.kind === "review") {
         await dispute(ctx, id);
@@ -168,14 +178,15 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
         null,
         async (ctx) => {
           const r = await find(ctx, z.uuid().parse(id));
+          if (ctx.history.book.lots.get(`paid-${r.quote.id}`)?.refunded) return null;
           requireThat(!r.disputed && r.state === "paid", "order");
           return purchase(ctx, m, r);
         },
         "compare",
       );
     const p = await check();
-    if (!(await m.compare(p, batch))) return false;
-    return (await check()).links.payment === p.links.payment;
+    if (!p || !(await m.compare(p, batch))) return false;
+    return (await check())?.links.payment === p.links.payment;
   }
   return { prepare, poll, ingest, invoice, inspect, compare, scope: m.scope };
 }

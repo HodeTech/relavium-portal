@@ -7,6 +7,7 @@ import type { Context, Order } from "./store.ts";
 export const reference = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 export const links = z.strictObject({
   session: reference.optional(),
+  submitted: reference.optional(),
   payment: reference.optional(),
   subscription: reference.optional(),
   invoice: reference.optional(),

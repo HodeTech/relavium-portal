@@ -141,6 +141,10 @@ export const billing = o({
   history: z.array(historyLine).max(8),
   next: positive.nullable(),
   preview: quote.optional(),
-  document: o({ quote, captured: positive, issuerPdf:z.enum(["available","held"]).optional() }).optional(),
+  document: o({
+    quote,
+    captured: positive,
+    issuerPdf: z.enum(["available", "held"]).optional(),
+  }).optional(),
 }).refine((x) => [x.preview, x.document?.quote].every((q) => !q || q.scope === x.scope));
 export type Billing = z.infer<typeof billing>;

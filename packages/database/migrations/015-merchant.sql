@@ -24,7 +24,7 @@ CREATE TABLE checkout.routes (
 );
 CREATE TABLE checkout.links (
  scope uuid NOT NULL, id uuid NOT NULL, issuer text NOT NULL,
- kind text NOT NULL CHECK(kind IN ('session','payment','subscription','invoice')),
+ kind text NOT NULL CHECK(kind IN ('session','submitted','payment','subscription','invoice')),
  reference text NOT NULL,
  PRIMARY KEY(scope,id,kind), UNIQUE(issuer,kind,reference),
  FOREIGN KEY(scope,id,issuer) REFERENCES checkout.routes(scope,id,issuer)

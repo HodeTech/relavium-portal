@@ -40,6 +40,7 @@ export class DodoFixture {
   readonly token = crypto.randomUUID();
   readonly clock: () => number;
   tax = 0;
+  submitted = false;
   wrongPreview = false;
   wrongCadence = false;
   unknownEntry = false;
@@ -250,7 +251,7 @@ export class DodoFixture {
     if (path === `/checkouts/${this.session}`)
       return json({
         id: this.session,
-        payment_id: this.result.status === "processing" ? null : this.id,
+        payment_id: !this.submitted && this.result.status === "processing" ? null : this.id,
         payment_status: this.result.status,
       });
     if (path === `/payments/${this.id}`)
