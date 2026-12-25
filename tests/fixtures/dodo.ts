@@ -171,6 +171,17 @@ export class DodoFixture {
           ],
           current_breakup: { ...breakup, total_amount: this.wrongPreview ? total + 1 : total },
           recurring_breakup: recurring ? breakup : null,
+          subscriptions: recurring
+            ? [
+                {
+                  product_id: cart.product_id,
+                  amount_due_now: total,
+                  recurring_amount: total,
+                  tax_due_now: this.tax,
+                  recurring_tax: this.tax,
+                },
+              ]
+            : null,
         });
       }
       assert.equal(cmd.headers["Idempotency-Key"], x.metadata.portal_payment);

@@ -16,6 +16,7 @@ import {
   type CheckoutAction,
   type Item,
   prices,
+  type Quote,
   shortcuts,
 } from "../packages/contracts/src/checkout.ts";
 import { DodoFixture } from "./fixtures/dodo.ts";
@@ -216,6 +217,45 @@ async function outcomes(l: Lab, root: postgres.Sql) {
   );
   return q.id;
 }
+// Replay the full offer matrix at the protocol boundary with a synthetic
+// tax rate. No second ledger effect is submitted for the original quote.
+async function checkDodoOffer(original: Quote) {
+  const quote = { ...original, ...charge(original.item, 2000) };
+  const { scope, created, profile, item } = quote;
+  const f = new DodoFixture(scope, () => created);
+  if (profile.kind === "personal")
+    f.config.recipient = { name: profile.recipient, country: profile.country, zipcode: "00000" };
+  const m = f.adapter();
+  const p = {
+    quote,
+    authorized: created,
+    payment: crypto.randomUUID(),
+    customer: m.customer,
+    product: m.product(quote),
+    method: m.method(0),
+    links: {},
+  };
+  assert.equal(
+    p.product,
+    item.kind === "subscription"
+      ? `pdt_${item.plan}_${item.months === 1 ? "month" : "year"}`
+      : "pdt_funds",
+  );
+  f.tax = original.principal / 5;
+  await m.prepare(p);
+  const links = await m.start(p);
+  assert.equal(f.creates, 1);
+  assert.equal(f.result.total_amount, original.principal + f.tax);
+  const proof = m.verify(f.event(), created);
+  assert.equal(proof.correlation, p.payment);
+  const purchase = { ...p, links };
+  assert.equal((await m.read(purchase, proof.signal)).state, "paid");
+  f.result.currency = "EUR";
+  assert.equal((await m.read(purchase, proof.signal)).state, "review");
+  f.result.currency = "USD";
+  f.result.tax = f.tax + 1;
+  assert.equal((await m.read(purchase, proof.signal)).state, "review");
+}
 async function planMatrix(setup: Setup, foreign: string) {
   let n = 0;
   for (const plan of Object.keys(prices) as (keyof typeof prices)[]) {
@@ -237,6 +277,7 @@ async function planMatrix(setup: Setup, foreign: string) {
           Number([1000, 2000, 5000, 10000, 20000][Math.floor((n - 1) / 2)]) *
             (months === 1 ? 1 : 10),
         );
+        await checkDodoOffer(q);
         const book = await usage.inspect(scope);
         assert.equal(book.term?.plan, plan);
         assert.equal(book.term?.months, months);
@@ -449,7 +490,8 @@ export async function checkoutSuite(setup: Setup) {
     } finally {
       await check.close();
     }
-    for (const amount of shortcuts) await lab.pay({ ...manual, cents: amount });
+    for (const amount of shortcuts)
+      await checkDodoOffer(await lab.pay({ ...manual, cents: amount }));
     const first = await lab.read();
     assert.equal(first.history.length, 8);
     assert(first.next);
