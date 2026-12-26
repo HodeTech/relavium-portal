@@ -291,7 +291,7 @@ async function forcedContrast(page) {
   }
 }
 
-async function exercise(page, name, revision) {
+async function exercise(page, name, revision, coverage) {
   await confirmOrigin(page, name, "en", revision);
   await confirmState(page, "en", 0);
   await page.keyboard.press("Tab");
@@ -313,6 +313,7 @@ async function exercise(page, name, revision) {
     await page.getByRole("button").tap();
     await confirmState(page, lang === "tr" ? "en" : "tr", 7);
   }
+  await coverage?.checkpoint();
   await page.reload();
   await page.getByRole("heading", { level: 1 }).waitFor();
   await confirmOrigin(page, name, "tr", revision);
@@ -440,12 +441,24 @@ async function previewCoverage(page, name) {
     ],
   });
   const chunk = output.find((part) => part.type === "chunk");
-  const entries = await page.coverage.stopJSCoverage();
-  const script = entries.find((entry) => entry.source === chunk.code);
-  assert.ok(script, "Preview script differs from measured source");
   const files = new Map();
-  browserLines(files, script, chunk, root);
-  writeReport(name, files);
+  async function collect() {
+    const entries = await page.coverage.stopJSCoverage();
+    const script = entries.find((entry) => entry.source === chunk.code);
+    assert.ok(script, "Preview script differs from measured source");
+    browserLines(files, script, chunk, root);
+  }
+  await page.coverage.startJSCoverage();
+  return {
+    async checkpoint() {
+      await collect();
+      await page.coverage.startJSCoverage();
+    },
+    async finish() {
+      await collect();
+      writeReport(name, files);
+    },
+  };
 }
 async function checkWrongAsset(page, name, manifest) {
   // Supply the expected URLs with wrong bytes, independently of the manifest.
@@ -518,7 +531,7 @@ async function exerciseApplication(browser, name) {
     });
   });
   const measure = process.argv[2] === "measure" && name !== "prior";
-  if (measure) await page.coverage.startJSCoverage();
+  const coverage = measure ? await previewCoverage(page, name) : undefined;
   const document = await page.goto(origin);
   assert.equal(await page.evaluate(() => navigator.onLine), false);
   if (name !== "prior") {
@@ -531,8 +544,8 @@ async function exerciseApplication(browser, name) {
       await page.locator("output").innerText(),
       "Starts with your first included request",
     );
-  } else await exercise(page, name, manifest.contract);
-  if (measure) await previewCoverage(page, name);
+  } else await exercise(page, name, manifest.contract, coverage);
+  await coverage?.finish();
   if (name !== "prior") {
     await checkDisabledScript(browser, origin, base, manifest);
     await checkLocalTime(browser, origin, name, base, manifest);

@@ -49,14 +49,19 @@ const chunk = {
   },
 };
 const browser = new Map();
+const preview = "apps/portal/src/private.tsx";
 browserLines(browser, { source: chunk.code, functions }, chunk, resolve("apps/portal"));
 assert.deepEqual(
-  [...browser.get("apps/portal/src/private.tsx")],
+  [...browser.get(preview)],
   [
     [1, 1],
     [2, 0],
   ],
 );
+// The reloaded document executes only the other line. Both hits must survive.
+const reloaded = [{ ranges: [{ startOffset: 2, endOffset: 3, count: 1 }] }];
+browserLines(browser, { source: chunk.code, functions: reloaded }, chunk, resolve("apps/portal"));
+assert.deepEqual([...browser.get(preview).values()], [1, 1]);
 assert.throws(
   () => browserLines(browser, { source: "stale", functions }, chunk, resolve("apps/portal")),
   /Unexpected private script/,

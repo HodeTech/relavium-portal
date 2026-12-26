@@ -76,10 +76,12 @@ Implement the independent read, change and revocation actions for automatic rech
 
 Show the original plan or purchase, payment state and amount with the appropriate invoice or receipt. Provide authorized view and download plus a [HodeMail](../reference/hodemail.md#coverage-and-producer-requests) link to the same protected document. Resolve duplicate ownership with the merchant before sending. Preserve the document issued for each historical profile.
 
-**Acceptance.** A changed profile cannot rewrite a past invoice. Cross-account document access is denied. Use synthetic retry, refund and expiry histories for projection checks. P07-07 compares the resulting records from integrated lifecycle tests.
+**Acceptance.** A changed profile cannot rewrite a past invoice. Cross-account document access is denied. Use synthetic retry, refund and expiry histories for projection checks. For connected acceptance, match the original order, issued document, protected download and delivered link to the same payment and recipient.
+
+**Handoff.** Retain the original orders and documents for [P07-07](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle). That later comparison belongs to P07 acceptance.
 
 ## Phase exit
 
-For connected acceptance, repeat the [qualification checklist](../runbooks/merchant-qualification.md) on the approved merchant and client revisions. Record [mail delivery evidence](verification.md#hodemail-acceptance) and compare the original orders and documents at [P07-07](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle). Live verification still requires P10-05.
+For connected acceptance, repeat the [qualification checklist](../runbooks/merchant-qualification.md) on the approved merchant and client revisions. Record [mail delivery evidence](verification.md#hodemail-acceptance) for the checkout documents. Live verification still requires P10-05.
 
 A paid entitlement and a funded lot can each be traced to a distinct confirmed payment. Saving a method, spending a balance and authorizing automatic funding are independent actions.

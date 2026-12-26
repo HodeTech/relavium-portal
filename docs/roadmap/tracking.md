@@ -136,7 +136,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Portal · repeat all ten combinations on the approved rail with the supported client. |
 | [P06-05 Accept manual top-ups](p06-checkout.md#p06-05-accept-manual-top-ups) | P06-02, P06-03, P04-04 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Owner and Portal · qualify custom bounds, capture time, tax and receipts. |
 | [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · prove mandates, default and backup behavior with P07-03 and qualify outcome delivery. |
-| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents and [HodeConnect sender ownership](handoffs.md#hodemail-in-parallel). Compare lifecycle at P07-07. |
+| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents, protected downloads and [HodeConnect sender ownership](handoffs.md#hodemail-in-parallel). Retain the originals. |
 
 ## P07
 
@@ -150,7 +150,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | Planned | — |
 | [P07-05 Settle approved and external refunds](p07-subscription-lifecycle.md#p07-05-settle-approved-and-external-refunds) | P07-04, P07-03 | Planned | — |
 | [P07-06 Correct usage and issue goodwill](p07-subscription-lifecycle.md#p07-06-correct-usage-and-issue-goodwill) | P04-04, P02-05 | Planned | — |
-| [P07-07 Reconcile the customer lifecycle](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) | P07-05, P07-06, P05-06 | Planned | — |
+| [P07-07 Reconcile the customer lifecycle](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) | P07-05, P07-06, P05-06 | Planned | Compare integrated lifecycle records with the [P06-07 originals](p06-checkout.md#p06-07-deliver-documents-and-payment-history) after P07-04 and P07-05. Synthetic rehearsal remains available in isolation. |
 
 ## P08
 
