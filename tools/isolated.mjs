@@ -171,7 +171,9 @@ function browser(file, ...args) {
       env: {
         ...env,
         PLAYWRIGHT_BROWSERS_PATH: browsers,
-        ...(reports ? { NODE_V8_COVERAGE: join(work, "node") } : {}),
+        ...(reports && file !== "tools/web-probe.mjs"
+          ? { NODE_V8_COVERAGE: join(work, "node") }
+          : {}),
         ...(process.env.PORTAL_BROWSER === "chrome" ? { PORTAL_BROWSER: "chrome" } : {}),
       },
       stdio: "inherit",

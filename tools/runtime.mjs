@@ -3,6 +3,10 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Node forwards this key even through an explicit child env. Keep the current
+// process profile, but never pass the runner's path to isolated builds or tests.
+if (process.env.PORTAL_REPORTS) delete process.env.NODE_V8_COVERAGE;
+
 export const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = (path) => JSON.parse(readFileSync(resolve(path, "package.json"), "utf8"));
 const pins = manifest(root);
