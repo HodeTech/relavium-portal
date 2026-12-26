@@ -1,0 +1,172 @@
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import { held } from "../ledger/funds.ts";
+import { exact, open, requireThat, time, units } from "../ledger/model.ts";
+import { type Context, type Order, order as record } from "./store.ts";
+
+const id = z.uuid(),
+  amount = z.int().nonnegative();
+const rows = <T extends z.ZodType>(schema: T) => z.array(schema).max(10000);
+const period = z.strictObject({
+  scope: id,
+  currency: z.literal("USD"),
+  start: time,
+  asOf: time,
+  bank: z.int(),
+  lines: rows(
+    z.strictObject({
+      order: id,
+      payment: id,
+      gross: amount,
+      fees: amount,
+      refunds: amount,
+      chargebacks: amount,
+      transfers: amount,
+      payout: z.int(),
+      reference: id.nullable(),
+    }),
+  ),
+  documents: rows(z.strictObject({ order: id, captured: time, total: amount, principal: amount })),
+  funds: rows(
+    z.strictObject({
+      lot: z.string(),
+      source: z.enum(["purchased", "goodwill", "promotion"]),
+      availableTenths: amount,
+      heldTenths: amount,
+      spentTenths: amount,
+      restoredTenths: amount,
+      expires: time.nullable(),
+    }),
+  ),
+  usage: rows(
+    z.strictObject({ attempt: z.string(), providerMicroUSD: amount, customerTenths: amount }),
+  ),
+});
+function index<T>(values: T[], key: (v: T) => string) {
+  const m = new Map(values.map((v) => [key(v), v]));
+  requireThat(m.size === values.length, "duplicate");
+  return m;
+}
+type Queue = (owner: "billing" | "gateway", reason: string, source: string) => void;
+
+function balances(ctx: Context, batch: z.infer<typeof period>, flag: Queue) {
+  const { book } = ctx.history;
+  const funds = index(batch.funds, (v) => v.lot),
+    usage = index(batch.usage, (v) => v.attempt);
+  for (const a of book.attempts.values()) {
+    const key = a.request.attempt;
+    if (open(a)) flag("gateway", "unresolved", key);
+    if (!a.actual || a.candidate === undefined || a.candidate < batch.start) continue;
+    const row = usage.get(key);
+    if (
+      !row ||
+      row.providerMicroUSD !== a.actual.provider ||
+      row.customerTenths !== a.actual.customer
+    )
+      flag("gateway", "settlement", key);
+    usage.delete(key);
+  }
+  for (const key of usage.keys()) flag("gateway", "unexpected", key);
+  for (const l of book.lots.values()) {
+    const row = funds.get(l.id),
+      reserved = held(book, l.id);
+    const available =
+      l.refunded || l.claim || (l.expires !== null && l.expires <= ctx.now)
+        ? 0
+        : exact(l.amount + l.restored - l.spent - reserved);
+    if (
+      !row ||
+      row.availableTenths !== available ||
+      row.heldTenths !== reserved ||
+      row.source !== l.source ||
+      row.spentTenths !== l.spent ||
+      row.restoredTenths !== l.restored ||
+      row.expires !== l.expires
+    )
+      flag("billing", "balance", l.id);
+    funds.delete(l.id);
+  }
+  for (const key of funds.keys()) flag("billing", "unexpected", key);
+}
+function activation(ctx: Context, r: Order) {
+  const { id, item, principal } = r.quote,
+    key = `paid-${id}`;
+  const c = ctx.history.prior.get(key)?.input;
+  return item.kind === "subscription"
+    ? c?.type === "term" && c.term === key && c.plan === item.plan && c.months === item.months
+    : c?.type === "purchase" &&
+        c.lot === key &&
+        c.origin === `payment-${r.payment}` &&
+        c.source === item.kind &&
+        units(c.amountUSD) === principal * 100000;
+}
+// Compare a single closed snapshot with independent controlled exports. A
+// return can post in a later period than the original collection and invoice.
+export async function compare(ctx: Context, raw: unknown) {
+  const b = period.parse(raw);
+  const { scope, now, db, s } = ctx;
+  requireThat(!ctx.merchant && b.scope === scope && b.asOf === now && b.start <= now, "cutoff");
+  const exceptions: { owner: string; reason: string; source: string }[] = [];
+  const flag: Queue = (owner, reason, source) => exceptions.push({ owner, reason, source });
+  balances(ctx, b, flag);
+  const lines = index(b.lines, (v) => v.order),
+    docs = index(b.documents, (v) => v.order);
+  index(b.lines, (v) => v.payment);
+  const orders = await db.execute(
+    sql`select * from checkout.orders where scope=${scope} order by sequence`,
+  );
+  let bank = 0n;
+  for (const row of orders) {
+    const r = record.parse(row),
+      q = r.quote,
+      c = s.claims[q.id];
+    const issue = (reason: string) => flag("billing", reason, q.id);
+    if (r.disputed || r.state === "review" || r.state === "pending") issue("payment");
+    if (c && ["approved", "submitted", "failed", "pending", "filed"].includes(c.state))
+      issue("return");
+    if (!r.captured) continue;
+    const sale = r.captured >= b.start;
+    const refunded = c?.posted !== undefined && c.posted >= b.start;
+    if (!sale && !refunded) continue;
+    if (!activation(ctx, r)) issue("activation");
+    if (sale) {
+      const d = docs.get(q.id);
+      if (!d || d.captured !== r.captured || d.total !== q.total || d.principal !== q.principal)
+        issue("document");
+      docs.delete(q.id);
+    }
+    const x = lines.get(q.id);
+    if (!x) {
+      issue("missing");
+      continue;
+    }
+    lines.delete(q.id);
+    if (
+      x.payment !== r.payment ||
+      x.gross !== (sale ? q.total : 0) ||
+      x.transfers !== (sale && q.cycle?.kind === "change" ? q.cycle.credit : 0)
+    )
+      issue("collection");
+    if (
+      x.refunds !== (refunded ? c.amount : 0) ||
+      x.reference !== (refunded ? c.reference : null) ||
+      x.chargebacks
+    )
+      issue("remedy");
+    const net = BigInt(x.gross) - BigInt(x.fees) - BigInt(x.refunds) - BigInt(x.chargebacks);
+    if (net !== BigInt(x.payout)) issue("payout");
+    bank += net;
+  }
+  for (const key of lines.keys()) flag("billing", "unexpected", key);
+  for (const key of docs.keys()) flag("billing", "extra-document", key);
+  if (bank !== BigInt(b.bank)) flag("billing", "bank", "period");
+  return {
+    scope,
+    asOf: now,
+    start: b.start,
+    sequence: ctx.history.book.seq,
+    revision: s.revision,
+    exceptions,
+    canClose: !exceptions.length,
+  };
+}

@@ -43,6 +43,11 @@ function openFree(b: Book, id: string, anchor: number, months: number) {
 function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, at: number) {
   if (c.type === "restore") {
     requireThat(b.paused?.term.id === c.term);
+    if (c.retire) {
+      b.paused = undefined;
+      b.lastPaid = undefined;
+      return;
+    }
     b.term = b.paused.term;
     b.term.paused += clock(b, at, b.term) - b.paused.since;
     b.paused = undefined;

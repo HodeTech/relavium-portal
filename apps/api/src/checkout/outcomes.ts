@@ -203,15 +203,23 @@ const statement = z.strictObject({
 });
 export function reconcile(ctx: Context, r: Order, raw: unknown) {
   const x = statement.parse(raw);
-  const refunded = !!ctx.history.book.lots.get(`paid-${r.quote.id}`)?.refunded;
+  const c = ctx.s.claims[r.quote.id];
+  if (c && ["submitted", "approved", "failed", "pending", "filed"].includes(c.state)) return false;
+  const refund = c
+    ? c.state === "posted"
+      ? c.amount
+      : 0
+    : ctx.history.book.lots.get(`paid-${r.quote.id}`)?.refunded
+      ? x.gross
+      : 0;
   return (
     !r.disputed &&
     r.state === "paid" &&
     x.payment === r.payment &&
     x.gross === r.quote.total &&
-    x.refunds === (refunded ? x.gross : 0) &&
+    x.refunds === refund &&
     x.chargebacks === 0 &&
-    x.transfers === 0 &&
+    x.transfers === (r.quote.cycle?.kind === "change" ? r.quote.cycle.credit : 0) &&
     x.gross - x.fees - x.refunds === x.payout
   );
 }

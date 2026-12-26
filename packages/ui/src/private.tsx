@@ -96,6 +96,7 @@ async function send(path: "account" | "staff", body: Action) {
   const input = command.data;
   if (input.action === "view") return data;
   const schema =
+    input.action === "finance" ||
     input.action === "resolve" ||
     input.action === "save" ||
     input.action === "assign" ||
@@ -138,7 +139,7 @@ function updatesUsage(body: Action | undefined, value: unknown) {
       "checkoutEnabled" in value &&
       value.checkoutEnabled === true
     );
-  return body?.action === "checkout" && !["read", "document"].includes(body.command.kind);
+  return body?.action === "checkout" && !["read", "document", "return"].includes(body.command.kind);
 }
 function isSignIn(result: unknown) {
   return !!result && typeof result === "object" && "signedIn" in result && result.signedIn === true;

@@ -83,6 +83,11 @@ export function funds(
     l.claim = c.claim;
     return;
   }
+  if (c.release) {
+    requireThat(l.claim === c.claim);
+    delete l.claim;
+    return;
+  }
   requireThat(l.claim === c.claim && held(b, l.id) === 0, "pending");
   once(b.origins, `refund/${c.reference}`);
   l.refunded = c.reference;

@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import type postgres from "postgres";
 import { z } from "zod";
 import { current, Denied, requireThat } from "../ledger/model.ts";
+import { exception, release, staffFinance } from "./finance.ts";
 import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
 import {
   applyOutcome,
@@ -12,7 +13,9 @@ import {
   type Notice,
   reconcile,
 } from "./outcomes.ts";
+import { compare } from "./period.ts";
 import { above, edit, lifecycle, preview, ready, type Schedule, schedule } from "./policy.ts";
+import { file, filing, offer } from "./refunds.ts";
 import { merchantOperations } from "./settlement.ts";
 import {
   auditIntent,
@@ -61,7 +64,7 @@ async function preparePurchase(
   const { inFlight, dispute } = await exposure(ctx);
   requireThat(!inFlight && !dispute, "pending");
   if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
-    requireThat(!lifecycle(book, s, now).retryUntil, "pending");
+    requireThat(!filing(s) && !lifecycle(book, s, now).retryUntil, "pending");
 
   if (op.kind === "preview") {
     s.preview = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
@@ -100,6 +103,12 @@ async function replay(ctx: Context, c: CheckoutAction) {
 }
 async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string | Denied> {
   const op = c.command;
+  if (op.kind === "return") {
+    requireThat(!ctx.member.verify);
+    const request = offer(ctx, await find(ctx, op.order));
+    requireThat(request, "ineligible");
+    return view(ctx, { request });
+  }
   if (op.kind === "status") return view(ctx);
   if (op.kind === "read") return view(ctx, {}, op.before);
   if (op.kind === "document") {
@@ -135,14 +144,17 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
       (op.kind === "recharge" && !op.rule) ||
       (op.kind === "backup" && !op.method);
     requireThat(!member.verify || revoke, "owner");
-    if (
+    if (op.kind === "file" || op.kind === "withdraw") {
+      const { inFlight, dispute } = await exposure(ctx);
+      await file(ctx, op, await find(ctx, op.order), !!inFlight || dispute);
+    } else if (
       op.kind === "change" ||
       op.kind === "schedule" ||
       op.kind === "resume" ||
       op.kind === "cancel"
     ) {
       const { inFlight, dispute } = await exposure(ctx);
-      requireThat(op.kind === "cancel" || (!inFlight && !dispute), "pending");
+      requireThat(op.kind === "cancel" || (!filing(s) && !inFlight && !dispute), "pending");
       s.preview = null;
       if (op.kind === "change") s.preview = upgrade(ctx, op.item);
       else scheduleChange(ctx, op);
@@ -261,6 +273,12 @@ export function checkout(
     });
   }
   return {
+    comparePeriod: (scope: string, value: unknown) =>
+      locked(scope, "term", null, (ctx) => compare(ctx, value), "compare"),
+    finance: m ? undefined : staffFinance(locked, clock),
+    releaseRefund: m ? undefined : release(locked),
+    external: (scope: string, input: unknown) =>
+      locked(scope, "term", null, (ctx) => exception(ctx, input)),
     async recordDocument(
       scope: string,
       actor: string,
@@ -273,7 +291,16 @@ export function checkout(
     async customer(sid: string, input: unknown) {
       z.string().min(1).parse(sid);
       const c = checkoutAction.parse(input);
-      const result = await locked(c.scope, "term", sid, (ctx) => customer(ctx, c));
+      const op = c.command;
+      const pool =
+        op.kind === "file" || op.kind === "withdraw"
+          ? await locked(c.scope, "term", sid, async (ctx) =>
+              (await find(ctx, op.order)).quote.item.kind === "subscription"
+                ? ("term" as const)
+                : ("purchase" as const),
+            )
+          : "term";
+      const result = await locked(c.scope, pool, sid, (ctx) => customer(ctx, c));
       if (result instanceof Denied) throw result;
       if (c.command.kind === "status" && typeof result !== "string" && result.inFlight) {
         // A browser can ask for a lookup of its own pending intent. Neither

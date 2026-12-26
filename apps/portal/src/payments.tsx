@@ -352,7 +352,7 @@ export function Document({
     </Sheet>
   );
 }
-export function History({ tr, data, busy, run }: Actions) {
+export function History({ tr, data, busy, run, restricted }: Actions) {
   const states = {
     pending: tr ? "Bekliyor" : "Pending",
     paid: tr ? "Ödendi" : "Paid",
@@ -411,6 +411,19 @@ export function History({ tr, data, busy, run }: Actions) {
                   {r.item.kind === "subscription"
                     ? localize(tr, "Open invoice", "Faturayı aç")
                     : localize(tr, "Open receipt", "Makbuzu aç")}
+                </button>
+              )}
+              {r.claim && (
+                <button
+                  type="button"
+                  id={`return-${r.order}`}
+                  aria-describedby={`receipt-info-${r.order}`}
+                  disabled={busy || restricted}
+                  onClick={() => void run({ kind: "return", order: r.order })}
+                >
+                  {r.claim.state === "available"
+                    ? localize(tr, "Review refund", "İadeyi incele")
+                    : localize(tr, "Refund details", "İade ayrıntıları")}
                 </button>
               )}
             </li>

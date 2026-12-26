@@ -35,7 +35,8 @@ function selectedArea(
 ): Area {
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
   const home = user?.success ? "usage" : "setup";
-  const linked = user?.checkoutEnabled && (link === "#billing" || link.startsWith("#receipt="));
+  const linked =
+    user?.checkoutEnabled && (link === "#billing" || /^#(?:receipt|refund)=/.test(link));
   const landing =
     user?.checkoutEnabled && link === "#subscription" ? "plans" : linked ? "billing" : home;
   return currentPage ?? (location.pathname === "/device" ? "devices" : landing);
@@ -74,11 +75,14 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const scope = user?.scope;
   const [link, setLink] = useState(() => location.hash);
   // A receipt hash changes the Commerce key. Hand it to the billing mount once.
-  const receipt = useRef<string | null>(null);
+  const receipt = useRef<{ kind: "return" | "document"; order: string } | null>(null);
   const clearReceipt = useCallback(() => {
-    if (link.startsWith("#receipt=")) {
+    if (/^#(?:receipt|refund)=/.test(link)) {
       if (location.hash === link) {
-        receipt.current = link.slice(9);
+        receipt.current = {
+          kind: link.startsWith("#refund=") ? "return" : "document",
+          order: link.slice(link.indexOf("=") + 1),
+        };
         history.replaceState(null, "", `${location.pathname}${location.search}#billing`);
         setLink("#billing");
       }
@@ -93,7 +97,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     if (prior.current !== scope) {
       receipt.current = null;
       setPage(undefined);
-      if (prior.current && link.startsWith("#receipt=")) {
+      if (prior.current && /^#(?:receipt|refund)=/.test(link)) {
         setLink("");
         history.replaceState(null, "", location.pathname + location.search);
       }

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { planName } from "./limits.ts";
 import { basis, transfer } from "./transfer.ts";
 
-export { transfer };
+export { basis, transfer };
 
 const o = z.strictObject,
   tag = z.literal,
@@ -136,6 +136,9 @@ export function charge(item: z.infer<typeof orderItem>, taxBps: number) {
   return { principal, total, taxBps, rounding: total * 10000 - raw };
 }
 export const command = z.discriminatedUnion("kind", [
+  o({ kind: tag("return"), order: id }),
+  o({ kind: tag("file"), order: id, amount, sequence: positive, consent: tag("request-return") }),
+  o({ kind: tag("withdraw"), order: id, amount, consent: tag("close-request") }),
   o({ kind: tag("change"), item: subscription }),
   o({
     kind: tag("schedule"),
@@ -169,6 +172,27 @@ export const checkoutAction = o({
 });
 export type CheckoutAction = z.infer<typeof checkoutAction>;
 export const status = z.enum(["pending", "review", "paid", "declined", "cancelled"]);
+export const caseState = z.enum([
+  "filed",
+  "pending",
+  "approved",
+  "submitted",
+  "failed",
+  "posted",
+  "withdrawn",
+  "denied",
+]);
+const returnView = o({
+  order: id,
+  item: quote.shape.item,
+  deadline: positive,
+  sequence: positive,
+  amount,
+  waiting: z.boolean(),
+  filed: positive.optional(),
+  state: z.union([caseState, z.enum(["available", "consumed"])]),
+});
+export type ReturnView = z.infer<typeof returnView>;
 export const historyLine = o({
   order: id,
   item: quote.shape.item,
@@ -177,12 +201,15 @@ export const historyLine = o({
   created: positive,
   captured: positive.nullable(),
   refunded: z.boolean(),
+  claim: returnView.optional(),
 }).refine(
   (x) =>
     (x.status === "review" || (x.status === "paid") === (x.captured !== null)) &&
-    (!x.refunded || (x.captured !== null && x.item.kind !== "subscription")),
+    (!x.refunded || x.captured !== null),
 );
 export const billing = o({
+  request: returnView.optional(),
+  pendingCase: returnView.optional(),
   version: tag("checkout-1"),
   scope: id,
   revision: positive,

@@ -1,6 +1,8 @@
 import {
+  basis,
   billing,
   type CheckoutAction,
+  caseState,
   charge,
   profile,
   type Quote,
@@ -14,6 +16,22 @@ import { anniversary, valid } from "../ledger/windows.ts";
 
 const id = z.uuid();
 export const settings = z.strictObject({
+  claims: z
+    .record(
+      id,
+      z.strictObject({
+        filed: time,
+        state: caseState,
+        sequence: z.int().positive(),
+        amount: z.int().nonnegative(),
+        frozen: time.optional(),
+        basis: basis.optional(),
+        decided: time.optional(),
+        reference: id.optional(),
+        posted: time.optional(),
+      }),
+    )
+    .default({}),
   revision: z.int().positive(),
   effective: time,
   profile: profile.nullable(),
@@ -69,6 +87,7 @@ export function initial(now: number): Settings {
     paidTerm: null,
     cancelled: null,
     refunds: 0,
+    claims: {},
     contract: null,
     mandate: null,
   };

@@ -44,7 +44,7 @@ export const command = z.discriminatedUnion("type", [
   o({ type: kind("adopt") }),
   o({ type: kind("renew"), term: ref, months: z.union([kind(1), kind(12)]) }),
   o({ type: kind("pause"), term: ref, free: ref }),
-  o({ type: kind("restore"), term: ref }),
+  o({ type: kind("restore"), term: ref, retire: z.literal(true).optional() }),
   o({
     type: kind("purchase"),
     ...origin,
@@ -59,7 +59,13 @@ export const command = z.discriminatedUnion("type", [
     validDays: z.int().positive().max(3650),
   }),
   o({ type: kind("file"), lot: ref, claim: ref }),
-  o({ type: kind("refund"), lot: ref, claim: ref, reference: ref }),
+  o({
+    type: kind("refund"),
+    lot: ref,
+    claim: ref,
+    reference: ref,
+    release: z.literal(true).optional(),
+  }),
   o({
     type: kind("correct"),
     lot: ref,

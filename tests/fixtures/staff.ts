@@ -2,11 +2,17 @@ import type postgres from "postgres";
 import { privateStaff } from "../../apps/api/src/main.ts";
 import { admin } from "./identity.ts";
 import { rehearsal } from "./lab.ts";
-export function directory(database: postgres.Sql, factory = privateStaff, catalogDesk = true) {
+export function directory(
+  database: postgres.Sql,
+  factory = privateStaff,
+  catalogDesk = true,
+  finance?: import("../../apps/api/src/access/common.ts").LocalServices["finance"],
+) {
   let next: unknown;
   const api = factory(rehearsal, {
     database,
     catalogDesk,
+    ...(finance ? { finance } : {}),
     ledger: true,
     capture() {
       throw new Error("unexpected delivery");

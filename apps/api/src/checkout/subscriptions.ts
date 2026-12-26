@@ -206,6 +206,7 @@ export function mayRenew(ctx: Context) {
     s.primary &&
     s.cancelled !== c.term &&
     !ctx.history.book.paused &&
+    s.claims[c.order]?.state !== "filed" &&
     c.epoch === member.epoch &&
     c.tax === ctx.prices.taxBps &&
     c.term === s.paidTerm?.id

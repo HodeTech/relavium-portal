@@ -1,0 +1,483 @@
+import assert from "node:assert/strict";
+import type { ReturnInstruction } from "../apps/api/src/checkout/finance.ts";
+import { day } from "../apps/api/src/ledger/model.ts";
+import { windows } from "../apps/api/src/ledger/windows.ts";
+import type { ReturnView } from "../packages/contracts/src/checkout.ts";
+import type { Finance } from "../packages/contracts/src/staff.ts";
+import { fixture, type Setup } from "./checkout.ts";
+import { sessionCookie } from "./fixtures/identity.ts";
+import { dispatch, enable, request, settle, target } from "./fixtures/ledger.ts";
+import { billingImpact } from "./fixtures/rail.ts";
+import { directory } from "./fixtures/staff.ts";
+
+type Lab = Awaited<ReturnType<typeof fixture>>;
+const plus = { kind: "subscription", months: 1, plan: "Plus" } as const;
+const pro = { ...plus, plan: "Pro" } as const;
+const uuid = () => crypto.randomUUID();
+const file = ({ order, amount, sequence }: ReturnView) =>
+  ({ kind: "file", order, amount, sequence, consent: "request-return" }) as const;
+const withdraw = ({ order, amount }: ReturnView) =>
+  ({ kind: "withdraw", order, amount, consent: "close-request" }) as const;
+async function review(l: Lab, order: string, support = true) {
+  const b = await l.read();
+  const fromHistory = b.history.find((x) => x.order === order)?.claim;
+  const link = (await l.submit({ kind: "return", order })).request;
+  assert.deepEqual(link, fromHistory);
+  assert.deepEqual(await l.read(), b);
+  const v = support ? link : fromHistory;
+  assert(v);
+  return v;
+}
+function input(task: Finance["task"]): Finance {
+  return {
+    action: "finance",
+    actor: "owner",
+    revision: 1,
+    resource: uuid(),
+    decisionId: uuid(),
+    task,
+  };
+}
+async function decide(l: Lab, v: ReturnView, reason: "eligible" | "ineligible") {
+  const expected = (await l.read()).revision;
+  const command = input({ kind: "refund", order: v.order, amount: v.amount, expected, reason });
+  const run = () => l.service.finance?.(l.scope, command);
+  assert.deepEqual(await run(), { recorded: true });
+  assert.deepEqual(await run(), { recorded: true });
+}
+async function device({ root }: Setup, name: string) {
+  const [r] = await root`select device from identity.connection where principal=${name} limit 1`;
+  return String(r?.device);
+}
+async function payout(l: Lab, order: string) {
+  const sends: ReturnInstruction[] = [];
+  let record: unknown;
+  const rail = {
+    send(i: ReturnInstruction) {
+      sends.push(i);
+      throw new Error("lost");
+    },
+    lookup() {
+      return record;
+    },
+  };
+  const run = () => l.service.releaseRefund?.(l.scope, order, rail) ?? Promise.reject();
+  await assert.rejects(run(), /lost/);
+  assert.equal(await run(), "pending");
+  const instruction = sends[0];
+  assert(instruction);
+  const reference = uuid();
+  record = { instruction: { ...instruction, method: uuid() }, reference, state: "posted" };
+  await assert.rejects(run());
+  record = { instruction, reference, state: "failed" };
+  assert.equal(await run(), "failed");
+  record = { instruction, reference, state: "posted" };
+  assert.deepEqual(await Promise.all([run(), run()]), ["posted", "posted"]);
+  assert.equal(sends.length, 1);
+  assert.equal(instruction.method, l.rail.sent.get(order)?.method);
+  assert.equal((await review(l, order)).state, "posted");
+  return { ...instruction, reference };
+}
+async function f14(l: Lab, source: string, result: string, support: boolean) {
+  const { usage, scope, submit, clock } = l;
+  l.advance(Date.UTC(2026, 3, 1) - clock());
+  const annual = result === "annual";
+  const order = (await l.pay({ ...plus, months: annual ? 12 : 1 })).id;
+  const end = (await l.read()).renewal;
+  assert(end);
+  await submit({ kind: "schedule", end, item: pro, total: 5000, consent: "renew-usd" });
+  await submit({ kind: "recharge", rule: { threshold: 500, cap: 1000, cents: 500 }, taxBps: 0 });
+  await usage.repair(scope);
+  const run = async (n: number, amount: number) => {
+    const r = request(source, `call-${n}`, amount, clock());
+    await usage.record(scope, r.operation, r);
+    await usage.record(scope, `send-${n}`, dispatch(r));
+    await usage.record(scope, `settle-${n}`, settle(r));
+  };
+  const count = result === "usage" ? 4 : 2;
+  for (let n = 1; n < count; n++) {
+    await run(n, count === 4 ? 750000 : 500000);
+    l.advance(day);
+  }
+  l.advance(6 * day - (count - 1) * day - 3 * 3600000);
+  await run(count, count === 4 ? 750000 : 500000);
+  l.advance(3 * 3600000);
+  const v = await review(l, order, support);
+  assert.equal(v.amount, annual ? 19667 : count === 4 ? 1400 : 1600);
+  const cmd = l.action(file(v), (await l.read()).revision);
+  await l.service.customer(l.sid, cmd);
+  await l.service.customer(l.sid, cmd);
+  assert.equal((await l.read()).reason, "paused");
+  assert.equal((await usage.inspect(scope)).term?.plan, "Free");
+  await assert.rejects(l.preview(pro));
+  await assert.rejects(submit({ kind: "change", item: pro }));
+  assert.equal(await l.service.trigger(scope), undefined);
+  assert.equal(await l.service.reminder(scope), false);
+  await submit({ kind: "recharge", rule: null });
+  l.advance(2 * day);
+  if (result === "approve") {
+    await decide(l, v, "eligible");
+    await assert.rejects(submit(withdraw(v)));
+    assert.equal((await usage.inspect(scope)).term?.plan, "Free");
+    const next = await l.order(pro);
+    assert.equal(next.total, 5000);
+    assert.equal((await payout(l, order)).amount, v.amount);
+    l.rail.event(next.id, "paid", clock());
+    assert.equal(await l.service.poll(scope, next.id), "paid");
+    assert.equal((await l.read()).subscription?.item.plan, "Pro");
+    return;
+  }
+  if (result === "deny") await decide(l, v, "ineligible");
+  else {
+    const c = l.action(withdraw(v), (await l.read()).revision);
+    await l.service.customer(l.sid, c);
+    await l.service.customer(l.sid, c);
+  }
+  await assert.rejects(decide(l, v, "eligible"));
+  await assert.rejects(submit(file(v)));
+  const b = await l.read();
+  assert.equal(b.recharge, null);
+  assert.equal(b.renewal, end + 2 * day);
+  assert.equal(b.subscription?.next?.plan, "Pro");
+  const w = windows(await usage.inspect(scope), clock());
+  assert.equal(w.monthly.remaining, count === 4 ? 7000000 : 9000000);
+  assert.equal(w.five?.reset, clock() + 2 * 3600000);
+  assert.equal(w.weekly?.reset, clock() + day);
+  const change = () => submit({ kind: "change", item: { ...pro, months: annual ? 12 : 1 } });
+  const q = (await change()).preview;
+  assert(q);
+  assert.equal(q.total, annual ? 30333 : count === 4 ? 3600 : 3400);
+  if (result === "later") {
+    l.advance(day);
+    await assert.rejects(submit({ kind: "confirm", order: q.id, consent: "pay-usd" }));
+    assert.equal((await change()).preview?.total, 3467);
+    return;
+  }
+  await submit({ kind: "confirm", order: q.id, consent: "pay-usd" });
+  l.rail.event(q.id, "declined", clock());
+  assert.equal(await l.service.poll(scope, q.id), "declined");
+  assert.equal((await usage.inspect(scope)).term?.plan, "Plus");
+  assert.equal((await change()).preview?.total, q.total);
+}
+
+async function delayed(l: Lab, source: string) {
+  const { usage, scope, clock } = l;
+  const order = (await l.pay(plus)).id;
+  l.advance(7 * day - 1000);
+  const r = request(source, "slow", 10, clock());
+  await usage.repair(scope);
+  await usage.record(scope, "reserve", r);
+  await usage.record(scope, "send", dispatch(r));
+  const v = await review(l, order);
+  assert(v.waiting);
+  await l.submit(file(v));
+  l.advance(day);
+  assert.equal((await usage.inspect(scope)).term?.plan, "Plus");
+  await usage.record(scope, "done", settle(r));
+  const fresh = await review(l, order);
+  assert.equal(fresh.state, "filed");
+  await l.submit(file(fresh));
+  assert.equal((await l.read()).termPaused, true);
+}
+async function lots(l: Lab, source: string) {
+  const { usage, scope, clock } = l;
+  const order = (await l.pay({ kind: "manual", cents: 2000 })).id;
+  await l.plans.record(scope, "enable", enable);
+  const r = request(source, "cash", 3333333, clock(), "manual", 2);
+  await usage.repair(scope);
+  await usage.record(scope, "reserve", r);
+  await usage.record(scope, "send", dispatch(r));
+  const v = await review(l, order);
+  assert.equal(v.amount, 2000);
+  assert(v.waiting);
+  await l.submit(file(v));
+  await assert.rejects(decide(l, v, "eligible"));
+  await assert.rejects(
+    usage.record(scope, "again", request(source, "other", 1, clock(), "manual", 2)),
+  );
+  l.advance(8 * day);
+  await usage.record(scope, "void", { type: "void", ...target(r), proof: "never-ran" });
+  await decide(l, v, "eligible");
+  assert.equal((await payout(l, order)).amount, 2000);
+}
+
+export async function returnsSuite(setup: Setup) {
+  await officeTest(setup);
+  let i = 0;
+  for (const support of [true, false])
+    for (const result of ["approve", "deny", "withdraw", "annual", "usage", "later"]) {
+      const name = `returns${++i}`,
+        l = await fixture(setup, name);
+      try {
+        await f14(l, await device(setup, name), result, support);
+      } finally {
+        await l.close();
+      }
+    }
+  for (const test of [delayed, lots, statement, race]) {
+    const l = await fixture(setup, test.name);
+    try {
+      await test(l, await device(setup, test.name));
+    } finally {
+      await l.close();
+    }
+  }
+  console.log("Voluntary claims, F14, top-up protection and payment returns passed");
+}
+async function officeTest(setup: Setup) {
+  const name = "remedies";
+  const { root, connect } = setup,
+    l = await fixture(setup, name),
+    { usage, scope, clock } = l;
+  const staff = connect("p_staff"),
+    correct = connect(`${name}_correct`),
+    worker = connect(`${name}_worker`);
+  const reference = uuid();
+  try {
+    const order = (await l.pay({ kind: "manual", cents: 2000 })).id;
+    const other = (await l.pay({ kind: "manual", cents: 500 })).id;
+    await l.plans.record(scope, "enable", enable);
+    const r = request(await device(setup, name), "balance", 1000000, clock(), "manual", 2);
+    await usage.repair(scope);
+    await usage.record(scope, "reserve", r);
+    await usage.record(scope, "send", dispatch(r));
+    const v = await review(l, order);
+    await l.submit(file(v));
+    await usage.record(scope, "done", settle(r));
+    await assert.rejects(decide(l, v, "eligible"));
+    assert.equal((await review(l, order)).state, "consumed");
+    const lot = `paid-${order}`;
+    const office = directory(staff, undefined, false, async (target, c) => {
+      assert.equal(target, scope);
+      return l.service.finance?.(scope, c, {
+        correct,
+        worker,
+        verified: (s, id) =>
+          s === scope && id === reference
+            ? { attempt: r.attempt, lot, verifiedOvercharge: "2.000000" }
+            : undefined,
+      });
+    });
+    const resource = uuid(),
+      role = uuid();
+    await root`insert into workforce.resource(id,scope,label) values(${resource},${scope},'Billing lab')`;
+    await root`insert into workforce.role(id,label,permissions) values(${role},'Refund desk','["refund"]')`;
+    await root`insert into workforce.assignment(role,staff,resource) values(${role},'staff',${resource})`;
+    const sign = async (who: string) => {
+      office.verify(who);
+      return sessionCookie(await office.request({ action: "signin" }), "staff");
+    };
+    const a = await sign("owner"),
+      b = await sign("staff");
+    const { revision } = await (await office.request({ action: "view" }, a)).json();
+    const send = (task: Finance["task"], actor = "staff", decisionId = uuid()) =>
+      office.request(
+        { ...input(task), actor, resource, decisionId, revision },
+        actor === "owner" ? a : b,
+      );
+    const error = {
+      kind: "correction",
+      reason: "meter-error",
+      reference,
+      amountUSD: "2.000000",
+    } as const;
+    const gift = {
+      kind: "goodwill",
+      reason: "service-recovery",
+      reference: uuid(),
+      amountUSD: "5.000000",
+    } as const;
+    assert.equal((await send(gift)).status, 403);
+    assert.equal((await send(error)).status, 403);
+    const id = uuid();
+    assert.equal((await send({ ...error, amountUSD: "2.000001" }, "owner")).status, 409);
+    for (let n = 0; n < 2; n++) assert.equal((await send(error, "owner", id)).status, 200);
+    assert.equal((await send(error, "owner")).status, 409);
+    assert.equal((await send(gift, "owner")).status, 200);
+    l.advance(day);
+    const next = uuid();
+    assert.equal((await send({ ...gift, reference: next, validDays: 7 }, "owner")).status, 200);
+    const book = await usage.inspect(scope);
+    assert.equal(book.lots.get(lot)?.restored, 20000000);
+    assert.equal(book.lots.get(lot)?.expires, null);
+    assert.equal(book.lots.get(`case-${gift.reference}`)?.expires, clock() + 29 * day);
+    assert.equal(book.lots.get(`case-${next}`)?.expires, clock() + 7 * day);
+    const q = await review(l, other);
+    await l.submit(file(q));
+    const snapshot = await send({ kind: "inspect", order: other });
+    assert.equal(snapshot.status, 200);
+    const { expected, amount } = await snapshot.json();
+    const approve = { kind: "refund", order: other, expected, amount, reason: "eligible" } as const;
+    await root`delete from workforce.assignment where role=${role}`;
+    assert.equal((await send(approve)).status, 403);
+    await root`insert into workforce.assignment(role,staff,resource) values(${role},'staff',${resource})`;
+    assert.equal((await send(approve)).status, 200);
+    assert.equal((await payout(l, other)).amount, 500);
+  } finally {
+    await Promise.all([l.close(), staff.end(), correct.end(), worker.end()]);
+  }
+}
+
+async function statement(l: Lab) {
+  const { clock, service, scope, rail, advance, submit } = l,
+    start = clock();
+  const first = await l.pay(plus);
+  const v = await review(l, first.id);
+  await submit(file(v));
+  await decide(l, v, "ineligible");
+  advance(28 * day);
+  const failed = await service.renew(scope);
+  assert(failed);
+  rail.event(failed, "declined", clock());
+  assert.equal(await service.poll(scope, failed), "declined");
+  advance(day);
+  const resumed = await service.renew(scope);
+  assert(resumed);
+  const before = await l.read();
+  assert.equal(billingImpact("delayed", true, clock()), null);
+  assert.deepEqual(Object.keys(billingImpact("disrupted", true, clock()) ?? {}), [
+    "component",
+    "state",
+    "updated",
+  ]);
+  assert.deepEqual(await l.read(), before);
+  const paid = clock();
+  rail.event(resumed, "paid", paid);
+  for (let n = 0; n < 2; n++) assert.equal(await service.poll(scope, resumed), "paid");
+  const renewal = await review(l, resumed);
+  assert.equal(renewal.amount, 2000);
+  const q = (await submit({ kind: "change", item: pro })).preview;
+  assert(q);
+  assert.equal(q.total, 3000);
+  await submit({ kind: "confirm", order: q.id, consent: "pay-usd" });
+  rail.event(q.id, "paid", clock());
+  await service.poll(scope, q.id);
+  await assert.rejects(review(l, q.id));
+  await assert.rejects(review(l, resumed));
+  const topup = await l.pay({ kind: "manual", cents: 500 });
+  const cash = await review(l, topup.id);
+  await submit(file(cash));
+  await decide(l, cash, "eligible");
+  const credit = await payout(l, topup.id);
+  const reference = (await l.usage.inspect(scope)).lots.get(`paid-${topup.id}`)?.refunded;
+  assert(reference);
+  const lines = [],
+    documents = [];
+  for (const order of [first.id, resumed, q.id, topup.id]) {
+    const p = rail.sent.get(order);
+    assert(p);
+    const gross = p.total,
+      refunds = order === topup.id ? 500 : 0;
+    const invoice = (await submit({ kind: "document", order })).document;
+    assert(invoice);
+    documents.push({
+      order,
+      total: gross,
+      principal: gross,
+      captured: order === first.id ? start : paid,
+    });
+    assert.equal(invoice.quote.id, order);
+    lines.push({
+      order,
+      payment: p.payment,
+      gross,
+      refunds,
+      fees: 10,
+      chargebacks: 0,
+      transfers: order === q.id ? 2000 : 0,
+      payout: gross - refunds - 10,
+      reference: refunds ? credit.reference : null,
+    });
+  }
+  const funds = [
+    {
+      lot: `paid-${topup.id}`,
+      source: "purchased",
+      heldTenths: 0,
+      availableTenths: 0,
+      restoredTenths: 0,
+      spentTenths: 0,
+      expires: null,
+    },
+  ];
+  const batch = {
+    start,
+    asOf: clock(),
+    scope,
+    currency: "USD",
+    bank: 6960,
+    lines,
+    documents,
+    funds,
+    usage: [],
+  };
+  const compare = (patch: object = {}) => service.comparePeriod(scope, { ...batch, ...patch });
+  const clean = await compare();
+  assert.deepEqual(clean.exceptions, []);
+  assert(clean.canClose);
+  assert.deepEqual(await compare(), clean);
+  for (const change of [
+    { bank: 7000 },
+    { funds: [] },
+    { documents: documents.slice(1) },
+    { lines: lines.slice(1) },
+    { lines: lines.map((l) => ({ ...l, chargebacks: 1 })) },
+  ]) {
+    assert.equal((await compare(change)).canClose, false);
+  }
+  await assert.rejects(compare({ lines: [...lines, ...lines] }));
+  for (const kind of ["mandatory", "provider", "duplicate", "chargeback"]) {
+    const event = {
+      order: topup.id,
+      reference: uuid(),
+      amount: 500,
+      currency: "USD",
+      payment: credit.payment,
+      kind,
+    };
+    await service.external(scope, event);
+    await service.external(scope, event);
+    await assert.rejects(service.external(scope, { ...event, amount: 499 }));
+  }
+  assert.equal((await compare()).canClose, false);
+  assert((await l.read()).dispute);
+  await assert.rejects(l.preview({ kind: "manual", cents: 500 }));
+}
+
+async function race(l: Lab, source: string) {
+  const order = (await l.pay(plus)).id;
+  const v = await review(l, order);
+  const other = await l.order({ kind: "manual", cents: 500 });
+  await assert.rejects(l.submit(file(v)));
+  l.rail.event(other.id, "declined", l.clock());
+  await l.service.poll(l.scope, other.id);
+  await l.submit(file(v));
+  await l.pay({ kind: "manual", cents: 500 });
+  const r = request(source, "free-use", 50, l.clock());
+  await l.usage.repair(l.scope);
+  await l.usage.record(l.scope, "free", r);
+  await l.usage.record(l.scope, "free-send", dispatch(r));
+  await l.usage.record(l.scope, "free-final", settle(r));
+  const revision = (await l.read()).revision;
+  const c = input({
+    kind: "refund",
+    order,
+    expected: revision,
+    amount: v.amount,
+    reason: "eligible",
+  });
+  const results = await Promise.allSettled([
+    l.service.customer(l.sid, l.action(withdraw(v), revision)),
+    l.service.finance?.(l.scope, c),
+  ]);
+  assert.equal(results.filter((x) => x.status === "fulfilled").length, 1);
+  const b = await l.read();
+  assert(!b.termPaused);
+  const book = await l.usage.inspect(l.scope);
+  assert.equal(book.term?.plan, b.subscription ? "Plus" : "Free");
+  assert.equal(book.lots.size, 1);
+  if (b.subscription) assert.equal(windows(book, l.clock()).five?.reset, null);
+  l.rail.event(other.id, "paid", l.clock(), 2);
+  assert.equal(await l.service.poll(l.scope, other.id), "review");
+  assert.equal((await l.usage.inspect(l.scope)).lots.size, 1);
+}

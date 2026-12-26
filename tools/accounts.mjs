@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import postgres from "postgres";
 import { build } from "vite";
 import { checkout } from "../apps/api/src/checkout/service.ts";
-import { meter } from "../apps/api/src/ledger/store.ts";
 import { deliverNotices, api as healthService } from "../apps/api/src/main.ts";
 import {
   ingest,
@@ -22,7 +21,6 @@ import { row } from "../tests/fixtures/catalog.ts";
 import { DodoFixture } from "../tests/fixtures/dodo.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
-import { mirror } from "../tests/fixtures/mirror.ts";
 import { reading } from "../tests/fixtures/observe.ts";
 import { fixturePrices, Rail } from "../tests/fixtures/rail.ts";
 import { directory } from "../tests/fixtures/staff.ts";
@@ -90,7 +88,9 @@ async function signalChange() {
       .map((p) => p.evaluate(() => window.dispatchEvent(new Event("private-models")))),
   );
 }
-const office = directory(staff);
+const office = directory(staff, undefined, true, (scope, input) =>
+  services.checkout?.(scope)?.finance?.(scope, input),
+);
 const { api, offer, messages, request, services } = lab(db);
 services.ledger = true;
 services.catalog = (signal) => personalPlans(staff, signal);
@@ -1728,17 +1728,16 @@ async function checkoutBrowser(browser, width, routed, tr) {
     );
     await fits();
     if (width === 320) {
-      const cache = await mirror();
-      try {
-        await meter(account, cache).record(scope, "hold-term", {
-          type: "pause",
-          term: `paid-${order}`,
-          free: "under-review",
-        });
-      } finally {
-        await cache.close();
-      }
-      await navigate(page, `${portal}/account#billing`);
+      await navigate(page, `${portal}/account#refund=${order}`);
+      await dialog.getByText(t("Refund preview", "İade önizlemesi")).waitFor();
+      await fits();
+      await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
+      await page.locator(`#return-${order}`).click();
+      await dialog
+        .getByRole("button", { name: t("Confirm refund request", "İade talebini onayla") })
+        .click();
+      await button(t("Manage request", "Talebi yönet")).click();
+      await dialog.getByRole("button", { name: t("Keep request", "Talebi koru") }).click();
       await page
         .getByText(t(/Plan purchases and auto-recharge/, /Aboneliğiniz incelenirken/))
         .waitFor();
@@ -1750,6 +1749,12 @@ async function checkoutBrowser(browser, width, routed, tr) {
       assert(await scheduled.isDisabled());
       await button(t("Annual", "Yıllık")).tap();
       assert(await upgrade.isDisabled());
+      await button(t("Manage request", "Talebi yönet")).click();
+      await dialog.getByRole("button", { name: t("Withdraw request", "Talebi geri çek") }).click();
+      await dialog
+        .getByRole("button", { name: t("Confirm withdrawal", "Geri çekmeyi onayla") })
+        .click();
+      await page.locator(".owner").getByText(/Plus/).waitFor();
       await navigate(page, rail.notices.get(`${scope}/${order}`).link);
       await dialog.waitFor();
     }

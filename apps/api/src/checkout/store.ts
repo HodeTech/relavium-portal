@@ -28,6 +28,7 @@ import {
   settings,
 } from "./policy.ts";
 
+import { offer } from "./refunds.ts";
 import { expire, renewalMatches } from "./subscriptions.ts";
 
 const owner = z.strictObject({
@@ -40,7 +41,7 @@ const owner = z.strictObject({
   revision: z.int().positive(),
   verify: z.boolean(),
 });
-const order = z.object({
+export const order = z.object({
   sequence: z.int(),
   quote,
   payment: z.uuid(),
@@ -237,7 +238,10 @@ function line(ctx: Context, r: Order) {
     created,
     status: r.disputed ? "review" : r.state,
     captured: r.captured,
-    refunded: !!ctx.history.book.lots.get(`paid-${id}`)?.refunded,
+    claim: offer(ctx, r),
+    refunded:
+      ctx.s.claims[id]?.state === "posted" ||
+      (!ctx.s.claims[id] && !!ctx.history.book.lots.get(`paid-${id}`)?.refunded),
   });
 }
 export async function exposure(ctx: Context) {
@@ -308,7 +312,7 @@ export function profileEligible(ctx: Context) {
 }
 export async function view(
   ctx: Context,
-  opts: Pick<Billing, "preview" | "document" | "receipt"> = {},
+  opts: Pick<Billing, "request" | "preview" | "document" | "receipt"> = {},
   before?: number,
 ) {
   const {
@@ -350,7 +354,14 @@ export async function view(
         ctx.now,
       );
   }
+  const active = s.contract?.order;
+  const request = active && s.claims[active];
+  const pendingCase =
+    active && request && (request.state === "filed" || request.state === "pending")
+      ? offer(ctx, await find(ctx, active))
+      : undefined;
   return billing.parse({
+    pendingCase,
     ...(hosted ? { hosted } : {}),
     ...(continuation ? { continuation } : {}),
     version: "checkout-1",

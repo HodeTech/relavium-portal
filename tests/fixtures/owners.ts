@@ -38,6 +38,8 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "metering.costs",
     "checkout.settings",
     "checkout.orders",
+    "metering.decisions",
+    "checkout.exceptions",
     "checkout.refusals",
     "checkout.evidence",
     "checkout.conflicts",

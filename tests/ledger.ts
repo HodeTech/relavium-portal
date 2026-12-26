@@ -28,6 +28,7 @@ import { gatewaySuite, paidCapacity, restoredGateway } from "./gateway.ts";
 import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
+import { returnsSuite } from "./returns.ts";
 import { subscriptions } from "./subscriptions.ts";
 
 const { socket } = environment();
@@ -753,10 +754,14 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/017-subscriptions.sql", "utf8"))
       .simple();
+    await root
+      .unsafe(readFileSync("packages/database/migrations/018-finance.sql", "utf8"))
+      .simple();
     await paidCapacity(gateway);
     await gateway.disconnect();
     await checkoutSuite({ root, seed, connect, cache });
     await subscriptions({ root, seed, connect, cache });
+    await returnsSuite({ root, seed, connect, cache });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {

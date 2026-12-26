@@ -22,6 +22,7 @@ import {
 import { money } from "./limits.tsx";
 import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
+import { Refund } from "./refund.tsx";
 import { Choices, Schedule, useSchedule } from "./subscription.tsx";
 import "./commerce.css";
 
@@ -29,7 +30,7 @@ type Props = Readonly<{
   user: AccountView;
   state: Workspace;
   area: "plans" | "billing";
-  clearLocator: () => string | null | undefined;
+  clearLocator: () => { kind: "return" | "document"; order: string } | null | undefined;
   navigate: (id: Area) => void;
   preferences: (lang: Language, code: string) => void;
 }>;
@@ -528,7 +529,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     const id = clearLocator();
     if (id === undefined) return; // The new billing mount owns the request.
     let command: Command = { kind: "read" };
-    if (id !== null) command = { kind: "document", order: id };
+    if (id !== null) command = id;
     else if (poll.current && data?.inFlight) command = { kind: "status" };
     poll.current = false;
     void request(command, data?.revision ?? 1).then((next) => {
@@ -548,7 +549,14 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       reviewRevision.current = revision;
       if (failure === "refresh") setFailure(undefined);
       setData(
-        same && id === null ? { ...next, preview: data.preview, document: data.document } : next,
+        same && id === null
+          ? {
+              ...next,
+              preview: data.preview,
+              document: data.document,
+              request: next.sequence === data.sequence ? data.request : undefined,
+            }
+          : next,
       );
       setLoaded(true);
     });
@@ -557,12 +565,12 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
 
   function close() {
     const opener = origin.current;
-    const order = data?.document?.quote.id;
+    const order = data?.document?.quote.id ?? data?.request?.order;
     setDismissed(true);
     requestAnimationFrame(() => {
       const target = opener?.isConnected
         ? opener
-        : order && document.getElementById(`receipt-${order}`);
+        : order && document.getElementById(`${data?.request ? "return" : "receipt"}-${order}`);
       (target || document.querySelector<HTMLElement>("main h1"))?.focus();
     });
   }
@@ -578,7 +586,10 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     if (command.kind !== "status" && command.kind !== "read" && command.kind !== "confirm")
       setSubmitted(undefined);
     if (
-      (command.kind === "preview" || command.kind === "change" || command.kind === "document") &&
+      (command.kind === "preview" ||
+        command.kind === "change" ||
+        command.kind === "document" ||
+        command.kind === "return") &&
       document.activeElement instanceof HTMLElement &&
       !document.activeElement.closest("dialog")
     )
@@ -588,7 +599,12 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       setData(next);
       setChecked(command.kind === "status" && next.inFlight?.status === "pending");
       setDismissed(false);
-      if (command.kind === "status" || command.kind === "confirm") {
+      if (
+        command.kind === "status" ||
+        command.kind === "confirm" ||
+        command.kind === "file" ||
+        command.kind === "withdraw"
+      ) {
         await refresh(undefined, "", true, true);
       }
     } else {
@@ -647,6 +663,23 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           )}
         </p>
       )}
+      {data.pendingCase && (
+        <div className="panel row between">
+          <b>
+            {tr ? "İade talebiniz" : "Your refund request"}{" "}
+            {data.pendingCase.amount > 0 && usd(data.pendingCase.amount, tr)}
+          </b>
+          <button
+            type="button"
+            disabled={busy || restricted}
+            onClick={() =>
+              data.pendingCase && void run({ kind: "return", order: data.pendingCase.order })
+            }
+          >
+            {tr ? "Talebi yönet" : "Manage request"}
+          </button>
+        </div>
+      )}
       {plans ? (
         <>
           <div className="row between">
@@ -682,6 +715,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
             blocked={
               blocked ||
               (user.plan !== "Free" && !data.subscription) ||
+              !!data.pendingCase ||
               data.termPaused ||
               !!data.retryUntil
             }
@@ -732,6 +766,9 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
             elapsed={timerStart.current}
           />
         )}
+      {!dismissed && !verify && !stale && data.request && (
+        <Refund {...props} request={data.request} close={close} />
+      )}
       {!dismissed && data.document && (
         <Document
           {...props}

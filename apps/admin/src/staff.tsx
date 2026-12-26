@@ -10,8 +10,8 @@ import {
 import { localize } from "@portal/ui/localize";
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
-
 import { Catalog } from "./catalog.tsx";
+import { FinancialDesk } from "./finance.tsx";
 
 const alerts = {
   normal: ["Below target.", "Hedefin altında."],
@@ -262,7 +262,7 @@ function Console({
   user: StaffView;
   tr: boolean;
   busy: boolean;
-  refresh: (body?: StaffAction, message?: string) => Promise<unknown>;
+  refresh: (body?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
   elapsed: () => number;
   clearStatus: () => void;
 }>) {
@@ -461,6 +461,7 @@ function Console({
           "Bu deneme yalnızca izin kararını kaydeder. Ödeme veya yayın yapılmaz.",
         )}
       </p>
+      <FinancialDesk user={user} tr={tr} busy={busy} refresh={refresh} />
       {!user.resources.length && (
         <p>{localize(tr, "No assigned access.", "Atanmış erişim yok.")}</p>
       )}

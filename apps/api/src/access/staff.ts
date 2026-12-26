@@ -1,4 +1,10 @@
-import { capability, type StaffChange, staffAction, staffView } from "@portal/contracts/staff";
+import {
+  capability,
+  financeReply,
+  type StaffChange,
+  staffAction,
+  staffView,
+} from "@portal/contracts/staff";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { report, resolve } from "../ledger/desks.ts";
@@ -178,6 +184,7 @@ export async function staff(
       return reply(
         staffView.parse({
           actor,
+          finance: !!services.finance,
           owner,
           revision,
           budget: owner && services.ledger ? await report(db, login.session.id) : undefined,
@@ -210,6 +217,22 @@ export async function staff(
     return view();
   }
   const change = async () => {
+    if (input.action === "finance") {
+      if (!services.finance || input.actor !== actor || input.revision !== revision)
+        return refuse();
+      const permission = input.task.kind === "inspect" ? "refund" : input.task.kind;
+      const [resource] =
+        await db.execute(sql`select scope from workforce.resource where id=${input.resource} and
+ (${owner} or exists(select from workforce.assignment a join workforce.role r on r.id=a.role
+ where a.staff=${actor} and a.resource=${input.resource} and r.permissions ? ${permission}))`);
+      if (!resource) return refuse();
+      // Keep the live policy and session locked through the scoped decision commit.
+      try {
+        return reply(financeReply.parse(await services.finance(String(resource.scope), input)));
+      } catch {
+        return refuse("conflict", 409);
+      }
+    }
     if (input.action === "resolve") {
       if (!services.ledger) return refuse();
       if (
