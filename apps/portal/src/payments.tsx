@@ -686,7 +686,10 @@ function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
               />
             </label>
           ))}
-          <button type="submit" disabled={busy || restricted || !data.profileEligible}>
+          <button
+            type="submit"
+            disabled={busy || restricted || data.termPaused || !data.profileEligible}
+          >
             {rule
               ? tr
                 ? "İzni güncelle"
@@ -886,10 +889,35 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
           </p>
           <Changes data={data} tr={tr} command={pending.command} />
           <small>
-            {tr
-              ? "Değişiklik kaydedildiğinde geçerli olur. Şimdi ödeme alınmaz."
-              : "Changes take effect when saved. There is no payment now."}
+            {tr ? "Değişiklik kaydedildiğinde geçerli olur." : "Changes take effect when saved."}
           </small>
+          {data.recharge &&
+            data.armed &&
+            (pending.command.kind === "default" ||
+              (pending.command.kind === "recharge" &&
+                pending.command.rule?.threshold === data.recharge.threshold)) && (
+              <p>
+                {tr
+                  ? "Bakiyeniz eşiğe veya altına zaten düştüyse, kaydettikten hemen sonra varsayılan yöntemden şu tutar alınabilir"
+                  : "If your balance has already reached or fallen below the threshold, your default method may be charged immediately after saving"}{" "}
+                ·{" "}
+                <b>
+                  {usd(
+                    charge(
+                      {
+                        kind: "automatic",
+                        cents: (pending.command.kind === "recharge" && pending.command.rule
+                          ? pending.command.rule
+                          : data.recharge
+                        ).cents,
+                      },
+                      data.taxBps,
+                    ).total,
+                    tr,
+                  )}
+                </b>
+              </p>
+            )}
           <button
             type="button"
             className="primary"

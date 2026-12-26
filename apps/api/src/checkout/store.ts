@@ -14,7 +14,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import type postgres from "postgres";
 import { z } from "zod";
 import type { DB } from "../access/common.ts";
-import { current, requireThat, time } from "../ledger/model.ts";
+import { current, day, requireThat, time } from "../ledger/model.ts";
 import { instant, readBook } from "../ledger/store.ts";
 import { anniversary } from "../ledger/windows.ts";
 import { binding, type Merchant, pin } from "./merchant.ts";
@@ -47,6 +47,7 @@ const order = z.object({
   observed: z.coerce.number().int().positive().nullable(),
   captured: z.coerce.number().int().positive().nullable(),
   serial: z.int(),
+  capture_serial: z.int().positive().nullable(),
   disputed: z.boolean(),
   deferred: z.boolean(),
   claimed: z.boolean(),
@@ -133,7 +134,12 @@ export function transactions(
       if (book.lastPaid && !book.paused) {
         const t = book.lastPaid;
         const end = anniversary(t.anchor, t.months) + t.paused;
-        if (s.paidTerm || end > s.effective || current(book).plan !== "Free")
+        if (
+          s.paidTerm ||
+          end > s.effective ||
+          (s.cancelled !== t.id && now < end + 3 * day) ||
+          current(book).plan !== "Free"
+        )
           s.paidTerm = { id: t.id, end };
       }
       const refunded = new Set<string>();
@@ -160,6 +166,7 @@ export function transactions(
         if (disable) {
           s.recharge = null;
           s.reapprove = false;
+          s.reservedCrossing = null;
           s.armed = false;
         }
         s.approvedTax = null;
@@ -184,7 +191,8 @@ export async function cancelUnsent(ctx: Context, r: Order) {
   );
   if (r.quote.item.kind !== "automatic") return;
   const { s } = ctx;
-  if (s.recharge && s.revision === r.sequence) {
+  if (s.recharge && s.reservedCrossing === id) {
+    s.reservedCrossing = null;
     s.armed = true;
     s.reapprove = true;
     await save(ctx);
@@ -329,6 +337,7 @@ export async function view(
       (ctx.merchant?.methodCapacity === undefined || Number(used?.n) < ctx.merchant.methodCapacity),
     profileEligible: profileEligible(ctx),
     armed: s.armed,
+    termPaused: !!ctx.history.book.paused,
     sequence: ctx.history.book.seq,
     scope,
     revision,

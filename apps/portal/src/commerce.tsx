@@ -37,6 +37,7 @@ function changeKey(current: Billing) {
     current.taxBps,
     current.primary,
     current.profileEligible,
+    current.termPaused,
     current.reason === "tax" || current.reason === "reapprove" ? current.reason : "",
     current.committed,
     current.pending,
@@ -410,7 +411,7 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
             <option value="">
               {tr ? "Fatura ülkesine göre" : "By billing country"}
               {data.profile && ` (${country(data.profile.country, tr)})`} ·{" "}
-              {data.profile ? countries[data.profile.country] : "USD"}
+              {data.profile ? countries[data.profile.country] : user.currency}
             </option>
             {currency.options.map((x) => (
               <option key={x}>{x}</option>
@@ -484,6 +485,29 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
             : "Conflicting payment records are under review. New charges are paused."}
         </div>
       )}
+      {data.termPaused && (
+        <p role="status">
+          {tr
+            ? "Aboneliğiniz incelenirken yeni planlar ve otomatik yükleme bekletilir. Manuel yükleme yapabilirsiniz."
+            : "Plan purchases and auto-recharge are paused during your subscription review. Manual top-ups remain available."}
+        </p>
+      )}
+      <div role="status" aria-atomic="true">
+        {data.inFlight && (
+          <p>
+            {checked
+              ? tr
+                ? "Ödeme hâlâ beklemede."
+                : "Payment still pending."
+              : paymentNote(data.inFlight, tr) ||
+                (tr ? "Ödeme bekleniyor." : "Awaiting confirmation.")}{" "}
+            {usd(data.inFlight.total, tr)} ·{" "}
+            {tr
+              ? "Sonuç kesinleşene kadar tekrar ödeme yapmayın."
+              : "Wait for confirmation before making another payment."}
+          </p>
+        )}
+      </div>
       {data.inFlight && (
         <section className="panel stack">
           <h2>
@@ -504,15 +528,6 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
               })}
             </time>
           </small>
-          <p>
-            {usd(data.inFlight.total, tr)} ·{" "}
-            {tr
-              ? "Sonuç kesinleşene kadar tekrar ödeme yapmayın."
-              : "Wait for confirmation before making another payment."}
-          </p>
-          <div role="status">
-            {checked && (tr ? "Ödeme hâlâ beklemede." : "Payment still pending.")}
-          </div>
           {data.continuation && !restricted && !busy && !data.dispute && (
             <a href={data.continuation} rel="noreferrer noopener" referrerPolicy="no-referrer">
               {tr ? "Deneme ödemesine devam et" : "Continue to test checkout"}
@@ -559,7 +574,10 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
                 : "Plan purchases are paused during a renewal retry."}
             </p>
           )}
-          <Plans {...props} blocked={blocked || user.plan !== "Free" || !!data.retryUntil} />
+          <Plans
+            {...props}
+            blocked={blocked || user.plan !== "Free" || data.termPaused || !!data.retryUntil}
+          />
         </>
       ) : (
         <>

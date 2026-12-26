@@ -13,12 +13,30 @@ ALTER TABLE checkout.orders ADD COLUMN member_revision integer,
     AND (observed IS NULL OR observed>=authorized)
     AND (captured IS NULL OR captured IS NOT DISTINCT FROM observed));
 ALTER TABLE checkout.orders ALTER COLUMN claimed SET DEFAULT false;
+ALTER TABLE checkout.orders ADD COLUMN capture_serial integer;
+-- An older reader stored the conflict but could leave either side collectible.
+UPDATE checkout.orders o SET disputed=true
+ WHERE EXISTS(SELECT FROM checkout.conflicts c LEFT JOIN checkout.evidence e USING(scope,event)
+   WHERE c.scope=o.scope AND o.id IN (c.id,e.id));
+UPDATE checkout.orders o SET capture_serial=coalesce((
+ SELECT min((body->>'serial')::integer) FROM checkout.evidence e
+ WHERE e.scope=o.scope AND e.id=o.id AND e.body->>'state'='paid'
+ AND (e.body->>'captured')::bigint=o.observed),o.serial)
+ WHERE observed IS NOT NULL;
+ALTER TABLE checkout.orders ADD CONSTRAINT capture_sequence CHECK (
+  (observed IS NULL)=(capture_serial IS NULL) AND capture_serial BETWEEN 1 AND serial);
+GRANT UPDATE(capture_serial) ON checkout.orders TO p_account,p_receipts;
 GRANT UPDATE(claimed) ON checkout.orders TO p_account;
 ALTER TABLE checkout.settings ADD CONSTRAINT revision_match CHECK
  (revision>0 AND body @> jsonb_build_object('revision',revision));
 ALTER TABLE checkout.refusals ADD COLUMN actor text, ADD COLUMN prior_revision integer;
 ALTER TABLE checkout.deliveries ADD UNIQUE(position),
- ADD CONSTRAINT delivery_shape CHECK(fingerprint ~ '^[0-9a-f]{64}$' AND delivery ~ '^[A-Za-z0-9_-]{1,128}$');
+ ADD CONSTRAINT delivery_shape CHECK(fingerprint ~ '^[0-9a-f]{64}$' AND delivery ~ '^[A-Za-z0-9_-]{1,128}$') NOT VALID;
+-- Preserve the alternate issuer's historical opaque fixture fingerprints.
+-- New rows always have to pass the digest check.
+IF NOT EXISTS (SELECT FROM checkout.deliveries WHERE fingerprint !~ '^[0-9a-f]{64}$') THEN
+ ALTER TABLE checkout.deliveries VALIDATE CONSTRAINT delivery_shape;
+END IF;
 CREATE TABLE checkout.delivery_conflicts (
  scope uuid NOT NULL, id uuid, issuer text NOT NULL, delivery text NOT NULL,
  fingerprint text NOT NULL CHECK(fingerprint ~ '^[0-9a-f]{64}$'), signal jsonb NOT NULL,
@@ -62,12 +80,13 @@ BEGIN
    RETURN NEW;
  END IF;
  IF NEW.serial < OLD.serial OR (OLD.claimed AND NOT NEW.claimed)
-    OR (OLD.observed IS NOT NULL AND NEW.observed IS DISTINCT FROM OLD.observed)
+    OR (OLD.observed IS NOT NULL AND (NEW.observed IS DISTINCT FROM OLD.observed
+      OR NEW.capture_serial IS DISTINCT FROM OLD.capture_serial))
     OR (OLD.disputed AND NEW IS DISTINCT FROM OLD)
     OR (OLD.state IN ('paid','declined','cancelled') AND
        (to_jsonb(OLD)-'disputed') <> (to_jsonb(NEW)-'disputed'))
-    OR (to_jsonb(OLD)-ARRAY['claimed','observed','serial','state','disputed','deferred','captured'])
-       <> (to_jsonb(NEW)-ARRAY['claimed','observed','serial','state','disputed','deferred','captured'])
+    OR (to_jsonb(OLD)-ARRAY['claimed','observed','capture_serial','serial','state','disputed','deferred','captured'])
+       <> (to_jsonb(NEW)-ARRAY['claimed','observed','capture_serial','serial','state','disputed','deferred','captured'])
  THEN RAISE insufficient_privilege; END IF;
  IF NEW.state='paid' AND OLD.state<>'paid' THEN
    IF NOT OLD.claimed OR NEW.disputed OR NOT EXISTS (

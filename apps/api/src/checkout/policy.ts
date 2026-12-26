@@ -22,6 +22,7 @@ export const settings = z.strictObject({
   recharge: recharge.nullable(),
   armed: z.boolean(),
   reapprove: z.boolean().default(false),
+  reservedCrossing: id.nullable().default(null),
   epoch: z.int().nonnegative().default(0),
   // Before tax confirmation was captured, no automatic mandate covered tax.
   approvedTax: quote.shape.taxBps.nullable().default(null),
@@ -42,6 +43,7 @@ export function initial(now: number): Settings {
     recharge: null,
     armed: false,
     reapprove: false,
+    reservedCrossing: null,
     epoch: 0,
     approvedTax: null,
     preview: null,
@@ -120,6 +122,7 @@ export function edit(
       if (s.profile && JSON.stringify(s.profile) !== JSON.stringify(c.profile)) {
         s.recharge = null;
         s.reapprove = false;
+        s.reservedCrossing = null;
         s.armed = false;
         s.approvedTax = null;
       }
@@ -165,6 +168,7 @@ export function edit(
       s.reapprove = false;
       s.approvedTax = c.rule ? tax : null;
       const crossing = !!c.rule && s.armed && s.recharge?.threshold === c.rule.threshold;
+      if (!c.rule || s.recharge?.threshold !== c.rule.threshold) s.reservedCrossing = null;
       s.recharge = c.rule;
       s.armed = crossing || above(book, s);
       break;

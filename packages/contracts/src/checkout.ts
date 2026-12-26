@@ -140,6 +140,7 @@ export const billing = o({
     .regex(/^https:\/\/checkout\.invalid\/[A-Za-z0-9_-]+$/)
     .optional(),
   armed: z.boolean(),
+  termPaused: z.boolean(),
   profileEligible: z.boolean(),
   canAddMethod: z.boolean(),
   hosted: z.array(id).max(8).optional(),

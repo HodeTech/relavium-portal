@@ -126,6 +126,12 @@ function matchesProof(proof: Signal, x: z.infer<typeof payment>) {
   if (!d) return false;
   const item = x.product_cart?.[0];
   return (
+    (!d.country || d.country === x.billing.country) &&
+    (d.recurring === undefined || d.recurring === (x.charge_type === "new")) &&
+    (!d.period ||
+      (x.service_periods[0] &&
+        d.period[0] === Date.parse(x.service_periods[0].starts_at) &&
+        d.period[1] === Date.parse(x.service_periods[0].ends_at))) &&
     d.currency === x.currency &&
     d.total === x.total_amount &&
     (d.tax ?? 0) === (x.tax ?? 0) &&

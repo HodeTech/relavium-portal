@@ -264,6 +264,7 @@ export function checkout(
           return;
         const q = preview(s, book, scope, now, item, ctx.prices.taxBps);
         s.armed = false;
+        s.reservedCrossing = q.id;
         return reserve(ctx, q);
       });
       if (id) await send(scope, id, null);

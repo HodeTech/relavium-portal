@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import postgres from "postgres";
 import { build } from "vite";
 import { checkout } from "../apps/api/src/checkout/service.ts";
+import { meter } from "../apps/api/src/ledger/store.ts";
 import { deliverNotices, api as healthService } from "../apps/api/src/main.ts";
 import {
   ingest,
@@ -16,10 +17,12 @@ import {
 import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
 import { environment } from "../tests/environment.ts";
+import { priorView } from "../tests/fixtures/account-ca505b8.ts";
 import { row } from "../tests/fixtures/catalog.ts";
 import { DodoFixture } from "../tests/fixtures/dodo.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
+import { mirror } from "../tests/fixtures/mirror.ts";
 import { reading } from "../tests/fixtures/observe.ts";
 import { fixturePrices, Rail } from "../tests/fixtures/rail.ts";
 import { directory } from "../tests/fixtures/staff.ts";
@@ -1280,9 +1283,21 @@ async function checkoutBrowser(browser, width, routed, tr) {
       routed ? { merchant: fixture.adapter(), capture: rail.capture.bind(rail) } : rail,
       () => rates,
     );
+    const readAccount = () =>
+      page.evaluate(async () =>
+        (
+          await fetch("/private/v1/account", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "view" }),
+          })
+        ).json(),
+      );
+    assert.equal(priorView.parse(await readAccount()).plan, "Free");
     services.checkout = (s) => (s === scope ? service : undefined);
     await page.reload();
     await heading(t("Get started", "Başlangıç"));
+    assert.equal(priorView.safeParse(await readAccount()).success, false);
     await page.goto(`${portal}/account#billing`);
     await heading(t("Billing", "Faturalandırma"));
     if (!tr) await button("Dark theme").click();
@@ -1558,6 +1573,10 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await dialog.locator("button.primary").press("Enter");
     const pending = button(t("Check payment status", "Ödeme durumunu kontrol et"));
     await pending.waitFor();
+    await page
+      .getByRole("status")
+      .filter({ hasText: t("Wait for confirmation", "Sonuç kesinleşene kadar") })
+      .waitFor();
     const declined = [...rail.sent.keys()][1];
     rail.event(declined, "declined", Date.now());
     await pending.click();
@@ -1575,27 +1594,18 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.locator(".owner").getByText(/Plus/).waitFor();
     await button(t("Manage billing", "Ödemeleri yönet")).click();
     await button(t("Open invoice", "Faturayı aç")).waitFor();
-    const readAccount = () =>
-      page.evaluate(async () =>
-        (
-          await fetch("/private/v1/account", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "view" }),
-          })
-        ).json(),
-      );
     const current = await readAccount();
     const desk = services.checkout;
     delete services.checkout;
     try {
-      const legacy = await readAccount();
+      const legacy = priorView.parse(await readAccount());
       assert.equal(legacy.usage.plan, "Plus");
       for (const key of ["checkoutEnabled", "followCountry", "inventory", "catalogEnabled"])
         assert.equal(key in legacy, false);
     } finally {
       services.checkout = desk;
     }
+    assert.equal(priorView.safeParse(current).success, false);
     assert.equal(current.usage.plan, "Plus");
     assert.equal(current.inventory.plan, "plus");
     assert(
@@ -1615,6 +1625,29 @@ async function checkoutBrowser(browser, width, routed, tr) {
         invoice.includes("USD"),
     );
     await fits();
+    if (width === 320) {
+      const cache = await mirror();
+      try {
+        await meter(account, cache).record(scope, "hold-term", {
+          type: "pause",
+          term: `paid-${order}`,
+          free: "under-review",
+        });
+      } finally {
+        await cache.close();
+      }
+      await page.goto(`${portal}/account#billing`);
+      await page
+        .getByText(t(/Plan purchases and auto-recharge/, /Aboneliğiniz incelenirken/))
+        .waitFor();
+      assert(await button(enable).isDisabled());
+      assert(await button(t("Review top-up", "Yüklemeyi incele")).isEnabled());
+      await button(t("Explore plans", "Planları incele")).click();
+      await review.waitFor();
+      assert(await review.isDisabled());
+      await page.goto(rail.notices.get(`${scope}/${order}`).link);
+      await dialog.waitFor();
+    }
     // A document already displayed must still require a fresh download check.
     await verifyRevocation();
     await close();

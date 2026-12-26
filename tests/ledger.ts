@@ -7,7 +7,7 @@ import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
-import { checkoutSuite, restoredCheckout } from "./checkout.ts";
+import { beforeCheckoutGuards, checkoutSuite, restoredCheckout } from "./checkout.ts";
 import { environment } from "./environment.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
 import {
@@ -743,9 +743,11 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/015-merchant.sql", "utf8"))
       .simple();
+    const checkUpgrade = await beforeCheckoutGuards({ root, seed, connect, cache });
     await root
       .unsafe(readFileSync("packages/database/migrations/016-checkout-guards.sql", "utf8"))
       .simple();
+    await checkUpgrade();
     await paidCapacity(gateway);
     await gateway.disconnect();
     await checkoutSuite({ root, seed, connect, cache });

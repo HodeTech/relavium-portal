@@ -16,6 +16,18 @@ const charge = z.object({
   checkout_session_id: reference.nullish(),
   payment_method_id: reference.nullish(),
   subscription_id: reference.nullish(),
+  billing: z.object({ country: z.string().length(2) }).optional(),
+  subscription_ids: z.array(reference).optional(),
+  service_periods: z
+    .array(
+      z.object({
+        subscription_id: reference,
+        starts_at: z.iso.datetime({ offset: true }),
+        ends_at: z.iso.datetime({ offset: true }),
+        proration_factor: z.string(),
+      }),
+    )
+    .optional(),
   product_cart: z
     .array(
       z.object({
@@ -26,6 +38,19 @@ const charge = z.object({
     )
     .max(1)
     .nullish(),
+});
+// Retain evidence of a non-initial payment without retaining raw financial records.
+const empty = z.array(z.never()).nullish();
+const initial = z.object({
+  retry_attempt: z.literal(0).optional(),
+  includes_usage: z.literal(false).optional(),
+  is_multi_subscription: z.literal(false).optional(),
+  refunds: empty,
+  disputes: empty,
+  discounts: empty,
+  refund_status: z.null().optional(),
+  discount_id: z.null().optional(),
+  product_cart: z.array(z.object({ addons: empty })).nullish(),
 });
 const message = z.object({
   business_id: reference,
@@ -101,7 +126,25 @@ export function verifier(business: string, brand: string, keys: readonly Uint8Ar
       requireThat(kind);
       const correlation = data.metadata?.portal_payment;
       const item = data.product_cart?.[0];
+      const ids = data.subscription_ids,
+        periods = data.service_periods;
+      const period = periods?.[0];
+      const consistent =
+        initial.safeParse(msg.data).success &&
+        (!ids ||
+          (ids.length === (data.subscription_id ? 1 : 0) &&
+            ids[0] === (data.subscription_id ?? undefined))) &&
+        (!periods ||
+          (periods.length <= 1 &&
+            (!period ||
+              (period.subscription_id === data.subscription_id &&
+                period.proration_factor === "1"))));
       const details = {
+        country: data.billing?.country,
+        recurring: data.charge_type === undefined ? undefined : data.charge_type === "new",
+        period: period
+          ? ([Date.parse(period.starts_at), Date.parse(period.ends_at)] as [number, number])
+          : undefined,
         currency: data.currency,
         total: data.total_amount,
         tax: data.tax === null ? 0 : data.tax,
@@ -114,7 +157,7 @@ export function verifier(business: string, brand: string, keys: readonly Uint8Ar
       return {
         ...base,
         ...(correlation ? { correlation } : {}),
-        signal: { payment: data.payment_id, kind, at, details },
+        signal: { payment: data.payment_id, kind: consistent ? kind : "review", at, details },
       };
     }
     const data = reversal.parse(msg.data);

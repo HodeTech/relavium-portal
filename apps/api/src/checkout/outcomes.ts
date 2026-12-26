@@ -89,9 +89,12 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
       sql`select 1 from checkout.evidence where scope=${scope} and event=${e.event} and body=${body}::jsonb`,
     );
     collision = !same;
-    if (collision)
+    if (collision) {
+      await db.execute(sql`update checkout.orders set disputed=true where scope=${scope}
+        and id=(select id from checkout.evidence where scope=${scope} and event=${e.event})`);
       await db.execute(sql`insert into checkout.conflicts(scope,event,id,body,observed)
     values(${scope},${e.event},${q.id},${body}::jsonb,${now}) on conflict do nothing`);
+    }
   }
   const terminal = r.state !== "pending" && r.state !== "review";
   const stale = e.serial < r.serial;
@@ -99,7 +102,7 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
     e.state !== "unknown" &&
     (terminal
       ? r.state !== e.state || r.captured !== e.captured
-      : !stale && r.observed !== null && r.observed !== e.captured);
+      : r.capture_serial !== null && e.serial >= r.capture_serial && r.observed !== e.captured);
   if (r.disputed || collision || conflictingFinal) {
     if (!r.disputed)
       await db.execute(
@@ -118,15 +121,17 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
     (!ready(book, now, q.item) || current(book).id !== q.term);
   const serial = Math.max(r.serial, e.serial);
   const observed = r.observed ?? e.captured;
+  const captureSerial = r.capture_serial ?? (e.captured === null ? null : e.serial);
   const deferred = blocked || (r.deferred && e.state === "unknown");
   const result = blocked || e.state === "unknown" ? "review" : e.state;
   if (result === "paid" && e.captured !== null) {
     await post(ctx, r, e.captured);
     if (above(book, s)) s.armed = true;
   }
-  await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},captured=${result === "paid" ? e.captured : null}
+  await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},capture_serial=${captureSerial},captured=${result === "paid" ? e.captured : null}
  where scope=${scope} and id=${q.id}`);
   if (result !== "review") {
+    if (s.reservedCrossing === q.id) s.reservedCrossing = null;
     if (result === "paid" || q.item.kind === "automatic")
       await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${q.id})`);
     s.preview = null;

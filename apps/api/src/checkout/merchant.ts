@@ -39,6 +39,9 @@ export const signal = z.strictObject({
   claim: claim.optional(),
   details: z
     .strictObject({
+      country: z.string().length(2),
+      recurring: z.boolean(),
+      period: z.tuple([z.int(), z.int()]),
       currency: z.string().max(8),
       total: z.int().nonnegative(),
       tax: z.int().nonnegative(),
@@ -191,7 +194,10 @@ export async function receive(ctx: Context, m: Merchant, id: string | null, n: N
     await db.execute(sql`insert into checkout.delivery_conflicts(scope,id,issuer,delivery,fingerprint,signal,observed)
       values(${scope},${id},${m.issuer},${n.delivery},${n.fingerprint},${body}::jsonb,${ctx.now}) on conflict do nothing`);
     const affected = await db.execute(sql`select id from checkout.deliveries
-      where scope=${scope} and issuer=${m.issuer} and delivery=${n.delivery}`);
+      where scope=${scope} and issuer=${m.issuer} and delivery=${n.delivery}
+      union select id from checkout.links where scope=${scope} and issuer=${m.issuer} and kind='payment'
+      and reference in (${n.signal.payment},(select signal->>'payment' from checkout.deliveries
+        where scope=${scope} and issuer=${m.issuer} and delivery=${n.delivery}))`);
     for (const row of affected) if (row.id) await dispute(ctx, String(row.id));
     if (id) await dispute(ctx, id);
     return false;
@@ -201,7 +207,7 @@ export async function receive(ctx: Context, m: Merchant, id: string | null, n: N
 
 export async function evidence(ctx: Context, id: string) {
   const [conflict] = await ctx.db.execute(sql`select 1 from checkout.delivery_conflicts c
-  join checkout.deliveries d using (scope,issuer,delivery)
+  left join checkout.deliveries d using (scope,issuer,delivery)
   where c.scope=${ctx.scope} and (c.id=${id} or d.id=${id} or exists (
   select 1 from checkout.links where scope=c.scope and id=${id} and kind='payment'
   and reference in (c.signal->>'payment',d.signal->>'payment'))) limit 1`);

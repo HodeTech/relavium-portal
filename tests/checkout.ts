@@ -521,6 +521,51 @@ async function reviewCases(setup: Setup) {
     await c.close();
   }
 
+  for (const earlier of [false, true]) {
+    const name = earlier ? "declinefirst" : "declinelast";
+    const l = await fixture(setup, name);
+    try {
+      const { scope, rail, clock, usage, service } = l;
+      const q = await l.order({ kind: "subscription", plan: "One", months: 1 });
+      const [device] =
+        await root`select device from identity.connection where principal=${name} limit 1`;
+      const r = request(String(device?.device), "active", 1, clock());
+      await usage.repair(scope);
+      await usage.record(scope, "hold", r);
+      const paid = rail.event(q.id, "paid", clock(), 3);
+      assert.equal(await service.poll(scope, q.id), "review");
+      for (const serial of earlier ? [4, 5] : [5, 4]) {
+        rail.event(q.id, serial === 4 ? "declined" : "unknown", clock(), serial);
+        assert.equal(await service.poll(scope, q.id), "review");
+      }
+      await usage.record(scope, "close", {
+        type: "cancel",
+        operation: r.operation,
+        attempt: r.attempt,
+      });
+      rail.records.set(q.id, paid);
+      assert.equal(await service.poll(scope, q.id), "review");
+      assert.equal((await usage.inspect(scope)).term?.plan, "Free");
+      assert((await l.read()).dispute);
+    } finally {
+      await l.close();
+    }
+  }
+  const reused = await fixture(setup, "reused");
+  try {
+    const first = await reused.pay(manual);
+    const previous = reused.rail.event(first.id, "paid", reused.clock(), 2);
+    await reused.service.poll(reused.scope, first.id);
+    const second = await reused.order(manual);
+    const next = reused.rail.event(second.id, "paid", reused.clock());
+    reused.rail.records.set(second.id, { ...next, event: previous.event });
+    assert.equal(await reused.service.poll(reused.scope, second.id), "review");
+    await assert.rejects(reused.submit({ kind: "document", order: first.id }), /document/);
+    assert.equal(await reused.service.deliver(reused.scope), 0);
+    assert.equal((await reused.usage.inspect(reused.scope)).lots.size, 1);
+  } finally {
+    await reused.close();
+  }
   const wall = await fixture(setup, "wall");
   try {
     const { scope, clock, service, rail } = wall;
@@ -581,6 +626,7 @@ async function reviewCases(setup: Setup) {
     const paid = `paid-${q.id}`;
     await hold.submit({ kind: "recharge", taxBps: 0, rule });
     await plans.record(scope, "pause", { type: "pause", term: paid, free: "review" });
+    assert.equal((await hold.read()).termPaused, true);
     assert.equal((await hold.read()).reason, "paused");
     await assert.rejects(hold.preview(item));
     await hold.pay(manual);
@@ -751,6 +797,95 @@ async function restoredMerchant(root: Setup["root"], connect: Setup["connect"]) 
   }
 }
 
+// Seed the exact pre-016 shape. Backfilling only the dispatch flag would allow
+// a subsequent event to settle an order whose evidence ID was already reused.
+export async function beforeCheckoutGuards({ root, seed, connect, cache }: Setup) {
+  const stub = await seed("oldstub");
+  await root`insert into checkout.merchants values (${stub},'prior_stub','old_customer','v1')`;
+  const insertLegacy = (
+    name: string,
+  ) => root`insert into checkout.deliveries(scope,issuer,delivery,fingerprint,event,signal)
+    values(${stub},'prior_stub',${name},'private',gen_random_uuid(),'{"kind":"paid","payment":"stub","at":1}')`;
+  await insertLegacy("historical");
+  const scope = await seed("priorreader");
+  const a = connect("priorreader_account"),
+    r = connect("priorreader_receipts");
+  let at = Date.UTC(2026, 0, 31, 9);
+  const clock = () => at;
+  const plans = meter(a, cache, clock);
+  await plans.record(scope, "open", { ...term("One", at), months: 1 });
+  const end = anniversary(at, 1);
+  at = end;
+  await plans.record(scope, "expired", { ...term("Free", at), term: "returned" });
+  at += 3600000;
+  const rail = new Rail();
+  const id = crypto.randomUUID(),
+    payment = crypto.randomUUID(),
+    method = crypto.randomUUID();
+  const q: Quote = {
+    id,
+    scope,
+    revision: 2,
+    policy: "individual-1",
+    term: "returned",
+    method,
+    item: manual,
+    profile: business,
+    created: at,
+    expires: at + 300000,
+    currency: "USD",
+    ...charge(manual, 0),
+  };
+  rail.handoff({
+    scope,
+    order: id,
+    payment,
+    method,
+    purpose: manual,
+    total: q.total,
+    currency: "USD",
+    environment: "private",
+  });
+  const unknown = rail.event(id, "unknown", at, 1);
+  const conflict = { ...rail.event(id, "paid", at, 2), event: unknown.event };
+  await root`insert into checkout.orders(scope,id,sequence,payment,quote,state,authorized,observed,serial)
+    values(${scope},${id},3,${payment},${root.json(q)},'review',${at},${at},2)`;
+  await root`insert into checkout.evidence values(${scope},${unknown.event},${id},${root.json(unknown)})`;
+  await root`insert into checkout.conflicts values(${scope},${unknown.event},${id},${root.json(conflict)},${at})`;
+  await session(root, "priorreader", "priorreader-web");
+  return async () => {
+    try {
+      const svc = checkout(a, r, rail, fixturePrices, clock);
+      assert.equal(
+        (await root`select fingerprint from checkout.deliveries where scope=${stub}`)[0]
+          ?.fingerprint,
+        "private",
+      );
+      await assert.rejects(insertLegacy("new_record"), /delivery_shape/);
+      const view = await svc.customer("priorreader-web", {
+        scope,
+        action: "checkout",
+        version: "checkout-1",
+        command: { kind: "read" },
+        expected: 1,
+        revision: 3,
+        operation: crypto.randomUUID(),
+      });
+      assert.equal(view.retryUntil, end + 3 * day);
+      assert.equal(view.dispute, true);
+      rail.event(id, "paid", at, 3);
+      assert.equal(await svc.poll(scope, id), "review");
+      assert.equal(
+        (
+          await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${`paid-${id}`}`
+        ).length,
+        0,
+      );
+    } finally {
+      await Promise.all([a.end(), r.end()]);
+    }
+  };
+}
 export async function checkoutSuite(setup: Setup) {
   await reviewCases(setup);
   assert.deepEqual(charge(manual, 5), { principal: 1000, total: 1000, taxBps: 5, rounding: -5000 });
@@ -1086,6 +1221,16 @@ async function merchantSuite(setup: Setup) {
     await usage.record(scope, "reserve2", repeat);
     await usage.record(scope, "submit2", dispatch(repeat));
     await usage.record(scope, "settle2", settle(repeat));
+    m.beforeStart = async () => {
+      await submit({ kind: "backup", method: null });
+    };
+    const edited = await service.trigger(scope);
+    assert(edited);
+    assert.equal((await read()).reason, "reapprove");
+    assert.equal(await service.trigger(scope), undefined);
+    assert.equal(m.creates, 2);
+    delete m.beforeStart;
+    await submit({ kind: "recharge", rule: { ...rule, threshold: 1350, cap: 1500 }, taxBps: 0 });
     m.method = false;
     const unsent = await service.trigger(scope);
     assert(unsent);
@@ -1224,6 +1369,21 @@ async function merchantSuite(setup: Setup) {
   } finally {
     await expiry.close();
   }
+  const hostedPlan = await fixture(setup, "hostedplan", "hosted");
+  try {
+    const { merchant: m, service, sid, clock } = hostedPlan;
+    const routed = service.routed;
+    assert(routed);
+    const q = await hostedPlan.order({ kind: "subscription", months: 1, plan: "One" });
+    assert.equal(await routed.ingest(m.event(), clock()), "paid");
+    const invoice = await routed.invoice(sid, q.id);
+    const second = await hostedPlan.order(manual);
+    assert.equal(await routed.ingest(m.event(), clock()), "paid");
+    assert.notDeepEqual(await routed.invoice(sid, second.id), invoice);
+    assert.deepEqual(await routed.invoice(sid, q.id), invoice);
+  } finally {
+    await hostedPlan.close();
+  }
   const missing = await fixture(setup, "missingmetadata", "hosted");
   try {
     const q = await missing.order(manual);
@@ -1235,6 +1395,35 @@ async function merchantSuite(setup: Setup) {
     assert.equal(await flow.ingest(message, missing.clock()), "review");
     assert.equal(await missing.service.poll(missing.scope, q.id), "paid");
     assert.equal((await missing.usage.inspect(missing.scope)).lots.size, 1);
+    const delivery = message.headers.get("webhook-id");
+    assert(delivery);
+    const other = await fixture(setup, "otherdelivery", "hosted");
+    try {
+      const next = await other.order(manual),
+        second = other.merchant;
+      second.result.status = "succeeded";
+      const orphan = second.send(
+        { ...second.result, payload_type: "Payment", metadata: undefined },
+        "payment.succeeded",
+        delivery,
+      );
+      assert.equal(await other.service.routed?.ingest(orphan, other.clock()), "review");
+      assert.equal(await other.service.routed?.ingest(second.event(), other.clock()), "review");
+      assert.equal((await other.usage.inspect(other.scope)).lots.size, 0);
+      assert.equal(await other.service.poll(other.scope, next.id), "review");
+      assert.equal((await missing.read()).dispute, false);
+    } finally {
+      await other.close();
+    }
+    const collision = m.send(
+      { ...m.result, payment_id: "pay_later", payload_type: "Payment", metadata: undefined },
+      "payment.succeeded",
+      delivery,
+    );
+    assert.equal(await flow.ingest(collision, missing.clock()), "review");
+    assert.equal((await missing.read()).dispute, true);
+    await assert.rejects(flow.invoice(missing.sid, q.id), /document/);
+    assert.equal(await missing.service.deliver(missing.scope), 0);
   } finally {
     await missing.close();
   }
@@ -1323,6 +1512,11 @@ async function merchantSuite(setup: Setup) {
   for (const [i, changes] of [
     { currency: "EUR" },
     { total_amount: 999 },
+    { billing: { country: "TR" } },
+    { refunds: [{ refund_id: "ref_test" }] },
+    { retry_attempt: 1 },
+    { subscription_ids: ["sub_wrong"] },
+    { charge_type: "new" },
     { checkout_session_id: "cks_wrong" },
   ].entries()) {
     const test = await fixture(setup, `signedmismatch${i}`, "saved");

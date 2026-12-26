@@ -94,6 +94,15 @@ export class DodoFixture {
   id = "";
   session = "";
   creates = 0;
+  readonly prior = new Map<
+    string,
+    {
+      result: Record<string, unknown>;
+      sub: Record<string, unknown>;
+      session: string;
+      recipient: string;
+    }
+  >();
   constructor(scope: string, clock: () => number, hosted = false) {
     this.clock = clock;
     this.config = {
@@ -115,12 +124,11 @@ export class DodoFixture {
   }
   adapter() {
     return dodo(this.config, this.exchange, [this.key], (correlation) => {
-      if (
-        z.object({ portal_payment: z.uuid() }).safeParse(this.result.metadata).data
-          ?.portal_payment !== correlation
-      )
-        return;
-      return this.id;
+      const matches = (result: Record<string, unknown>) =>
+        z.object({ portal_payment: z.uuid() }).safeParse(result.metadata).data?.portal_payment ===
+        correlation;
+      if (matches(this.result)) return this.id;
+      for (const [id, record] of this.prior) if (matches(record.result)) return id;
     });
   }
   date() {
@@ -255,6 +263,16 @@ export class DodoFixture {
       assert.equal(cmd.headers["Idempotency-Key"], x.metadata.portal_payment);
       assert.equal(!!x.payment_method_id, !!x.confirm);
       assert.equal(x.session_expires_in_minutes, x.confirm ? undefined : 15);
+      if (this.id)
+        this.prior.set(
+          this.id,
+          structuredClone({
+            result: this.result,
+            sub: this.sub,
+            session: this.session,
+            recipient: this.config.recipient.name,
+          }),
+        );
       this.creates++;
       this.id = `pay_${crypto.randomUUID()}`;
       this.session = `cks_${crypto.randomUUID()}`;
@@ -275,7 +293,7 @@ export class DodoFixture {
         tax_inclusive: false,
         trial_period_days: 0,
         next_billing_date: ends,
-        payment_method_id: x.payment_method_id,
+        payment_method_id: x.payment_method_id ?? (recurring ? `pm_${this.id}` : undefined),
         cancel_at_next_billing_date: false,
         addons: [],
         meters: [],
@@ -294,7 +312,7 @@ export class DodoFixture {
         total_amount: total,
         tax: this.tax,
         invoice_id: `inv_${this.id}`,
-        payment_method_id: x.payment_method_id,
+        payment_method_id: x.payment_method_id ?? (recurring ? `pm_${this.id}` : undefined),
         charge_type: recurring ? "new" : null,
         subscription_id: sub,
         subscription_ids: sub ? [sub] : [],
@@ -327,6 +345,12 @@ export class DodoFixture {
           recurring_enabled: this.method,
         })),
       });
+    for (const [id, record] of this.prior) {
+      if (path === `/payments/${id}`) return json(record.result);
+      if (path === `/subscriptions/${record.sub.subscription_id}`) return json(record.sub);
+      if (path === `/checkouts/${record.session}`)
+        return json({ id: record.session, payment_id: id, payment_status: record.result.status });
+    }
     if (path === `/checkouts/${this.session}`)
       return json({
         id: this.session,
@@ -338,7 +362,10 @@ export class DodoFixture {
         ? { ...json({}), status: this.paymentError ?? 503 }
         : json(this.result);
     if (path === `/subscriptions/${String(this.sub.subscription_id)}`) return json(this.sub);
-    if (path === `/invoices/payments/${this.id}`) {
+    const invoice = path.match(/^\/invoices\/payments\/([\w-]+)$/)?.[1];
+    if (invoice && (invoice === this.id || this.prior.has(invoice))) {
+      const record = this.prior.get(invoice);
+      const result = record?.result ?? this.result;
       if (this.afterInvoice) await this.afterInvoice();
       return {
         status: 200,
@@ -347,11 +374,11 @@ export class DodoFixture {
           this.pdf ??
           document([
             "PRIVATE TEST INVOICE",
-            String(this.result.invoice_id),
-            this.config.recipient.name,
+            String(result.invoice_id),
+            record?.recipient ?? this.config.recipient.name,
             this.config.customer,
-            this.id,
-            `USD cents ${this.result.total_amount}`,
+            invoice,
+            `USD cents ${result.total_amount}`,
           ]),
       };
     }

@@ -6,6 +6,7 @@ import { accountView } from "../packages/contracts/src/access.ts";
 import { catalogSuite } from "./catalog.ts";
 import { deviceSuite } from "./devices.ts";
 import { environment } from "./environment.ts";
+import { priorPreferences } from "./fixtures/account-ca505b8.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { staffSuite } from "./staff.ts";
@@ -34,7 +35,9 @@ async function displayPreference(session: string) {
   const { scope } = await account(session);
   async function change(currency: string, chosen: boolean, display?: string, expected = currency) {
     const { revision, language } = await account(session);
-    const input = { action: "preferences", scope, revision, language, currency, display };
+    const command = { action: "preferences", scope, revision, language, currency };
+    const input = display ? { ...command, display } : priorPreferences.parse(command);
+    if (display) assert.equal(priorPreferences.safeParse(input).success, false);
     assert.equal((await request(input, session)).status, 200);
     assert.equal((await account(session)).currency, expected);
     const [row] = await root`select chosen_currency from identity.member where scope=${scope}`;
