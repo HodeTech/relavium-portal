@@ -146,13 +146,13 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | Planned | [Isolated inputs](p07-subscription-lifecycle.md#work-and-acceptance) rechecked at `f313196`. |
-| [P07-02 Commit or schedule a plan change](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change) | P07-01, P06-03 | Planned | — |
-| [P07-03 Renew and recover a paid term](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | P07-02, P06-06 | Planned | — |
-| [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | Planned | — |
-| [P07-05 Settle approved and external refunds](p07-subscription-lifecycle.md#p07-05-settle-approved-and-external-refunds) | P07-04, P07-03 | Planned | — |
-| [P07-06 Correct usage and issue goodwill](p07-subscription-lifecycle.md#p07-06-correct-usage-and-issue-goodwill) | P04-04, P02-05 | Planned | — |
-| [P07-07 Reconcile the customer lifecycle](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) | P07-05, P07-06, P05-06 | Planned | Compare integrated lifecycle records with the [P06-07 originals](p06-checkout.md#p06-07-deliver-documents-and-payment-history) after P07-04 and P07-05. Synthetic rehearsal remains available in isolation. |
+| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
+| [P07-02 Commit or schedule a plan change](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change) | P07-01, P06-03 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
+| [P07-03 Renew and recover a paid term](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | P07-02, P06-06 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
+| [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
+| [P07-05 Settle approved and external refunds](p07-subscription-lifecycle.md#p07-05-settle-approved-and-external-refunds) | P07-04, P07-03 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
+| [P07-06 Correct usage and issue goodwill](p07-subscription-lifecycle.md#p07-06-correct-usage-and-issue-goodwill) | P04-04, P02-05 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
+| [P07-07 Reconcile the customer lifecycle](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) | P07-05, P07-06, P05-06 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
 
 ## P08
 
