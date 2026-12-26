@@ -27,7 +27,7 @@ export async function personal(db: DB, owner: string, scope: string, sid: string
       db,
       scope,
       h,
-      owner,
+      { actor: owner, sid },
       `opening-${crypto.randomUUID()}`,
       {
         type: "term",
@@ -38,13 +38,32 @@ export async function personal(db: DB, owner: string, scope: string, sid: string
         calendar: "utc-activation-1",
       },
       now,
-      sid,
     );
   } else if (!h.book.individual) {
     // A new tie decision must never contradict a cached usage-1 at the same sequence.
-    await append(db, scope, h, owner, `adopt-${crypto.randomUUID()}`, { type: "adopt" }, now, sid);
+    await append(
+      db,
+      scope,
+      h,
+      { actor: owner, sid },
+      `adopt-${crypto.randomUUID()}`,
+      { type: "adopt" },
+      now,
+    );
   }
   return project(h.book, scope, now);
+}
+function matchesPreview(
+  book: Awaited<ReturnType<typeof history>>["book"],
+  c: Extract<CustomerAction, { action: "preview-spending" }>,
+  observed: number,
+) {
+  return (
+    c.sequence === book.seq &&
+    observed === c.revision &&
+    book.term?.id === c.term &&
+    c.expected === book.policy.revision
+  );
 }
 export async function spending(
   db: DB,
@@ -66,30 +85,27 @@ export async function spending(
   const now = await instant(db);
   const intent = JSON.stringify([c.scope, c.revision, c.term, c.expected, c.operation, c.change]);
   if (c.action === "preview-spending") {
-    if (
-      previous ||
-      c.sequence !== h.book.seq ||
-      observed !== c.revision ||
-      h.book.term?.id !== c.term ||
-      c.expected !== h.book.policy.revision
-    )
-      return refuse("conflict", 409);
+    if (previous || !matchesPreview(h.book, c, observed)) return refuse("conflict", 409);
     const expires = project(h.book, c.scope, now).refreshAt;
-    // Project an isolated copy for this request. No consent or journal write.
-    try {
-      apply(h.book, {
-        version: "ledger-1",
-        rules: "individual-1",
-        guards: 2,
-        id,
-        actor: owner,
-        at: now,
-        input: { type: "policy", expected: c.expected, change: c.change },
-      });
-    } catch (error) {
-      if (error instanceof Denied) return refuse("conflict", 409);
-      throw error;
+    function previewChange() {
+      // Project an isolated copy for this request. No consent or journal write.
+      try {
+        apply(h.book, {
+          version: "ledger-1",
+          rules: "individual-1",
+          guards: 2,
+          id,
+          actor: owner,
+          at: now,
+          input: { type: "policy", expected: c.expected, change: c.change },
+        });
+      } catch (error) {
+        if (error instanceof Denied) return refuse("conflict", 409);
+        throw error;
+      }
     }
+    const denied = previewChange();
+    if (denied) return denied;
     const preview = project(h.book, c.scope, now);
     await db.execute(sql`insert into identity.spending_preview values(${sid},${intent}::jsonb,${c.sequence},${expires})
       on conflict(sid) do update set intent=excluded.intent,ordinal=excluded.ordinal,expires=excluded.expires`);
@@ -106,7 +122,7 @@ export async function spending(
       db,
       c.scope,
       h,
-      owner,
+      { actor: owner, sid },
       id,
       {
         type: "choice",
@@ -117,7 +133,6 @@ export async function spending(
         expected: c.expected,
       },
       now,
-      sid,
     );
     if (!h.book.decisions.get(id)) return refuse("conflict", 409);
     return reply({ saved: true, policyRevision: c.expected + 1 });
@@ -156,14 +171,12 @@ export async function resolve(
     sql`select outcome,intent=${intent}::jsonb as same from workforce.interventions where actor=${actor} and decision=${c.decision}`,
   );
   const prior = previous[0];
-  const respond = (status: unknown) =>
-    status === "allowed"
-      ? reply({ resolved: true })
-      : status === "pending"
-        ? refuse("pending-work", 409)
-        : status === "denied"
-          ? refuse()
-          : refuse("conflict", 409);
+  function respond(status: unknown) {
+    if (status === "allowed") return reply({ resolved: true });
+    if (status === "pending") return refuse("pending-work", 409);
+    if (status === "denied") return refuse();
+    return refuse("conflict", 409);
+  }
   async function record(outcome: string) {
     await db.execute(
       sql`insert into workforce.interventions(actor,decision,intent,revision,outcome) values(${actor},${c.decision},${intent}::jsonb,${revision},${outcome})`,

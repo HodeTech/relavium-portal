@@ -1,4 +1,5 @@
 import { type Desk, freshnessMs, picks as priorities } from "@portal/contracts/catalog";
+import { localize } from "@portal/ui/localize";
 import { useEffect, useState } from "react";
 import type { DeskProps } from "./catalog.tsx";
 
@@ -96,44 +97,52 @@ export function Publication({ data, elapsed, busy, tr, send, report: r }: Props)
   }, [elapsed, lifetime, r]);
   const current = r.fresh && expired !== r && elapsed() < lifetime;
   const describe = (key: string) =>
-    (tr ? comparisons : descriptions)[key] ?? (tr ? "Kontrol gerekli" : "Check required");
+    (tr ? comparisons : descriptions)[key] ?? localize(tr, "Check required", "Kontrol gerekli");
   const eligible = r.eligible.length === 1 ? "eligible model" : "eligible models";
-  const match = tr ? "Uyumlu" : "Match";
+  const match = localize(tr, "Match", "Uyumlu");
   const ready = current && !r.waiting && data.status !== "pending" && data.status !== "rejected";
   return (
     <>
       <h2>
-        {tr ? "Özel yayın" : "Private release"} · {r.release || "—"}
+        {localize(tr, "Private release", "Özel yayın")} · {r.release || "—"}
       </h2>
       <p>
-        {tr ? "Politika sürümü" : "Policy revision"} {r.policy} · {r.eligible.length}{" "}
+        {localize(tr, "Policy revision", "Politika sürümü")} {r.policy} · {r.eligible.length}{" "}
         {tr ? "uygun model" : eligible}
       </p>
       {!current && (
         <p role="alert" className="warn">
-          {tr
-            ? "Güncel kontroller için görünümü yenileyin."
-            : "Refresh this view for current checks."}
+          {localize(
+            tr,
+            "Refresh this view for current checks.",
+            "Güncel kontroller için görünümü yenileyin.",
+          )}
         </p>
       )}
       {!data.publish && (
         <p>
-          {tr
-            ? "Yayın ve erişim yönetimi için yayınlama yetkisi gerekir."
-            : "Publishing and access changes require publish permission."}
+          {localize(
+            tr,
+            "Publishing and access changes require publish permission.",
+            "Yayın ve erişim yönetimi için yayınlama yetkisi gerekir.",
+          )}
         </p>
       )}
       <p className={r.mismatch.length ? "warn" : undefined}>
         <output>
-          {tr ? "Okuyucu kontrolü" : "Reader comparison"} ·{" "}
-          {r.compared ? new Date(r.compared).toLocaleString(tr ? "tr-TR" : "en-US") : "—"} ·{" "}
+          {localize(tr, "Reader comparison", "Okuyucu kontrolü")} ·{" "}
+          {r.compared ? new Date(r.compared).toLocaleString(localize(tr, "en-US", "tr-TR")) : "—"} ·{" "}
           {r.mismatch.length ? r.mismatch.map(describe).join(", ") : match}
         </output>
       </p>
       {r.waiting && (
         <p>
           <output>
-            {tr ? "Ad düzeltmesi doğrulama bekliyor." : "Display correction awaiting verification."}
+            {localize(
+              tr,
+              "Display correction awaiting verification.",
+              "Ad düzeltmesi doğrulama bekliyor.",
+            )}
           </output>
         </p>
       )}
@@ -141,27 +150,31 @@ export function Publication({ data, elapsed, busy, tr, send, report: r }: Props)
         <>
           <p>
             <output>
-              {tr ? "Yayın öncesi kontrol" : "Staged comparison"} ·{" "}
+              {localize(tr, "Staged comparison", "Yayın öncesi kontrol")} ·{" "}
               {r.preflight.length ? r.preflight.map(describe).join(", ") : match}
             </output>
           </p>
           {(!r.canPromote || !current) && (
             <p role="alert" className="warn">
-              {tr
-                ? "Yayın beklemede. Eksik veya eski kontrolleri yenileyin ve varsa uyuşmazlıkları giderin."
-                : "Release on hold. Refresh missing or stale checks and resolve any differences."}
+              {localize(
+                tr,
+                "Release on hold. Refresh missing or stale checks and resolve any differences.",
+                "Yayın beklemede. Eksik veya eski kontrolleri yenileyin ve varsa uyuşmazlıkları giderin.",
+              )}
             </p>
           )}
           <button type="button" disabled={busy} onClick={() => send({ kind: "discard" })}>
-            {tr ? "Taslağı kaldır" : "Discard stage"}
+            {localize(tr, "Discard stage", "Taslağı kaldır")}
           </button>
         </>
       )}
       {r.rolledBack && (
         <p>
-          {tr
-            ? "Önceki seçimler yeni bir sürüm olarak geri yüklendi."
-            : "Previous choices restored as a new release."}
+          {localize(
+            tr,
+            "Previous choices restored as a new release.",
+            "Önceki seçimler yeni bir sürüm olarak geri yüklendi.",
+          )}
         </p>
       )}
       <Deployments tr={tr} report={r} />
@@ -177,27 +190,31 @@ function Deployments({ tr, report: r }: Pick<Props, "tr" | "report">) {
   return (
     <details>
       <summary>
-        {tr ? "Dağıtım incelemeleri" : "Deployment reviews"} ({r.entries.length})
+        {localize(tr, "Deployment reviews", "Dağıtım incelemeleri")} ({r.entries.length})
       </summary>
       {r.entries.map((e) => (
         <div key={`${e.family}:${e.model}:${e.deployment}`} className="catalog-change">
           <strong>
             {e.family} · {e.model}
           </strong>{" "}
-          · {(tr ? reasons : descriptions)[e.reason] ?? (tr ? "Kontrol gerekli" : "Check required")}
+          ·{" "}
+          {(tr ? reasons : descriptions)[e.reason] ??
+            localize(tr, "Check required", "Kontrol gerekli")}
           <p>
-            {tr ? "Geliştirici" : "Developer"} {e.developer} · {tr ? "Barındırma" : "Host"} {e.host}{" "}
-            · {e.deployment}
+            {localize(tr, "Developer", "Geliştirici")} {e.developer} ·{" "}
+            {localize(tr, "Host", "Barındırma")} {e.host} · {e.deployment}
           </p>
           {e.evidence && (
             <p>
-              {e.evidence.region.toUpperCase()} · {tr ? "Kanıt" : "Evidence"} {e.evidence.proof} ·{" "}
-              {tr ? "Fiyat sürümü" : "Price revision"} {e.evidence.rate ?? "—"} ·{" "}
-              {route[Number(e.evidence.primary)]} {e.evidence.economical && "· Free"}
+              {e.evidence.region.toUpperCase()} · {localize(tr, "Evidence", "Kanıt")}{" "}
+              {e.evidence.proof} · {localize(tr, "Price revision", "Fiyat sürümü")}{" "}
+              {e.evidence.rate ?? "—"} · {route[Number(e.evidence.primary)]}{" "}
+              {e.evidence.economical && "· Free"}
             </p>
           )}
           <small>
-            {e.owner} · {format(e.at)} · {tr ? "Tekrar inceleme" : "Retest"} {format(e.retest)}
+            {e.owner} · {format(e.at)} · {localize(tr, "Retest", "Tekrar inceleme")}{" "}
+            {format(e.retest)}
           </small>
         </div>
       ))}
@@ -227,8 +244,8 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
     }) &&
     new Set(data.models.filter((m) => included.includes(m.id)).map((m) => m.developer)).size >= 2;
 
-  const paid = tr ? "Ücretli" : "Paid";
-  const allPaid = tr ? "Tüm ücretli planlar" : "All paid plans";
+  const paid = localize(tr, "Paid", "Ücretli");
+  const allPaid = localize(tr, "All paid plans", "Tüm ücretli planlar");
   const labels = tr
     ? { speed: "Hız", everyday: "Günlük işler", complex: "Karmaşık işler" }
     : { speed: "Speed", everyday: "Everyday", complex: "Complex work" };
@@ -237,13 +254,13 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
     <>
       {r.staged && (
         <fieldset>
-          <legend>{tr ? "Yayın öncesi kontrol" : "Release review"}</legend>
+          <legend>{localize(tr, "Release review", "Yayın öncesi kontrol")}</legend>
           <p>
-            {tr ? "Mevcut ücretli modeller" : "Current paid inventory"} ·{" "}
+            {localize(tr, "Current paid inventory", "Mevcut ücretli modeller")} ·{" "}
             {r.activePaid.map(identify).join(", ") || "—"}
           </p>
           <p>
-            {tr ? "Hazırlanan ücretli modeller" : "Staged paid inventory"} ·{" "}
+            {localize(tr, "Staged paid inventory", "Hazırlanan ücretli modeller")} ·{" "}
             {r.stagedPaid.map(identify).join(", ")}
           </p>
           <p>
@@ -270,14 +287,14 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
             disabled={busy || !r.canPromote}
             onClick={() => send({ kind: "promote" })}
           >
-            {tr ? "Özel sürümü etkinleştir" : "Activate private release"}
+            {localize(tr, "Activate private release", "Özel sürümü etkinleştir")}
           </button>
         </fieldset>
       )}
       <details>
-        <summary>{tr ? "Önerileri düzenle" : "Edit recommendations"}</summary>
+        <summary>{localize(tr, "Edit recommendations", "Önerileri düzenle")}</summary>
         <fieldset disabled={busy}>
-          <legend>Free · {tr ? "Dahil olanlar" : "Included"}</legend>
+          <legend>Free · {localize(tr, "Included", "Dahil olanlar")}</legend>
           {r.economical.map((id) => (
             <label key={id} className="permission">
               <input
@@ -311,7 +328,7 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
                       })
                     }
                   >
-                    <option value="">{tr ? "Model seçin" : "Choose a model"}</option>
+                    <option value="">{localize(tr, "Choose a model", "Model seçin")}</option>
                     {list.map((m) => (
                       <option key={m} value={m}>
                         {names(m)}
@@ -325,9 +342,11 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
         ))}
         {!valid && (
           <p>
-            {tr
-              ? "Free için en az iki geliştirici ve her grup için üç farklı model seçin."
-              : "Include at least two developers in Free and three different models per group."}
+            {localize(
+              tr,
+              "Include at least two developers in Free and three different models per group.",
+              "Free için en az iki geliştirici ve her grup için üç farklı model seçin.",
+            )}
           </p>
         )}
         <button
@@ -335,18 +354,20 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
           disabled={!valid || busy}
           onClick={() => send({ kind: "stage", selection: { ...picks, included } })}
         >
-          {tr ? "Yayını hazırla" : "Stage release"}
+          {localize(tr, "Stage release", "Yayını hazırla")}
         </button>
       </details>
       {r.restore && (
         <>
           <p>
-            {tr
-              ? "Önceki seçimler etkinleştirilmeden önce güncel kısıtlarla yeniden kontrol edilir."
-              : "Stage previous choices for review under current restrictions before activating."}
+            {localize(
+              tr,
+              "Stage previous choices for review under current restrictions before activating.",
+              "Önceki seçimler etkinleştirilmeden önce güncel kısıtlarla yeniden kontrol edilir.",
+            )}
           </p>
           <button type="button" disabled={busy} onClick={() => send({ kind: "restore" })}>
-            {tr ? "Önceki seçimleri hazırla" : "Stage previous choices"}
+            {localize(tr, "Stage previous choices", "Önceki seçimleri hazırla")}
           </button>
         </>
       )}

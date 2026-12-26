@@ -99,43 +99,13 @@ async function emailAccess(db: DB, auth: Auth, input: Action<"send" | "verify">)
   return reply({ signedIn: true }, 200, result);
 }
 
-async function social(
+async function bindIdentity(
   db: DB,
-  auth: Auth,
-  input: Action<"link" | "login">,
-  services: LocalServices,
+  id: string,
+  a: z.infer<typeof assertion>,
+  bound: Record<string, unknown> | undefined,
   owner?: string,
 ) {
-  const nonce = crypto.randomUUID();
-  const parsed = assertion.safeParse(services.identify(input.issuer, nonce));
-  if (!parsed.success) return refuse();
-  const a = parsed.data;
-  if (
-    a.issuer !== input.issuer ||
-    a.nonce !== nonce ||
-    a.expires <= Date.now() ||
-    a.expires > Date.now() + 60000 ||
-    !(await claim(db, a.event))
-  )
-    return refuse();
-  if (!owner) await serialize(db, a.email);
-  const adapter = (await auth.$context).internalAdapter;
-  const existing = await adapter.findUserByEmail(a.email);
-  const [bound] = await db.execute(
-    sql`select "userId",active from identity.account where "providerId"=${a.issuer} and "accountId"=${a.subject}`,
-  );
-  if (bound && bound.userId !== existing?.user.id) return refuse();
-  if (owner) {
-    if (existing?.user.id !== owner) return refuse();
-  } else if (existing && !bound?.active) return refuse("link", 409);
-  const id =
-    existing?.user.id ??
-    (
-      await adapter.createUser(
-        { email: a.email, emailVerified: true, name: "" },
-        { method: "test" },
-      )
-    ).id;
   if (bound && !bound.active) {
     if (
       !owner ||
@@ -158,6 +128,51 @@ async function social(
       return refuse("conflict", 409);
     }
   }
+}
+async function verifyAssertion(db: DB, input: Action<"link" | "login">, services: LocalServices) {
+  const nonce = crypto.randomUUID();
+  const parsed = assertion.safeParse(services.identify(input.issuer, nonce));
+  if (!parsed.success) return;
+  const a = parsed.data;
+  if (
+    a.issuer !== input.issuer ||
+    a.nonce !== nonce ||
+    a.expires <= Date.now() ||
+    a.expires > Date.now() + 60000 ||
+    !(await claim(db, a.event))
+  )
+    return;
+  return a;
+}
+async function social(
+  db: DB,
+  auth: Auth,
+  input: Action<"link" | "login">,
+  services: LocalServices,
+  owner?: string,
+) {
+  const a = await verifyAssertion(db, input, services);
+  if (!a) return refuse();
+  if (!owner) await serialize(db, a.email);
+  const adapter = (await auth.$context).internalAdapter;
+  const existing = await adapter.findUserByEmail(a.email);
+  const [bound] = await db.execute(
+    sql`select "userId",active from identity.account where "providerId"=${a.issuer} and "accountId"=${a.subject}`,
+  );
+  if (bound && bound.userId !== existing?.user.id) return refuse();
+  if (owner) {
+    if (existing?.user.id !== owner) return refuse();
+  } else if (existing && !bound?.active) return refuse("link", 409);
+  const id =
+    existing?.user.id ??
+    (
+      await adapter.createUser(
+        { email: a.email, emailVerified: true, name: "" },
+        { method: "test" },
+      )
+    ).id;
+  const denied = await bindIdentity(db, id, a, bound, owner);
+  if (denied) return denied;
   if (input.action === "link") {
     if (bound?.active) return reply({ linked: true });
     await db.execute(sql`update identity.member set revision=revision+1 where principal=${id}`);
@@ -195,45 +210,7 @@ export async function customer(
   // The scoped checkout service takes the member lock itself. It rechecks
   // this exact browser session under that lock, including for documents.
   if (input.action === "checkout") {
-    const desk = services.ledger && services.checkout?.(input.scope);
-    if (!desk) return refuse();
-    const pdf = headers.get("accept") === "application/pdf";
-    const audit = async (order: string | null) => {
-      if (input.command.kind !== "document") return;
-      const [owner] = await db.execute(
-        sql`select 1 from identity.member where principal=${id} and scope=${input.scope}`,
-      );
-      if (owner) await desk.recordDocument(input.scope, id, order, pdf ? "pdf" : "record");
-    };
-    try {
-      if (pdf) {
-        if (input.command.kind !== "document" || desk.routed?.scope !== input.scope) {
-          await audit(null);
-          return refuse();
-        }
-        const bytes = await desk.routed.invoice(login.session.id, input.command.order);
-        await audit(input.command.order);
-        return new Response(new Uint8Array(bytes), {
-          headers: {
-            "content-type": "application/pdf",
-            "content-disposition": "attachment; filename=invoice.pdf",
-            "x-content-type-options": "nosniff",
-            "cache-control": "private, no-store",
-            "content-security-policy": "sandbox",
-          },
-        });
-      }
-      const result = await desk.customer(login.session.id, input);
-      if (input.command.kind === "document") await audit(input.command.order);
-      return reply(result);
-    } catch (error) {
-      await audit(null);
-      if (!(error instanceof Denied)) throw error;
-      if (error.message === "session") return refuse("session", 401);
-      return ["owner", "order", "document"].includes(error.message)
-        ? refuse()
-        : refuse("conflict", 409);
-    }
+    return checkoutRequest(db, headers, services, input, id, login.session.id);
   }
   const readMember = () =>
     db.execute(sql`select scope,plan,language,currency,chosen_currency,revision,sharing,warned_at is not null as acknowledged,first_success is not null as success
@@ -250,55 +227,111 @@ export async function customer(
   )
     return refuse("session", 401);
   if (input.action === "view") {
-    const usage = services.ledger
-      ? await personal(db, id, z.uuid().parse(member.scope), login.session.id)
-      : undefined;
-    const links = await db.execute(
-      sql`select "providerId" from identity.account where "userId"=${id} and active order by 1`,
-    );
-    const { chosen_currency, ...identity } = member;
-    const plan = usage?.plan ?? String(member.plan);
-    const active = usage?.active ?? true;
-    const enabled = !!usage && !!services.checkout?.(String(member.scope));
-    // Pre-checkout account readers only understand Free inventory.
-    const showCatalog = active && (enabled || plan === "Free");
-    let data: z.infer<typeof accountView.shape.inventory>;
-    if (showCatalog) {
-      const available = typeof inventory === "function" ? inventory(plan.toLowerCase()) : inventory;
-      data = accountView.shape.inventory.safeParse(available).data;
+    const view = async () => {
+      const usage = services.ledger
+        ? await personal(db, id, z.uuid().parse(member.scope), login.session.id)
+        : undefined;
+      const links = await db.execute(
+        sql`select "providerId" from identity.account where "userId"=${id} and active order by 1`,
+      );
+      const { chosen_currency, ...identity } = member;
+      const plan = usage?.plan ?? String(member.plan);
+      const active = usage?.active ?? true;
+      const enabled = !!usage && !!services.checkout?.(String(member.scope));
+      // Pre-checkout account readers only understand Free inventory.
+      const showCatalog = active && (enabled || plan === "Free");
+      let data: z.infer<typeof accountView.shape.inventory>;
+      if (showCatalog) {
+        const available =
+          typeof inventory === "function" ? inventory(plan.toLowerCase()) : inventory;
+        data = accountView.shape.inventory.safeParse(available).data;
+      }
+      return reply(
+        accountView.parse({
+          ...identity,
+          ...(enabled ? { checkoutEnabled: true, followCountry: !chosen_currency } : {}),
+          usage,
+          plan,
+          catalogEnabled: services.catalog && showCatalog ? true : undefined,
+          inventory: data?.plan === plan.toLowerCase() ? data : undefined,
+          ...(await connected(db, id)),
+          expires: login.session.expiresAt.getTime(),
+          email: login.user.email,
+          linked: links.map((row) => row.providerId),
+        }),
+      );
+    };
+    return view();
+  }
+  const change = async () => {
+    if (!("scope" in input) || input.scope !== member.scope) return refuse("conflict", 409);
+    if (input.action === "spending" || input.action === "preview-spending")
+      return services.ledger
+        ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
+        : refuse();
+    if (input.revision !== member.revision) return refuse("conflict", 409);
+    if (input.action === "devices") return reply(await connected(db, id, input.after));
+    if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
+    if (input.action === "link") {
+      if (login.session.createdAt.getTime() + 300000 <= Date.now()) return refuse("recent", 403);
+      return social(db, auth, input, services, id);
     }
-    return reply(
-      accountView.parse({
-        ...identity,
-        ...(enabled ? { checkoutEnabled: true, followCountry: !chosen_currency } : {}),
-        usage,
-        plan,
-        catalogEnabled: services.catalog && showCatalog ? true : undefined,
-        inventory: data?.plan === plan.toLowerCase() ? data : undefined,
-        ...(await connected(db, id)),
-        expires: login.session.expiresAt.getTime(),
-        email: login.user.email,
-        linked: links.map((row) => row.providerId),
-      }),
-    );
-  }
-  if (!("scope" in input) || input.scope !== member.scope) return refuse("conflict", 409);
-  if (input.action === "spending" || input.action === "preview-spending")
-    return services.ledger
-      ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
-      : refuse();
-  if (input.revision !== member.revision) return refuse("conflict", 409);
-  if (input.action === "devices") return reply(await connected(db, id, input.after));
-  if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
-  if (input.action === "link") {
-    if (login.session.createdAt.getTime() + 300000 <= Date.now()) return refuse("recent", 403);
-    return social(db, auth, input, services, id);
-  }
-  if (input.action !== "preferences") return decide(db, auth, headers, id, input);
-  await db.execute(
-    sql`update identity.member set language=${input.language},
+    if (input.action !== "preferences") return decide(db, auth, headers, id, input);
+    await db.execute(
+      sql`update identity.member set language=${input.language},
     currency=case when ${input.display === "keep"} then currency else ${input.currency} end,
     chosen_currency=case when ${input.display === "keep"} or (${input.display === undefined} and currency=${input.currency}) then chosen_currency else ${input.display !== "country"} end,revision=revision+1 where principal=${id}`,
-  );
-  return reply({ saved: true });
+    );
+    return reply({ saved: true });
+  };
+  return change();
+}
+
+async function checkoutRequest(
+  db: DB,
+  headers: Headers,
+  services: LocalServices,
+  input: Action<"checkout">,
+  id: string,
+  session: string,
+) {
+  const desk = services.ledger && services.checkout?.(input.scope);
+  if (!desk) return refuse();
+  const pdf = headers.get("accept") === "application/pdf";
+  const audit = async (order: string | null) => {
+    if (input.command.kind !== "document") return;
+    const [owner] = await db.execute(
+      sql`select 1 from identity.member where principal=${id} and scope=${input.scope}`,
+    );
+    if (owner) await desk.recordDocument(input.scope, id, order, pdf ? "pdf" : "record");
+  };
+  try {
+    if (pdf) {
+      if (input.command.kind !== "document" || desk.routed?.scope !== input.scope) {
+        await audit(null);
+        return refuse();
+      }
+      const bytes = await desk.routed.invoice(session, input.command.order);
+      await audit(input.command.order);
+      return new Response(new Uint8Array(bytes), {
+        headers: {
+          "content-type": "application/pdf",
+          "content-disposition": "attachment; filename=invoice.pdf",
+          "x-content-type-options": "nosniff",
+          "cache-control": "private, no-store",
+          "content-security-policy": "sandbox",
+        },
+      });
+    }
+    const result = await desk.customer(session, input);
+    if (input.command.kind === "document") await audit(input.command.order);
+    return reply(result);
+  } catch (error) {
+    await audit(null);
+    if (!(error instanceof Denied)) throw error;
+    if (error.message === "session") return refuse("session", 401);
+    return ["owner", "order", "document"].includes(error.message)
+      ? refuse()
+      : refuse("conflict", 409);
+  }
 }

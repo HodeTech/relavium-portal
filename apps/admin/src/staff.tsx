@@ -7,6 +7,7 @@ import {
   type StaffView,
   staffView,
 } from "@portal/contracts/staff";
+import { localize } from "@portal/ui/localize";
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 
@@ -18,6 +19,10 @@ const alerts = {
   reached: ["Target reached.", "Hedefe ulaşıldı."],
   exceeded: ["Target exceeded.", "Hedef aşıldı."],
 };
+function alertLevel(parts: number, target: number) {
+  if (parts > target) return "exceeded";
+  return parts === target ? "reached" : "approaching";
+}
 function usd(parts: number, tr: boolean, perUSD: number) {
   return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
     style: "currency",
@@ -69,9 +74,9 @@ function Editor({ user, busy, tr, send }: Props) {
   );
   return (
     <>
-      <h2>{tr ? "Roller ve izinler" : "Roles and permissions"}</h2>
+      <h2>{localize(tr, "Roles and permissions", "Roller ve izinler")}</h2>
       <label>
-        {tr ? "Rol" : "Role"}
+        {localize(tr, "Role", "Rol")}
         <select
           disabled={busy || dirty}
           value={role}
@@ -80,7 +85,7 @@ function Editor({ user, busy, tr, send }: Props) {
             setDirty(false);
           }}
         >
-          <option value="">{tr ? "Yeni rol" : "New role"}</option>
+          <option value="">{localize(tr, "New role", "Yeni rol")}</option>
           {user.roles.map((row) => (
             <option key={row.id} value={row.id}>
               {row.label}
@@ -99,7 +104,8 @@ function Editor({ user, busy, tr, send }: Props) {
         onSubmit={(e) => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
-          const label = String(data.get("label")).trim();
+          const value = data.get("label");
+          const label = typeof value === "string" ? value.trim() : "";
           const invalid = !roleSchema.shape.label.safeParse(label).success;
           const duplicate = user.roles.some(
             (r) => r.id !== role && r.label.toLowerCase() === label.toLowerCase(),
@@ -120,7 +126,7 @@ function Editor({ user, busy, tr, send }: Props) {
         }}
       >
         <label>
-          {tr ? "Rol adı" : "Role name"}
+          {localize(tr, "Role name", "Rol adı")}
           <input
             name="label"
             ref={input}
@@ -136,16 +142,16 @@ function Editor({ user, busy, tr, send }: Props) {
         {issue && (
           <p role="alert" className="error" id="role-issue">
             {issue === "duplicate"
-              ? tr
-                ? "Bu rol adı zaten kullanılıyor."
-                : "This role name is already in use."
-              : tr
-                ? "Harf, sayı, boşluk, nokta, alt çizgi veya kısa çizgi kullanın."
-                : "Use letters, numbers, spaces, periods, underscores or hyphens."}
+              ? localize(tr, "This role name is already in use.", "Bu rol adı zaten kullanılıyor.")
+              : localize(
+                  tr,
+                  "Use letters, numbers, spaces, periods, underscores or hyphens.",
+                  "Harf, sayı, boşluk, nokta, alt çizgi veya kısa çizgi kullanın.",
+                )}
           </p>
         )}
         <fieldset>
-          <legend>{tr ? "Tek tek izinler" : "Individual permissions"}</legend>
+          <legend>{localize(tr, "Individual permissions", "Tek tek izinler")}</legend>
           {capability.options.map((item) => (
             <label className="permission" key={item}>
               <input
@@ -159,9 +165,11 @@ function Editor({ user, busy, tr, send }: Props) {
           ))}
         </fieldset>
         <p>
-          {tr
-            ? "Değişiklikler bu rolü taşıyan herkes için hemen uygulanır."
-            : "Changes immediately affect every assignee of this role."}
+          {localize(
+            tr,
+            "Changes immediately affect every assignee of this role.",
+            "Değişiklikler bu rolü taşıyan herkes için hemen uygulanır.",
+          )}
         </p>
         {assignees.length > 0 && (
           <ul>
@@ -174,43 +182,47 @@ function Editor({ user, busy, tr, send }: Props) {
         )}
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || !dirty}>
-            {tr ? "Rolü kaydet" : "Save role"}
+            {localize(tr, "Save role", "Rolü kaydet")}
           </button>
           {dirty && (
             <button type="reset" disabled={busy}>
-              {tr ? "Düzenlemeleri geri al" : "Discard changes"}
+              {localize(tr, "Discard changes", "Düzenlemeleri geri al")}
             </button>
           )}
         </div>
       </form>
       {current && (
         <fieldset>
-          <legend>{tr ? "Rol ataması" : "Role assignment"}</legend>
+          <legend>{localize(tr, "Role assignment", "Rol ataması")}</legend>
           <p id="saved-permissions">
-            {tr ? "Kayıtlı izinler" : "Saved permissions"} ·{" "}
+            {localize(tr, "Saved permissions", "Kayıtlı izinler")} ·{" "}
             {current.permissions.map((key) => labels[key][tr ? 1 : 0]).join(", ") ||
-              (tr ? "Yok" : "None")}
+              localize(tr, "None", "Yok")}
           </p>
           {dirty && (
-            <p role="status">
-              {tr
-                ? "Önce rolü kaydedin veya düzenlemeleri geri alın."
-                : "Save the role or discard changes before assigning."}
+            <p>
+              <output>
+                {localize(
+                  tr,
+                  "Save the role or discard changes before assigning.",
+                  "Önce rolü kaydedin veya düzenlemeleri geri alın.",
+                )}
+              </output>
             </p>
           )}
           <label>
-            {tr ? "Personel" : "Staff member"}
+            {localize(tr, "Staff member", "Personel")}
             <select value={person} disabled={busy} onChange={(e) => setPerson(e.target.value)}>
               {user.staff.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.id}
-                  {item.active ? "" : tr ? " (devre dışı)" : " (inactive)"}
+                  {item.active ? "" : localize(tr, " (inactive)", " (devre dışı)")}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            {tr ? "Kapsam" : "Scope"}
+            {localize(tr, "Scope", "Kapsam")}
             <select value={resource} disabled={busy} onChange={(e) => setResource(e.target.value)}>
               {user.resources.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -228,12 +240,8 @@ function Editor({ user, busy, tr, send }: Props) {
             }
           >
             {assigned
-              ? tr
-                ? "Atamayı kaldır"
-                : "Remove assignment"
-              : tr
-                ? "Rolü ata"
-                : "Assign role"}
+              ? localize(tr, "Remove assignment", "Atamayı kaldır")
+              : localize(tr, "Assign role", "Rolü ata")}
           </button>
         </fieldset>
       )}
@@ -281,29 +289,29 @@ function Console({
         operation: crypto.randomUUID(),
       },
       command.action === "exercise"
-        ? tr
-          ? "İzin doğrulandı. Gerçek işlem yapılmadı."
-          : "Permission confirmed. No live action taken."
-        : tr
-          ? "Yetkiler güncellendi."
-          : "Access updated.",
+        ? localize(
+            tr,
+            "Permission confirmed. No live action taken.",
+            "İzin doğrulandı. Gerçek işlem yapılmadı.",
+          )
+        : localize(tr, "Access updated.", "Yetkiler güncellendi."),
     );
   };
   const budget = user.budget;
   const cost = (parts: number) => budget && usd(parts, tr, budget.partsPerUSD);
   return (
     <section onChangeCapture={clearStatus}>
-      <h1 tabIndex={-1}>{tr ? "Personel erişimi" : "Staff access"}</h1>
+      <h1 tabIndex={-1}>{localize(tr, "Staff access", "Personel erişimi")}</h1>
       <p>
-        {user.actor} · {tr ? "Yetki sürümü" : "Access revision"} {user.revision}
+        {user.actor} · {localize(tr, "Access revision", "Yetki sürümü")} {user.revision}
       </p>
       <button type="button" disabled={busy} onClick={() => void refresh()}>
-        {tr ? "Yenile" : "Refresh"}
+        {localize(tr, "Refresh", "Yenile")}
       </button>
       <label>
-        {tr ? "İşlem gerekçesi" : "Reason for action"}
+        {localize(tr, "Reason for action", "İşlem gerekçesi")}
         <select value={why} required disabled={busy} onChange={(e) => setWhy(e.target.value)}>
-          <option value="">{tr ? "Gerekçe seçin" : "Choose a reason"}</option>
+          <option value="">{localize(tr, "Choose a reason", "Gerekçe seçin")}</option>
           {reason.options.map((value) => (
             <option key={value} value={value}>
               {reasons[value][index]}
@@ -313,7 +321,7 @@ function Console({
       </label>
       {budget && (
         <section>
-          <h2>{tr ? "Sağlayıcı maliyetleri" : "Provider costs"}</h2>
+          <h2>{localize(tr, "Provider costs", "Sağlayıcı maliyetleri")}</h2>
           <p>
             {new Date(budget.asOf).toLocaleString(tr ? "tr-TR" : "en-US", {
               timeZone: "UTC",
@@ -324,19 +332,21 @@ function Console({
             {budget.asOf - budget.start >= 86400000 && (
               <>
                 {" "}
-                · {tr ? "Ay sonu tahmini" : "Projected"} {cost(budget.projected)}
+                · {localize(tr, "Projected", "Ay sonu tahmini")} {cost(budget.projected)}
               </>
             )}
           </p>
-          <p role="status">
-            {alerts[budget.alert][index]}{" "}
-            {tr ? "Kayıt ve kullanım açık kalır." : "Sign-up and access remain open."}
+          <p>
+            <output>
+              {alerts[budget.alert][index]}{" "}
+              {localize(tr, "Sign-up and access remain open.", "Kayıt ve kullanım açık kalır.")}
+            </output>
           </p>
           <p>
-            {tr ? "Abonelik" : "Subscription"} {cost(budget.sums.subscription)} ·{" "}
-            {tr ? "Satın alınan" : "Purchased"} {cost(budget.sums.purchased)} ·{" "}
-            {tr ? "Hediye" : "Goodwill"} {cost(budget.sums.goodwill)} ·{" "}
-            {tr ? "Promosyon" : "Promotion"} {cost(budget.sums.promotion)}
+            {localize(tr, "Subscription", "Abonelik")} {cost(budget.sums.subscription)} ·{" "}
+            {localize(tr, "Purchased", "Satın alınan")} {cost(budget.sums.purchased)} ·{" "}
+            {localize(tr, "Goodwill", "Hediye")} {cost(budget.sums.goodwill)} ·{" "}
+            {localize(tr, "Promotion", "Promosyon")} {cost(budget.sums.promotion)}
           </p>
           {budget.previous.map((m) => (
             <p key={m.month}>
@@ -345,51 +355,45 @@ function Console({
                 year: "numeric",
                 timeZone: "UTC",
               })}{" "}
-              · {cost(m.parts)} ·{" "}
-              {
-                alerts[
-                  m.parts > budget.target
-                    ? "exceeded"
-                    : m.parts === budget.target
-                      ? "reached"
-                      : "approaching"
-                ][index]
-              }
+              · {cost(m.parts)} · {alerts[alertLevel(m.parts, budget.target)][index]}
             </p>
           ))}
           {budget.incidents.map((item) => (
             <section key={item.incident}>
               <h3>
-                {tr ? "Tekrarlanan istekler" : "Repeated requests"} · {item.label ?? item.scope}
+                {localize(tr, "Repeated requests", "Tekrarlanan istekler")} ·{" "}
+                {item.label ?? item.scope}
               </h3>
               <p>
-                {tr ? "Olay" : "Case"} · {item.incident}
+                {localize(tr, "Case", "Olay")} · {item.incident}
                 <br />
-                {item.scope} · {tr ? "Olay anındaki risk" : "Exposure at review"}{" "}
-                {cost(item.atRisk * 24)} · {tr ? "Şu anda bekleyen" : "Currently held"}{" "}
+                {item.scope} · {localize(tr, "Exposure at review", "Olay anındaki risk")}{" "}
+                {cost(item.atRisk * 24)} · {localize(tr, "Currently held", "Şu anda bekleyen")}{" "}
                 {cost(item.pending * 24)}
                 <br />
-                {tr ? "İlgili denemeler" : "Attempts"} ·{" "}
+                {localize(tr, "Attempts", "İlgili denemeler")} ·{" "}
                 {item.evidence.map((id) => (
                   <code key={id}>{id} </code>
                 ))}
               </p>
               <p>
-                {tr
-                  ? "İstekleri ve bekleyen işlemleri doğrulayın. Onay yalnızca bu duraklatmayı kaldırır. İstekler tekrarlanmaz."
-                  : "Verify requests and outstanding work. Confirmation clears only this pause. No request is retried."}
+                {localize(
+                  tr,
+                  "Verify requests and outstanding work. Confirmation clears only this pause. No request is retried.",
+                  "İstekleri ve bekleyen işlemleri doğrulayın. Onay yalnızca bu duraklatmayı kaldırır. İstekler tekrarlanmaz.",
+                )}
               </p>
               <div className="actions">
                 {(["false-positive", "loop-stopped"] as const).map((reason) => (
                   <button
                     disabled={busy}
-                    aria-label={`${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"} · ${item.scope}`}
+                    aria-label={`${reason === "false-positive" ? localize(tr, "False positive", "Yanlış alarm") : localize(tr, "Loop stopped", "Döngü durduruldu")} · ${item.scope}`}
                     key={reason}
                     type="button"
                     onClick={() => {
                       if (
                         window.confirm(
-                          `${tr ? "Duraklatmayı kaldır. İstekler tekrarlanmaz" : "Clear this pause without resending work"} · ${item.scope} · ${item.incident} · ${reason === "false-positive" ? (tr ? "Yanlış alarm" : "False positive") : tr ? "Döngü durduruldu" : "Loop stopped"}`,
+                          `${localize(tr, "Clear this pause without resending work", "Duraklatmayı kaldır. İstekler tekrarlanmaz")} · ${item.scope} · ${item.incident} · ${reason === "false-positive" ? localize(tr, "False positive", "Yanlış alarm") : localize(tr, "Loop stopped", "Döngü durduruldu")}`,
                         )
                       )
                         void refresh(
@@ -402,17 +406,13 @@ function Console({
                             incident: item.incident,
                             reason,
                           },
-                          tr ? "İnceleme tamamlandı." : "Review completed.",
+                          localize(tr, "Review completed.", "İnceleme tamamlandı."),
                         );
                     }}
                   >
                     {reason === "false-positive"
-                      ? tr
-                        ? "Yanlış alarm"
-                        : "False positive"
-                      : tr
-                        ? "Döngü durduruldu"
-                        : "Loop stopped"}
+                      ? localize(tr, "False positive", "Yanlış alarm")
+                      : localize(tr, "Loop stopped", "Döngü durduruldu")}
                   </button>
                 ))}
               </div>
@@ -447,19 +447,23 @@ function Console({
                 version,
                 decision,
               },
-              tr ? "Katalog kararı kaydedildi." : "Catalog decision recorded.",
+              localize(tr, "Catalog decision recorded.", "Katalog kararı kaydedildi."),
             );
           }}
         />
       )}
       {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}
-      <h2>{tr ? "İzin kontrolü" : "Check a permission"}</h2>
+      <h2>{localize(tr, "Check a permission", "İzin kontrolü")}</h2>
       <p>
-        {tr
-          ? "Bu deneme yalnızca izin kararını kaydeder. Ödeme veya yayın yapılmaz."
-          : "This rehearsal records an access decision only. It cannot issue payments or publish changes."}
+        {localize(
+          tr,
+          "This rehearsal records an access decision only. It cannot issue payments or publish changes.",
+          "Bu deneme yalnızca izin kararını kaydeder. Ödeme veya yayın yapılmaz.",
+        )}
       </p>
-      {!user.resources.length && <p>{tr ? "Atanmış erişim yok." : "No assigned access."}</p>}
+      {!user.resources.length && (
+        <p>{localize(tr, "No assigned access.", "Atanmış erişim yok.")}</p>
+      )}
       {user.resources.map((row) => (
         <fieldset key={row.id}>
           <legend>{row.label}</legend>
@@ -496,11 +500,13 @@ export function Admin() {
     >
       {user === null && (
         <section className="login">
-          <h1 tabIndex={-1}>{tr ? "Personel girişi" : "Staff sign-in"}</h1>
+          <h1 tabIndex={-1}>{localize(tr, "Staff sign-in", "Personel girişi")}</h1>
           <p>
-            {tr
-              ? "Yalnızca yerel personel kimliği ve kullanıcı doğrulamalı geçiş anahtarı denemesi."
-              : "Local staff identity and user-verified passkey simulation only."}
+            {localize(
+              tr,
+              "Local staff identity and user-verified passkey simulation only.",
+              "Yalnızca yerel personel kimliği ve kullanıcı doğrulamalı geçiş anahtarı denemesi.",
+            )}
           </p>
           <button
             disabled={busy}
@@ -508,7 +514,7 @@ export function Admin() {
             className="primary"
             onClick={() => void refresh({ action: "signin" })}
           >
-            {tr ? "Geçiş anahtarı ile giriş yap" : "Sign in with passkey"}
+            {localize(tr, "Sign in with passkey", "Geçiş anahtarı ile giriş yap")}
           </button>
         </section>
       )}

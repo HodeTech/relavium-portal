@@ -1,3 +1,7 @@
+import { localize } from "@portal/ui/localize";
+
+export { localize };
+
 import type { Billing, CheckoutAction } from "@portal/contracts/checkout";
 import { concurrency, windowShares } from "@portal/contracts/checkout";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -9,9 +13,6 @@ export type Actions = Readonly<{
   restricted: boolean;
   run: (command: Command, message?: string) => Promise<Billing | undefined>;
 }>;
-export function localize(tr: boolean, english: string, turkish: string) {
-  return tr ? turkish : english;
-}
 export function usd(cents: number, tr: boolean) {
   return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
     style: "currency",

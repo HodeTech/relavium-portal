@@ -1,3 +1,4 @@
+import { localize } from "@portal/ui/localize";
 import { type Ref, useState } from "react";
 import { Icon } from "./art.tsx";
 import type { Report } from "./report.tsx";
@@ -66,7 +67,7 @@ export function ReportChart({
   const hourly = days.length === 1;
   const series = buckets(report, asOf);
   const first = series[0];
-  if (!first) return <p>{tr ? "Bu dönem için veri yok." : "No data for this period."}</p>;
+  if (!first) return <p>{localize(tr, "No data for this period.", "Bu dönem için veri yok.")}</p>;
   const labels = summaryLabels[hourly ? "hourly" : "daily"][lang];
   const max = series.reduce((best, item) => (item.count > best.count ? item : best), first);
   const hourlyLabel = tr
@@ -77,7 +78,7 @@ export function ReportChart({
     <div>
       <div className="totals" aria-live="polite">
         <div>
-          <small>{tr ? "Toplam istek" : "Total requests"}</small>
+          <small>{localize(tr, "Total requests", "Toplam istek")}</small>
           <b>{rows.length.toLocaleString(lang)}</b>
         </div>
         <div>
@@ -127,14 +128,10 @@ function Plot({
   const step = peak < 20 ? Math.max(1, Math.ceil(peak / 4)) : Math.ceil(peak / 20) * 5;
   const selected = series[cursor ?? n - 1];
   const title = hourly
-    ? tr
-      ? "Saatlik istekler"
-      : "Hourly requests"
-    : tr
-      ? "Günlük istekler"
-      : "Daily requests";
+    ? localize(tr, "Hourly requests", "Saatlik istekler")
+    : localize(tr, "Daily requests", "Günlük istekler");
   const count = selected?.count ?? 0;
-  const readout = `${selected?.label} · ${count} ${tr ? "istek" : count === 1 ? "request" : "requests"}`;
+  const readout = `${selected?.label} · ${count} ${localize(tr, count === 1 ? "request" : "requests", "istek")}`;
   const barWidth = Math.min(0.68, n / 16);
   const center = (i: number) => (100 * (i + 0.5)) / n;
   const ticks = n < 3 ? [0, n - 1] : [0, Math.floor(n / 2), n - 1];

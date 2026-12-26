@@ -99,7 +99,7 @@ for (const [i, s] of Object.values(releases).entries()) {
       for (const patch of [
         { version: version - 1 },
         { plan: "invalid" },
-        { input: NaN },
+        { input: Number.NaN },
         { output: -1 },
         { funding: "other" },
         { release: release - 1 },
@@ -186,9 +186,10 @@ for (const field of [
   assert(r);
   if (field === "quota") r.checks.quota = 0;
   else r.checks[field] = false;
+  const expected = field === "cacheMeasured" ? "cache" : field;
   assert.equal(
     disposition(r, r.model, "eu", instant),
-    field === "noTraining" ? "training" : field === "cacheMeasured" ? "cache" : field,
+    field === "noTraining" ? "training" : expected,
   );
   assert.equal(publish({ ...staged, rules }, promote, 1, instant, instant), undefined);
   const view = accountView({ ...fixed, rules }, "pro", instant, instant);
@@ -319,7 +320,7 @@ assert.deepEqual(updated.suspended, ["haiku"]);
 for (const s of [pausedActive, updated]) {
   assert.equal(publicView(s, instant)?.offers.length, 5);
   const view = accountView(s, "free", instant, instant);
-  assert(view && view.offers.length === 5 && !view.offers.some((m) => m.id === "haiku"));
+  assert(view?.offers.length === 5 && !view.offers.some((m) => m.id === "haiku"));
   assert.equal(
     resolve(
       s,
@@ -383,7 +384,7 @@ assert(
 );
 assert(!choicesContract.safeParse({ ...selection, free: ["opus", "haiku", "luna"] }).success);
 const qualified = board.find((e) => e.deployment === original.id);
-assert(qualified && qualified.reason === "qualified" && qualified.developer !== qualified.host);
+assert(qualified?.reason === "qualified" && qualified.developer !== qualified.host);
 assert.deepEqual(qualified.evidence, {
   primary: true,
   region: "eu",
@@ -432,7 +433,7 @@ assert(
 );
 bound.revision = 8;
 const completed = calls.finish(access, operation, attempt, 1);
-assert(completed && completed.rate.revision === 7 && !completed.replay);
+assert(completed?.rate.revision === 7 && !completed.replay);
 assert.deepEqual(calls.finish(access, operation, attempt, 1), { ...completed, replay: true });
 assert.equal(calls.settled, 1);
 

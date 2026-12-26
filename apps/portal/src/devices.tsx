@@ -5,6 +5,7 @@ import {
   reference,
   review,
 } from "@portal/contracts/access";
+import { localize } from "@portal/ui/localize";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 
@@ -21,24 +22,24 @@ export function Warning({ user, busy, refresh }: Props) {
     <section className="warning" aria-labelledby="sharing-title">
       <h2 id="sharing-title">
         {verify
-          ? tr
-            ? "Hesabınızı doğrulayın"
-            : "Verify your account"
-          : tr
-            ? "Cihazlarınızı kontrol edin"
-            : "Review your devices"}
+          ? localize(tr, "Verify your account", "Hesabınızı doğrulayın")
+          : localize(tr, "Review your devices", "Cihazlarınızı kontrol edin")}
       </h2>
       <p>
         {verify
-          ? tr
-            ? "Paylaşım belirtileri devam ediyor. Çıkış yapıp e-posta ile hesabı kurtarın. Doğrulama tamamlanana kadar CLI erişimi durduruldu."
-            : "Signs of account sharing continued. Sign out and recover by email. CLI access is paused until verification."
-          : tr
-            ? "Bu hesap tek kişiliktir. Tanımadığınız cihazların bağlantısını kesin. Paylaşım sürerse doğrulama isteyeceğiz."
-            : "This account is for one person. Disconnect unfamiliar devices. Continued sharing will require verification."}
+          ? localize(
+              tr,
+              "Signs of account sharing continued. Sign out and recover by email. CLI access is paused until verification.",
+              "Paylaşım belirtileri devam ediyor. Çıkış yapıp e-posta ile hesabı kurtarın. Doğrulama tamamlanana kadar CLI erişimi durduruldu.",
+            )
+          : localize(
+              tr,
+              "This account is for one person. Disconnect unfamiliar devices. Continued sharing will require verification.",
+              "Bu hesap tek kişiliktir. Tanımadığınız cihazların bağlantısını kesin. Paylaşım sürerse doğrulama isteyeceğiz.",
+            )}
       </p>
       {!verify && user.acknowledged && (
-        <p>{tr ? "Uyarıyı gördünüz." : "You acknowledged this warning."}</p>
+        <p>{localize(tr, "You acknowledged this warning.", "Uyarıyı gördünüz.")}</p>
       )}
       {!verify && !user.acknowledged && (
         <button
@@ -47,11 +48,11 @@ export function Warning({ user, busy, refresh }: Props) {
           onClick={() =>
             void refresh(
               { action: "acknowledge", scope: user.scope, revision: user.revision },
-              tr ? "Uyarıyı gördüğünüz kaydedildi." : "Warning acknowledged.",
+              localize(tr, "Warning acknowledged.", "Uyarıyı gördüğünüz kaydedildi."),
             )
           }
         >
-          {tr ? "Anladım" : "I understand"}
+          {localize(tr, "I understand", "Anladım")}
         </button>
       )}
     </section>
@@ -115,12 +116,12 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
   async function decide(approve: boolean) {
     if (!pending) return;
     const message = approve
-      ? tr
-        ? "Onaylandı. Bağlantıyı terminalden tamamlayın."
-        : "Approved. Finish connecting in your terminal."
-      : tr
-        ? "Bağlantı reddedildi."
-        : "Connection denied.";
+      ? localize(
+          tr,
+          "Approved. Finish connecting in your terminal.",
+          "Onaylandı. Bağlantıyı terminalden tamamlayın.",
+        )
+      : localize(tr, "Connection denied.", "Bağlantı reddedildi.");
     focusCode.current = true;
     setPending(undefined);
     await refresh({ action: "decide", ...owned, challenge: pending.challenge, approve }, message);
@@ -129,37 +130,44 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
     <div className="stack">
       {expired && (
         <p role="alert">
-          {tr
-            ? "İsteğin süresi doldu. CLI üzerinden yeniden başlatın."
-            : "Request expired. Start again in the CLI."}
+          {localize(
+            tr,
+            "Request expired. Start again in the CLI.",
+            "İsteğin süresi doldu. CLI üzerinden yeniden başlatın.",
+          )}
         </p>
       )}
       <section className="panel pairing">
         {pending ? (
           <fieldset>
-            <legend>{tr ? "Bağlantı isteği" : "Connection request"}</legend>
+            <legend>{localize(tr, "Connection request", "Bağlantı isteği")}</legend>
             <div id="request-details">
               <strong>{pending.label}</strong>
               <p>
                 {user.email} · {user.plan}
               </p>
               <p>
-                {tr ? "İstek numarası" : "Request ID"} · {reference(pending.challenge)}
+                {localize(tr, "Request ID", "İstek numarası")} · {reference(pending.challenge)}
               </p>
               <p>
-                {tr ? "Son geçerlilik zamanı" : "Expires"} · {format.format(pending.expires)}
+                {localize(tr, "Expires", "Son geçerlilik zamanı")} ·{" "}
+                {format.format(pending.expires)}
               </p>
               <p>
-                {tr
-                  ? "Yalnızca kendi başlattığınız isteği onaylayın. Bağlantı model seçmez veya ücretli kullanımı açmaz."
-                  : "Approve only a request you started. Connecting does not select a model or enable paid usage."}
+                {localize(
+                  tr,
+                  "Approve only a request you started. Connecting does not select a model or enable paid usage.",
+                  "Yalnızca kendi başlattığınız isteği onaylayın. Bağlantı model seçmez veya ücretli kullanımı açmaz.",
+                )}
               </p>
             </div>
             {user.sharing === "verify" && (
               <p>
-                {tr
-                  ? "Onay için önce e-posta ile hesabınızı kurtarın."
-                  : "Recover your account by email before approving."}
+                {localize(
+                  tr,
+                  "Recover your account by email before approving.",
+                  "Onay için önce e-posta ile hesabınızı kurtarın.",
+                )}
               </p>
             )}
             <div className="actions">
@@ -170,7 +178,7 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
                 disabled={busy}
                 onClick={() => void decide(false)}
               >
-                {tr ? "Reddet" : "Deny"}
+                {localize(tr, "Deny", "Reddet")}
               </button>
               <button
                 className="primary"
@@ -179,7 +187,7 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
                 disabled={busy || user.sharing === "verify"}
                 onClick={() => void decide(true)}
               >
-                {tr ? "Bağlantıyı onayla" : "Approve connection"}
+                {localize(tr, "Approve connection", "Bağlantıyı onayla")}
               </button>
             </div>
           </fieldset>
@@ -191,10 +199,10 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
             }}
           >
             <h2>
-              <Icon name="devices" /> {tr ? "Yeni cihaz bağla" : "Connect a device"}
+              <Icon name="devices" /> {localize(tr, "Connect a device", "Yeni cihaz bağla")}
             </h2>
             <label>
-              {tr ? "CLI cihaz kodu" : "CLI device code"}
+              {localize(tr, "CLI device code", "CLI cihaz kodu")}
               <input
                 name="code"
                 autoCapitalize="characters"
@@ -211,15 +219,19 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
             </label>
             <p id="hint">
               {offline
-                ? tr
-                  ? "Çevrimdışı önizlemede cihaz kodu girilemez."
-                  : "Device codes are disabled in the offline preview."
-                : tr
-                  ? "Terminalinizde görünen 8 karakteri girin. E-posta giriş kodunu burada kullanmayın."
-                  : "Enter the 8 characters from your terminal. Your email sign-in code is separate."}
+                ? localize(
+                    tr,
+                    "Device codes are disabled in the offline preview.",
+                    "Çevrimdışı önizlemede cihaz kodu girilemez.",
+                  )
+                : localize(
+                    tr,
+                    "Enter the 8 characters from your terminal. Your email sign-in code is separate.",
+                    "Terminalinizde görünen 8 karakteri girin. E-posta giriş kodunu burada kullanmayın.",
+                  )}
             </p>
             <button disabled={busy || offline} type="submit" className="primary">
-              {tr ? "Cihazı incele" : "Review device"}
+              {localize(tr, "Review device", "Cihazı incele")}
             </button>
           </form>
         )}
@@ -251,7 +263,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   const describe = (item: AccountView["devices"][number]) =>
     `${item.label} · ${reference(item.device)}`;
   const last = (item: AccountView["devices"][number]) =>
-    `${tr ? "Son etkinlik" : "Last active"} · ${format.format(item.activity)}`;
+    `${localize(tr, "Last active", "Son etkinlik")} · ${format.format(item.activity)}`;
   const selected = devices.find((item) => item.device === revoke);
   const all = revoke === "all";
   useLayoutEffect(() => {
@@ -283,7 +295,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
     afterDisconnect.current = true;
     await refresh(
       { action: "revoke", device: revoke, ...owned },
-      tr ? "Bağlantı kesildi." : "Disconnected.",
+      localize(tr, "Disconnected.", "Bağlantı kesildi."),
     );
     setConfirmation(undefined);
   }
@@ -291,7 +303,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
     <section className="panel sessions">
       <div className="row between">
         <h2 tabIndex={-1} ref={title}>
-          {tr ? "Bağlı cihazlar" : "Connected devices"}
+          {localize(tr, "Connected devices", "Bağlı cihazlar")}
         </h2>
         <button
           type="button"
@@ -302,23 +314,27 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
           }}
         >
           <Icon name="refresh" size={16} />
-          {tr ? "Yenile" : "Refresh"}
+          {localize(tr, "Refresh", "Yenile")}
         </button>
       </div>
       <p>
-        {tr
-          ? "Tüm cihazlar aynı kullanım limitini paylaşır."
-          : "All devices share one account allowance."}
+        {localize(
+          tr,
+          "All devices share one account allowance.",
+          "Tüm cihazlar aynı kullanım limitini paylaşır.",
+        )}
       </p>
       {!devices.length && (
         <p>
-          {tr
-            ? "Tüm bağlantıları keserek bekleyen onayları da iptal edebilirsiniz."
-            : "Disconnect all also cancels pending approvals."}
+          {localize(
+            tr,
+            "Disconnect all also cancels pending approvals.",
+            "Tüm bağlantıları keserek bekleyen onayları da iptal edebilirsiniz.",
+          )}
         </p>
       )}
       {devices.length === 0 ? (
-        <p>{tr ? "Bağlı cihaz yok." : "No connected devices."}</p>
+        <p>{localize(tr, "No connected devices.", "Bağlı cihaz yok.")}</p>
       ) : (
         <ul className="device-list">
           {devices.map((item) => (
@@ -333,10 +349,10 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
               <button
                 type="button"
                 disabled={busy}
-                aria-label={`${tr ? "Bağlantıyı kes" : "Disconnect"} · ${describe(item)}`}
+                aria-label={`${localize(tr, "Disconnect", "Bağlantıyı kes")} · ${describe(item)}`}
                 onClick={(e) => ask(item.device, e.currentTarget)}
               >
-                {tr ? "Bağlantıyı kes" : "Disconnect"}
+                {localize(tr, "Disconnect", "Bağlantıyı kes")}
               </button>
             </li>
           ))}
@@ -349,7 +365,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
             disabled={busy}
             onClick={() => void navigate(current.cursors.slice(0, -1))}
           >
-            {tr ? "Önceki" : "Previous"}
+            {localize(tr, "Previous", "Önceki")}
           </button>
         )}
         {next && (
@@ -358,30 +374,34 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
             disabled={busy}
             onClick={() => void navigate([...(current?.cursors ?? []), next])}
           >
-            {tr ? "Sonraki" : "Next"}
+            {localize(tr, "Next", "Sonraki")}
           </button>
         )}
         <button type="button" disabled={busy} onClick={(e) => ask("all", e.currentTarget)}>
-          {tr ? "Tüm bağlantıları kes" : "Disconnect all"}
+          {localize(tr, "Disconnect all", "Tüm bağlantıları kes")}
         </button>
       </div>
       {(all || selected) && (
         <fieldset>
           <legend>
-            {selected ? describe(selected) : tr ? "Tüm CLI cihazları" : "All CLI devices"}
+            {selected ? describe(selected) : localize(tr, "All CLI devices", "Tüm CLI cihazları")}
           </legend>
           {selected && <p>{last(selected)}</p>}
           {all && (
             <p>
-              {tr
-                ? "Bu hesaba bağlı bekleyen onaylar da iptal edilir."
-                : "Pending approvals for this account will also be cancelled."}
+              {localize(
+                tr,
+                "Pending approvals for this account will also be cancelled.",
+                "Bu hesaba bağlı bekleyen onaylar da iptal edilir.",
+              )}
             </p>
           )}
           <p>
-            {tr
-              ? "CLI üzerinden hesap erişimi sona erer. Yerel dosyalar ve kişisel anahtarlar korunur."
-              : "This ends CLI access. Local files and personal keys stay on the device."}
+            {localize(
+              tr,
+              "This ends CLI access. Local files and personal keys stay on the device.",
+              "CLI üzerinden hesap erişimi sona erer. Yerel dosyalar ve kişisel anahtarlar korunur.",
+            )}
           </p>
           <div className="actions">
             <button
@@ -393,7 +413,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
                 trigger.current?.focus();
               }}
             >
-              {tr ? "Vazgeç" : "Cancel"}
+              {localize(tr, "Cancel", "Vazgeç")}
             </button>
             <button
               type="button"
@@ -401,7 +421,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
               disabled={busy}
               onClick={() => void disconnect()}
             >
-              {tr ? "Bağlantıyı kesmeyi onayla" : "Confirm disconnect"}
+              {localize(tr, "Confirm disconnect", "Bağlantıyı kesmeyi onayla")}
             </button>
           </div>
         </fieldset>

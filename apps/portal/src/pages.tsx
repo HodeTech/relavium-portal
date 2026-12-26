@@ -1,4 +1,5 @@
 import type { AccountView } from "@portal/contracts/access";
+import { localize } from "@portal/ui/localize";
 import { type ReactNode, useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 import { notices } from "./fonts.ts";
@@ -10,7 +11,7 @@ type Page = Actions & { tr: boolean; plan: AccountView["plan"]; active: boolean 
 function Command({ value, tr }: Readonly<{ value: string; tr: boolean }>) {
   const [result, setResult] = useState<"copied" | "manual">();
   const code = useRef<HTMLElement>(null);
-  const copy = tr ? "Kopyala" : "Copy";
+  const copy = localize(tr, "Copy", "Kopyala");
   async function copyText() {
     try {
       await navigator.clipboard.writeText(value);
@@ -41,17 +42,10 @@ function Command({ value, tr }: Readonly<{ value: string; tr: boolean }>) {
           <Icon name={result === "copied" ? "check" : "copy"} />
         </button>
       </div>
-      <small role="status" className="copy-status">
-        {result === "manual"
-          ? tr
-            ? "Elle kopyalayın."
-            : "Copy manually."
-          : result === "copied"
-            ? tr
-              ? "Kopyalandı"
-              : "Copied"
-            : ""}
-      </small>
+      <output className="copy-status">
+        {result === "manual" && localize(tr, "Copy manually.", "Elle kopyalayın.")}
+        {result === "copied" && localize(tr, "Copied", "Kopyalandı")}
+      </output>
     </>
   );
 }
@@ -59,27 +53,33 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
   return (
     <div className="stack">
       <p className="intro">
-        {tr
-          ? "Relavium Access ile ilk isteğinizi terminalden gönderin. Giriş yapmak mevcut sağlayıcınızı değiştirmez."
-          : "Send your first Relavium Access request from the terminal. Signing in leaves your provider unchanged."}
+        {localize(
+          tr,
+          "Send your first Relavium Access request from the terminal. Signing in leaves your provider unchanged.",
+          "Relavium Access ile ilk isteğinizi terminalden gönderin. Giriş yapmak mevcut sağlayıcınızı değiştirmez.",
+        )}
       </p>
       <div className="columns">
         <ol className="panel steps">
           <li>
-            <h2>{tr ? "CLI aracını yükleyin" : "Install the CLI"}</h2>
+            <h2>{localize(tr, "Install the CLI", "CLI aracını yükleyin")}</h2>
             <p>
-              {tr
-                ? "Node.js yüklü bir cihazda terminali açın ve bu komutu çalıştırın."
-                : "Open a terminal on a device with Node.js and run this command."}
+              {localize(
+                tr,
+                "Open a terminal on a device with Node.js and run this command.",
+                "Node.js yüklü bir cihazda terminali açın ve bu komutu çalıştırın.",
+              )}
             </p>
             <Command tr={tr} value="npm install -g relavium" />
           </li>
           <li>
-            <h2>{tr ? "Cihazınızı bağlayın" : "Connect your device"}</h2>
+            <h2>{localize(tr, "Connect your device", "Cihazınızı bağlayın")}</h2>
             <p>
-              {tr
-                ? "Komutu çalıştırın. Terminaldeki bağlantıyı bu cihazda veya başka bir cihazda açın. Cihazı ve kodu kontrol edip bağlantıyı onaylayın."
-                : "Run the command and open the terminal link on this or another device. Check the device and code before approving."}
+              {localize(
+                tr,
+                "Run the command and open the terminal link on this or another device. Check the device and code before approving.",
+                "Komutu çalıştırın. Terminaldeki bağlantıyı bu cihazda veya başka bir cihazda açın. Cihazı ve kodu kontrol edip bağlantıyı onaylayın.",
+              )}
             </p>
             <Command tr={tr} value="relavium login" />
             <button
@@ -88,7 +88,7 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
               className="primary"
               onClick={() => navigate("devices")}
             >
-              {tr ? "Cihaz kodu gir" : "Enter device code"}
+              {localize(tr, "Enter device code", "Cihaz kodu gir")}
               <Icon name="arrow" />
             </button>
           </li>
@@ -98,31 +98,39 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
             </h2>
             <p>
               {!active
-                ? tr
-                  ? "İstek göndermeden önce güncel planınızı doğrulayın."
-                  : "Verify your current plan before sending a request."
-                : tr
-                  ? "Model seçicisinde Relavium’u ve ardından planınıza dahil bir modeli seçin. Bu adımı atlarsanız mevcut sağlayıcınızla devam edersiniz."
-                  : "Select Relavium in the model picker and choose an included model. Skip this step to keep your current provider."}
+                ? localize(
+                    tr,
+                    "Verify your current plan before sending a request.",
+                    "İstek göndermeden önce güncel planınızı doğrulayın.",
+                  )
+                : localize(
+                    tr,
+                    "Select Relavium in the model picker and choose an included model. Skip this step to keep your current provider.",
+                    "Model seçicisinde Relavium’u ve ardından planınıza dahil bir modeli seçin. Bu adımı atlarsanız mevcut sağlayıcınızla devam edersiniz.",
+                  )}
             </p>
           </li>
           <li>
-            <h2>{tr ? "İlk isteği gönderin" : "Make your first request"}</h2>
+            <h2>{localize(tr, "Make your first request", "İlk isteği gönderin")}</h2>
             <p>
-              {tr
-                ? "CLI üzerinden seçtiğiniz modele istek gönderin. Relavium Access ile ilk başarılı isteğinizden sonra portal Kullanım sayfasıyla açılır."
-                : "Send a request to the selected model from the CLI. After your first successful Relavium Access request, the portal opens on Usage."}
+              {localize(
+                tr,
+                "Send a request to the selected model from the CLI. After your first successful Relavium Access request, the portal opens on Usage.",
+                "CLI üzerinden seçtiğiniz modele istek gönderin. Relavium Access ile ilk başarılı isteğinizden sonra portal Kullanım sayfasıyla açılır.",
+              )}
             </p>
           </li>
         </ol>
         <div className="stack">
           <section className="panel">
             <Icon name="lock" size={22} />
-            <h2>{tr ? "Kontrol sizde" : "You stay in control"}</h2>
+            <h2>{localize(tr, "You stay in control", "Kontrol sizde")}</h2>
             <p>
-              {tr
-                ? "Kişisel anahtarlarınız cihazınızda kalır. Kendi anahtarlarınızla hesap açmadan da çalışabilirsiniz."
-                : "Your own keys stay on your device. You can continue using them without an account."}
+              {localize(
+                tr,
+                "Your own keys stay on your device. You can continue using them without an account.",
+                "Kişisel anahtarlarınız cihazınızda kalır. Kendi anahtarlarınızla hesap açmadan da çalışabilirsiniz.",
+              )}
             </p>
             <button
               className="text-button"
@@ -130,14 +138,16 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
               type="button"
               onClick={() => navigate("privacy")}
             >
-              {tr ? "Veri gizliliği" : "How your data is used"}
+              {localize(tr, "How your data is used", "Veri gizliliği")}
               <Icon name="arrow" />
             </button>
           </section>
           <p className="aside-note">
-            {tr
-              ? "Bu yerel deneme gerçek CLI veya model sağlayıcılarına bağlanmaz."
-              : "This local rehearsal does not connect to the released CLI or model providers."}
+            {localize(
+              tr,
+              "This local rehearsal does not connect to the released CLI or model providers.",
+              "Bu yerel deneme gerçek CLI veya model sağlayıcılarına bağlanmaz.",
+            )}
           </p>
         </div>
       </div>
@@ -164,14 +174,14 @@ export function Usage({
     <div className="stack dashboard">
       <section className="allowance">
         <div className="plan-line">
-          <h2>{tr ? "Plan limitleri" : "Plan limits"}</h2>
+          <h2>{localize(tr, "Plan limits", "Plan limitleri")}</h2>
           <button
             type="button"
             className="text-button"
             disabled={busy}
             onClick={() => navigate("plans")}
           >
-            {tr ? "Planı incele" : "View plan"}
+            {localize(tr, "View plan", "Planı incele")}
             <Icon name="arrow" size={16} />
           </button>
         </div>
@@ -179,21 +189,19 @@ export function Usage({
           <>
             <h3>
               {user.success
-                ? tr
-                  ? "İlk istek başarılı"
-                  : "First request succeeded"
-                : tr
-                  ? "Henüz başarılı istek yok"
-                  : "No successful requests yet"}
+                ? localize(tr, "First request succeeded", "İlk istek başarılı")
+                : localize(tr, "No successful requests yet", "Henüz başarılı istek yok")}
             </h3>
             <p>
-              {tr
-                ? "Bu denemede kullanım oranları ve sıfırlama zamanları mevcut değil."
-                : "Usage percentages and reset times are unavailable in this rehearsal."}
+              {localize(
+                tr,
+                "Usage percentages and reset times are unavailable in this rehearsal.",
+                "Bu denemede kullanım oranları ve sıfırlama zamanları mevcut değil.",
+              )}
             </p>
             <button type="button" disabled={busy} onClick={() => void refresh()}>
               <Icon name="refresh" />
-              {tr ? "Yenile" : "Refresh"}
+              {localize(tr, "Refresh", "Yenile")}
             </button>
           </>
         )}
@@ -202,32 +210,40 @@ export function Usage({
       <div className={activity ? "report-footer" : "columns"}>
         {!activity && (
           <section className="panel">
-            <h2>{tr ? "İstek geçmişi" : "Request history"}</h2>
+            <h2>{localize(tr, "Request history", "İstek geçmişi")}</h2>
             <p>
               {user.success
-                ? tr
-                  ? "Bu denemede ayrıntılı kullanım raporları sunulmuyor."
-                  : "Detailed usage reports are unavailable in this rehearsal."
-                : tr
-                  ? "İlk isteğiniz için cihazınızı bağlayın ve CLI üzerinden bir model seçin."
-                  : "Connect a device and choose a model in the CLI for your first request."}
+                ? localize(
+                    tr,
+                    "Detailed usage reports are unavailable in this rehearsal.",
+                    "Bu denemede ayrıntılı kullanım raporları sunulmuyor.",
+                  )
+                : localize(
+                    tr,
+                    "Connect a device and choose a model in the CLI for your first request.",
+                    "İlk isteğiniz için cihazınızı bağlayın ve CLI üzerinden bir model seçin.",
+                  )}
             </p>
             <button
               type="button"
               disabled={busy}
               onClick={() => navigate(user.success ? "support" : "setup")}
             >
-              {user.success ? (tr ? "Yardım al" : "Get help") : tr ? "Kuruluma git" : "Open setup"}
+              {user.success
+                ? localize(tr, "Get help", "Yardım al")
+                : localize(tr, "Open setup", "Kuruluma git")}
               <Icon name="arrow" />
             </button>
           </section>
         )}
         <section className="panel connections">
           <div className="row">
-            <h2>{tr ? "Bağlı cihazlar" : "Connected devices"}</h2>
+            <h2>{localize(tr, "Connected devices", "Bağlı cihazlar")}</h2>
           </div>
           {user.devices.length === 0 ? (
-            <p>{tr ? "Henüz bir CLI cihazı bağlamadınız." : "No CLI devices connected yet."}</p>
+            <p>
+              {localize(tr, "No CLI devices connected yet.", "Henüz bir CLI cihazı bağlamadınız.")}
+            </p>
           ) : (
             <ul>
               {user.devices.slice(0, 3).map((device) => (
@@ -249,7 +265,7 @@ export function Usage({
             type="button"
             onClick={() => navigate("devices")}
           >
-            {tr ? "Cihazları yönet" : "Manage devices"}
+            {localize(tr, "Manage devices", "Cihazları yönet")}
             <Icon name="arrow" size={16} />
           </button>
         </section>
@@ -261,31 +277,39 @@ function PersonalPlan({ tr, busy, navigate, plan, active }: Page) {
   const rows = [
     [
       "usage",
-      tr ? "Kullanım hakkı" : "Allowance",
-      tr
-        ? "Tüm cihazlarınızdaki istekler aynı hesap limitlerine sayılır."
-        : "Requests from all your devices count toward the same account limits.",
-      tr ? "Kullanımı görüntüle" : "See usage",
+      localize(tr, "Allowance", "Kullanım hakkı"),
+      localize(
+        tr,
+        "Requests from all your devices count toward the same account limits.",
+        "Tüm cihazlarınızdaki istekler aynı hesap limitlerine sayılır.",
+      ),
+      localize(tr, "See usage", "Kullanımı görüntüle"),
     ],
     [
       "devices",
-      tr ? "CLI erişimi" : "CLI access",
-      tr
-        ? "Kendi cihazlarınızı bağlayabilirsiniz. Her kullanıcı kendi hesabıyla giriş yapmalıdır."
-        : "Connect your own devices. Each person signs in with their own account.",
-      tr ? "Cihazları yönet" : "Manage devices",
+      localize(tr, "CLI access", "CLI erişimi"),
+      localize(
+        tr,
+        "Connect your own devices. Each person signs in with their own account.",
+        "Kendi cihazlarınızı bağlayabilirsiniz. Her kullanıcı kendi hesabıyla giriş yapmalıdır.",
+      ),
+      localize(tr, "Manage devices", "Cihazları yönet"),
     ],
     [
       "billing",
-      tr ? "Abonelik ücreti" : "Subscription fee",
+      localize(tr, "Subscription fee", "Abonelik ücreti"),
       plan !== "Free"
-        ? tr
-          ? "Bu denemede abonelik tahsilatları kapalı."
-          : "Subscription payments are disabled in this rehearsal."
-        : tr
-          ? "Free planı ücretsizdir. Cihaz bağlamak ücretli kullanımı açmaz."
-          : "Free has no subscription fee. Connecting a device does not enable paid usage.",
-      tr ? "Faturaları görüntüle" : "View invoices",
+        ? localize(
+            tr,
+            "Subscription payments are disabled in this rehearsal.",
+            "Bu denemede abonelik tahsilatları kapalı.",
+          )
+        : localize(
+            tr,
+            "Free has no subscription fee. Connecting a device does not enable paid usage.",
+            "Free planı ücretsizdir. Cihaz bağlamak ücretli kullanımı açmaz.",
+          ),
+      localize(tr, "View invoices", "Faturaları görüntüle"),
     ],
   ] as const;
   return (
@@ -293,12 +317,8 @@ function PersonalPlan({ tr, busy, navigate, plan, active }: Page) {
       <h2>{tr ? `${plan} planı` : `${plan} plan`}</h2>
       <p>
         {active
-          ? tr
-            ? "Bireysel plan"
-            : "Personal plan"
-          : tr
-            ? "Plan süresi sona erdi."
-            : "Plan expired."}
+          ? localize(tr, "Personal plan", "Bireysel plan")
+          : localize(tr, "Plan expired.", "Plan süresi sona erdi.")}
       </p>
       {rows.map(([to, title, body, label]) => (
         <div className="row between" key={to}>
@@ -380,7 +400,7 @@ export function Info({
   if (area === "support")
     return (
       <section className="panel faq">
-        <h2>{tr ? "Sık sorulan sorular" : "Frequently asked questions"}</h2>
+        <h2>{localize(tr, "Frequently asked questions", "Sık sorulan sorular")}</h2>
         {questions.map((q) => (
           <details key={q[0]}>
             <summary>{q[i]}</summary>
@@ -388,7 +408,7 @@ export function Info({
           </details>
         ))}
         <details>
-          <summary>{tr ? "Yazı tipi lisansları" : "Font licenses"}</summary>
+          <summary>{localize(tr, "Font licenses", "Yazı tipi lisansları")}</summary>
           {notices.map((license) => (
             <pre lang="en" key={license}>
               {license}
@@ -396,9 +416,11 @@ export function Info({
           ))}
         </details>
         <p>
-          {tr
-            ? "Bu denemede destek mesajları kapalı."
-            : "Support messages are disabled in this rehearsal."}
+          {localize(
+            tr,
+            "Support messages are disabled in this rehearsal.",
+            "Bu denemede destek mesajları kapalı.",
+          )}
         </p>
       </section>
     );

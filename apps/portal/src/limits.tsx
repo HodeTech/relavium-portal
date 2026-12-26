@@ -5,6 +5,7 @@ import {
   limits,
   preference,
 } from "@portal/contracts/access";
+import { localize } from "@portal/ui/localize";
 import { viewTimer } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "./portal.tsx";
@@ -36,12 +37,12 @@ function resetTime(ms: number, asOf: number, tr: boolean) {
   const hours = Math.floor(minutes / 60);
   const duration =
     hours >= 24
-      ? `${Math.floor(hours / 24)} ${tr ? "g" : "d"} ${hours % 24} ${tr ? "sa" : "h"}`
-      : `${hours} ${tr ? "sa" : "h"} ${minutes % 60} ${tr ? "dk" : "min"}`;
+      ? `${Math.floor(hours / 24)} ${localize(tr, "d", "g")} ${hours % 24} ${localize(tr, "h", "sa")}`
+      : `${hours} ${localize(tr, "h", "sa")} ${minutes % 60} ${localize(tr, "min", "dk")}`;
   return (
     <>
       <time dateTime={new Date(ms).toISOString()}>{date(ms, tr)}</time> ·{" "}
-      {tr ? "Son kontrolde kalan" : "Left at last check"} ≈ {duration}
+      {localize(tr, "Left at last check", "Son kontrolde kalan")} ≈ {duration}
     </>
   );
 }
@@ -82,6 +83,25 @@ const blocks = {
     "Paket kullanımınızın doğrulanması bekleniyor.",
   ],
 };
+function idleWindow(state: string, tr: boolean) {
+  if (state === "uncertain") return localize(tr, "Checking dispatch", "Gönderim doğrulanıyor");
+  if (state === "first")
+    return localize(
+      tr,
+      "Starts with your first included request",
+      "İlk paket içi kullanımınızda başlayacak",
+    );
+  return localize(
+    tr,
+    "Starts with your next included request",
+    "Sonraki paket içi kullanımınızda başlayacak",
+  );
+}
+function nextRequest(data: Limits, tr: boolean) {
+  if (data.safety === "review") return localize(tr, "Under review", "İncelemede");
+  if (!data.active) return localize(tr, "Plan expired", "Plan süresi doldu");
+  return nextLabel[data.next][tr ? 1 : 0];
+}
 export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
   const tr = user.language === "tr";
   const labels = tr
@@ -91,18 +111,18 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
     <div className="limits">
       <p>
         {user.success
-          ? tr
-            ? "İlk istek tamamlandı"
-            : "First request completed"
-          : tr
-            ? "Henüz başarılı istek yok"
-            : "No successful requests yet"}
+          ? localize(tr, "First request completed", "İlk istek tamamlandı")
+          : localize(tr, "No successful requests yet", "Henüz başarılı istek yok")}
       </p>
       {!data.active && (
-        <p role="status">
-          {tr
-            ? "Plan süresi sona erdi. Kullanım için güncel planı doğrulayın."
-            : "Plan expired. Verify the current plan before continuing."}
+        <p>
+          <output>
+            {localize(
+              tr,
+              "Plan expired. Verify the current plan before continuing.",
+              "Plan süresi sona erdi. Kullanım için güncel planı doğrulayın.",
+            )}
+          </output>
         </p>
       )}
       {(["five", "weekly", "monthly"] as const).map((key) => {
@@ -119,7 +139,7 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
           <div key={key} className="limit-reading">
             <div className="row">
               <strong>{labels[key]}</strong>
-              {percent && <span>{tr ? `${percent} kullanıldı` : `${percent} used`}</span>}
+              {percent && <span>{localize(tr, `${percent} used`, `${percent} kullanıldı`)}</span>}
             </div>
             {w.usedBps !== null && (
               <meter
@@ -132,39 +152,31 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
             <small>
               {w.reset ? (
                 <>
-                  {tr ? "Sıfırlama · " : "Resets · "}
+                  {localize(tr, "Resets · ", "Sıfırlama · ")}
                   {resetTime(w.reset, data.asOf, tr)}
                 </>
-              ) : w.state === "uncertain" ? (
-                tr ? (
-                  "Gönderim doğrulanıyor"
-                ) : (
-                  "Checking dispatch"
-                )
-              ) : w.state === "first" ? (
-                tr ? (
-                  "İlk paket içi kullanımınızda başlayacak"
-                ) : (
-                  "Starts with your first included request"
-                )
-              ) : tr ? (
-                "Sonraki paket içi kullanımınızda başlayacak"
               ) : (
-                "Starts with your next included request"
+                idleWindow(w.state, tr)
               )}
             </small>
             {w.pending && w.state !== "uncertain" && (
-              <small>{tr ? " · Bekleyen kullanım var" : " · Pending usage"}</small>
+              <small>{localize(tr, " · Pending usage", " · Bekleyen kullanım var")}</small>
             )}
             {w.notice && (
-              <p role="status">
-                {w.notice === 80
-                  ? tr
-                    ? `${labels[key]} kullanımınız %80 uyarı eşiğine ulaştı.`
-                    : `${labels[key]} usage reached the 80% warning threshold.`
-                  : tr
-                    ? `${labels[key]} kullanım hakkınız tükendi. Yenilenmeyi bekleyin veya aşağıdaki harcama ayarlarını kontrol edin.`
-                    : `${labels[key]} allowance exhausted. Wait for a reset or check spending settings below.`}
+              <p>
+                <output>
+                  {w.notice === 80
+                    ? localize(
+                        tr,
+                        `${labels[key]} usage reached the 80% warning threshold.`,
+                        `${labels[key]} kullanımınız %80 uyarı eşiğine ulaştı.`,
+                      )
+                    : localize(
+                        tr,
+                        `${labels[key]} allowance exhausted. Wait for a reset or check spending settings below.`,
+                        `${labels[key]} kullanım hakkınız tükendi. Yenilenmeyi bekleyin veya aşağıdaki harcama ayarlarını kontrol edin.`,
+                      )}
+                </output>
               </p>
             )}
           </div>
@@ -172,64 +184,80 @@ export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
       })}
       <div className="row">
         <span>
-          {tr ? "En küçük uygun istek" : "Minimum eligible request"} ·{" "}
-          <strong>
-            {data.safety === "review"
-              ? tr
-                ? "İncelemede"
-                : "Under review"
-              : !data.active
-                ? tr
-                  ? "Plan süresi doldu"
-                  : "Plan expired"
-                : nextLabel[data.next][tr ? 1 : 0]}
-          </strong>
+          {localize(tr, "Minimum eligible request", "En küçük uygun istek")} ·{" "}
+          <strong>{nextRequest(data, tr)}</strong>
         </span>
         <button type="button" disabled={busy} onClick={() => void refresh()}>
-          {tr ? "Yenile" : "Refresh"}
+          {localize(tr, "Refresh", "Yenile")}
         </button>
       </div>
       {data.lookup && (
-        <p role="status">
-          {tr
-            ? "Tekrar göndermeyin. Durumu Yenile ile kontrol edin."
-            : "Do not resend. Use Refresh to check status."}{" "}
-          <code>
-            {data.lookup.operation} / {data.lookup.attempt}
-          </code>
+        <p>
+          <output>
+            {localize(
+              tr,
+              "Do not resend. Use Refresh to check status.",
+              "Tekrar göndermeyin. Durumu Yenile ile kontrol edin.",
+            )}{" "}
+            <code>
+              {data.lookup.operation} / {data.lookup.attempt}
+            </code>
+          </output>
         </p>
       )}
       {data.actions.includes("review-spending") && (
-        <a href="#spending">{tr ? "Harcama ayarlarını incele" : "Review spending settings"}</a>
+        <a href="#spending">
+          {localize(tr, "Review spending settings", "Harcama ayarlarını incele")}
+        </a>
       )}
       {data.next === "included" && (
         <small>
-          {tr
-            ? "Paket hakkınız yetersizse bu istek için bakiyeniz kullanılmaz. İsteği küçültebilir veya yenilenmeyi bekleyebilirsiniz."
-            : "If your remaining allowance is too small, this request stops before any charge. Try a smaller request or wait for a reset."}
+          {localize(
+            tr,
+            "If your remaining allowance is too small, this request stops before any charge. Try a smaller request or wait for a reset.",
+            "Paket hakkınız yetersizse bu istek için bakiyeniz kullanılmaz. İsteği küçültebilir veya yenilenmeyi bekleyebilirsiniz.",
+          )}
         </small>
       )}
       {data.extraState === "allowed" &&
         (data.next === "goodwill" || data.next === "promotion" || data.next === "mixed") && (
           <p>
-            {tr
-              ? "Kredileri aşan tutar, belirlediğiniz limitler içinde satın alınan bakiyeden düşülebilir."
-              : "Costs above your credits may use purchased funds within your spending limits."}
+            {localize(
+              tr,
+              "Costs above your credits may use purchased funds within your spending limits.",
+              "Kredileri aşan tutar, belirlediğiniz limitler içinde satın alınan bakiyeden düşülebilir.",
+            )}
           </p>
         )}
       {data.safety === "review" && (
-        <p role="status">
-          {tr
-            ? "Tekrarlanan istekler nedeniyle Access geçici olarak duraklatıldı. İnceleme sonucunu Yenile ile kontrol edebilir veya CLI’da kendi anahtarınızı kullanabilirsiniz."
-            : "Access is paused for a review of repeated requests. Refresh to check the review or use your own key in the CLI."}
+        <p>
+          <output>
+            {localize(
+              tr,
+              "Access is paused for a review of repeated requests. Refresh to check the review or use your own key in the CLI.",
+              "Tekrarlanan istekler nedeniyle Access geçici olarak duraklatıldı. İnceleme sonucunu Yenile ile kontrol edebilir veya CLI’da kendi anahtarınızı kullanabilirsiniz.",
+            )}
+          </output>
         </p>
       )}
     </div>
   );
 }
 function decimal(value: string, tr: boolean) {
-  const compact = value.replace(/0+$/, "").replace(/\.$/, "");
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "0") end--;
+  const compact = value.slice(0, end).replace(/\.$/, "");
   return tr ? compact.replace(".", ",") : compact;
+}
+function amountIssue(value: string, tr: boolean, format: string) {
+  if (/^0([.,]0+)?$/.test(value))
+    return localize(tr, "Enter an amount greater than zero.", "Sıfırdan büyük bir tutar girin.");
+  if (value.includes(tr ? "." : ",") || !/^\d+([,.]\d+)?$/.test(value)) return format;
+  return localize(
+    tr,
+    "Use up to 7 whole and 6 fractional digits.",
+    "En fazla 7 tam ve 6 ondalık basamak girin.",
+  );
 }
 function amount(input: string, tr: boolean) {
   if (input.includes(tr ? "." : ",")) return "";
@@ -241,20 +269,18 @@ function summary(d: Limits["daily"], tr: boolean, asOf: number) {
   return (
     <p>
       {d.limitUSD === null
-        ? tr
-          ? "Limit yok"
-          : "No limit"
+        ? localize(tr, "No limit", "Limit yok")
         : `Limit ${decimal(d.limitUSD, tr)} USD`}{" "}
-      · {tr ? "Harcanan" : "Spent"} {money(d.paid, tr)} · {tr ? "Bekleyen" : "Pending"}{" "}
-      {money(d.pending, tr)}
+      · {localize(tr, "Spent", "Harcanan")} {money(d.paid, tr)} ·{" "}
+      {localize(tr, "Pending", "Bekleyen")} {money(d.pending, tr)}
       {d.remaining !== null && (
         <>
           {" "}
-          · {tr ? "Kalan" : "Remaining"} {money(d.remaining, tr)}
+          · {localize(tr, "Remaining", "Kalan")} {money(d.remaining, tr)}
         </>
       )}
       <br />
-      {tr ? "Sıfırlama" : "Resets"} · {resetTime(d.reset, asOf, tr)}
+      {localize(tr, "Resets", "Sıfırlama")} · {resetTime(d.reset, asOf, tr)}
     </p>
   );
 }
@@ -361,7 +387,7 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
         expected: data.revision,
         change,
       },
-      tr ? "Harcama ayarı kaydedildi." : "Spending preference saved.",
+      localize(tr, "Spending preference saved.", "Harcama ayarı kaydedildi."),
     );
     // A subsequent keyboard action may already have moved outside this section.
     requestAnimationFrame(() => {
@@ -370,12 +396,17 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
         document.getElementById("spending")?.focus();
     });
   }
-  const on = tr ? "Açık" : "On",
-    off = tr ? "Kapalı" : "Off";
-  const fallback = tr ? "Ücretli modele otomatik geçiş" : "Paid model fallback";
-  const extra = tr ? "Ek Kullanım" : "Extra Usage";
-  const label = tr ? "Günlük limit" : "Daily limit";
-  const cap = (v: string | null) => (v ? `${decimal(v, tr)} USD` : tr ? "Limit yok" : "No limit");
+  const on = localize(tr, "On", "Açık"),
+    off = localize(tr, "Off", "Kapalı");
+  const fallback = localize(tr, "Paid model fallback", "Ücretli modele otomatik geçiş");
+  const extra = localize(tr, "Extra Usage", "Ek Kullanım");
+  const label = localize(tr, "Daily limit", "Günlük limit");
+  const cap = (v: string | null) =>
+    v ? `${decimal(v, tr)} USD` : localize(tr, "No limit", "Limit yok");
+  function selection(reason: Limits["extraReason"] | Limits["fallbackReason"], enabled: boolean) {
+    if (reason) return blocks[reason][tr ? 1 : 0];
+    return enabled ? on : off;
+  }
   function describe(view: Limits) {
     switch (intent?.change.control) {
       case "extra":
@@ -390,22 +421,17 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
     const id = isDaily ? "daily" : "fallback",
       invalid = error === id;
     const value = isDaily ? daily : monthly;
-    const format = tr
-      ? "Ondalık ayırıcı olarak virgül kullanın. Binlik ayırıcı kullanmayın."
-      : "Use a decimal point without thousands separators.";
-    const issue = /^0([.,]0+)?$/.test(value)
-      ? tr
-        ? "Sıfırdan büyük bir tutar girin."
-        : "Enter an amount greater than zero."
-      : value.includes(tr ? "." : ",") || !/^\d+([,.]\d+)?$/.test(value)
-        ? format
-        : tr
-          ? "En fazla 7 tam ve 6 ondalık basamak girin."
-          : "Use up to 7 whole and 6 fractional digits.";
+    const format = localize(
+      tr,
+      "Use a decimal point without thousands separators.",
+      "Ondalık ayırıcı olarak virgül kullanın. Binlik ayırıcı kullanmayın.",
+    );
+    const issue = amountIssue(value, tr, format);
     return (
       <div>
         <label htmlFor={id}>
-          {isDaily ? label : tr ? "Aylık otomatik geçiş limiti" : "Monthly fallback limit"} (USD)
+          {isDaily ? label : localize(tr, "Monthly fallback limit", "Aylık otomatik geçiş limiti")}{" "}
+          (USD)
         </label>
         <input
           id={id}
@@ -430,11 +456,11 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   }
   return (
     <section className="panel spending" id="spending" tabIndex={-1}>
-      <h2>{tr ? "Harcama ayarları" : "Spending preferences"}</h2>
+      <h2>{localize(tr, "Spending preferences", "Harcama ayarları")}</h2>
       <p>
-        {tr ? "Kullanılabilir bakiye · Satın alınan" : "Available balances · Purchased"}{" "}
-        {money(data.balances.purchased, tr)} · {tr ? "Hediye" : "Goodwill"}{" "}
-        {money(data.balances.goodwill, tr)} · {tr ? "Promosyon" : "Promotional"}{" "}
+        {localize(tr, "Available balances · Purchased", "Kullanılabilir bakiye · Satın alınan")}{" "}
+        {money(data.balances.purchased, tr)} · {localize(tr, "Goodwill", "Hediye")}{" "}
+        {money(data.balances.goodwill, tr)} · {localize(tr, "Promotional", "Promosyon")}{" "}
         {money(data.balances.promotion, tr)}
       </p>
       <fieldset disabled={busy || !!intent}>
@@ -443,30 +469,30 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
         </legend>
         {data.extraReason && (
           <p>
-            {tr ? "Ek Kullanım duraklatıldı." : "Extra Usage paused."}{" "}
+            {localize(tr, "Extra Usage paused.", "Ek Kullanım duraklatıldı.")}{" "}
             {blocks[data.extraReason][tr ? 1 : 0]}
           </p>
         )}
         <p>
-          {tr
-            ? "Önce paket, ardından uygun krediler kullanılır. Bu izin satın aldığınız bakiyeden harcamaya olanak verir. Otomatik yüklemeyi açmaz."
-            : "Included usage and eligible credits come first. This allows spending from your purchased balance. Auto-recharge stays separate."}
+          {localize(
+            tr,
+            "Included usage and eligible credits come first. This allows spending from your purchased balance. Auto-recharge stays separate.",
+            "Önce paket, ardından uygun krediler kullanılır. Bu izin satın aldığınız bakiyeden harcamaya olanak verir. Otomatik yüklemeyi açmaz.",
+          )}
         </p>
         <button
           type="button"
           onClick={(e) => void review({ control: "extra", enabled: !data.extra }, e.currentTarget)}
         >
           {data.extra
-            ? tr
-              ? "Ek Kullanımı kapat"
-              : "Disable Extra Usage"
-            : tr
-              ? "Ek Kullanımı aç"
-              : "Enable Extra Usage"}
+            ? localize(tr, "Disable Extra Usage", "Ek Kullanımı kapat")
+            : localize(tr, "Enable Extra Usage", "Ek Kullanımı aç")}
         </button>
       </fieldset>
       <fieldset disabled={busy || !!intent}>
-        <legend>{tr ? "Satın alınan bakiyeden günlük harcama" : "Daily purchased spending"}</legend>
+        <legend>
+          {localize(tr, "Daily purchased spending", "Satın alınan bakiyeden günlük harcama")}
+        </legend>
         {summary(data.daily, tr, data.asOf)}
         <div className="row">
           {input(true)}
@@ -476,14 +502,14 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
               void review({ control: "daily", capUSD: amount(daily, tr) }, e.currentTarget)
             }
           >
-            {tr ? "Limiti düzenle" : "Set daily limit"}
+            {localize(tr, "Set daily limit", "Limiti düzenle")}
           </button>
           {data.daily.limitUSD && (
             <button
               type="button"
               onClick={(e) => void review({ control: "daily", capUSD: null }, e.currentTarget)}
             >
-              {tr ? "Günlük limiti kaldır" : "Remove daily limit"}
+              {localize(tr, "Remove daily limit", "Günlük limiti kaldır")}
             </button>
           )}
         </div>
@@ -494,13 +520,15 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
             {fallback} · {data.fallback ? on : off}
           </legend>
           <p>
-            {tr
-              ? "Paket hakkı varken uygun ücretsiz modeller yanıt vermezse, Ek Kullanım izniyle ücretli modele geçilebilir. Bu aylık limit yalnızca otomatik geçişleri kapsar."
-              : "When included capacity remains but Free options are unavailable, Extra Usage can fund an automatic switch. This monthly limit covers automatic switches only."}
+            {localize(
+              tr,
+              "When included capacity remains but Free options are unavailable, Extra Usage can fund an automatic switch. This monthly limit covers automatic switches only.",
+              "Paket hakkı varken uygun ücretsiz modeller yanıt vermezse, Ek Kullanım izniyle ücretli modele geçilebilir. Bu aylık limit yalnızca otomatik geçişleri kapsar.",
+            )}
           </p>
           {data.fallbackReason && (
             <p>
-              {tr ? "Otomatik geçiş duraklatıldı." : "Fallback paused."}{" "}
+              {localize(tr, "Fallback paused.", "Otomatik geçiş duraklatıldı.")}{" "}
               {blocks[data.fallbackReason][tr ? 1 : 0]}
             </p>
           )}
@@ -519,12 +547,8 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
                   }
                 >
                   {data.fallback
-                    ? tr
-                      ? "Aylık limiti değiştir"
-                      : "Update monthly limit"
-                    : tr
-                      ? "Limitle etkinleştir"
-                      : "Enable with limit"}
+                    ? localize(tr, "Update monthly limit", "Aylık limiti değiştir")
+                    : localize(tr, "Enable with limit", "Limitle etkinleştir")}
                 </button>
               </>
             )}
@@ -538,7 +562,7 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
                   )
                 }
               >
-                {tr ? "Geçişi kapat ve limiti kaldır" : "Disable fallback and remove limit"}
+                {localize(tr, "Disable fallback and remove limit", "Geçişi kapat ve limiti kaldır")}
               </button>
             )}
           </div>
@@ -546,28 +570,34 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
       )}
       {intent && (
         <div className="spend-review">
-          <h3>{tr ? "Değişikliği inceleyin" : "Review change"}</h3>
+          <h3>{localize(tr, "Review change", "Değişikliği inceleyin")}</h3>
           <p id="review-amount">
             {user.email} · {describe(data)} → {describe(intent.preview)}
           </p>
           <div id="review-effect">
             {stale && (
               <p role="alert">
-                {tr
-                  ? "Önizleme artık geçerli değil. Vazgeçip yeniden inceleyin."
-                  : "This preview is no longer valid. Cancel and review again."}
+                {localize(
+                  tr,
+                  "This preview is no longer valid. Cancel and review again.",
+                  "Önizleme artık geçerli değil. Vazgeçip yeniden inceleyin.",
+                )}
               </p>
             )}
             <p>
-              {tr
-                ? "Onayladığınızda hemen uygulanır. Harcanan ve bekleyen tutarlar korunur."
-                : "Applies on confirmation. Spent and pending amounts stay recorded."}
+              {localize(
+                tr,
+                "Applies on confirmation. Spent and pending amounts stay recorded.",
+                "Onayladığınızda hemen uygulanır. Harcanan ve bekleyen tutarlar korunur.",
+              )}
             </p>
             {intent.change.control === "extra" && intent.change.enabled && (
               <p>
-                {tr
-                  ? "Satın alınmış bakiyeden harcamaya izin verir. Otomatik yüklemeyi açmaz."
-                  : "Allows spending from the purchased balance. Auto-recharge remains separate."}
+                {localize(
+                  tr,
+                  "Allows spending from the purchased balance. Auto-recharge remains separate.",
+                  "Satın alınmış bakiyeden harcamaya izin verir. Otomatik yüklemeyi açmaz.",
+                )}
               </p>
             )}
             {intent.change.control !== "extra" &&
@@ -580,27 +610,19 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
               (intent.change.control === "daily" ? intent.preview.daily : intent.preview.monthly)
                 .remaining === 0 && (
                 <p>
-                  {tr
-                    ? "Kalan limit sıfır. Bu limite bağlı yeni harcamalar durur."
-                    : "No limit remains. New spending under this cap will stop."}
+                  {localize(
+                    tr,
+                    "No limit remains. New spending under this cap will stop.",
+                    "Kalan limit sıfır. Bu limite bağlı yeni harcamalar durur.",
+                  )}
                 </p>
               )}
             <p>
-              {extra} ·{" "}
-              {intent.preview.extraReason
-                ? blocks[intent.preview.extraReason][tr ? 1 : 0]
-                : intent.preview.extra
-                  ? on
-                  : off}
+              {extra} · {selection(intent.preview.extraReason, intent.preview.extra)}
             </p>
             {(data.plan === "Free" || data.fallback) && (
               <p>
-                {fallback} ·{" "}
-                {intent.preview.fallbackReason
-                  ? blocks[intent.preview.fallbackReason][tr ? 1 : 0]
-                  : intent.preview.fallback
-                    ? on
-                    : off}
+                {fallback} · {selection(intent.preview.fallbackReason, intent.preview.fallback)}
               </p>
             )}
           </div>
@@ -611,7 +633,7 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
               aria-describedby="review-amount review-effect"
               onClick={cancel}
             >
-              {tr ? "Vazgeç" : "Cancel"}
+              {localize(tr, "Cancel", "Vazgeç")}
             </button>
             <button
               type="button"
@@ -620,7 +642,7 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
               aria-describedby="review-amount review-effect"
               onClick={() => void save()}
             >
-              {tr ? "Değişikliği onayla" : "Confirm change"}
+              {localize(tr, "Confirm change", "Değişikliği onayla")}
             </button>
           </div>
         </div>

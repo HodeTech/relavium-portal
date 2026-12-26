@@ -127,7 +127,7 @@ CREATE FUNCTION metering.entries(target uuid,sid text) RETURNS SETOF metering.jo
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  PERFORM metering.desk(target,sid);
- RETURN QUERY SELECT * FROM metering.journal WHERE scope=target ORDER BY sequence;
+ RETURN QUERY SELECT scope,sequence,body,result FROM metering.journal WHERE scope=target ORDER BY sequence ASC;
 END
 $$;
 CREATE FUNCTION metering.write_entry(target uuid,sid text,ordinal integer,item text,effect text)

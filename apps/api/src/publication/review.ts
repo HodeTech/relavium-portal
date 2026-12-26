@@ -83,9 +83,7 @@ export function constrain(before: Technical, limit: z.infer<typeof cap>) {
   for (const key of limit.disabled) model[key] = false;
   return model;
 }
-export function receive(current: State | undefined, source: Candidate, policy: number): State {
-  const approved = current?.approved ?? null;
-  const changes = differences(approved, source);
+function retainedRestrictions(current: State | undefined, source: Candidate) {
   const withdrawn = new Set(current?.withdrawn);
   const limits = new Map(current?.limits.map((m) => [m.id, m]));
   for (const old of current?.source.models ?? [])
@@ -107,6 +105,12 @@ export function receive(current: State | undefined, source: Candidate, policy: n
     if (retained.context || retained.output || retained.disabled.length)
       limits.set(model.id, retained);
   }
+  return { withdrawn, limits };
+}
+export function receive(current: State | undefined, source: Candidate, policy: number): State {
+  const approved = current?.approved ?? null;
+  const changes = differences(approved, source);
+  const { withdrawn, limits } = retainedRestrictions(current, source);
   const automatic =
     current?.decision?.policy === policy &&
     current.decision.rules === current.rules?.revision &&

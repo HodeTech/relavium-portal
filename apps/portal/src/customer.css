@@ -553,6 +553,8 @@ body:has(> .usage-preview) {
     font-size: 1.05rem;
   }
   & .copy-status {
+    display: block;
+    font-size: smaller;
     min-height: 1lh;
     margin-top: 0.25rem;
     color: var(--accent);

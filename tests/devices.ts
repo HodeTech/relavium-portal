@@ -23,6 +23,14 @@ const issued = z.object({
 });
 const credential = z.object({ access_token: z.string() });
 // Test host. The terminal never receives a browser session.
+async function pollOnce(poll: () => Promise<Response> | Response) {
+  try {
+    return await poll();
+  } catch (err) {
+    if (!(err instanceof Error && err.name === "TimeoutError")) throw err;
+    return undefined;
+  }
+}
 async function waitForDecision(
   poll: () => Promise<Response> | Response,
   wait: (seconds: number) => Promise<void>,
@@ -35,11 +43,8 @@ async function waitForDecision(
   while (delay <= 60 && now() + delay < deadline) {
     await wait(delay);
     if (now() >= deadline) break;
-    let response: Response;
-    try {
-      response = await poll();
-    } catch (err) {
-      if (!(err instanceof Error && err.name === "TimeoutError")) throw err;
+    const response = await pollOnce(poll);
+    if (!response) {
       delay *= 2;
       continue;
     }
@@ -159,7 +164,7 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   const waits: number[] = [];
   let clock = 0;
   const access = await waitForDecision(
-    async () => {
+    () => {
       if (waits.length === 3) throw new DOMException("timeout", "TimeoutError");
       return terminal.poll();
     },
@@ -274,13 +279,14 @@ export async function deviceSuite(db: postgres.Sql, root: postgres.Sql, signals:
   assert.equal(failures, 1);
   let delayed = 0;
   await waitForDecision(
-    async () => {
+    () => {
       delayed++;
       clock += 596;
       throw new DOMException("timeout", "TimeoutError");
     },
-    async (seconds) => {
+    (seconds) => {
       clock += seconds;
+      return Promise.resolve();
     },
     5,
     600,

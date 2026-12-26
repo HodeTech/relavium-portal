@@ -39,8 +39,7 @@ CREATE CONSTRAINT TRIGGER owner_required AFTER INSERT OR UPDATE OR DELETE ON pri
 CREATE FUNCTION valid_permissions(items jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT
 SET search_path=pg_catalog,pg_temp AS $$
  SELECT CASE WHEN jsonb_typeof(items)='array' THEN
-   items <@ '["catalog.review","catalog.publish","support","payment.read","refund","correction",
-    "goodwill","subscription.edit","plan.edit","suspension","campaign.expense","report"]'::jsonb
+   items <@ '["catalog.review","catalog.publish","support","payment.read","refund","correction","goodwill","subscription.edit","plan.edit","suspension","campaign.expense","report"]'::jsonb
    AND jsonb_array_length(items)=(SELECT count(DISTINCT value) FROM jsonb_array_elements(items))
  ELSE false END
 $$;

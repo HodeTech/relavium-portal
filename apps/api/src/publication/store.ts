@@ -183,8 +183,11 @@ export async function moderate(
     sql`select intent=${intent}::jsonb as same,outcome from workforce.reviews where actor=${actor} and operation=${input.operation}`,
   );
   if (prior) {
-    if (!prior.same || prior.outcome === "conflict") return refuse("conflict", 409);
-    return prior.outcome === "allowed" ? reply({ recorded: true, outcome: "allowed" }) : refuse();
+    const replay = () => {
+      if (!prior.same || prior.outcome === "conflict") return refuse("conflict", 409);
+      return prior.outcome === "allowed" ? reply({ recorded: true, outcome: "allowed" }) : refuse();
+    };
+    return replay();
   }
   async function finish(outcome: "allowed" | "denied" | "conflict") {
     await db.execute(

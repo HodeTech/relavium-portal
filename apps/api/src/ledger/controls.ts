@@ -103,6 +103,11 @@ export function allocation(b: Book, a: Attempt) {
   requireThat(Object.values(sums).reduce((sum, x) => sum + x, 0) === a.actual.provider * 24);
   return { at: a.candidate, ...sums };
 }
+function portfolioAlert(spent: number, target: number) {
+  if (spent > target) return "exceeded";
+  if (spent === target) return "reached";
+  return spent >= target * 0.8 ? "approaching" : "normal";
+}
 export function portfolio(
   sums: Record<"free" | "subscription" | "purchased" | "promotion" | "goodwill", number>,
   now: number,
@@ -113,14 +118,7 @@ export function portfolio(
   for (const value of Object.values(sums)) exact(value);
   const target = 500000000 * 24;
   const projected = exact(Math.round(sums.free * ((end - start) / Math.max(day, now - start))));
-  const alert =
-    sums.free > target
-      ? "exceeded"
-      : sums.free === target
-        ? "reached"
-        : sums.free >= target * 0.8
-          ? "approaching"
-          : "normal";
+  const alert = portfolioAlert(sums.free, target);
   return {
     version: "portfolio-1" as const,
     start,

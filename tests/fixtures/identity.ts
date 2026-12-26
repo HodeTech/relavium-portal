@@ -19,16 +19,13 @@ export function sessionCookie(res: Response, audience: "staff" | "customer") {
 // Local stand-in for rendering. No credentials, sender selection or external delivery.
 function renderSample(mail: LocalMail) {
   const tr = mail.language === "tr";
+  const label = (en: string, turkish: string) => (tr ? turkish : en);
   const locale = tr ? "tr-TR" : "en-US";
   if (mail.code !== undefined) {
     const recovery = mail.purpose === "recovery";
     const purpose = recovery
-      ? tr
-        ? "hesap kurtarma kodu"
-        : "account recovery code"
-      : tr
-        ? "giriş kodu"
-        : "sign-in code";
+      ? label("account recovery code", "hesap kurtarma kodu")
+      : label("sign-in code", "giriş kodu");
     const subject = `Relavium Access ${purpose}`;
     const body = tr
       ? `${subject}: ${mail.code}. ${mail.validMinutes} dakika geçerlidir. Bu kod CLI cihazınızı bağlamaz. Kimseyle paylaşmayın.`
@@ -37,12 +34,8 @@ function renderSample(mail: LocalMail) {
   }
   const subject =
     mail.purpose === "device-connected"
-      ? tr
-        ? "CLI cihazı bağlandı"
-        : "CLI device connected"
-      : tr
-        ? "CLI bağlantısı kesildi"
-        : "CLI device disconnected";
+      ? label("CLI device connected", "CLI cihazı bağlandı")
+      : label("CLI device disconnected", "CLI bağlantısı kesildi");
   const body = `${subject} · ${mail.label} · ${mail.deviceRef}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`;
   return { ...mail, locale, subject, body };
 }
