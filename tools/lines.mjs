@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { SourceMapConsumer } from "source-map-js";
 
 const workspace = /^(?:apps|packages)\/[\w-]+\/src\/(?:[\w-]+\/)*[\w-]+\.tsx?$/;
+const tool = /^tools\/[\w-]+\.mjs$/;
 export function record(files, path, line, runs) {
-  if (!workspace.test(path)) return;
+  if (!workspace.test(path) && !tool.test(path)) return;
   if (!files.has(path)) files.set(path, new Map());
   const lines = files.get(path);
   assert.ok(Number.isSafeInteger(line) && line > 0 && Number.isSafeInteger(runs) && runs >= 0);
@@ -64,6 +66,23 @@ export function counter(functions) {
     while (active.length && active.at(-1).endOffset <= offset) active.pop();
     return active.at(-1)?.count ?? 0;
   };
+}
+
+// Node reports UTF-16 offsets for the untransformed .mjs files. Ignore bundled
+// dependencies and transformed TypeScript. Never open a path from the profile.
+export function nodeLines(files, entry, file, source) {
+  assert.ok(tool.test(file) && entry.url === pathToFileURL(file).href);
+  const script = entry.functions[0].ranges[0];
+  assert.equal(script.startOffset, 0);
+  assert.equal(script.endOffset, source.length, "Node script length mismatch");
+  const count = counter(entry.functions);
+  let start = 0;
+  for (const [index, line] of source.split("\n").entries()) {
+    const text = line.trimStart();
+    if (text && !text.startsWith("//") && !/^[}\]),;]+$/.test(text))
+      record(files, file, index + 1, count(start + line.length - text.length));
+    start += line.length + 1;
+  }
 }
 
 export function writeReport(part, files) {

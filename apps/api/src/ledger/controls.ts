@@ -70,8 +70,7 @@ export function intervene(b: Book, c: Input<"isolate" | "release">, at: number) 
   for (const ref of c.evidence) {
     const a = b.attempts.get(ref);
     requireThat(
-      a &&
-        a.request.series === c.loop &&
+      a?.request.series === c.loop &&
         a.candidate !== undefined &&
         a.candidate >= today &&
         (a.status === "sent" || a.status === "settled"),

@@ -31,10 +31,11 @@ import { checkBrowser } from "./boundaries.mjs";
 import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
 
-const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, ...isolated } = process.env;
+const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, NODE_V8_COVERAGE, ...isolated } = process.env;
 const { socket } = environment(isolated);
 // Build private workspaces only in memory. They never enter either release directory.
 const reports = process.argv[2] === "--measure";
+assert.equal(NODE_V8_COVERAGE, reports ? resolve(socket, "node") : undefined);
 const chunks = new Map();
 const covered = new Map();
 async function compile(name) {
@@ -877,8 +878,7 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
     const start = await cli({ action: "start", client_id, label, version: "pilot-2" });
     assert.equal(start.status, 200);
     const { user_code, device_code, challenge, verification_uri } = await start.json();
-    await checkpoint(page);
-    await page.goto(verification_uri);
+    await navigate(page, verification_uri);
     await heading(ready);
     if (mode === "delayed") {
       await checkLoginDuringOutage(user_code);
@@ -1369,7 +1369,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await reload(page);
     await heading(t("Get started", "Başlangıç"));
     assert.equal(priorView.safeParse(await readAccount()).success, false);
-    await page.goto(`${portal}/account#billing`);
+    await navigate(page, `${portal}/account#billing`);
     await heading(t("Billing", "Faturalandırma"));
     if (!tr) await button("Dark theme").click();
     const commitSettings = async (target = page) => {
@@ -1606,6 +1606,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await button(t("Check payment status", "Ödeme durumunu kontrol et")).waitFor();
     assert.equal(rail.sent.size, 1);
     const id = [...rail.sent.keys()][0];
+    assert(typeof id === "string" && id.length > 0);
     rail.event(id, "paid", Date.now());
 
     await button(t("Check payment status", "Ödeme durumunu kontrol et")).tap();
@@ -1622,10 +1623,10 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await saveProfile();
     await page.getByText(t("Profile saved.", "Profil kaydedildi."), { exact: true }).waitFor();
     assert.equal(notice.language, t("en", "tr"));
-    await page.goto(`${portal}/account#receipt=invalid`);
+    await navigate(page, `${portal}/account#receipt=invalid`);
     await page.getByText(t(/Could not open the document/, /Belge açılamadı/)).waitFor();
     assert.equal(new URL(page.url()).hash, "#billing");
-    await page.goto(notice.link);
+    await navigate(page, notice.link);
     await dialog.getByText("Sample Company", { exact: false }).waitFor();
     const transfer = page.waitForEvent("download");
     await button(t("Download document", "Belgeyi indir")).click();
@@ -1690,6 +1691,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await dialog.locator("button.primary").press("Enter");
     await pending.waitFor();
     const order = [...rail.sent.keys()][2];
+    assert(typeof order === "string" && order.length > 0);
     assert.equal(rail.sent.get(order).total, 20000);
     rail.event(order, "paid", Date.now());
     await verifyInventory();
@@ -1701,7 +1703,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await button(t("Open invoice", "Faturayı aç")).waitFor();
     await verifyPaidInventory(readAccount);
     await service.deliver(scope);
-    await page.goto(rail.notices.get(`${scope}/${order}`).link);
+    await navigate(page, rail.notices.get(`${scope}/${order}`).link);
     await dialog.getByText("New Example", { exact: false }).waitFor();
     const invoiceFile = page.waitForEvent("download");
     await button(t("Download document", "Belgeyi indir")).click();
@@ -1724,7 +1726,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       } finally {
         await cache.close();
       }
-      await page.goto(`${portal}/account#billing`);
+      await navigate(page, `${portal}/account#billing`);
       await page
         .getByText(t(/Plan purchases and auto-recharge/, /Aboneliğiniz incelenirken/))
         .waitFor();
@@ -1733,7 +1735,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await button(t("Explore plans", "Planları incele")).click();
       await review.waitFor();
       assert(await review.isDisabled());
-      await page.goto(rail.notices.get(`${scope}/${order}`).link);
+      await navigate(page, rail.notices.get(`${scope}/${order}`).link);
       await dialog.waitFor();
     }
     // A document already displayed must still require a fresh download check.
@@ -1746,12 +1748,17 @@ async function checkoutBrowser(browser, width, routed, tr) {
   }
 }
 
-// Save measured lines before reload. Let Chromium reset the script list for
+// Save measured lines before navigation. Let Chromium reset the script list for
 // each new document so an unloaded version cannot be mapped onto its successor.
 async function checkpoint(page) {
   if (!reports) return;
   await collect(page);
   await page.coverage.startJSCoverage();
+}
+// A receipt link can drop the language query and load a fresh document.
+async function navigate(page, url) {
+  await checkpoint(page);
+  await page.goto(url);
 }
 async function reload(page) {
   await checkpoint(page);

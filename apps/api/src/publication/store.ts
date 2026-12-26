@@ -201,8 +201,7 @@ export async function moderate(
     return finish("denied");
   const current = (await head(db))?.current;
   if (
-    !current ||
-    input.version !== current.version ||
+    input.version !== current?.version ||
     input.source !== current.source.revision ||
     input.revision !== policy
   )

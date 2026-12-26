@@ -37,8 +37,10 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run coverage
           test -s coverage/lcov.info
-          awk -F: '/^LF:/{total+=$2} /^LH:/{hit+=$2}
-            END {if (!total) exit 1; printf "Measured workspace lines · %d/%d (%.2f%%)\n", hit, total, 100*hit/total}' \
+          awk -F: '/^SF:/{group=($2 ~ /^tools\// ? "Node tools" : "Workspace")}
+            /^LF:/{total[group]+=$2} /^LH:/{hit[group]+=$2}
+            END {if (!total["Workspace"] || !total["Node tools"]) exit 1
+              for (g in total) printf "%s · %d/%d measured lines (%.2f%%)\n\n", g, hit[g], total[g], 100*hit[g]/total[g]}' \
             coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
       # Switch only after provisioning the analysis secret and disabling automatic analysis.
       - name: Import LCOV and check the quality gate

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { restore, verifyRecoveryGuards } from "./restore.mjs";
@@ -137,6 +137,11 @@ async function withWriter(bin, dir, test, ...args) {
   if (failure) throw failure;
 }
 function collectReports(...names) {
+  cpSync(join(work, "node"), join(reports, "node"), {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+  });
   for (const name of names) {
     const dir = join(reports, name);
     mkdirSync(dir);
@@ -166,6 +171,7 @@ function browser(file, ...args) {
       env: {
         ...env,
         PLAYWRIGHT_BROWSERS_PATH: browsers,
+        ...(reports ? { NODE_V8_COVERAGE: join(work, "node") } : {}),
         ...(process.env.PORTAL_BROWSER === "chrome" ? { PORTAL_BROWSER: "chrome" } : {}),
       },
       stdio: "inherit",

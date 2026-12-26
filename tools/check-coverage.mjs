@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { browserLines, counter, merge, report } from "./lines.mjs";
+import { pathToFileURL } from "node:url";
+import { browserLines, counter, merge, nodeLines, report } from "./lines.mjs";
 
 const sources = new Map();
 const file = "apps/api/src/main.ts";
@@ -66,4 +67,28 @@ assert.throws(
   () => browserLines(browser, { source: "stale", functions }, chunk, resolve("apps/portal")),
   /Unexpected private script/,
 );
-console.log("Coverage merge, invalid reports and browser source mapping passed");
+const tool = "tools/lines.mjs";
+const node = new Map();
+const entry = {
+  url: pathToFileURL(tool).href,
+  functions: [
+    {
+      ranges: [
+        { startOffset: 0, endOffset: 13, count: 1 },
+        { startOffset: 11, endOffset: 12, count: 0 },
+      ],
+    },
+  ],
+};
+const text = "// 🌍\n\nx\n  y\n";
+nodeLines(node, entry, tool, text);
+assert.deepEqual(
+  [...node.get(tool)],
+  [
+    [3, 1],
+    [4, 0],
+  ],
+);
+assert.throws(() => nodeLines(node, entry, tool, text.trim()), /length mismatch/);
+assert.throws(() => nodeLines(node, entry, "tools/browser.mjs", text));
+console.log("Coverage merge, invalid reports, Node and browser source mapping passed");
