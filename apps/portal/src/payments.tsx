@@ -162,11 +162,17 @@ export function Review({
               : localize(tr, "Allowances refresh monthly.", "Kullanım hakkı aylıktır.")}
           </p>
           <p>
-            {localize(
-              tr,
-              "The plan starts on payment verification. Estimated renewal if activated now",
-              "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
-            )}{" "}
+            {q.cycle?.kind === "change"
+              ? localize(
+                  tr,
+                  "After verification, the term starts from the payment date. Estimated renewal if paid now",
+                  "Doğrulama sonrası dönem ödeme tarihinden başlar. Şimdi ödenirse tahmini yenileme",
+                )
+              : localize(
+                  tr,
+                  "The plan starts on payment verification. Estimated renewal if activated now",
+                  "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
+                )}{" "}
             · {when(renewalTime(q, q.item.months), tr)} · {usd(charge(q.item, q.taxBps).total, tr)}{" "}
             {q.item.months === 12
               ? localize(tr, "annually", "yıllık")
@@ -911,13 +917,16 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
   const hosted = !!data.primary && data.hosted?.includes(data.primary);
   return (
     <>
-      {data.subscription && !data.subscription.active && !data.subscription.cancelled && (
-        <p role="alert">
-          {tr
-            ? "Yenileme duraklatıldı. Planlar sayfasında yeniden onaylayın."
-            : "Renewal paused. Confirm again in Plans."}
-        </p>
-      )}
+      {data.subscription &&
+        !data.retryUntil &&
+        !data.subscription.active &&
+        !data.subscription.cancelled && (
+          <p role="alert">
+            {tr
+              ? "Yenileme duraklatıldı. Planlar sayfasında yeniden onaylayın."
+              : "Renewal paused. Confirm again in Plans."}
+          </p>
+        )}
       {data.renewal && (!data.subscription || data.subscription.active) && (
         <section className="row between">
           <b>

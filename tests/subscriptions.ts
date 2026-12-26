@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import { day } from "../apps/api/src/ledger/model.ts";
 import { anniversary, windows } from "../apps/api/src/ledger/windows.ts";
+import { serviceDue } from "../apps/worker/src/subscriptions.ts";
 import { type Subscription, transfer } from "../packages/contracts/src/checkout.ts";
 import { fixture, type Setup } from "./checkout.ts";
 import { request } from "./fixtures/ledger.ts";
 
+async function unattended(l: Lab) {
+  await l.pay(plus);
+  const end = anniversary(l.clock(), 1);
+  await l.submit({ kind: "cancel", end });
+  l.advance(end - l.clock());
+  const result = await serviceDue(l.scope, l.service);
+  assert.equal(result.order, undefined);
+  assert.equal(result.reminded, false);
+  assert.equal((await l.usage.inspect(l.scope)).term?.plan, "Free");
+}
 function examples() {
   const b = {
     value: 2000,
@@ -123,7 +134,7 @@ async function recovery(l: Lab) {
   await submit({ kind: "backup", method: backup });
   await submit({ kind: "recharge", taxBps: 0, rule: { threshold: 500, cap: 1000, cents: 500 } });
   l.advance(25 * day);
-  assert(await service.reminder(scope));
+  assert((await serviceDue(scope, service)).reminded);
   l.advance(3 * day);
   const ids = await Promise.all([service.renew(scope), service.renew(scope)]);
   assert.equal(ids.filter(Boolean).length, 1);
@@ -207,6 +218,22 @@ async function authorization(l: Lab) {
   l.advance(anniversary(clock(), 12) - clock());
   assert.equal(await service.renew(scope), undefined);
 }
+async function stopPending(l: Lab) {
+  await l.pay(plus);
+  const end = (await l.read()).renewal;
+  assert(end);
+  l.advance(end - l.clock());
+  const id = await l.service.renew(l.scope);
+  assert(id);
+  l.advance(2 * day);
+  l.rail.event(id, "paid", l.clock());
+  l.advance(2 * day);
+  await l.submit({ kind: "cancel", end });
+  assert.equal(await l.service.poll(l.scope, id), "paid");
+  assert.equal((await l.read()).subscription?.cancelled, true);
+  l.advance(31 * day);
+  assert.equal(await l.service.renew(l.scope), undefined);
+}
 async function deactivation(l: Lab, { root }: Setup) {
   const { scope, service, clock, rail } = l;
   const q = await l.order(plus);
@@ -223,10 +250,12 @@ async function deactivation(l: Lab, { root }: Setup) {
 export async function subscriptions(setup: Setup) {
   examples();
   for (const [name, test] of [
+    ["absent", unattended],
     ["switcher", transfers],
     ["retrying", recovery],
     ["delayedlookup", late],
     ["reentry", deactivation],
+    ["stoppending", stopPending],
     ["authoritycheck", authorization],
   ] as const) {
     const l = await fixture(setup, name);

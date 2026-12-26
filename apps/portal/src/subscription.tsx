@@ -143,9 +143,13 @@ export function Schedule({
       )}
       {!sub.active && !cancelled && (
         <p role="alert">
-          {tr
-            ? "Yenileme için ödeme ayarlarını kontrol edip tutarı tekrar onaylayın."
-            : "Check billing and confirm the renewal amount again."}
+          {data.retryUntil
+            ? tr
+              ? "Yenileme izni sona erdi. Yeni bir plan almadan önce yenilemeyi kapatın."
+              : "Renewal authorization ended. Cancel recovery before making a new purchase."
+            : tr
+              ? "Yenileme için ödeme ayarlarını kontrol edip tutarı tekrar onaylayın."
+              : "Check billing and confirm the renewal amount again."}
         </p>
       )}
       <div className="row">

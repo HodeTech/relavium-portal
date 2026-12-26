@@ -114,7 +114,12 @@ export function scheduleChange(
     c = s.contract,
     t = book.paused?.term ?? current(book);
   if (op.kind === "cancel" && c && t.plan === "Free" && !book.paused) {
-    requireThat(!ctx.merchant && lifecycle(book, s, now).retryUntil && op.end === s.paidTerm?.end);
+    requireThat(
+      !ctx.merchant &&
+        s.cancelled !== c.term &&
+        c.term === s.paidTerm?.id &&
+        op.end === s.paidTerm.end,
+    );
     s.cancelled = c.term;
     s.mandate = null;
     s.recharge = null;

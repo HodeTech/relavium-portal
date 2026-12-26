@@ -1700,7 +1700,8 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await page.locator(".owner").getByText(/Plus/).waitFor();
     const upgrade = button(t("Upgrade now", "Şimdi yükselt")).first();
-    await upgrade.press("Enter");
+    await button(t("Annual", "Yıllık")).tap();
+    await upgrade.click();
     await dialog.getByText(t("Transfer credit", "Aktarılan değer")).waitFor();
     await fits();
     await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
