@@ -1,0 +1,740 @@
+import type { AccountView, Language } from "@portal/contracts/access";
+import {
+  type Billing,
+  billing,
+  countries,
+  currency,
+  prices,
+  shortcuts,
+} from "@portal/contracts/checkout";
+import { viewTimer } from "@portal/ui/private";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type Actions,
+  type Command,
+  cents,
+  country,
+  localize,
+  Price,
+  planTerms,
+  usd,
+} from "./checkout-ui.tsx";
+import { money } from "./limits.tsx";
+import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
+import type { Area, Workspace } from "./portal.tsx";
+import "./commerce.css";
+
+type Props = Readonly<{
+  user: AccountView;
+  state: Workspace;
+  area: "plans" | "billing";
+  clearLocator: () => string | null | undefined;
+  navigate: (id: Area) => void;
+  preferences: (lang: Language, code: string) => void;
+}>;
+function changeKey(current: Billing) {
+  return [
+    current.revision,
+    current.taxBps,
+    current.primary,
+    current.profileEligible,
+    current.termPaused,
+    current.reason === "tax" || current.reason === "reapprove" ? current.reason : "",
+    current.committed,
+    current.pending,
+    current.period,
+  ].join("/");
+}
+function paymentNote(result: Billing["history"][number], tr: boolean) {
+  const status = result.status;
+  if (status === "review") return tr ? "Ödeme incelemede." : "Payment under review.";
+  if (result.refunded) return tr ? "Ödeme iade edildi." : "Payment refunded.";
+  const notes = {
+    paid: localize(tr, "Payment confirmed.", "Ödeme onaylandı."),
+    declined: localize(
+      tr,
+      "Payment declined. No charge. Check your payment method.",
+      "Ödeme reddedildi. Tutar alınmadı. Ödeme yönteminizi kontrol edin.",
+    ),
+    cancelled: localize(tr, "Payment cancelled. No charge.", "Ödeme iptal edildi. Tutar alınmadı."),
+    pending: "",
+  };
+  const note = notes[status];
+  return note ? `${note} · ${usd(result.total, tr)}` : "";
+}
+function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
+  const labels = {
+    fund: tr ? "Bakiye" : "Balance",
+    profile: tr ? "Profil" : "Profile",
+    methods: tr ? "Yöntemler" : "Methods",
+    auto: tr ? "Otomatik yükleme" : "Recharge",
+    history: tr ? "Geçmiş" : "History",
+  };
+  return (
+    <nav
+      className="row shortcuts"
+      aria-label={tr ? "Faturalandırma bölümleri" : "Billing sections"}
+    >
+      {Object.entries(labels).map(([id, label]) => (
+        <button
+          key={id}
+          className="text-button"
+          aria-controls={`billing-${id}`}
+          type="button"
+          onClick={() => {
+            const title = document.getElementById(`billing-${id}`);
+            title?.focus({ preventScroll: true });
+            title?.scrollIntoView({ block: "start" });
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+function Plans({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
+  const [annual, setAnnual] = useState(false);
+  return (
+    <section className="panel stack">
+      <div className="row between">
+        <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
+        <div className="row">
+          {[false, true].map((y) => (
+            <button
+              type="button"
+              key={String(y)}
+              aria-pressed={y === annual}
+              onClick={() => setAnnual(y)}
+            >
+              {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p>
+        {localize(
+          tr,
+          "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax.",
+          "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
+        )}
+      </p>
+      {annual && (
+        <p>
+          {localize(
+            tr,
+            "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
+            "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir.",
+          )}
+        </p>
+      )}
+      <div>
+        {(Object.keys(prices) as (keyof typeof prices)[]).map((plan) => {
+          const value = prices[plan] * (annual ? 10 : 1);
+          return (
+            <div className="checkout-row" key={plan}>
+              <div>
+                <h3>{plan}</h3>
+                <small>{planTerms(plan, tr)}</small>
+              </div>
+              <div>
+                <Price data={data} tr={tr} value={value} />
+                <small>
+                  {annual ? localize(tr, "Per year", "Yıllık") : localize(tr, "Per month", "Aylık")}
+                </small>
+              </div>
+              <button
+                type="button"
+                disabled={blocked || busy}
+                onClick={() =>
+                  void run({
+                    kind: "preview",
+                    item: { kind: "subscription", plan, months: annual ? 12 : 1 },
+                  })
+                }
+              >
+                {tr ? `${plan} planını incele` : `Review ${plan}`}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
+  const [amount, setAmount] = useState("10");
+  const value = cents(amount, tr);
+  const valid = value >= 500 && value <= 20000;
+  return (
+    <section className="panel stack">
+      <h2 id="billing-fund" tabIndex={-1}>
+        {tr ? "Bakiye yükle" : "Add funds"}
+      </h2>
+      <p>
+        {tr
+          ? "Vergi hariç bakiye, Free planında da kalır. Yükleme, Ek Kullanımı veya otomatik yüklemeyi açmaz."
+          : "Amounts exclude tax. Funds stay available on Free. Adding funds leaves Extra Usage and auto-recharge unchanged."}
+      </p>
+      <div className="row options">
+        {shortcuts.map((n) => (
+          <button
+            key={n}
+            type="button"
+            aria-pressed={n === value}
+            onClick={() => setAmount(String(n / 100))}
+          >
+            {usd(n, tr)}
+            {n === 1000 && <small>{tr ? "Önerilen" : "Suggested"}</small>}
+          </button>
+        ))}
+      </div>
+      <div className="row between">
+        <label>
+          {tr ? "Yükleme tutarı" : "Top-up amount"} (5–200 USD)
+          <input
+            inputMode="decimal"
+            maxLength={6}
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            aria-invalid={!valid}
+            aria-describedby={!valid ? "amount-error" : undefined}
+          />
+        </label>
+        {valid ? (
+          <Price data={data} tr={tr} value={value} />
+        ) : (
+          <span role="alert" id="amount-error">
+            {tr
+              ? "5 ile 200 USD arasında bir tutar girin. Ondalık ayırıcı virgüldür."
+              : "Enter 5 to 200 USD. Use a decimal point."}
+          </span>
+        )}
+        <button
+          type="button"
+          className="primary"
+          disabled={blocked || busy || !valid}
+          onClick={() => void run({ kind: "preview", item: { kind: "manual", cents: value } })}
+        >
+          {tr ? "Yüklemeyi incele" : "Review top-up"}
+        </button>
+      </div>
+    </section>
+  );
+}
+type Failure = "document" | "refresh" | "command";
+function failureText(reason: Failure, tr: boolean) {
+  if (reason === "document")
+    return localize(
+      tr,
+      "Could not open the document. Check the link and account access.",
+      "Belge açılamadı. Bağlantıyı ve hesap erişiminizi kontrol edin.",
+    );
+  if (reason === "refresh")
+    return localize(
+      tr,
+      "Showing the last details. The latest status is unavailable.",
+      "Son bilgiler gösteriliyor. Güncel durum alınamadı.",
+    );
+  return localize(
+    tr,
+    "The result was not confirmed. Check the status before trying again.",
+    "İşlem sonucu doğrulanamadı. Tekrar denemeden önce durumu kontrol edin.",
+  );
+}
+
+function PendingPayment({
+  data,
+  tr,
+  checked,
+  busy,
+  restricted,
+  run,
+}: Actions & Readonly<{ checked: boolean }>) {
+  return (
+    <>
+      <output aria-atomic="true">
+        {data.inFlight && (
+          <span>
+            {checked
+              ? localize(tr, "Payment still pending.", "Ödeme hâlâ beklemede.")
+              : paymentNote(data.inFlight, tr) ||
+                localize(tr, "Awaiting confirmation.", "Ödeme bekleniyor.")}{" "}
+            {usd(data.inFlight.total, tr)} ·{" "}
+            {localize(
+              tr,
+              "Wait for confirmation before making another payment.",
+              "Sonuç kesinleşene kadar tekrar ödeme yapmayın.",
+            )}
+          </span>
+        )}
+      </output>
+      {data.inFlight && (
+        <section className="panel stack">
+          <h2>
+            {data.inFlight.status === "review"
+              ? localize(tr, "Payment under review", "Ödeme incelemede")
+              : localize(tr, "Payment pending", "Ödeme kontrol ediliyor")}
+          </h2>
+          <small>
+            {itemName(data.inFlight.item, tr)} ·{" "}
+            <time dateTime={new Date(data.inFlight.created).toISOString()}>
+              {new Date(data.inFlight.created).toLocaleString(tr ? "tr-TR" : "en-US", {
+                dateStyle: "medium",
+                timeStyle: "long",
+              })}
+            </time>
+          </small>
+          {data.continuation && !restricted && !busy && !data.dispute && (
+            <a href={data.continuation} rel="noreferrer noopener" referrerPolicy="no-referrer">
+              {localize(tr, "Continue to test checkout", "Deneme ödemesine devam et")}
+            </a>
+          )}
+          <button type="button" disabled={busy} onClick={() => void run({ kind: "status" })}>
+            {localize(tr, "Check payment status", "Ödeme durumunu kontrol et")}
+          </button>
+        </section>
+      )}
+    </>
+  );
+}
+function BillingMessages({
+  data,
+  tr,
+  busy,
+  run,
+  failure,
+  verify,
+  mismatch,
+  changed,
+  stale,
+  submitted,
+  plans,
+  navigate,
+  refresh,
+}: Actions &
+  Readonly<{
+    failure: Failure | undefined;
+    verify: boolean;
+    mismatch: boolean;
+    changed: boolean;
+    stale: boolean;
+    submitted: string | undefined;
+    plans: boolean;
+    navigate: Props["navigate"];
+    refresh: Workspace["refresh"];
+  }>) {
+  const result = data.history.find((r) => r.order === submitted);
+  const outcome = result && paymentNote(result, tr);
+  return (
+    <>
+      {failure && (
+        <div role="alert">
+          {failureText(failure, tr)}
+          <button type="button" disabled={busy} onClick={() => void run({ kind: "status" })}>
+            {localize(tr, "Refresh status", "Durumu yenile")}
+          </button>
+        </div>
+      )}
+      {verify && (
+        <output>
+          {localize(
+            tr,
+            "Verify your account before changing billing settings. You can still revoke existing permissions.",
+            "Ödeme ayarlarını değiştirmek için önce hesabınızı doğrulayın. Mevcut izinleri kaldırabilirsiniz.",
+          )}
+        </output>
+      )}
+      {mismatch && (
+        <p role="alert">
+          {localize(
+            tr,
+            "Recipient details differ from the payment provider. Restore your verified billing profile.",
+            "Alıcı bilgileri ödeme hizmetiyle eşleşmiyor. Doğrulanmış fatura profilini geri yükleyin.",
+          )}
+          {plans && (
+            <button type="button" onClick={() => navigate("billing")}>
+              {localize(tr, "Check profile", "Profili kontrol et")}
+            </button>
+          )}
+        </p>
+      )}
+      {changed && (
+        <output>
+          {localize(
+            tr,
+            "Billing details changed. Review them again before continuing.",
+            "Ödeme bilgileri değişti. Devam etmeden önce tekrar inceleyin.",
+          )}
+        </output>
+      )}
+      {stale && (
+        <div className="row">
+          <output>
+            {localize(tr, "Refreshing plan and balance.", "Plan ve bakiye güncelleniyor.")}
+          </output>
+          <button type="button" disabled={busy} onClick={() => void refresh()}>
+            {localize(tr, "Refresh account", "Hesabı yenile")}
+          </button>
+        </div>
+      )}
+      {outcome &&
+        (result.status === "declined" || result.status === "cancelled" ? (
+          <p role="alert">{outcome}</p>
+        ) : (
+          <output>{outcome}</output>
+        ))}
+      {data.dispute && (
+        <div role="alert">
+          {localize(
+            tr,
+            "Conflicting payment records are under review. New charges are paused.",
+            "Çelişen ödeme bilgileri inceleniyor. Yeni tahsilatlar durduruldu.",
+          )}
+        </div>
+      )}
+      {data.termPaused && (
+        <output>
+          {localize(
+            tr,
+            "Plan purchases and auto-recharge are paused during your subscription review. Manual top-ups remain available.",
+            "Aboneliğiniz incelenirken yeni planlar ve otomatik yükleme bekletilir. Manuel yükleme yapabilirsiniz.",
+          )}
+        </output>
+      )}
+    </>
+  );
+}
+function CurrencySelector({
+  user,
+  data,
+  lang,
+  disabled,
+  preferences,
+}: Pick<Props, "user" | "preferences"> &
+  Readonly<{ data: Billing; lang: Language; disabled: boolean }>) {
+  const tr = lang === "tr";
+  return (
+    <div className="row between">
+      <span className="simulation">
+        {tr ? "Deneme ödemesi · Gerçek tahsilat yapılmaz" : "Test checkout · No real charge"}
+      </span>
+      <label>
+        {tr ? "Gösterim para birimi" : "Display currency"}{" "}
+        <select
+          disabled={disabled}
+          value={user.followCountry ? "" : user.currency}
+          onChange={(e) => preferences(lang, e.target.value)}
+        >
+          <option value="">
+            {tr ? "Fatura ülkesine göre" : "By billing country"}
+            {data.profile && ` (${country(data.profile.country, tr)})`} ·{" "}
+            {data.profile ? countries[data.profile.country] : user.currency}
+          </option>
+          {currency.options.map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+export function Commerce({ user, state, area, navigate, preferences, clearLocator }: Props) {
+  const { refresh, busy, lang } = state,
+    tr = lang === "tr";
+  const { scope, revision } = user;
+  const [data, setData] = useState<Billing>();
+  const [loaded, setLoaded] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const [failure, setFailure] = useState<Failure>();
+  const timerStart = useRef<() => number>(() => 0);
+  const reviewRevision = useRef(revision);
+  const poll = useRef(false);
+  const request = useCallback(
+    async (command: Command, expected: number, message = "") => {
+      const result = await refresh(
+        {
+          action: "checkout",
+          scope,
+          revision,
+          expected,
+          version: "checkout-1",
+          operation: crypto.randomUUID(),
+          command,
+        },
+        message,
+        false,
+      );
+      const parsed = billing.safeParse(result);
+      if (!parsed.success || parsed.data.scope !== scope) return;
+      return parsed.data;
+    },
+    [scope, revision, refresh],
+  );
+  const sequence = user.usage?.sequence;
+  const [invalidated, setInvalidated] = useState(false);
+  const [submitted, setSubmitted] = useState<string>();
+  const [checked, setChecked] = useState(false);
+  const pendingOrder = data?.inFlight?.order;
+  useEffect(() => {
+    if (pendingOrder) setSubmitted(pendingOrder);
+  }, [pendingOrder]);
+  const stale = !!data && sequence !== data.sequence;
+  useEffect(() => {
+    if (!stale || busy || state.checking) return;
+    let timer: number | undefined;
+    let cancelled = false;
+    async function update() {
+      const ok = await refresh(undefined, "", true, true);
+      if (!cancelled && ok === false) timer = window.setTimeout(update, 15000);
+    }
+    void update();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [stale, busy, state.checking, refresh]);
+  useEffect(() => {
+    const update = () => setInvalidated(true);
+    window.addEventListener("private-checkout", update);
+    document.addEventListener("visibilitychange", update);
+    const now = Date.now();
+    const bounds = [data?.reset, data?.retryUntil, data?.renewal].filter(
+      (at): at is number => !!at && at > now,
+    );
+    const delay = Math.min(...bounds.map((at) => at - now + 100), data?.inFlight ? 15000 : 300000);
+    const timer = window.setTimeout(() => {
+      poll.current = !!data?.inFlight;
+      update();
+    }, delay);
+    return () => {
+      window.removeEventListener("private-checkout", update);
+      document.removeEventListener("visibilitychange", update);
+      clearTimeout(timer);
+    };
+  }, [data]);
+  useLayoutEffect(() => {
+    if (sequence && revision) setInvalidated(true);
+  }, [sequence, revision]);
+  const [changed, setChanged] = useState(false);
+  const verify = user.sharing === "verify";
+
+  useEffect(() => {
+    if (!invalidated || busy || state.checking || document.hidden) return;
+    setInvalidated(false);
+    const id = clearLocator();
+    if (id === undefined) return; // The new billing mount owns the request.
+    let command: Command = { kind: "read" };
+    if (id !== null) command = { kind: "document", order: id };
+    else if (poll.current && data?.inFlight) command = { kind: "status" };
+    poll.current = false;
+    void request(command, data?.revision ?? 1).then((next) => {
+      if (!next) {
+        setFailure(command.kind === "document" ? "document" : "refresh");
+        setDismissed(true);
+        setLoaded(true);
+        if (command.kind !== "read") setInvalidated(true);
+        return;
+      }
+      const same =
+        data &&
+        changeKey(next) === changeKey(data) &&
+        !next.dispute &&
+        reviewRevision.current === revision;
+      if (data && !same) setChanged(true);
+      reviewRevision.current = revision;
+      if (failure === "refresh") setFailure(undefined);
+      setData(
+        same && id === null ? { ...next, preview: data.preview, document: data.document } : next,
+      );
+      setLoaded(true);
+    });
+  }, [invalidated, busy, state.checking, request, data, revision, clearLocator, failure]);
+  const origin = useRef<HTMLElement | null>(null);
+
+  function close() {
+    const opener = origin.current;
+    const order = data?.document?.quote.id;
+    setDismissed(true);
+    requestAnimationFrame(() => {
+      const target = opener?.isConnected
+        ? opener
+        : order && document.getElementById(`receipt-${order}`);
+      (target || document.querySelector<HTMLElement>("main h1"))?.focus();
+    });
+  }
+  async function run(command: Command, message = "") {
+    setChanged(false);
+    setChecked(false);
+    setFailure(undefined);
+    if (command.kind === "preview") {
+      timerStart.current = viewTimer();
+      reviewRevision.current = revision;
+    }
+    if (command.kind === "confirm") setSubmitted(command.order);
+    if (command.kind !== "status" && command.kind !== "read" && command.kind !== "confirm")
+      setSubmitted(undefined);
+    if (
+      (command.kind === "preview" || command.kind === "document") &&
+      document.activeElement instanceof HTMLElement &&
+      !document.activeElement.closest("dialog")
+    )
+      origin.current = document.activeElement;
+    const next = await request(command, data?.revision ?? 1, message);
+    if (next) {
+      setData(next);
+      setChecked(command.kind === "status" && next.inFlight?.status === "pending");
+      setDismissed(false);
+      if (command.kind === "status" || command.kind === "confirm") {
+        await refresh(undefined, "", true, true);
+      }
+    } else {
+      setFailure(command.kind === "document" ? "document" : "command");
+      setDismissed(true);
+      setLoaded(true);
+      setInvalidated(true);
+    }
+    return next;
+  }
+  if (!data)
+    return loaded && !busy ? (
+      <button type="button" onClick={() => void run({ kind: "status" })}>
+        {tr ? "Ödeme durumunu kontrol et" : "Check payment status"}
+      </button>
+    ) : null;
+  const restricted = verify || stale || failure === "refresh" || invalidated;
+  const props = { data, tr, busy, run, restricted };
+  const mismatch = !!data.profile && !data.profileEligible;
+  const missing = !data.primary || !data.profile;
+  const blocked = restricted || mismatch || missing || !!data.inFlight || data.dispute;
+  const plans = area === "plans";
+  return (
+    <div className="commerce stack">
+      <CurrencySelector
+        user={user}
+        data={data}
+        lang={lang}
+        disabled={busy || invalidated}
+        preferences={preferences}
+      />
+      <BillingMessages
+        {...props}
+        failure={failure}
+        verify={verify}
+        mismatch={mismatch}
+        changed={changed}
+        stale={stale}
+        submitted={submitted}
+        plans={plans}
+        navigate={navigate}
+        refresh={refresh}
+      />
+      <PendingPayment {...props} checked={checked} />
+      {missing && (
+        <p>
+          {localize(
+            tr,
+            "Save your billing profile and add a test method to continue.",
+            "Önce fatura profilinizi kaydedin ve bir deneme ödeme yöntemi ekleyin.",
+          )}{" "}
+          {plans && (
+            <button type="button" onClick={() => navigate("billing")}>
+              {localize(tr, "Set up billing", "Faturalandırmaya git")}
+            </button>
+          )}
+        </p>
+      )}
+      {plans ? (
+        <>
+          <div className="row between">
+            <b>
+              {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
+            </b>
+            <button type="button" onClick={() => navigate("billing")}>
+              {localize(tr, "Manage billing", "Ödemeleri yönet")}
+            </button>
+          </div>
+          {user.plan !== "Free" && (
+            <p>
+              {localize(
+                tr,
+                "You have a subscription. Plan changes are unavailable in this rehearsal.",
+                "Etkin aboneliğiniz var. Bu denemede plan değişikliği kapalı.",
+              )}
+            </p>
+          )}
+          {data.retryUntil && (
+            <p>
+              {localize(
+                tr,
+                "Plan purchases are paused during a renewal retry.",
+                "Yenilemeniz beklerken yeni plan seçilemez.",
+              )}
+            </p>
+          )}
+          <Plans
+            {...props}
+            blocked={blocked || user.plan !== "Free" || data.termPaused || !!data.retryUntil}
+          />
+        </>
+      ) : (
+        <>
+          <div className="row between">
+            <div>
+              <small>
+                {localize(tr, "Available purchased funds", "Kullanılabilir satın alınmış bakiye")}
+              </small>
+              <h2>
+                {stale || !user.usage
+                  ? localize(tr, "Refreshing…", "Güncelleniyor…")
+                  : money(user.usage.balances.purchased, tr)}
+              </h2>
+            </div>
+            <button type="button" onClick={() => navigate("plans")}>
+              {localize(tr, "Explore plans", "Planları incele")}
+            </button>
+          </div>
+          <Shortcuts tr={tr} />
+          <Funding {...props} blocked={blocked} />
+          <BillingControls
+            {...props}
+            key={`${changeKey(data)}/${revision}/${verify}/${failure === "refresh"}`}
+            owner={user.email}
+            plan={user.plan}
+          />
+
+          <History {...props} />
+        </>
+      )}
+      {!dismissed &&
+        !verify &&
+        !stale &&
+        !data.dispute &&
+        data.preview &&
+        reviewRevision.current === revision && (
+          <Review
+            key={data.preview.id}
+            {...props}
+            close={close}
+            owner={user.email}
+            planName={user.plan}
+            quote={data.preview}
+            elapsed={timerStart.current}
+          />
+        )}
+      {!dismissed && data.document && (
+        <Document
+          {...props}
+          recheck={() => {
+            close();
+            setFailure("document");
+            void refresh().then(() => setInvalidated(true));
+          }}
+          revision={revision}
+          close={close}
+          doc={data.document}
+        />
+      )}
+    </div>
+  );
+}

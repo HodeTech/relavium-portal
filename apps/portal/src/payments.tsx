@@ -1,0 +1,966 @@
+import { type Billing, charge, profile, type Quote, recharge } from "@portal/contracts/checkout";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type Actions,
+  type Command,
+  cents,
+  country,
+  localize,
+  Price,
+  planTerms,
+  usd,
+} from "./checkout-ui.tsx";
+
+function when(ms: number, tr: boolean) {
+  return new Date(ms).toLocaleString(tr ? "tr-TR" : "en-US", {
+    dateStyle: "medium",
+    timeStyle: "long",
+  });
+}
+export function itemName(item: Quote["item"], tr: boolean) {
+  if (item.kind === "manual") return tr ? "Bakiye yükleme" : "Balance top-up";
+  if (item.kind === "automatic") return tr ? "Otomatik yükleme" : "Auto-recharge";
+  const period =
+    item.months === 12 ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık");
+  return `${item.plan} · ${period}`;
+}
+function method(id: string, tr: boolean, hosted?: string[]) {
+  if (hosted?.includes(id))
+    return `${tr ? "Güvenli ödeme sayfası" : "Hosted checkout"} · ${id.slice(-6).toUpperCase()}`;
+  return `${tr ? "Deneme" : "Test"} · ${id.slice(-6).toUpperCase()}`;
+}
+function profileLabel(p: Billing["profile"], tr: boolean) {
+  if (!p) return tr ? "Yok" : "None";
+  const kind =
+    p.kind === "business"
+      ? localize(tr, "Business", "İşletme")
+      : localize(tr, "Personal", "Kişisel");
+  return [p.recipient, kind, country(p.country, tr)].join(" · ");
+}
+function breakdown(q: Quote, tr: boolean) {
+  return [
+    [tr ? "Tutar" : "Subtotal", usd(q.principal, tr)],
+    [
+      `${tr ? "Vergi" : "Tax"} (${new Intl.NumberFormat(tr ? "tr-TR" : "en-US", { style: "percent", maximumFractionDigits: 2 }).format(q.taxBps / 10000)})`,
+      usd(q.total - q.principal, tr),
+    ],
+    [tr ? "Toplam" : "Total", usd(q.total, tr)],
+  ] as const;
+}
+type Dialog = Readonly<{ close: () => void }>;
+function Sheet({
+  title,
+  children,
+  close,
+  tr,
+  busy,
+  returnId,
+}: Dialog &
+  Readonly<{ returnId?: string; title: string; children: ReactNode; tr: boolean; busy: boolean }>) {
+  const id = useId();
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog
+      className="payment-sheet"
+      data-return-id={returnId}
+      ref={ref}
+      aria-labelledby={id}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <div className="stack">
+        <div className="row between">
+          <h2 id={id}>{title}</h2>
+          <button type="button" onClick={close} disabled={busy}>
+            {tr ? "Kapat" : "Close"}
+          </button>
+        </div>
+        <output>{busy && (tr ? "İşlem kontrol ediliyor…" : "Checking the result…")}</output>
+        <div aria-busy={busy} className="stack">
+          {children}
+        </div>
+      </div>
+    </dialog>
+  );
+}
+function renewalTime(q: Quote, months: number) {
+  const d = new Date(q.created);
+  const day = d.getUTCDate();
+  d.setUTCMonth(d.getUTCMonth() + months + 1, 0);
+  d.setUTCDate(Math.min(day, d.getUTCDate()));
+  return d.getTime();
+}
+export function Review({
+  elapsed,
+  restricted,
+  quote: q,
+  owner,
+  planName,
+  tr,
+  busy,
+  data,
+  run,
+  close,
+}: Actions & Dialog & { quote: Quote; owner: string; planName: string; elapsed: () => number }) {
+  const lifetime = q.expires - q.created;
+  const [expired, setExpired] = useState(() => elapsed() >= lifetime);
+  useLayoutEffect(() => {
+    const timer = setTimeout(() => setExpired(true), Math.max(0, lifetime - elapsed()));
+    return () => clearTimeout(timer);
+  }, [elapsed, lifetime]);
+
+  return (
+    <Sheet
+      tr={tr}
+      title={localize(tr, "Review payment", "Ödemeyi incele")}
+      busy={busy}
+      close={close}
+    >
+      <div>
+        <h3>{itemName(q.item, tr)}</h3>
+        <p>
+          {owner} · {planName}
+        </p>
+        <p>{profileLabel(q.profile, tr)}</p>
+        <small>{method(q.method, tr, data.hosted)}</small>
+      </div>
+      <div>
+        {breakdown(q, tr)
+          .slice(0, 2)
+          .map(([k, v]) => (
+            <div className="row between" key={k}>
+              <span>{k}</span>
+              {v}
+            </div>
+          ))}
+        <div className="row between sum">
+          <b>{localize(tr, "Due today", "Bugün")}</b>
+          <Price tr={tr} data={data} value={q.total} />
+        </div>
+      </div>
+      <p>
+        {localize(tr, "Today’s USD total includes tax.", "Bugünkü USD toplamına vergi dahildir.")}
+      </p>
+      {q.item.kind === "subscription" ? (
+        <>
+          <small>{planTerms(q.item.plan, tr)}</small>
+          <p>
+            {q.item.months === 12
+              ? localize(
+                  tr,
+                  "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
+                  "10 aylık tutar peşin ödenir. Haklar 12 ay boyunca her ay yenilenir.",
+                )
+              : localize(tr, "Allowances refresh monthly.", "Kullanım hakkı aylıktır.")}
+          </p>
+          <p>
+            {localize(
+              tr,
+              "The plan starts on payment verification. Estimated renewal if activated now",
+              "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
+            )}{" "}
+            · {when(renewalTime(q, q.item.months), tr)} · {usd(q.total, tr)}{" "}
+            {q.item.months === 12
+              ? localize(tr, "annually", "yıllık")
+              : localize(tr, "monthly", "aylık")}
+          </p>
+          <small>
+            {localize(
+              tr,
+              "Cancellation takes effect at term end. The first purchase and renewals may qualify for a partial refund within 7 days. Automatic renewal charges, cancellation and refund requests are unavailable in this test.",
+              "İptal dönem sonunda geçerli olur. İlk ödeme ve yenilemelerden sonra 7 gün içinde kısmi iade istenebilir. Bu denemede otomatik yenileme tahsilatı, iptal ve iade başvurusu kapalıdır.",
+            )}
+          </small>
+        </>
+      ) : (
+        <p>
+          {localize(
+            tr,
+            "One-time top-up. Funds exclude tax, never expire and cannot be transferred. Spending permissions stay unchanged. Unused top-ups may qualify for a refund within 7 days. Refund requests are unavailable in this test.",
+            "Tek seferlik yükleme. Vergi bakiyeye eklenmez. Bakiye bu hesapta süresiz kalır ve devredilemez. Harcama izinleriniz değişmez. Kullanılmamış yüklemeler için ilk 7 günde iade istenebilir. Bu denemede iade başvurusu kapalıdır.",
+          )}
+        </p>
+      )}
+      <small>
+        {localize(
+          tr,
+          "Test checkout · No real charge",
+          "Deneme ödemesi · Gerçek tahsilat yapılmaz",
+        )}{" "}
+        · {localize(tr, "Quote expires", "Teklif sonu")} · {when(q.expires, tr)}
+      </small>
+      {expired ? (
+        <p role="alert">
+          {localize(
+            tr,
+            "Quote expired. Close and review again.",
+            "Teklifin süresi doldu. Kapatıp tekrar inceleyin.",
+          )}
+        </p>
+      ) : (
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || restricted}
+          onClick={() => void run({ kind: "confirm", order: q.id, consent: "pay-usd" })}
+        >
+          {localize(tr, "Confirm test payment", "Deneme ödemesini onayla")} · {usd(q.total, tr)}
+        </button>
+      )}
+    </Sheet>
+  );
+}
+type Issued = NonNullable<Billing["document"]>;
+function rows({ quote: q, captured }: Issued, tr: boolean) {
+  return [
+    [tr ? "Belge" : "Document", q.id],
+    [tr ? "Ödeme tarihi" : "Paid", when(captured, tr)],
+    [tr ? "Alıcı" : "Recipient", profileLabel(q.profile, tr)],
+    [tr ? "İşlem" : "Item", itemName(q.item, tr)],
+    ...breakdown(q, tr),
+  ] as const;
+}
+export function Document({
+  doc,
+  recheck,
+  revision,
+  tr,
+  busy,
+  run,
+  close,
+  data,
+}: Actions & Dialog & { doc: Issued; revision: number; recheck: () => void }) {
+  const title =
+    doc.quote.item.kind === "subscription"
+      ? localize(tr, "Test invoice", "Deneme faturası")
+      : localize(tr, "Test receipt", "Deneme makbuzu");
+  const [downloading, setDownloading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const ref = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => ref.current?.abort(), []);
+  async function download() {
+    if (doc.issuerPdf === "available") {
+      setDownloading(true);
+      setFailed(false);
+      const controller = new AbortController();
+      ref.current = controller;
+      try {
+        const res = await fetch("/private/v1/account", {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          redirect: "error",
+          headers: { "content-type": "application/json", accept: "application/pdf" },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+          body: JSON.stringify({
+            action: "checkout",
+            version: data.version,
+            scope: data.scope,
+            operation: crypto.randomUUID(),
+            revision,
+            expected: data.revision,
+            command: { kind: "document", order: doc.quote.id },
+          }),
+        });
+        if ([401, 403, 409].includes(res.status)) {
+          if (!controller.signal.aborted) recheck();
+          return;
+        }
+        if (!res.ok || res.headers.get("content-type") !== "application/pdf")
+          throw new Error("document");
+        const file = await res.blob();
+        if (controller.signal.aborted) return;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(file);
+        a.download = `relavium-${doc.quote.id}.pdf`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } catch {
+        setFailed(true);
+      } finally {
+        setDownloading(false);
+      }
+      return;
+    }
+    const current = (await run({ kind: "document", order: doc.quote.id }))?.document;
+    if (!current || current.quote.id !== doc.quote.id) {
+      close();
+      return;
+    }
+    const body = [title, ...rows(current, tr).map((row) => row.join(" · "))].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([body], { type: "text/plain;charset=utf-8" }));
+    a.download = `relavium-${doc.quote.id}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  return (
+    <Sheet close={close} title={title} busy={busy || downloading} tr={tr}>
+      <dl>
+        {rows(doc, tr).map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {doc.issuerPdf === "held" && (
+        <output>
+          {tr
+            ? "Belge inceleme süresince indirilemez."
+            : "Document download is on hold during review."}
+        </output>
+      )}
+      {failed && (
+        <p role="alert">
+          {tr
+            ? "Belge indirilemedi. Erişiminizi kontrol edin."
+            : "Download failed. Check your access."}
+        </p>
+      )}
+      <button
+        type="button"
+        className="primary"
+        disabled={busy || downloading || doc.issuerPdf === "held"}
+        onClick={() => void download()}
+      >
+        {tr ? "Belgeyi indir" : "Download document"}
+      </button>
+    </Sheet>
+  );
+}
+export function History({ tr, data, busy, run }: Actions) {
+  const states = {
+    pending: tr ? "Bekliyor" : "Pending",
+    paid: tr ? "Ödendi" : "Paid",
+    declined: tr ? "Reddedildi" : "Declined",
+    review: tr ? "İncelemede" : "Under review",
+    cancelled: tr ? "İptal" : "Cancelled",
+  };
+  return (
+    <section className="panel stack" data-return-id="billing-history">
+      <div className="row between">
+        <h2 id="billing-history" tabIndex={-1}>
+          {tr ? "Ödeme geçmişi" : "Payment history"}
+        </h2>
+        <button type="button" disabled={busy} onClick={() => void run({ kind: "read" })}>
+          {tr ? "En yeni işlemler" : "Latest payments"}
+        </button>
+      </div>
+      {data.history.length === 0 ? (
+        <p>{tr ? "Henüz ödeme yok." : "No payments yet."}</p>
+      ) : (
+        <ul>
+          {data.history.map((r) => (
+            <li className="checkout-row" key={r.order}>
+              <div>
+                <b>{itemName(r.item, tr)}</b>
+                {r.captured && r.status !== "review" && (
+                  <span hidden id={`receipt-info-${r.order}`}>
+                    {`${itemName(r.item, tr)} · ${when(r.captured, tr)} · ${usd(r.total, tr)} · ${r.order.slice(-6)}`}
+                  </span>
+                )}
+                <small>
+                  {r.captured
+                    ? localize(tr, "Paid", "Ödendi")
+                    : localize(tr, "Created", "Oluşturuldu")}{" "}
+                  ·{" "}
+                  <time dateTime={new Date(r.captured ?? r.created).toISOString()}>
+                    {when(r.captured ?? r.created, tr)}
+                  </time>
+                </small>
+              </div>
+              <div>
+                {usd(r.total, tr)}
+                <small>
+                  {states[r.status]}
+                  {r.refunded && (tr ? " · İade edildi" : " · Refunded")}
+                </small>
+              </div>
+              {r.captured && r.status !== "review" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  id={`receipt-${r.order}`}
+                  aria-describedby={`receipt-info-${r.order}`}
+                  onClick={() => void run({ kind: "document", order: r.order })}
+                >
+                  {r.item.kind === "subscription"
+                    ? localize(tr, "Open invoice", "Faturayı aç")
+                    : localize(tr, "Open receipt", "Makbuzu aç")}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.next && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void run({ kind: "read", before: data.next ?? 1 })}
+        >
+          {tr ? "Önceki işlemler" : "Older payments"}
+        </button>
+      )}
+    </section>
+  );
+}
+type ConsentCommand = Extract<Command, { kind: "profile" | "backup" | "default" | "recharge" }>;
+const consentTarget: Record<ConsentCommand["kind"], string> = {
+  profile: "billing-profile",
+  recharge: "billing-auto",
+  default: "billing-methods",
+  backup: "billing-methods",
+};
+type Ask = (command: ConsentCommand, message: string) => void;
+type Controls = Actions & { ask: Ask };
+function Changes({
+  tr,
+  data,
+  command,
+}: Readonly<{ tr: boolean; data: Billing; command: ConsentCommand }>) {
+  const label = (id: string | null) =>
+    id ? method(id, tr, data.hosted) : localize(tr, "None", "Yok");
+  const comparison = (current: string, next: string) => (
+    <dl>
+      <div>
+        <dt>{localize(tr, "Current", "Şimdi")}</dt>
+        <dd>{current}</dd>
+      </div>
+      <div>
+        <dt>{localize(tr, "After confirmation", "Onaydan sonra")}</dt>
+        <dd>{next}</dd>
+      </div>
+    </dl>
+  );
+  switch (command.kind) {
+    case "profile":
+      return (
+        <>
+          {comparison(profileLabel(data.profile, tr), profileLabel(command.profile, tr))}
+          <p>
+            {localize(
+              tr,
+              "This recipient applies to future purchases. Earlier documents and account access stay unchanged.",
+              "Yeni alıcı sonraki ödemeler için geçerlidir. Eski belgeler ve hesap yetkileri değişmez.",
+            )}
+          </p>
+          {data.recharge && (
+            <p>
+              {localize(
+                tr,
+                "Changing your profile turns off auto-recharge.",
+                "Profil değişince otomatik yükleme kapanır.",
+              )}
+            </p>
+          )}
+        </>
+      );
+    case "backup":
+      return (
+        <>
+          {comparison(label(data.backup), label(command.method))}
+          <p>
+            {localize(
+              tr,
+              "A backup is for renewals only after a verified default decline. It cannot fund a top-up.",
+              "Yedek yalnızca varsayılan yöntem yenilemede reddedilirse kullanılabilir. Bakiye yüklemede kullanılmaz.",
+            )}
+          </p>
+        </>
+      );
+    case "default":
+      return (
+        <>
+          {comparison(label(data.primary), label(command.method))}
+          <p>
+            {localize(
+              tr,
+              "This becomes the default for renewals and authorized auto-recharges. Your recharge preference stays unchanged.",
+              "Yeni varsayılan, yenilemeler ve izin verdiğiniz otomatik yüklemeler için geçerli olur. Yükleme izniniz değişmez.",
+            )}
+          </p>
+          {command.method === data.backup && (
+            <p>
+              {localize(
+                tr,
+                "This method will no longer be your backup.",
+                "Bu yöntem artık yedek olmayacak.",
+              )}
+            </p>
+          )}
+        </>
+      );
+    case "recharge": {
+      const r = command.rule;
+      if (!r) return null;
+      const gross = charge({ kind: "automatic", cents: r.cents }, data.taxBps).total;
+      const left = Math.max(0, r.cap - data.committed - data.pending);
+      const terms = (v: Billing["recharge"]) => {
+        if (!v) return localize(tr, "Off", "Kapalı");
+        return tr
+          ? `Eşik ${usd(v.threshold, tr)} · Yükleme ${usd(v.cents, tr)} · Aylık tavan ${usd(v.cap, tr)}`
+          : `Threshold ${usd(v.threshold, tr)} · Top-up ${usd(v.cents, tr)} · Monthly cap ${usd(v.cap, tr)}`;
+      };
+      return (
+        <>
+          <p>
+            {profileLabel(data.profile, tr)} · {label(data.primary)}
+          </p>
+          {comparison(terms(data.recharge), terms(r))}
+          <p>
+            {localize(
+              tr,
+              "When funds fall to or below the threshold, the default method will be charged including tax",
+              "Bakiye eşiğe veya altına düştüğünde varsayılan yöntemden vergi dahil alınacak tutar",
+            )}{" "}
+            · <b>{usd(gross, tr)}</b>
+          </p>
+          <p>
+            {localize(tr, "Charged this month", "Bu ay tahsil edilen")} · {usd(data.committed, tr)}
+            <br />
+            {localize(tr, "Pending", "Bekleyen")} · {usd(data.pending, tr)}
+            <br />
+            {localize(tr, "Available under the new cap", "Yeni tavandan kalan")} · {usd(left, tr)} (
+            {tr
+              ? `en fazla ${Math.floor(left / gross)} yükleme`
+              : `up to ${Math.floor(left / gross)} top-ups`}
+            )
+          </p>
+          <small>
+            {localize(
+              tr,
+              "Tax changes require fresh consent. Disabling stops new top-ups. Submitted payments may still complete.",
+              "Vergi değişirse yeniden izin gerekir. Kapatmak yeni yüklemeleri durdurur. Gönderilmiş işlem tamamlanabilir.",
+            )}
+          </small>
+        </>
+      );
+    }
+  }
+}
+function Profile({ tr, busy, data, ask, restricted }: Controls) {
+  const [error, setError] = useState(false);
+  return (
+    <section className="panel stack" data-return-id="billing-profile">
+      <h2 id="billing-profile" tabIndex={-1}>
+        {tr ? "Fatura profili" : "Billing profile"}
+      </h2>
+      <p>
+        {tr
+          ? "Sadece örnek bilgi girin. İşletme adına fatura almak hesabınızı bireysel olarak bırakır."
+          : "Use sample details only. Business invoicing keeps your account individual."}
+      </p>
+      <form
+        className="checkout-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const result = profile.safeParse(Object.fromEntries(new FormData(e.currentTarget)));
+          setError(!result.success);
+          if (result.success)
+            ask(
+              { kind: "profile", profile: result.data },
+              tr ? "Profil kaydedildi." : "Profile saved.",
+            );
+        }}
+      >
+        <label>
+          {tr ? "Profil türü" : "Profile type"}
+          <select name="kind" defaultValue={data.profile?.kind}>
+            <option value="personal">{tr ? "Kişisel" : "Personal"}</option>
+            <option value="business">{tr ? "İşletme" : "Business"}</option>
+          </select>
+        </label>
+        <label>
+          {tr ? "Ad veya şirket" : "Name or business"}
+          <input
+            name="recipient"
+            aria-invalid={error}
+            aria-describedby={error ? "recipient-error" : undefined}
+            onChange={() => setError(false)}
+            autoComplete="off"
+            required
+            maxLength={80}
+            defaultValue={data.profile?.recipient}
+          />
+        </label>
+        <label>
+          {tr ? "Fatura ülkesi" : "Billing country"}
+          <select name="country" defaultValue={data.profile?.country}>
+            <option value="US">{tr ? "ABD" : "United States"}</option>
+            <option value="DE">{tr ? "Almanya" : "Germany"}</option>
+            <option value="TR">Türkiye</option>
+            <option value="GB">{tr ? "Birleşik Krallık" : "United Kingdom"}</option>
+          </select>
+        </label>
+        <button type="submit" disabled={busy || restricted}>
+          {tr ? "Profili kaydet" : "Save profile"}
+        </button>
+      </form>
+      {error && (
+        <p id="recipient-error" role="alert">
+          {tr ? "Geçerli bir ad girin." : "Enter a valid name."}
+        </p>
+      )}
+    </section>
+  );
+}
+function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
+  const [error, setError] = useState<string[]>([]);
+  const rule = data.recharge;
+  const locale = tr ? "tr-TR" : "en-US";
+  const [amount, setAmount] = useState(rule?.cents ?? 0);
+  const gross =
+    amount >= 500 && amount <= 20000
+      ? charge({ kind: "automatic", cents: amount }, data.taxBps).total
+      : 0;
+  const reasons = {
+    allowed: data.armed
+      ? localize(tr, "Enabled", "Açık")
+      : localize(tr, "Waiting for funds above the threshold", "Eşik üstü bakiye bekleniyor"),
+    pending: localize(tr, "Payment pending", "Ödeme bekliyor"),
+    method: localize(tr, "Method required", "Yöntem gerekli"),
+    reapprove: localize(
+      tr,
+      "Top-up could not start. Review consent.",
+      "Yükleme başlatılamadı. İzni yenileyin.",
+    ),
+    tax: localize(tr, "Tax changed. Review consent.", "Vergi değişti. İzni yenileyin."),
+    cap: localize(tr, "Insufficient headroom", "Kalan tavan yetersiz"),
+    retry: localize(tr, "Renewal pending", "Yenileme bekleniyor"),
+    paused: localize(tr, "Paused", "Duraklatıldı"),
+    disabled: localize(tr, "Off", "Kapalı"),
+  };
+  return (
+    <section className="panel stack" data-return-id="billing-auto">
+      <div className="row between">
+        <h2 id="billing-auto" tabIndex={-1}>
+          {localize(tr, "Auto-recharge", "Otomatik yükleme")}
+        </h2>
+        <b>{reasons[data.reason]}</b>
+      </div>
+      <p>
+        {localize(
+          tr,
+          "When purchased funds fall to or below the threshold, charge the default method. Tax counts toward the monthly cap.",
+          "Bakiyeniz eşik değerine veya altına düştüğünde varsayılan yöntemle yükleme yapılır. Aylık limite vergi dahildir.",
+        )}
+      </p>
+      <div className="row between">
+        <span>
+          {localize(tr, "This month", "Bu ay")} · {usd(data.committed, tr)}
+        </span>
+        <span>
+          {localize(tr, "Pending", "Bekleyen")} · {usd(data.pending, tr)}
+        </span>
+        {data.remaining !== null && (
+          <b>
+            {localize(tr, "Remaining", "Kalan")} · {usd(data.remaining, tr)}
+          </b>
+        )}
+      </div>
+      <small>
+        {localize(tr, "Cap resets", "Limit yenileme")} · {when(data.reset, tr)}
+      </small>
+      {!!gross && data.primary && (
+        <p>
+          {method(data.primary, tr)} ·{" "}
+          {localize(tr, "Each charge including tax", "Vergi dahil her yükleme")} · {usd(gross, tr)}
+        </p>
+      )}
+      {(rule || (data.primary && data.profile)) && (
+        <form
+          className="checkout-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const fields = new FormData(e.currentTarget);
+            const result = recharge.safeParse(
+              Object.fromEntries(
+                Array.from(fields, ([k, v]) => [k, typeof v === "string" ? cents(v, tr) : -1]),
+              ),
+            );
+            if (!result.success || result.data.cap < gross) {
+              if (result.success) setError(["cap"]);
+              else setError(result.error.issues.map((i) => String(i.path[0] ?? "cap")));
+              return;
+            }
+            setError([]);
+            ask(
+              { kind: "recharge", rule: result.data, taxBps: data.taxBps },
+              localize(tr, "Recharge authorized.", "Yükleme izni kaydedildi."),
+            );
+          }}
+        >
+          {(
+            [
+              ["threshold", localize(tr, "Threshold", "Eşik")],
+              ["cents", localize(tr, "Amount", "Yükleme")],
+              ["cap", localize(tr, "Monthly cap", "Aylık yükleme tavanı")],
+            ] as const
+          ).map(([k, title]) => (
+            <label key={k}>
+              {title} (USD)
+              <input
+                required
+                name={k}
+                aria-invalid={error.includes(k)}
+                aria-describedby={error.includes(k) ? "auto-error" : undefined}
+                onChange={(e) => {
+                  if (k === "cents") setAmount(cents(e.target.value, tr));
+                  setError([]);
+                }}
+                inputMode="decimal"
+                maxLength={8}
+                defaultValue={
+                  rule ? (rule[k] / 100).toLocaleString(locale, { useGrouping: false }) : ""
+                }
+              />
+            </label>
+          ))}
+          <button
+            type="submit"
+            disabled={busy || restricted || data.termPaused || !data.profileEligible}
+          >
+            {rule
+              ? localize(tr, "Update consent", "İzni güncelle")
+              : localize(tr, "Authorize auto-recharge", "Otomatik yüklemeye izin ver")}
+          </button>
+        </form>
+      )}
+      {error.length > 0 && (
+        <p role="alert" id="auto-error">
+          {localize(
+            tr,
+            "Use a decimal point. Enter a threshold of 0–10,000 USD, an amount of 5–200 USD and a cap covering the total with tax up to 10,000 USD.",
+            "Ondalık ayırıcı virgüldür. 0–10.000 USD eşik, 5–200 USD yükleme ve vergi dahil tutarı karşılayan en fazla 10.000 USD limit girin.",
+          )}
+        </p>
+      )}
+      {rule && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(
+              { kind: "recharge", rule: null },
+              localize(tr, "Auto-recharge disabled.", "Otomatik yükleme kapatıldı."),
+            )
+          }
+        >
+          {localize(tr, "Disable auto-recharge", "Otomatik yüklemeyi kapat")}
+        </button>
+      )}
+    </section>
+  );
+}
+function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
+  const done = localize(tr, "Payment methods updated.", "Ödeme yöntemleri güncellendi.");
+  return (
+    <section className="panel stack" data-return-id="billing-methods">
+      <div className="row between">
+        <h2 id="billing-methods" tabIndex={-1}>
+          {localize(tr, "Payment methods", "Ödeme yöntemleri")}
+        </h2>
+        <button
+          type="button"
+          disabled={busy || restricted || !data.canAddMethod}
+          onClick={() => void run({ kind: "save" }, done)}
+        >
+          {localize(tr, "Add test method", "Deneme yöntemi ekle")}
+        </button>
+      </div>
+      <p>
+        {localize(
+          tr,
+          "The default covers renewals and authorized auto-recharges. A backup may be used only after a declined renewal.",
+          "Varsayılan yöntem yenileme ve otomatik yükleme için kullanılır. Yedek yöntem yalnızca yenileme reddedilirse denenebilir.",
+        )}
+      </p>
+      <small>
+        {localize(
+          tr,
+          "Automatic renewal collection is off in this test. A backup cannot fund a top-up.",
+          "Bu denemede otomatik yenileme tahsilatı kapalıdır. Yedek yöntem bakiye yüklemez.",
+        )}
+      </small>
+      {!data.canAddMethod && (
+        <small>
+          {localize(
+            tr,
+            "No more test methods available.",
+            "Eklenebilecek başka deneme yöntemi yok.",
+          )}
+        </small>
+      )}
+      {!!data.hosted?.length && data.recharge && (
+        <small>
+          {localize(
+            tr,
+            "Disable auto-recharge before switching to hosted checkout.",
+            "Ödeme sayfasını varsayılan yapmak için önce otomatik yüklemeyi kapatın.",
+          )}
+        </small>
+      )}
+      <ul>
+        {data.methods.map((id) => {
+          const primary = id === data.primary;
+          return (
+            <li className="row between" key={id}>
+              <div>
+                <span id={`method-${id}`}>{method(id, tr, data.hosted)}</span>
+                <small>
+                  {primary && localize(tr, "Default", "Varsayılan")}
+                  {!primary &&
+                    id === data.backup &&
+                    localize(tr, "Renewal backup", "Yenileme yedeği")}
+                </small>
+              </div>
+              <div className="row">
+                {!primary && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={
+                        busy || restricted || !!(data.hosted?.includes(id) && data.recharge)
+                      }
+                      aria-describedby={`method-${id}`}
+                      onClick={() => ask({ kind: "default", method: id }, done)}
+                    >
+                      {localize(tr, "Make default", "Varsayılan yap")}
+                    </button>
+                    {!data.hosted?.includes(id) && (
+                      <button
+                        type="button"
+                        disabled={busy || (restricted && id !== data.backup)}
+                        aria-describedby={`method-${id}`}
+                        onClick={() =>
+                          id === data.backup
+                            ? void run({ kind: "backup", method: null }, done)
+                            : ask({ kind: "backup", method: id }, done)
+                        }
+                      >
+                        {id === data.backup
+                          ? localize(tr, "Revoke backup", "Yedek iznini kaldır")
+                          : localize(tr, "Authorize renewal backup", "Yenileme yedeği yap")}
+                      </button>
+                    )}
+                  </>
+                )}
+                {(!primary ||
+                  (data.methods.length === 1 &&
+                    !data.renewal &&
+                    !data.recharge &&
+                    data.inFlight?.item.kind !== "subscription")) && (
+                  <button
+                    type="button"
+                    disabled={busy || restricted}
+                    aria-describedby={`method-${id}`}
+                    onClick={() => void run({ kind: "remove", method: id }, done)}
+                  >
+                    {localize(tr, "Remove", "Kaldır")}
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+export function BillingControls(props: Actions & { owner: string; plan: string }) {
+  const { tr, data, busy, run, restricted } = props;
+  const [pending, setPending] = useState<{ command: ConsentCommand; message: string }>();
+  const ask: Ask = (command, message) => setPending({ command, message });
+  const confirm = async () => {
+    if (!pending || restricted || busy) return;
+    await run(pending.command, pending.message);
+    setPending(undefined);
+  };
+  const hosted = !!data.primary && data.hosted?.includes(data.primary);
+  return (
+    <>
+      {data.renewal && (
+        <section className="row between">
+          <b>
+            {data.retryUntil
+              ? localize(tr, "Retry until", "Yenileme için son tarih")
+              : localize(tr, "Estimated renewal", "Tahmini yenileme")}
+          </b>
+          {when(data.retryUntil ?? data.renewal, tr)}
+        </section>
+      )}
+      <Profile {...props} ask={ask} />
+      <PaymentMethods {...props} ask={ask} />
+      {hosted && !data.recharge ? (
+        <p id="billing-auto" tabIndex={-1}>
+          {tr
+            ? "Otomatik yükleme için kayıtlı bir yöntem seçin."
+            : "Select a saved method for auto-recharge."}
+        </p>
+      ) : (
+        <Automatic {...props} ask={ask} />
+      )}
+      {pending && (
+        <Sheet
+          returnId={consentTarget[pending.command.kind]}
+          title={tr ? "Değişikliği incele" : "Review changes"}
+          tr={tr}
+          busy={busy}
+          close={() => setPending(undefined)}
+        >
+          <p>
+            {props.owner} · {props.plan}
+          </p>
+          <Changes data={data} tr={tr} command={pending.command} />
+          <small>
+            {tr ? "Değişiklik kaydedildiğinde geçerli olur." : "Changes take effect when saved."}
+          </small>
+          {data.recharge &&
+            data.armed &&
+            (pending.command.kind === "default" ||
+              (pending.command.kind === "recharge" &&
+                pending.command.rule?.threshold === data.recharge.threshold)) && (
+              <p>
+                {tr
+                  ? "Bakiyeniz eşiğe veya altına zaten düştüyse, kaydettikten hemen sonra varsayılan yöntemden şu tutar alınabilir"
+                  : "If your balance has already reached or fallen below the threshold, your default method may be charged immediately after saving"}{" "}
+                ·{" "}
+                <b>
+                  {usd(
+                    charge(
+                      {
+                        kind: "automatic",
+                        cents: (pending.command.kind === "recharge" && pending.command.rule
+                          ? pending.command.rule
+                          : data.recharge
+                        ).cents,
+                      },
+                      data.taxBps,
+                    ).total,
+                    tr,
+                  )}
+                </b>
+              </p>
+            )}
+          <button
+            type="button"
+            className="primary"
+            disabled={busy || restricted}
+            onClick={() => void confirm()}
+          >
+            {tr ? "Değişikliği onayla" : "Confirm changes"}
+          </button>
+        </Sheet>
+      )}
+    </>
+  );
+}

@@ -9,6 +9,7 @@ import {
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { personal, spending } from "../ledger/desks.ts";
+import { Denied } from "../ledger/model.ts";
 import { codeMinutes, portal } from "./auth.ts";
 import {
   type Auth,
@@ -191,8 +192,51 @@ export async function customer(
     return refuse("session", 401);
   }
   const id = login.user.id;
+  // The scoped checkout service takes the member lock itself. It rechecks
+  // this exact browser session under that lock, including for documents.
+  if (input.action === "checkout") {
+    const desk = services.ledger && services.checkout?.(input.scope);
+    if (!desk) return refuse();
+    const pdf = headers.get("accept") === "application/pdf";
+    const audit = async (order: string | null) => {
+      if (input.command.kind !== "document") return;
+      const [owner] = await db.execute(
+        sql`select 1 from identity.member where principal=${id} and scope=${input.scope}`,
+      );
+      if (owner) await desk.recordDocument(input.scope, id, order, pdf ? "pdf" : "record");
+    };
+    try {
+      if (pdf) {
+        if (input.command.kind !== "document" || desk.routed?.scope !== input.scope) {
+          await audit(null);
+          return refuse();
+        }
+        const bytes = await desk.routed.invoice(login.session.id, input.command.order);
+        await audit(input.command.order);
+        return new Response(new Uint8Array(bytes), {
+          headers: {
+            "content-type": "application/pdf",
+            "content-disposition": "attachment; filename=invoice.pdf",
+            "x-content-type-options": "nosniff",
+            "cache-control": "private, no-store",
+            "content-security-policy": "sandbox",
+          },
+        });
+      }
+      const result = await desk.customer(login.session.id, input);
+      if (input.command.kind === "document") await audit(input.command.order);
+      return reply(result);
+    } catch (error) {
+      await audit(null);
+      if (!(error instanceof Denied)) throw error;
+      if (error.message === "session") return refuse("session", 401);
+      return ["owner", "order", "document"].includes(error.message)
+        ? refuse()
+        : refuse("conflict", 409);
+    }
+  }
   const readMember = () =>
-    db.execute(sql`select scope,plan,language,currency,revision,sharing,warned_at is not null as acknowledged,first_success is not null as success
+    db.execute(sql`select scope,plan,language,currency,chosen_currency,revision,sharing,warned_at is not null as acknowledged,first_success is not null as success
    from identity.member where principal=${id} and active for update`);
   let [member] = await readMember();
   if (member && (await expireDevices(db, id))) [member] = await readMember();
@@ -212,17 +256,25 @@ export async function customer(
     const links = await db.execute(
       sql`select "providerId" from identity.account where "userId"=${id} and active order by 1`,
     );
+    const { chosen_currency, ...identity } = member;
+    const plan = usage?.plan ?? String(member.plan);
+    const active = usage?.active ?? true;
+    const enabled = !!usage && !!services.checkout?.(String(member.scope));
+    // Pre-checkout account readers only understand Free inventory.
+    const showCatalog = active && (enabled || plan === "Free");
+    let data: z.infer<typeof accountView.shape.inventory>;
+    if (showCatalog) {
+      const available = typeof inventory === "function" ? inventory(plan.toLowerCase()) : inventory;
+      data = accountView.shape.inventory.safeParse(available).data;
+    }
     return reply(
       accountView.parse({
-        ...member,
+        ...identity,
+        ...(enabled ? { checkoutEnabled: true, followCountry: !chosen_currency } : {}),
         usage,
-        plan: usage?.plan ?? member.plan,
-        catalogEnabled:
-          services.catalog && (usage?.plan ?? member.plan) === "Free" ? true : undefined,
-        inventory:
-          (usage?.plan ?? member.plan) === "Free"
-            ? accountView.shape.inventory.safeParse(inventory).data
-            : undefined,
+        plan,
+        catalogEnabled: services.catalog && showCatalog ? true : undefined,
+        inventory: data?.plan === plan.toLowerCase() ? data : undefined,
         ...(await connected(db, id)),
         expires: login.session.expiresAt.getTime(),
         email: login.user.email,
@@ -244,7 +296,9 @@ export async function customer(
   }
   if (input.action !== "preferences") return decide(db, auth, headers, id, input);
   await db.execute(
-    sql`update identity.member set language=${input.language},currency=${input.currency},revision=revision+1 where principal=${id}`,
+    sql`update identity.member set language=${input.language},
+    currency=case when ${input.display === "keep"} then currency else ${input.currency} end,
+    chosen_currency=case when ${input.display === "keep"} or (${input.display === undefined} and currency=${input.currency}) then chosen_currency else ${input.display !== "country"} end,revision=revision+1 where principal=${id}`,
   );
   return reply({ saved: true });
 }

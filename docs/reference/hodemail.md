@@ -10,6 +10,20 @@ The [private API](../../apps/api/src/access/common.ts) captures typed local inte
 
 The [pilot mailbox validator](../../packages/contracts/src/access.ts) restricts addresses to synthetic users and lowercases them. Keep this isolation. Before real binding, agree the verified address and account matching policy with identity. Preserve the confirmed delivery address, including local-part case, dots and tags. HodeMail permits an ASCII mailbox and lowercases the domain only. Never broaden the pilot validator as a shortcut.
 
+## Checkout notices
+
+The private [checkout outbox](../../apps/api/src/checkout/outcomes.ts) captures `Notice` with the active member’s language, `recipient` set to the personal account scope, a key of `${scope}/${id}` for that order, one `purpose` and a reserved Portal link. The local sink deduplicates by key after a lost acknowledgement. `delivered` records local capture only. Never send this internal key, the scope or a fixture URL to a provider.
+
+| Local purpose | Trigger | Portal destination |
+| --- | --- | --- |
+| `receipt` | Successful subscription or manual purchase | `#receipt=<order>` |
+| `recharge-paid` | Successful automatic purchase, one combined receipt | `#receipt=<order>` |
+| `recharge-failed` | Unsuccessful automatic purchase | `#billing` |
+
+The fragment locates a record. Require a fresh authorized browser session to open it. A Portal summary and the merchant’s PDF have separate access checks. Only `issuerPdf: available` allows an [issuer download request](service-contracts.md#private-checkout-reader). Never attach a PDF or place a merchant URL in a notice.
+
+**2026-12-26 · Producer comparison.** HodeMail is now HodeConnect. Its [0.7.0 API](https://github.com/HodeTech/HodeConnect/blob/f329aa76cd648fafe4fe419176f6ce5b57a6821d/contracts/openapi.yaml) has no checkout template for these purposes. The [producer inventory](https://github.com/HodeTech/HodeConnect/blob/f329aa76cd648fafe4fe419176f6ce5b57a6821d/docs/integrations/relavium.md) assigns transactional mail to M6-02. Require a published mapping for each purpose, verified recipient resolution from current billing authority and a single sender per event. Repeat the [mail checks](../roadmap/verification.md#hodemail-acceptance) on paired revisions before relying on delivery.
+
 ## Coverage and producer requests
 
 The [HodeMail roadmap](https://github.com/HodeTech/HodeMail/blob/4e8769e141cc0029605d08d69b1ac1204ecb4c3f/docs/roadmap/README.md) owns its M phases. The Portal [register](../roadmap/tracking.md) owns P tasks. A template example demonstrates the local schema only. Missing capabilities hold the corresponding real journey.

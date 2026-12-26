@@ -36,6 +36,19 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "workforce.preflight",
     "metering.journal",
     "metering.costs",
+    "checkout.settings",
+    "checkout.orders",
+    "checkout.refusals",
+    "checkout.evidence",
+    "checkout.conflicts",
+    "checkout.notices",
+    "checkout.merchants",
+    "checkout.methods",
+    "checkout.routes",
+    "checkout.links",
+    "checkout.deliveries",
+    "checkout.delivery_conflicts",
+    "checkout.document_access",
     "workforce.sources",
     "workforce.catalog",
     "workforce.comparison",
@@ -45,10 +58,18 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     digest.update(JSON.stringify([table, rows.map((r) => r.item)]));
   }
   const definitions = await db`select pg_get_functiondef(oid) as body, proacl::text as privileges
-    from pg_proc where pronamespace='metering'::regnamespace order by 1`;
+    from pg_proc where pronamespace in ('metering'::regnamespace,'checkout'::regnamespace) order by 1`;
   const triggers = await db`select pg_get_triggerdef(oid) as body, tgenabled from pg_trigger
-    where tgrelid='metering.journal'::regclass and not tgisinternal order by 1`;
-  digest.update(JSON.stringify([definitions, triggers]));
+    where (tgrelid='metering.journal'::regclass or tgrelid in
+      (select oid from pg_class where relnamespace='checkout'::regnamespace)) and not tgisinternal order by 1`;
+  const privileges = await db`select relname,relrowsecurity,relforcerowsecurity,relacl::text,
+    attname,attacl::text from pg_class c join pg_attribute a on a.attrelid=c.oid
+    where relnamespace='checkout'::regnamespace and attnum>0 order by relname,attname`;
+  const policies =
+    await db`select * from pg_policies where schemaname='checkout' order by tablename,policyname`;
+  const constraints = await db`select conname,pg_get_constraintdef(oid) as definition
+    from pg_constraint where connamespace='checkout'::regnamespace order by conname,definition`;
+  digest.update(JSON.stringify([definitions, triggers, privileges, policies, constraints]));
   const hash = digest.digest("hex");
   if (seed) writeFileSync(file, hash, { mode: 0o600, flag: "wx" });
   else assert.equal(readFileSync(file, "utf8"), hash);

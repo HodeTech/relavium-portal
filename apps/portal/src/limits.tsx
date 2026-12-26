@@ -12,7 +12,7 @@ import "./limits.css";
 
 type Change = Extract<CustomerAction, { action: "spending" }>["change"];
 type Props = { user: AccountView; data: Limits; busy: boolean; refresh: Workspace["refresh"] };
-function money(amount: number, tr: boolean) {
+export function money(amount: number, tr: boolean) {
   return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
     style: "currency",
     currency: "USD",
@@ -363,7 +363,12 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
       },
       tr ? "Harcama ayarı kaydedildi." : "Spending preference saved.",
     );
-    requestAnimationFrame(() => document.getElementById("spending")?.focus());
+    // A subsequent keyboard action may already have moved outside this section.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active === document.body || active?.matches("main h1") || active?.closest("#spending"))
+        document.getElementById("spending")?.focus();
+    });
   }
   const on = tr ? "Açık" : "On",
     off = tr ? "Kapalı" : "Off";

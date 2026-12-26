@@ -23,6 +23,8 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0015 | [Rehearse spending against a single personal journal](0015-isolated-ledger.md) | Accepted · isolated P04 only, amended by [ADR-0016](0016-individual-pilot-policy.md) and [ADR-0017](0017-isolated-gateway.md) |
 | Portal ADR-0016 | [Apply the individual pilot decisions at admission and settlement](0016-individual-pilot-policy.md) | Accepted · Portal product policy only · commercial and shared checks pending |
 | Portal ADR-0017 | [Rehearse dispatch against the personal journal](0017-isolated-gateway.md) | Accepted · isolated P05 only |
+| Portal ADR-0018 | [Settle private checkout in the personal journal transaction](0018-isolated-checkout.md) | Accepted · isolated P06 only |
+| Portal ADR-0019 | [Start with Dodo Payments and retain the original merchant](0019-merchant-boundary.md) | Accepted · direction and isolated P06 only |
 
 ## Approved product amendments
 
@@ -30,12 +32,14 @@ On 2026-12-19 the owner approved Option B for both [F14 · voluntary refund with
 
 On 2026-12-23 the owner accepted [K1–K6](../analysis/private/product-decisions.md#individual-pilot-decisions-k1-to-k6). See [Portal ADR-0016](0016-individual-pilot-policy.md) for scope and [policy checks](../roadmap/verification.md#individual-pilot-policy-checks) for the required evidence.
 
+On 2026-12-25 the product owner directed Portal to start with Dodo Payments and keep the merchant replaceable. [ADR-0019](0019-merchant-boundary.md) records that instruction for isolated checkout. It replaces the earlier parallel shortlist as the order of evaluation. K5 purchase and refund rules remain in force. The [merchant agreement](../roadmap/p00-entry-conditions.md#p00-02-secure-one-payment-agreement) and [real integration decision](../roadmap/entry-review.md#real-integration) remain open.
+
 ## Decisions still needed
 
 | Owner | Resolve | Evidence |
 | --- | --- | --- |
-| P00 and R5-00 | Seller, MoR, route rights, data classes, shared routing amendments, daily risk limits and evidence for K6 | [Entry review](../roadmap/p00-entry-conditions.md) and [proposed product amendment](../../../Relavium/docs/decisions/0251-align-managed-clients-and-account-ownership.md) |
-| P00-06 | Confirm K1–K5 against seller terms, taxes, rate precision, processor conversion, custom purchase bounds and timely claims | Signed examples including [the upgrade cases](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) |
+| P00 and R5-00 | Seller, signed merchant approval, route rights, data classes, shared routing amendments, daily risk limits and evidence for K6 | [Entry review](../roadmap/p00-entry-conditions.md) and [proposed product amendment](../../../Relavium/docs/decisions/0251-align-managed-clients-and-account-ownership.md) |
+| P00-06 | Confirm K1–K5 against seller terms, taxes, rate precision, processor conversion, custom purchase bounds and timely claims | Signed [checkout examples](../roadmap/verification.md#checkout-financial-checks) and [the upgrade cases](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) |
 | P01 | Deployment runtime, durable storage, identity, real environment isolation, retention and supported client versions beyond the private pins | [Technology evaluation](../tech-stack.md) and consumer examples |
 | P03 and P10 | Delivery protocol, safe refresh timing, actual Free models, recommended offers, access and recovery targets | Joint revisions, measurement and rollout record |
 | P01 and P10 with UptimeFinch | Readiness criteria, signal contract, public labels, coverage, thresholds, outage fallback and cost allocation | [Integration checks](../roadmap/verification.md#uptimefinch-acceptance) |

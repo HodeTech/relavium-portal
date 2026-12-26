@@ -1,0 +1,403 @@
+import { createHash } from "node:crypto";
+import {
+  type Billing,
+  billing,
+  type CheckoutAction,
+  countries,
+  currency,
+  historyLine,
+  quote,
+  status,
+} from "@portal/contracts/checkout";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import type postgres from "postgres";
+import { z } from "zod";
+import type { DB } from "../access/common.ts";
+import { current, day, requireThat, time } from "../ledger/model.ts";
+import { instant, readBook } from "../ledger/store.ts";
+import { anniversary } from "../ledger/windows.ts";
+import { binding, type Merchant, pin } from "./merchant.ts";
+import {
+  above,
+  charge,
+  initial,
+  lifecycle,
+  type Schedule,
+  type Settings,
+  settings,
+} from "./policy.ts";
+
+const owner = z.strictObject({
+  language: z.enum(["tr", "en"]),
+  currency,
+  chosen: z.boolean(),
+  active: z.boolean(),
+  principal: z.string().min(1),
+  epoch: z.int().nonnegative(),
+  revision: z.int().positive(),
+  verify: z.boolean(),
+});
+const order = z.object({
+  sequence: z.int(),
+  quote,
+  payment: z.uuid(),
+  state: status,
+  authorized: z.coerce.number().int().positive(),
+  observed: z.coerce.number().int().positive().nullable(),
+  captured: z.coerce.number().int().positive().nullable(),
+  serial: z.int(),
+  capture_serial: z.int().positive().nullable(),
+  disputed: z.boolean(),
+  deferred: z.boolean(),
+  claimed: z.boolean(),
+  member_revision: z.int().positive().nullable(),
+});
+export type Order = z.infer<typeof order>;
+export type Context = {
+  db: DB;
+  scope: string;
+  actor: string;
+  member: z.infer<typeof owner>;
+  now: number;
+  history: Awaited<ReturnType<typeof readBook>>;
+  s: Settings;
+  prices: Schedule;
+  merchant: Merchant | undefined;
+};
+export function auditIntent(c: CheckoutAction) {
+  return JSON.stringify({
+    kind: c.command.kind,
+    digest: createHash("sha256").update(JSON.stringify(c)).digest("hex"),
+  });
+}
+export async function save(ctx: Context, c?: CheckoutAction) {
+  const { db, scope, s, now, actor } = ctx;
+  const t = current(ctx.history.book);
+  if (t.plan !== "Free") s.paidTerm = { id: t.id, end: anniversary(t.anchor, t.months) + t.paused };
+  s.revision++;
+  s.effective = now;
+  settings.parse(s);
+  await db.execute(sql`insert into checkout.settings(scope,revision,body,actor,operation,intent)
+ values(${scope},${s.revision},${JSON.stringify(s)}::jsonb,${c ? ctx.member.principal : actor},${c?.operation ?? null},${c ? auditIntent(c) : null}::jsonb)`);
+}
+function rebuildTerm({ history: { book }, s, now }: Context) {
+  // Rebuild from journal replay, including renewals and time restored by F14.
+  if (book.lastPaid && !book.paused) {
+    const t = book.lastPaid;
+    const end = anniversary(t.anchor, t.months) + t.paused;
+    if (
+      s.paidTerm ||
+      end > s.effective ||
+      (s.cancelled !== t.id && now < end + 3 * day) ||
+      current(book).plan !== "Free"
+    )
+      s.paidTerm = { id: t.id, end };
+  }
+}
+async function maintain(ctx: Context) {
+  const { s, now, member, history } = ctx;
+  const { book } = history;
+  rebuildTerm(ctx);
+  const refunded = new Set<string>();
+  for (const e of history.prior.values())
+    if (
+      e.input.type === "purchase" &&
+      e.input.source === "automatic" &&
+      book.lots.get(e.input.lot)?.refunded
+    )
+      refunded.add(e.input.lot);
+  const refunds = refunded.size;
+  const { ended } = lifecycle(book, s, now);
+  const retire = ended && current(book).plan === "Free" && s.paidTerm !== null;
+  if (retire) s.paidTerm = null;
+  const reset = s.epoch !== member.epoch;
+  const taxChanged = !!s.recharge && s.approvedTax !== null && s.approvedTax !== ctx.prices.taxBps;
+  const disable = reset || refunds > s.refunds || (s.recharge && ended);
+  if (retire || disable || taxChanged) {
+    if (reset) {
+      s.epoch = member.epoch;
+      s.backup = null;
+    }
+    if (disable) {
+      s.recharge = null;
+      s.reapprove = false;
+      s.reservedCrossing = null;
+      s.armed = false;
+    }
+    s.approvedTax = null;
+    s.preview = null;
+    s.refunds = refunds;
+    await save(ctx);
+  }
+}
+export function transactions(
+  account: postgres.Sql,
+  receipts: postgres.Sql,
+  prices: () => Schedule,
+  fixture?: () => number,
+  merchant?: Merchant,
+) {
+  const pools = { term: drizzle(account), purchase: drizzle(receipts) };
+  return async function locked<T>(
+    scope: string,
+    action: keyof typeof pools,
+    sid: string | null,
+    work: (ctx: Context) => Promise<T>,
+    mode: "maintain" | "compare" | "inbox" = "maintain",
+  ) {
+    scope = z.uuid().toLowerCase().parse(scope);
+    return await pools[action].transaction(async (db) => {
+      await db.execute(sql`set local lock_timeout='2s'`);
+      await db.execute(sql`set local statement_timeout='3s'`);
+      const [auth] = await db.execute(
+        sql`select session_user as actor,metering.authorize(${scope},null,${action}) as allowed`,
+      );
+      requireThat(
+        auth && (auth.allowed || (mode === "inbox" && sid === null && action === "term")),
+        "owner",
+      );
+      const [row] =
+        await db.execute(sql`select checkout.member_context(${scope},${sid},${mode === "inbox"}) as member,
+   (select body from checkout.settings where scope=${scope} order by revision desc limit 1) as body`);
+      requireThat(row?.member, "session");
+      const member = owner.parse(row.member);
+      const history = await readBook(db, scope);
+      const now = fixture ? time.parse(fixture()) : await instant(db);
+      const s = row?.body ? settings.parse(row.body) : initial(now);
+      const { book } = history;
+      requireThat(book.individual && now >= book.at && now >= s.effective, "clock");
+      const ctx = {
+        db,
+        scope,
+        member,
+        now,
+        s,
+        actor: String(auth.actor),
+        history,
+        prices: prices(),
+        merchant,
+      };
+      await binding(ctx, merchant);
+      if (mode !== "maintain") return work(ctx);
+      await maintain(ctx);
+      // Expiry is safe only before the durable dispatch claim. A later
+      // claimant sees the cancellation under this same membership lock.
+      const [unclaimed] = await db.execute(sql`select * from checkout.orders where scope=${scope}
+        and state='pending' and not claimed and not disputed and (quote->>'expires')::bigint<=${now}`);
+      if (unclaimed) await cancelUnsent(ctx, order.parse(unclaimed));
+      return work(ctx);
+    });
+  };
+}
+export async function cancelUnsent(ctx: Context, r: Order) {
+  const { db, scope } = ctx;
+  const id = r.quote.id;
+  await db.execute(
+    sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
+  );
+  if (r.quote.item.kind !== "automatic") return;
+  const { s } = ctx;
+  if (s.recharge && s.reservedCrossing === id) {
+    s.reservedCrossing = null;
+    s.armed = true;
+    s.reapprove = true;
+    await save(ctx);
+  }
+  await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${id})`);
+}
+export async function find({ db, scope }: Context, id: string) {
+  const [row] = await db.execute(
+    sql`select * from checkout.orders where scope=${scope} and id=${id}`,
+  );
+  requireThat(row, "order");
+  return order.parse(row);
+}
+function line(ctx: Context, r: Order) {
+  const { id, item, total, created } = r.quote;
+  return historyLine.parse({
+    order: id,
+    item,
+    total,
+    created,
+    status: r.disputed ? "review" : r.state,
+    captured: r.captured,
+    refunded: !!ctx.history.book.lots.get(`paid-${id}`)?.refunded,
+  });
+}
+export async function exposure(ctx: Context) {
+  const {
+    db,
+    s,
+    scope,
+    now,
+    history: { book },
+  } = ctx;
+  const date = new Date(now),
+    year = date.getUTCFullYear(),
+    month = date.getUTCMonth();
+  const period = Date.UTC(year, month, 1),
+    reset = Date.UTC(year, month + 1, 1);
+  const [row] =
+    await db.execute(sql`select coalesce(sum((quote->>'total')::int),0)::bigint as amount from checkout.orders
+ where scope=${scope} and state='paid' and captured>=${period} and captured<${reset} and quote#>>'{item,kind}'='automatic'`);
+  const [pendingRow] = await db.execute(
+    sql`select * from checkout.orders where scope=${scope} and state in ('pending','review')`,
+  );
+  const [dispute] = await db.execute(
+    sql`select 1 from checkout.orders where scope=${scope} and disputed limit 1`,
+  );
+  const inFlight = pendingRow ? line(ctx, order.parse(pendingRow)) : null;
+  const committed = z.coerce.number().int().nonnegative().parse(row?.amount);
+  const pending = inFlight?.item.kind === "automatic" ? inFlight.total : 0;
+  const remaining = s.recharge ? Math.max(0, s.recharge.cap - committed - pending) : null;
+  const { renewal, retryUntil, ended } = lifecycle(book, s, now);
+  function reason(): Billing["reason"] {
+    if (!s.recharge) return "disabled";
+    if (retryUntil) return "retry";
+    if (
+      book.paused ||
+      ctx.member.verify ||
+      ended ||
+      dispute ||
+      Array.from(book.lots.values()).some((l) => l.claim && !l.refunded) ||
+      !profileEligible(ctx)
+    )
+      return "paused";
+    if (inFlight) return "pending";
+    if (s.approvedTax !== ctx.prices.taxBps) return "tax";
+    if (s.reapprove) return "reapprove";
+    if (!s.primary) return "method";
+    if (
+      (remaining ?? 0) <
+      charge({ kind: "automatic", cents: s.recharge.cents }, ctx.prices.taxBps).total
+    )
+      return "cap";
+    return "allowed";
+  }
+  return {
+    period,
+    reset,
+    committed,
+    pending,
+    remaining,
+    reason: reason(),
+    inFlight,
+    renewal,
+    retryUntil,
+    dispute: !!dispute,
+  };
+}
+export function profileEligible(ctx: Context) {
+  return !!ctx.s.profile && (ctx.merchant?.accepts?.(ctx.s.profile) ?? true);
+}
+export async function view(
+  ctx: Context,
+  opts: Pick<Billing, "preview" | "document" | "receipt"> = {},
+  before?: number,
+) {
+  const {
+    s,
+    db,
+    scope,
+    member,
+    prices: { rates },
+  } = ctx;
+  const rows = await db.execute(
+    sql`select * from checkout.orders where scope=${scope} and sequence<${before ?? 2147483647} order by sequence desc limit 9`,
+  );
+  const records = rows.map((x) => order.parse(x));
+  const { dispute, ...limits } = await exposure(ctx);
+  const code = !member.chosen && s.profile ? countries[s.profile.country] : member.currency;
+  const { revision, effective, methods, primary, backup, profile, recharge } = s;
+  const [used] = ctx.merchant
+    ? await db.execute(sql`select count(*)::int as n from checkout.methods where scope=${scope}`)
+    : [];
+  const hosted = ctx.merchant
+    ? (
+        await db.execute(
+          sql`select method from checkout.methods where scope=${scope} and reference is null`,
+        )
+      )
+        .map((r) => String(r.method))
+        .filter((id) => methods.includes(id))
+    : undefined;
+  let continuation: string | undefined;
+  if (ctx.merchant && !dispute && !member.verify && limits.inFlight?.status === "pending") {
+    const [link] =
+      await db.execute(sql`select l.reference,o.authorized from checkout.links l join checkout.orders o using(scope,id) where l.scope=${scope} and l.id=${limits.inFlight.order}
+      and kind='session' and not exists(select from checkout.links where scope=l.scope and id=l.id and kind in ('payment','submitted'))
+      and not exists(select from checkout.deliveries where scope=l.scope and id=l.id)`);
+    if (link)
+      continuation = ctx.merchant.continuation(
+        String(link.reference),
+        Number(link.authorized),
+        ctx.now,
+      );
+  }
+  return billing.parse({
+    ...(hosted ? { hosted } : {}),
+    ...(continuation ? { continuation } : {}),
+    version: "checkout-1",
+    canAddMethod:
+      methods.length < 8 &&
+      (ctx.merchant?.methodCapacity === undefined || Number(used?.n) < ctx.merchant.methodCapacity),
+    profileEligible: profileEligible(ctx),
+    armed: s.armed,
+    termPaused: !!ctx.history.book.paused,
+    sequence: ctx.history.book.seq,
+    scope,
+    revision,
+    effective,
+    profile,
+    methods,
+    primary,
+    backup,
+    recharge,
+    currency: code,
+    rate: rates[code],
+    taxBps: ctx.prices.taxBps,
+    rates,
+    ...limits,
+    ...opts,
+    history: records.slice(0, 8).map((r) => line(ctx, r)),
+    next: records.length > 8 ? records[7]?.sequence : null,
+    dispute,
+  });
+}
+export async function reserve(ctx: Context, q: Order["quote"], c?: CheckoutAction) {
+  const { scope, db, s } = ctx;
+  const payment = crypto.randomUUID();
+  s.preview = null;
+  await save(ctx, c);
+  await db.execute(
+    sql`insert into checkout.orders(scope,id,sequence,payment,authorized,member_revision,quote) values(${scope},${q.id},${s.revision},${payment},${ctx.now},${ctx.member.revision},${JSON.stringify(q)}::jsonb)`,
+  );
+  if (ctx.merchant) await pin(ctx, ctx.merchant, q);
+  return q.id;
+}
+export function eligible(ctx: Context, r: Order) {
+  const {
+      s,
+      now,
+      history: { book },
+    } = ctx,
+    q = r.quote;
+  return (
+    !ctx.member.verify &&
+    ctx.member.revision === r.member_revision &&
+    profileEligible(ctx) &&
+    s.revision === q.revision + (q.item.kind === "automatic" ? 0 : 1) &&
+    s.primary === q.method &&
+    q.expires > now &&
+    current(book).id === q.term &&
+    q.taxBps === ctx.prices.taxBps &&
+    (q.item.kind !== "automatic" ||
+      (!!s.recharge &&
+        !s.reapprove &&
+        s.approvedTax === q.taxBps &&
+        !Array.from(book.lots.values()).some((l) => l.claim && !l.refunded) &&
+        !above(book, s) &&
+        !lifecycle(book, s, now).retryUntil))
+  );
+}

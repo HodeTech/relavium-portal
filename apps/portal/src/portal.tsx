@@ -3,6 +3,7 @@ import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Account, SignIn } from "./account.tsx";
 import { Brand, Icon } from "./art.tsx";
+import { Commerce } from "./commerce.tsx";
 import { Devices, Warning } from "./devices.tsx";
 import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
@@ -26,6 +27,10 @@ const groups = [
   ["plans", "billing", "account", "privacy"],
   ["support"],
 ] as const;
+function displayChoice(code?: string) {
+  if (code === undefined) return "keep";
+  return code ? "manual" : "country";
+}
 function decode(data: unknown, prev?: AccountView) {
   const v = accountView.parse(data);
   if (
@@ -53,11 +58,34 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const tr = lang === "tr";
   const index = tr ? 1 : 0;
   const scope = user?.scope;
+  const [link, setLink] = useState(() => location.hash);
+  // A receipt hash changes the Commerce key. Hand it to the billing mount once.
+  const receipt = useRef<string | null>(null);
+  const clearReceipt = useCallback(() => {
+    if (link.startsWith("#receipt=")) {
+      if (location.hash === link) {
+        receipt.current = link.slice(9);
+        history.replaceState(null, "", `${location.pathname}${location.search}#billing`);
+        setLink("#billing");
+      }
+      return;
+    }
+    const order = receipt.current;
+    receipt.current = null;
+    return order;
+  }, [link]);
   const prior = useRef(scope);
   useLayoutEffect(() => {
-    if (prior.current !== scope) setPage(undefined);
+    if (prior.current !== scope) {
+      receipt.current = null;
+      setPage(undefined);
+      if (prior.current && link.startsWith("#receipt=")) {
+        setLink("");
+        history.replaceState(null, "", location.pathname + location.search);
+      }
+    }
     prior.current = scope;
-  }, [scope]);
+  }, [scope, link]);
   useLayoutEffect(() => {
     const button = menuButton.current;
     if (!button || !scope || checking) return;
@@ -88,7 +116,19 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       window.clearTimeout(timer);
     };
   }, [user, busy, checking, state.elapsed, refresh]);
-  const area = currentPage ?? (location.pathname === "/device" ? "devices" : home);
+
+  useLayoutEffect(() => {
+    function update() {
+      receipt.current = null;
+      setLink(location.hash);
+      setPage(undefined);
+    }
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  const linked = user?.checkoutEnabled && (link === "#billing" || link.startsWith("#receipt="));
+  const landing = linked ? "billing" : home;
+  const area = currentPage ?? (location.pathname === "/device" ? "devices" : landing);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
     heading.current = title;
     if (title) {
@@ -99,13 +139,18 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   function navigate(id: Area) {
     if (busy) return;
     drawer.current?.close();
+    if (link) {
+      receipt.current = null;
+      history.replaceState(null, "", location.pathname + location.search);
+      setLink("");
+    }
     setPage(id);
 
     setDone("");
     setError("");
     if (id === area) heading.current?.focus();
   }
-  function preferences(language: "tr" | "en", code: string) {
+  function preferences(language: "tr" | "en", code?: string) {
     if (!user) return;
     void refresh(
       {
@@ -113,14 +158,15 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
         scope: user.scope,
         revision: user.revision,
         language,
-        currency: currency.parse(code),
+        currency: currency.parse(code || user.currency),
+        ...(user.followCountry !== undefined ? { display: displayChoice(code) } : {}),
       },
       language === "tr" ? "Tercihler kaydedildi." : "Preferences saved.",
     );
   }
   function toggle() {
     const next = tr ? "en" : "tr";
-    if (user) preferences(next, user.currency);
+    if (user) preferences(next);
     else {
       setDone("");
       setLang(next);
@@ -286,11 +332,22 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                     )}
                   </div>
                   <Warning {...controls} />
-                  {area === "devices" ? (
+                  {area === "devices" && (
                     <Devices offline={Boolean(sample)} key={user.scope} {...controls} />
-                  ) : area === "account" ? (
-                    <Account state={state} preferences={preferences} />
-                  ) : area === "setup" ? (
+                  )}
+                  {area === "account" && <Account state={state} preferences={preferences} />}
+                  {(area === "plans" || area === "billing") && user.checkoutEnabled && (
+                    <Commerce
+                      key={`${user.scope}-${area}-${link}`}
+                      area={area}
+                      user={user}
+                      state={state}
+                      clearLocator={clearReceipt}
+                      navigate={navigate}
+                      preferences={preferences}
+                    />
+                  )}
+                  {area === "setup" && (
                     <Guide
                       plan={user.plan}
                       active={user.usage?.active ?? true}
@@ -298,7 +355,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       busy={busy}
                       navigate={navigate}
                     />
-                  ) : area === "models" ? (
+                  )}
+                  {area === "models" && (
                     <Models
                       key={user.scope}
                       tr={tr}
@@ -308,7 +366,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       busy={busy}
                       skip={() => navigate("usage")}
                     />
-                  ) : area === "usage" ? (
+                  )}
+                  {area === "usage" && (
                     <Usage
                       {...controls}
                       navigate={navigate}
@@ -331,7 +390,10 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                         ))
                       }
                     />
-                  ) : (
+                  )}
+                  {(area === "privacy" ||
+                    area === "support" ||
+                    ((area === "billing" || area === "plans") && !user.checkoutEnabled)) && (
                     <Info
                       plan={user.plan}
                       active={user.usage?.active ?? true}

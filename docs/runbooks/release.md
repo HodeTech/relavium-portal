@@ -14,7 +14,7 @@ Trace [Enterprise coverage](../reference/integration-evidence.md#enterprise-rele
 
 ## Execution order for an authorized release
 
-1. Expand storage compatibly. Deploy readers that understand both forms. Keep new effects disabled until incompatible readers are gone or explicitly handled.
+1. Expand storage compatibly. For checkout, apply migrations 014 through 016 before enabling the [paired private readers](../reference/service-contracts.md#private-checkout-reader). Deploy readers that understand both forms. Keep new effects disabled until incompatible readers are gone or explicitly handled.
 2. Validate approved provider and account views without exposing unapproved offers. Check independent gateway drain, queues, merchant delivery and publication rollback.
 3. Run the [candidate checks](../roadmap/verification.md), including review regressions for the target scope. Attach actual results. Hold if versions diverge or required evidence is absent.
 4. At P10-05 obtain specific live authority. Confirm the controlled order, actual entitlement and processor record once. Keep its evidence private. A failed live comparison stops opening sales.
@@ -22,6 +22,6 @@ Trace [Enterprise coverage](../reference/integration-evidence.md#enterprise-rele
 
 ## If a release fails
 
-Stop the affected new effects. Preserve running operations, confirmed postings, revocations and pending payments. Return to compatible application artifacts. For model rollback use [corrective publication](model-publication.md). Avoid database rollback that deletes business history. Reconcile, compare the same readers and collect a new decision. Never use an ordinary purchase retry as a recovery check.
+Stop the affected new effects. Preserve running operations, confirmed postings, revocations and pending payments. Return to compatible application artifacts. For checkout, stop new purchases, retain the compatible reconciler and follow [checkout recovery](recovery.md#private-checkout-recovery). Never downgrade a routed writer to a reader that cannot resolve the original issuer. For model rollback use [corrective publication](model-publication.md). Avoid database rollback that deletes business history. Reconcile, compare the same readers and collect a new decision. Never use an ordinary purchase retry as a recovery check.
 
 For later commercial releases add organization isolation, support duties and credit evidence under P11 and P12. Attach the [release record](../templates/release.md).

@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p05) · [Verification](verification.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p05) · [Verification](verification.md) · [Merged isolated delivery](p05-evidence.md#pr-5-merge-verification)
 
 Only the selected model request travels through the Managed gateway. Enforce account, plan, model, operation, country, current permission and price checks on the server. Use synthetic and authorized test routes before any public release.
 
@@ -10,11 +10,11 @@ Only the selected model request travels through the Managed gateway. Enforce acc
 
 **For this phase** [Private gateway decision](../decisions/0017-isolated-gateway.md) · [Request lifecycle](../architecture/request-lifecycle.md) · [Dispatch contract](../reference/inference.md) · [Operational measures](../reference/operations.md)
 
-**[Isolated development](entry-review.md#isolated-development).** Use local upstreams only, dummy key references, fabricated usage and synthetic invoices. Rehearse P05-07 with a local CLI and record that result separately. P00-07 and current per-route permission precede any actual provider binding, dispatch or joint staging run, including Free.
+**[Isolated development](entry-review.md#isolated-development).** Use local upstreams only, dummy key references, fabricated usage and synthetic invoices. Record the P05-07 scripted host rehearsal separately from the installed CLI run. P00-07 and current per-route permission precede any actual provider binding, dispatch or joint staging run, including Free.
 
 ## Work and acceptance
 
-Start P05-01 with the [local safeguards](p01-evidence.md#safeguards-and-local-receiver) and [synthetic routes](p03-evidence.md#releases-and-readback). For P05-02 and P05-03, use the [merged P04 journal](p04-evidence.md#pr-4-merge-verification) and [hold recovery rules](../reference/usage-ledger.md#held-and-uncertain-work). Test expiry before dispatch separately from a lost reply after dispatch. The [P03 stream exercise](p03-evidence.md#releases-and-readback) covers offer withdrawal. The [private gateway results](p05-evidence.md) now cover admission, settlement and recovery. See the [client handoff](p05-evidence.md#client-handoff) for the missing installed run.
+Reproduce P05-01 with the [local safeguards](p01-evidence.md#safeguards-and-local-receiver) and [synthetic routes](p03-evidence.md#releases-and-readback). For P05-02 and P05-03, use the [merged P04 journal](p04-evidence.md#pr-4-merge-verification) and [hold recovery rules](../reference/usage-ledger.md#held-and-uncertain-work). Test expiry before dispatch separately from a lost reply after dispatch. The [P03 stream exercise](p03-evidence.md#releases-and-readback) covers offer withdrawal. The [PR 5 results](p05-evidence.md#pr-5-merge-verification) cover isolated admission, settlement and recovery. See the [client handoff](p05-evidence.md#client-handoff) for the missing installed run.
 
 ### P05-01 Isolate provider access
 

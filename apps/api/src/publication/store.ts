@@ -1,4 +1,4 @@
-import { desk, freshnessMs } from "@portal/contracts/catalog";
+import { desk, freshnessMs, type Plan } from "@portal/contracts/catalog";
 import type { StaffChange } from "@portal/contracts/staff";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -280,16 +280,19 @@ export async function snapshot<T>(
     if (matches(active, at) && fresh(checked, at)) return read(s, checked, at, active.until);
   });
 }
-export function personal(database: postgres.Sql, signal?: AbortSignal) {
+export function personalPlans(database: postgres.Sql, signal?: AbortSignal) {
   return snapshot(
     database,
-    (s, checked, now, until) => {
-      const account = accountView(s, "free", checked, now);
+    (s, checked, now, until) => (plan: Plan) => {
+      const account = accountView(s, plan, checked, now);
       if (account)
         return { ...account, observedAt: now, validUntil: Math.min(account.validUntil, until) };
     },
     signal,
   );
+}
+export async function personal(database: postgres.Sql, signal?: AbortSignal) {
+  return (await personalPlans(database, signal))?.("free");
 }
 
 type Phase = "readback" | "preflight";

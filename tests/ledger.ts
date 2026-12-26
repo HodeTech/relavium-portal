@@ -7,6 +7,7 @@ import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
+import { beforeCheckoutGuards, checkoutSuite, restoredCheckout } from "./checkout.ts";
 import { environment } from "./environment.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
 import {
@@ -23,7 +24,7 @@ import {
 import { mirror } from "./fixtures/mirror.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { directory } from "./fixtures/staff.ts";
-import { gatewaySuite, restoredGateway } from "./gateway.ts";
+import { gatewaySuite, paidCapacity, restoredGateway } from "./gateway.ts";
 import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
@@ -706,8 +707,9 @@ try {
     pools.push(identity);
     now = Date.UTC(2026, 11, 22);
     assert.equal(await requiresGatewayReader(), false);
-    await gatewaySuite({
+    const gateway: Parameters<typeof gatewaySuite>[0] = {
       root,
+      connect,
       identity,
       seed,
       service,
@@ -718,8 +720,37 @@ try {
       advance: (ms) => {
         now += ms;
       },
-    });
+    };
+    await gatewaySuite(gateway);
     assert.equal(await requiresGatewayReader(), true);
+    await root.begin(async (tx) => {
+      // Older preferences stored only the currency. Keep the existing accounts for recovery.
+      await tx`update identity.member set currency='EUR' where principal='left' and currency='USD'`;
+      await tx
+        .unsafe(readFileSync("packages/database/migrations/014-checkout.sql", "utf8"))
+        .simple();
+      const legacy = await tx`select principal,currency,chosen_currency from identity.member
+        where principal in ('left','right') order by principal`;
+      assert.deepEqual(
+        legacy.map((r) => [r.principal, r.currency, r.chosen_currency]),
+        [
+          ["left", "EUR", true],
+          ["right", "USD", false],
+        ],
+      );
+      await tx`update identity.member set currency='USD',chosen_currency=false where principal='left'`;
+    });
+    await root
+      .unsafe(readFileSync("packages/database/migrations/015-merchant.sql", "utf8"))
+      .simple();
+    const checkUpgrade = await beforeCheckoutGuards({ root, seed, connect, cache });
+    await root
+      .unsafe(readFileSync("packages/database/migrations/016-checkout-guards.sql", "utf8"))
+      .simple();
+    await checkUpgrade();
+    await paidCapacity(gateway);
+    await gateway.disconnect();
+    await checkoutSuite({ root, seed, connect, cache });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {
@@ -729,6 +760,7 @@ try {
     await restoredGateway(root, service);
     now = previousTime;
     await staffReview();
+    await restoredCheckout({ root, connect });
   }
   console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");
 } finally {

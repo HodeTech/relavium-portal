@@ -26,6 +26,7 @@ import { approve, candidate, promote } from "./fixtures/releases.ts";
 
 type Writer = ReturnType<typeof meter>;
 type Setup = {
+  connect: (name: string) => postgres.Sql;
   identity: postgres.Sql;
   root: postgres.Sql;
   seed: (person: string) => Promise<string>;
@@ -475,6 +476,48 @@ async function fallback(env: Setup) {
   assert.equal(g.sends.length, n + 1);
   g.actions.control = async () => success();
   assert.equal((await g.gateway.poll(g.token, pending.id, false, g.host)).state, "success");
+}
+export async function paidCapacity(env: Setup) {
+  const { buyOne } = await import("./checkout.ts");
+  const g = await setup(env, "capacity");
+  g.scheduler.capacity(false);
+  assert.equal((await g.run("before")).state, "success");
+  await buyOne(env, g.scope, g.token, env.time);
+  await g.writer.repair(g.scope);
+  assert.equal((await g.run("stale-plan")).state, "denied");
+  const release = Promise.withResolvers<void>(),
+    ready = Promise.withResolvers<void>();
+  let active = 0;
+  g.actions.send = async (x) => {
+    await x.accepted();
+    if (++active === 3) ready.resolve();
+    await release.promise;
+    x.outputBytes(Uint8Array.of(71));
+    return success();
+  };
+  const paid = { plan: "One" } as const;
+  const pending = Promise.all([1, 2, 3].map((i) => g.run(`paid-${i}`, paid)));
+  try {
+    await Promise.race([
+      ready.promise,
+      pending.then(() => assert.fail("three paid slots required")),
+    ]);
+    const stop = controller();
+    const fourth = await g.run("paid-fourth", paid, 1, {
+      signal: stop.signal,
+      emit: (f) => {
+        if (f.event === "waiting") stop.abort();
+      },
+    });
+    assert.equal(fourth.state, "cancelled");
+    assert.equal(active, 3);
+  } finally {
+    release.resolve();
+  }
+  for (const r of await pending) assert.equal(r.state, "success");
+  const book = await g.book();
+  assert.equal(book.operations.get("before")?.plan, "Free");
+  assert.equal(book.operations.get("paid-1")?.plan, "One");
 }
 export async function gatewaySuite(env: Setup) {
   for (const run of [

@@ -106,6 +106,8 @@ async function send(path: "account" | "staff", body: Action) {
   const result = schema.safeParse(data);
   if (
     !result.success ||
+    (input.action === "checkout" &&
+      (!("scope" in result.data) || result.data.scope !== input.scope)) ||
     (input.action === "decide" &&
       !("approved" in result.data && result.data.approved === input.approve))
   )
@@ -132,12 +134,17 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const priorFocus = useRef<HTMLElement | null>(null);
+  const priorSection = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (busy || checking) return;
     const prior = priorFocus.current;
+    const section = priorSection.current;
+    priorSection.current = undefined;
     priorFocus.current = null;
     if (document.activeElement !== document.body) return;
     if (prior?.isConnected) prior.focus({ preventScroll: true });
+    if (document.activeElement === document.body && section)
+      document.getElementById(section)?.focus();
     if (document.activeElement === document.body)
       document
         .querySelector<HTMLElement>(
@@ -159,7 +166,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       activeAction.current = !!body;
       const run = ++generation.current;
       const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body) priorFocus.current = active;
+      if (active instanceof HTMLElement && active !== document.body) {
+        priorFocus.current = active;
+        priorSection.current = active.closest<HTMLElement>("[data-return-id]")?.dataset.returnId;
+      }
       if (!background) {
         setBusy(true);
         setError("");
@@ -190,7 +200,15 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           signedIn = true;
           peers.current?.postMessage("reset");
         }
-        if (body?.action === "spending") peers.current?.postMessage("usage");
+        if (
+          body?.action === "spending" ||
+          (body?.action === "preferences" &&
+            last.current &&
+            "checkoutEnabled" in last.current &&
+            last.current.checkoutEnabled === true) ||
+          (body?.action === "checkout" && !["read", "document"].includes(body.command.kind))
+        )
+          peers.current?.postMessage("usage");
         if (read) await apply();
         if (!current()) return;
         if (!background) setDone(success);
@@ -224,6 +242,16 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
             }
           } catch (readError) {
             if (!current()) return;
+            if (
+              body.action === "checkout" &&
+              reason === "unavailable" &&
+              (readError instanceof TypeError ||
+                readError instanceof DOMException ||
+                (readError instanceof Error && readError.message === "unavailable"))
+            ) {
+              setError(reason);
+              return;
+            }
             const signedOut = readError instanceof Error && readError.message === "session";
             last.current = undefined;
             setUser(signedOut ? null : undefined);
@@ -270,7 +298,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       if (event.data === "usage") {
         const sync = () => {
           if (activeAction.current) timer = window.setTimeout(sync, 250);
-          else void refresh(undefined, "", true, true);
+          else
+            void refresh(undefined, "", true, true).then((ok) => {
+              if (ok === true) window.dispatchEvent(new Event("private-checkout"));
+            });
         };
         sync();
         return;

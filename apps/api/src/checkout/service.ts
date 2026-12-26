@@ -1,0 +1,350 @@
+import { type Billing, type CheckoutAction, checkoutAction } from "@portal/contracts/checkout";
+import { sql } from "drizzle-orm";
+import type postgres from "postgres";
+import { z } from "zod";
+import { current, Denied, requireThat } from "../ledger/model.ts";
+import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
+import {
+  applyOutcome,
+  deliver,
+  type Intent,
+  instruction,
+  type Notice,
+  reconcile,
+} from "./outcomes.ts";
+import { above, edit, lifecycle, preview, ready, type Schedule, schedule } from "./policy.ts";
+import { merchantOperations } from "./settlement.ts";
+import {
+  auditIntent,
+  type Context,
+  cancelUnsent,
+  eligible,
+  exposure,
+  find,
+  profileEligible,
+  reserve,
+  save,
+  transactions,
+  view,
+} from "./store.ts";
+
+// Private synchronous substitutes only. No vendor client or network I/O inside a transaction.
+export interface LocalRail {
+  handoff(intent: Intent): void;
+  lookup(scope: string, order: string): unknown;
+  capture(notice: Notice): void;
+}
+type Command = CheckoutAction["command"];
+
+async function checkMethod(ctx: Context, op: Command) {
+  const { s } = ctx;
+  if (op.kind === "remove" && op.method === s.primary)
+    requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
+  if (!ctx.merchant) return;
+  if (op.kind === "recharge" && op.rule)
+    requireThat(profileEligible(ctx) && s.primary && (await selected(ctx, s.primary)), "method");
+  if (op.kind === "backup" && op.method) requireThat(await selected(ctx, op.method), "method");
+  if (op.kind === "default" && s.recharge) requireThat(await selected(ctx, op.method), "method");
+}
+
+async function preparePurchase(
+  ctx: Context,
+  op: Extract<Command, { kind: "preview" | "confirm" }>,
+) {
+  const {
+    s,
+    now,
+    history: { book },
+  } = ctx;
+  requireThat(profileEligible(ctx), "recipient");
+  const { inFlight, dispute } = await exposure(ctx);
+  requireThat(!inFlight && !dispute, "pending");
+  if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
+    requireThat(!lifecycle(book, s, now).retryUntil, "pending");
+
+  if (op.kind === "preview") {
+    s.preview = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
+    return;
+  }
+  const q = s.preview;
+  requireThat(
+    q &&
+      q.id === op.order &&
+      q.revision === s.revision &&
+      q.expires > now &&
+      q.term === current(book).id &&
+      q.taxBps === ctx.prices.taxBps &&
+      q.method === s.primary &&
+      ready(book, now, q.item),
+    "stale",
+  );
+  return q;
+}
+
+async function replay(ctx: Context, c: CheckoutAction) {
+  const { db, scope } = ctx;
+  const [previous] = await db.execute(
+    sql`select revision,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.settings where scope=${scope} and operation=${c.operation}`,
+  );
+  if (previous) {
+    requireThat(previous.same, "operation");
+    return view(ctx, { receipt: z.int().parse(previous.revision) });
+  }
+  const [refused] = await db.execute(
+    sql`select reason,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.refusals where scope=${scope} and operation=${c.operation}`,
+  );
+  if (refused) return new Denied(refused.same ? String(refused.reason) : "operation");
+}
+async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string | Denied> {
+  const op = c.command;
+  if (op.kind === "status") return view(ctx);
+  if (op.kind === "read") return view(ctx, {}, op.before);
+  if (op.kind === "document") {
+    const r = await find(ctx, op.order);
+    requireThat(r.state === "paid" && r.captured && !r.disputed, "document");
+    return view(ctx, {
+      document: {
+        quote: r.quote,
+        captured: r.captured,
+        ...(ctx.merchant ? { issuerPdf: "available" as const } : {}),
+      },
+    });
+  }
+  return updateCheckout(ctx, c);
+}
+
+async function updateCheckout(ctx: Context, c: CheckoutAction) {
+  const {
+    scope,
+    member,
+    db,
+    s,
+    now,
+    history: { book },
+  } = ctx;
+  const op = c.command;
+  const prior = await replay(ctx, c);
+  if (prior) return prior;
+  try {
+    requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
+    const revoke = (op.kind === "recharge" && !op.rule) || (op.kind === "backup" && !op.method);
+    requireThat(!member.verify || revoke, "owner");
+    if (op.kind === "preview" || op.kind === "confirm") {
+      const quote = await preparePurchase(ctx, op);
+      if (quote) return reserve(ctx, quote, c);
+    } else {
+      s.preview = null;
+      await checkMethod(ctx, op);
+      edit(s, op, book, now, ctx.prices.taxBps);
+    }
+  } catch (error) {
+    if (!(error instanceof Denied)) throw error;
+    await db.execute(
+      sql`insert into checkout.refusals(scope,operation,intent,refused,reason,actor,prior_revision) values(${scope},${c.operation},${auditIntent(c)}::jsonb,${now},${error.message},${member.principal},${s.revision})`,
+    );
+    return error;
+  }
+  if (ctx.merchant && op.kind === "save") {
+    const method = s.methods.at(-1);
+    requireThat(method);
+    await associate(ctx, ctx.merchant, method);
+  }
+  await save(ctx, c);
+  return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
+}
+
+async function authorized(
+  ctx: Context,
+  id: string,
+  sid: string | null,
+  claimed: boolean,
+  prepared = true,
+) {
+  const r = await find(ctx, id);
+  if (r.state !== "pending" || r.claimed !== claimed || r.disputed) return;
+  const [authority] = await ctx.db.execute(
+    sql`select checkout.owner(${ctx.scope},${sid}) is not null as valid`,
+  );
+  if (
+    !prepared ||
+    !authority?.valid ||
+    !eligible(ctx, r) ||
+    !ready(ctx.history.book, ctx.now, r.quote.item) ||
+    (await exposure(ctx)).dispute
+  ) {
+    await cancelUnsent(ctx, r);
+    return;
+  }
+  return r;
+}
+
+export function checkout(
+  account: postgres.Sql,
+  receipts: postgres.Sql,
+  rail: LocalRail | { merchant: Merchant; capture: LocalRail["capture"] },
+  prices: () => Schedule,
+  clock?: () => number,
+) {
+  const m = "merchant" in rail ? rail.merchant : undefined;
+  const locked = transactions(account, receipts, () => schedule.parse(prices()), clock, m);
+  const routed = m ? merchantOperations(m, locked) : undefined;
+
+  async function send(scope: string, id: string, sid: string | null) {
+    // An unclaimed reservation may expire during preparation. Claim before
+    // calling the transport so even a lost commit reply cannot allow a resend.
+    let prepared = true;
+    if (m) {
+      const p = await locked(scope, "term", null, async (ctx) => {
+        const r = await authorized(ctx, id, sid, false);
+        return r && purchase(ctx, m, r);
+      });
+      if (!p) return;
+      try {
+        await m.prepare(p);
+      } catch {
+        prepared = false;
+      }
+    }
+    const claimed = await locked(scope, "term", null, async (ctx) => {
+      if (!(await authorized(ctx, id, sid, false, prepared))) return false;
+      await ctx.db.execute(
+        sql`update checkout.orders set claimed=true where scope=${scope} and id=${id}`,
+      );
+      return true;
+    });
+    if (!claimed) return;
+    const started = await locked(scope, "term", null, async (ctx) => {
+      const r = await authorized(ctx, id, sid, true);
+      if (!r) return;
+      if ("handoff" in rail) return rail.handoff(instruction(r));
+      const p = await purchase(ctx, rail.merchant, r);
+      return { result: rail.merchant.start(p).catch(() => null) };
+    });
+    if (started && m) {
+      const refs = await started.result;
+      if (refs) await locked(scope, "term", null, (ctx) => remember(ctx, m, id, refs), "inbox");
+    }
+  }
+  async function poll(scope: string, id: string) {
+    id = z.uuid().toLowerCase().parse(id);
+    if (routed) return routed.poll(scope, id);
+    requireThat("lookup" in rail);
+    const kind = await locked(
+      scope,
+      "term",
+      null,
+      async (ctx) => (await find(ctx, id)).quote.item.kind,
+    );
+    return locked(scope, kind === "subscription" ? "term" : "purchase", null, async (ctx) => {
+      const r = await find(ctx, id);
+      if (!r.claimed) return r.disputed ? "review" : r.state;
+      const raw = rail.lookup(ctx.scope, id);
+      if (raw == null) return r.disputed ? "review" : r.state;
+      return applyOutcome(ctx, r, raw);
+    });
+  }
+  return {
+    async recordDocument(
+      scope: string,
+      actor: string,
+      target: string | null,
+      format: "pdf" | "record",
+    ) {
+      await account`insert into checkout.document_access(scope,actor,target,format,allowed)
+        values(${scope},${actor},${target},${format},${target !== null})`;
+    },
+    async customer(sid: string, input: unknown) {
+      z.string().min(1).parse(sid);
+      const c = checkoutAction.parse(input);
+      const result = await locked(c.scope, "term", sid, (ctx) => customer(ctx, c));
+      if (result instanceof Denied) throw result;
+      if (c.command.kind === "status" && typeof result !== "string" && result.inFlight) {
+        // A browser can ask for a lookup of its own pending intent. Neither
+        // the merchant reference nor the outcome comes from this request.
+        await poll(c.scope, result.inFlight.order);
+        return locked(c.scope, "term", sid, (ctx) => view(ctx));
+      }
+      if (typeof result !== "string") return result;
+      await send(c.scope, result, sid);
+      return locked(c.scope, "term", sid, (ctx) => view(ctx, { receipt: c.expected + 1 }));
+    },
+    poll,
+    routed,
+    async trigger(scope: string) {
+      const id = await locked(scope, "term", null, async (ctx) => {
+        const {
+          s,
+          history: { book },
+          now,
+        } = ctx;
+        if (!s.recharge) return;
+        if (above(book, s)) {
+          if (!s.armed) {
+            s.armed = true;
+            s.preview = null;
+            await save(ctx);
+          }
+          return;
+        }
+        const item = { kind: "automatic" as const, cents: s.recharge.cents };
+        if (!s.armed || (await exposure(ctx)).reason !== "allowed" || !ready(book, now, item))
+          return;
+        const q = preview(s, book, scope, now, item, ctx.prices.taxBps);
+        s.armed = false;
+        s.reservedCrossing = q.id;
+        return reserve(ctx, q);
+      });
+      if (id) await send(scope, id, null);
+      return id;
+    },
+    deliver: (scope: string) =>
+      locked(scope, "term", null, (ctx) => deliver(ctx, (n) => rail.capture(n))),
+    payout: (scope: string, id: string, value: unknown) =>
+      locked(
+        scope,
+        "term",
+        null,
+        async (ctx) => {
+          requireThat(!ctx.merchant, "merchant");
+          return reconcile(ctx, await find(ctx, id), value);
+        },
+        "compare",
+      ),
+    // P07 supplies the verified lifecycle. There is no renewal transport in P06.
+    cancellation: (scope: string, term: string) =>
+      locked(scope, "term", null, async (ctx) => {
+        const active = current(ctx.history.book);
+        requireThat(!ctx.history.book.paused && active.id === term && active.plan !== "Free");
+        ctx.s.cancelled = term;
+        ctx.s.preview = null;
+        await save(ctx);
+      }),
+    simulatedBackup: (
+      scope: string,
+      term: string,
+      method: string,
+      outcome: "declined" | "unknown",
+      revision: number,
+    ) =>
+      locked(scope, "term", null, async (ctx) => {
+        const {
+          s,
+          now,
+          history: { book },
+        } = ctx;
+        const { dispute, inFlight } = await exposure(ctx);
+        if (book.paused || dispute || inFlight) return null;
+        const { retryUntil } = lifecycle(book, s, now);
+        const active = current(book);
+        const expected = active.plan === "Free" ? s.paidTerm?.id : active.id;
+        return term === expected &&
+          retryUntil &&
+          outcome === "declined" &&
+          s.revision === revision &&
+          s.primary === method &&
+          !ctx.member.verify
+          ? s.backup
+          : null;
+      }),
+  };
+}
