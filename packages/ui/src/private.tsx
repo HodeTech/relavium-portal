@@ -106,6 +106,8 @@ async function send(path: "account" | "staff", body: Action) {
   const result = schema.safeParse(data);
   if (
     !result.success ||
+    (input.action === "checkout" &&
+      (!("scope" in result.data) || result.data.scope !== input.scope)) ||
     (input.action === "decide" &&
       !("approved" in result.data && result.data.approved === input.approve))
   )
@@ -190,7 +192,15 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           signedIn = true;
           peers.current?.postMessage("reset");
         }
-        if (body?.action === "spending") peers.current?.postMessage("usage");
+        if (
+          body?.action === "spending" ||
+          (body?.action === "preferences" &&
+            last.current &&
+            "checkoutEnabled" in last.current &&
+            last.current.checkoutEnabled === true) ||
+          (body?.action === "checkout" && !["read", "document"].includes(body.command.kind))
+        )
+          peers.current?.postMessage("usage");
         if (read) await apply();
         if (!current()) return;
         if (!background) setDone(success);
@@ -270,7 +280,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       if (event.data === "usage") {
         const sync = () => {
           if (activeAction.current) timer = window.setTimeout(sync, 250);
-          else void refresh(undefined, "", true, true);
+          else
+            void refresh(undefined, "", true, true).then((ok) => {
+              if (ok === true) window.dispatchEvent(new Event("private-checkout"));
+            });
         };
         sync();
         return;

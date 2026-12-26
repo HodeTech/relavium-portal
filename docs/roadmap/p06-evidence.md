@@ -1,0 +1,67 @@
+# P06 isolated checkout evidence
+
+**2026-12-25 · Portal engineering · development · Individual pilot**
+
+[Plan](p06-checkout.md) · [Register](tracking.md#p06) · [Decision](../decisions/0018-isolated-checkout.md) · [Capability matrix](../reference/commerce.md#isolated-checkout)
+
+## Scope and inputs
+
+Baseline `8896f5b` includes the [P05 merge](p05-evidence.md#pr-5-merge-verification). Before implementation the private build, `pnpm test` and `pnpm test:ledger` passed on the baseline. They rechecked P01-06 local safeguards and P04-02 funding. The [account suite](../../tests/accounts.ts), [ledger suite](../../tests/ledger.ts) and [gateway suite](../../tests/gateway.ts) retain the owner, window, settlement and dispatch checks. P00-08 permits private rehearsal. P00-02, P00-06 and P00-07 remain separate. No agreement, remote resource, real identity, provider callback, mail delivery or payment was used.
+
+## Payment authority and recovery
+
+**P06-01 and P06-03 · isolated PASS.** [Rail](../../tests/fixtures/rail.ts), [database tests](../../tests/checkout.ts), [schema](../../packages/database/migrations/014-checkout.sql). One committed order survives a lost handoff acknowledgement. Browser reload sees pending. A notification or status request initiates independent lookup. Wrong environment, owner, purpose, USD value, payment identity and pre-consent capture cannot grant rights. A higher authoritative version can resolve an unknown result. An older decline cannot release a verified capture while usage is open. A contradictory final is fenced for review. Identical repeats have one effect. A forced failure at the notice insert rolls back the journal and payment together. Conflicting reuse of a delivery ID preserves the conflicting observation. A new browser session after cold restore can retrieve the original document after lookup of the separately retained merchant fixture. Compare $10 gross, $0.50 fees and $9.50 payout twice. A changed payout fails. The UptimeFinch manual example excludes individual declines and delivery delays.
+
+## Profile and prices
+
+**P06-02 · isolated PASS.** [Private browser journey](../../tools/accounts.mjs) and [checkout contract](../../packages/contracts/src/checkout.ts). One business profile remains personal in authority. Germany suggests EUR. Changing to TRY, changing language and changing the synthetic rate keep the USD order fixed. The information control works with hover, focus and touch. Keep manual USD distinct from country selection. Legacy non-USD choices survive migration. Prior explicit USD and an untouched USD default were indistinguishable before 014. The fixture treats that initial USD as automatic until the customer chooses explicitly.
+
+## Terms and funds
+
+**P06-04 and P06-05 · isolated PASS.** [Plan matrix and payments](../../tests/checkout.ts). Check all five monthly prices and all five annual prices. January 31 at 09:00 UTC reaches February 28 at 09:00 monthly or January 31 the following year annually. Annual collection buys twelve monthly windows. Prior Free usage remains historical. The active account, paid selection and [concurrency](../../apps/gateway/src/schedule.ts) use the journal plan. A failed order changes no entitlement. Manual purchases keep the Free plan, do not enable spending or automatic purchases and retain the original capture time. Test all six shortcuts, $4.99 and $200.01 refusals and single-round ties at $10.005 and $10.015.
+
+## Consent and documents
+
+**P06-06 and P06-07 · isolated PASS.** Two competing triggers produce one automatic attempt. Temporary holds do not trigger a purchase. At 20% fixture tax a $5 lot reserves and commits $6 gross. Test a cap below that total, a tax change, reset with pending exposure, revocation after send, success and decline notices, manual funding at the cap and replay after refund. Cancellation and retry examples cover a return to Free before the next read. Only a verified default decline permits renewal backup selection. P07 owns the actual retry and refund transitions.
+
+View and download the original receipt and invoice through a newly authorized request. A recipient edit leaves historical text unchanged. Reject an unrelated owner and device session. Recheck the payer at notice capture and opening. The email link carries only the opaque document locator. Opening or downloading requires a current owner check. Account suspension stops new effects. P07-07 must repeat against actual lifecycle records. HodeMail qualification and legal document formats are outstanding.
+
+## Checks and review
+
+**Private implementation** `2df2c49` plus fixes `447400c`, `bdf70c0` and `d6f2e3d`. Two independent review rounds covered capture ordering, replay, member and session loss, consent transitions, role scope and recovery. Reviews found that a blocked capture could be displaced by an older decline and an already-refused confirmation could be replayed. Both now have database regressions.
+
+**Browser implementation** `6a8c3f2` and fixes `e05a6ff` and `49aa644`. Two independent rounds covered bilingual operation, interrupted feedback, notice links, cross-tab state, price display and ledger-backed eligibility. Use these focused checks when repeating the [local runbook](../runbooks/development-environment.md#reproduce-locally).
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| Local lint and type checks | Workspace, browser boundaries and input tracking | PASS |
+| Private PostgreSQL and in-process mirror | `pnpm test:ledger` including legacy settings without a tax confirmation, a Free reservation above its ceiling admitted under One, and restart with an unresolved merchant intent | PASS |
+| Private account service and offline Chromium | `pnpm build` and `pnpm test:accounts`. Migration lock, interruption and restore. Two tabs, keyboard, touch, 320 px Turkish and 1180 px English checkout, both languages at both sizes for existing account flows. Revoked document download and independent payment settlement | PASS |
+| Offline UptimeFinch comparison | `pnpm run test:status` with four pinned local revisions. Billing impact remains a separate manually reviewed example. | PASS |
+| Connected provider, real HodeMail and live charge | No external calls or real funds | NOT RUN |
+
+**Workflow review.** The [money review](../../.agents/skills/portal-review-money/SKILL.md) now calls out the distinction between a proven unsent order and an unknown handoff, and a delayed decline while a capture waits for a hold. The first may release the slot. The latter cases require lookup. The isolated entry check and external stop in [implement-task](../../.agents/skills/implement-task/SKILL.md) still apply. No change to authority or the main workflow.
+
+**External sandbox · BLOCKED.** The owner must provide the approved merchant and accepted P00-07 integration record. Portal must qualify the matrix and written financial rules, verify event authenticity, match processor fees, refunds, disputes and bank settlement, and qualify HodeMail suppression and protected delivery. Live collection is reserved for P10-05. This private result supplies only isolated P07 inputs.
+
+**Review prompt.** Inspect the diff from `8896f5b`. Interrupt immediately before handoff and again after merchant acceptance. Confirm a new order is available only in the proven unsent case. Repeat lookup after restore, then change the recipient and verify the old document and one posting. Check the absence of a second recharge across two tabs.
+
+## Dodo protocol rehearsal
+
+**2026-12-25 · development · private · P06-01 through P06-07.** Starting from `2a496bc`, [ADR-0019](../decisions/0019-merchant-boundary.md) records the owner's choice of Dodo. The [merchant contract](../../apps/api/src/checkout/merchant.ts) and [Dodo adapter](../../apps/api/src/checkout/dodo) in `a18f964` use an in-process exchange and reserved origins. See the [protocol assumptions](../reference/dodo-payments.md) and [remaining work](../runbooks/merchant-qualification.md). No merchant system was connected.
+
+Two independent review rounds covered the protocol, posting, failure recovery, scope, documents and product rules. Round one (`f9f223f`) retained early claims, kept completed purchases stable across later subscription changes and checked the product before handoff. Round two (`53b9949`) hid continuation after submission, held future service periods and mismatched methods, preserved claim lookup and excluded reversed lots from clean settlement.
+
+| Environment and check | Observed result | Verdict |
+| --- | --- | --- |
+| Local types and input checks · `pnpm typecheck` | Both private profiles and their strict browser contracts compile. No merchant SDK or host configuration in the browser | PASS |
+| Disposable PostgreSQL · `pnpm test:ledger` | [Order tests](../../tests/checkout.ts) and [synthetic issuer](../../tests/fixtures/dodo.ts). Lost response, signed duplicate and restart yield a single $10 lot. A $9.50 payout matches a $0.50 fee. An unsupported adjustment or a reversed lot prevents a match. Two triggers yield one $5 purchase. A failed method check before start creates one failure notice and no charge | PASS |
+| Dodo protocol matrix · `720231f` | All ten subscription prices and all six funding shortcuts at a synthetic 20% tax agree with the fixture. A change to EUR or a one-cent tax difference returns review for each item | PASS |
+| Same private suite · compatibility and recovery | A separate test issuer settles through the same ledger. Wrong seller and legacy fallback fail before lookup. An early refund holds fulfillment. An incomplete processing result stays pending. A future service period cannot start a plan. A repeated initial purchase after a cancellation keeps the original posting | PASS |
+| Offline Chromium · `pnpm build` and `pnpm test:accounts` | [Private browser journeys](../../tools/accounts.mjs) cover a reserved checkout link and authorized PDF download at 320 px in Turkish and 1180 px in English. No external navigation | PASS |
+| Dodo test environment | Written eligibility and accepted integration record are outstanding. Synthetic events cannot establish merchant behavior | BLOCKED |
+| Live merchant, legal invoices, HodeMail and bank settlement | No credentials, real customers, delivery or cash movement | NOT RUN |
+
+**Workflow review.** The [money review](../../.agents/skills/portal-review-money/SKILL.md) now exercises pre-association refunds, lifecycle changes and original-issuer recovery. Replaying a normal payment alone had missed those orderings. Local replay with the verified P01-06 and P04-02 inputs remains permitted under P00-08. Real integration still stops at the [entry review](entry-review.md#real-integration), including an external sandbox. The main procedure and its compatibility entry are unchanged.
+
+**Review prompt.** Compare the diff from `2a496bc`. Deliver the refund before the payment can be associated. Inspect the retained case and the absence of a posted lot. Restart a second pending purchase with another issuer, verify no request reaches it, then recover the original order exactly once.

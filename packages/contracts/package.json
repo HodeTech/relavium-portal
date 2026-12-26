@@ -12,6 +12,7 @@
     "./staff": "./src/staff.ts",
     "./gateway": "./src/gateway.ts",
     "./catalog": "./src/catalog.ts",
+    "./checkout": "./src/checkout.ts",
     "./access": "./src/access.ts",
     "./revision": "./src/revision.ts"
   }

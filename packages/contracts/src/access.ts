@@ -6,7 +6,10 @@ export { type Limits, limits, planName, preference, readLimits } from "./limits.
 import { accountInventory } from "./catalog.ts";
 export const language = z.enum(["en", "tr"]);
 export type Language = z.infer<typeof language>;
-export const currency = z.enum(["USD", "EUR", "TRY", "GBP"]);
+
+import { billing, checkoutAction, currency } from "./checkout.ts";
+
+export { currency };
 export const mailbox = z
   .email()
   .max(128)
@@ -34,11 +37,10 @@ export const accountView = z
     scope: z.uuid(),
     plan: planName,
     usage: limits.optional(),
+    checkoutEnabled: z.literal(true).optional(),
+    followCountry: z.boolean().optional(),
     catalogEnabled: z.literal(true).optional(),
-    inventory: accountInventory
-      .extend({ observedAt: z.int().positive() })
-      .refine((value) => value.plan === "free")
-      .optional(),
+    inventory: accountInventory.extend({ observedAt: z.int().positive() }).optional(),
     language,
     currency,
     revision: z.int().positive(),
@@ -49,8 +51,10 @@ export const accountView = z
     success: z.boolean(),
     expires: z.int().positive(),
   })
-  .refine((x) =>
-    x.usage ? x.usage.scope === x.scope && x.usage.plan === x.plan : x.plan === "Free",
+  .refine(
+    (x) =>
+      (!x.inventory || x.inventory.plan === x.plan.toLowerCase()) &&
+      (x.usage ? x.usage.scope === x.scope && x.usage.plan === x.plan : x.plan === "Free"),
   );
 export type AccountView = z.infer<typeof accountView>;
 const owned = { scope: z.uuid().toLowerCase(), revision: z.int().positive() };
@@ -63,6 +67,7 @@ const proposal = {
   ...owned,
 };
 export const customerAction = z.discriminatedUnion("action", [
+  checkoutAction,
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({ action: z.literal("send"), email: mailbox, language, recovery: z.boolean() }),
   z.strictObject({
@@ -84,7 +89,13 @@ export const customerAction = z.discriminatedUnion("action", [
     sequence: z.int().positive(),
     ...proposal,
   }),
-  z.strictObject({ action: z.literal("preferences"), currency, language, ...owned }),
+  z.strictObject({
+    action: z.literal("preferences"),
+    currency,
+    language,
+    display: z.enum(["country", "manual", "keep"]).optional(),
+    ...owned,
+  }),
   z.strictObject({
     action: z.literal("review"),
     code: z
@@ -129,6 +140,7 @@ export const workspaceError = z.strictObject({
 const signedIn = z.strictObject({ signedIn: z.literal(true) });
 export const customerReplies = {
   view: accountView,
+  checkout: billing,
   login: signedIn,
   verify: signedIn,
   send: z.strictObject({ sent: z.literal(true) }),

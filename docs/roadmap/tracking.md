@@ -37,7 +37,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
 | [P00-01 Confirm seller and territory coverage](p00-entry-conditions.md#p00-01-confirm-seller-and-territory-coverage) | — | Owner review | — |
-| [P00-02 Secure one payment agreement](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) | — | Owner review | — |
+| [P00-02 Secure one payment agreement](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) | — | Owner review | [Dodo first](../decisions/0019-merchant-boundary.md) · written acceptance pending |
 | [P00-03 Qualify provider rights](p00-entry-conditions.md#p00-03-qualify-provider-rights) | — | Owner review | — |
 | [P00-04 Document data and operating controls](p00-entry-conditions.md#p00-04-document-data-and-operating-controls) | P00-01, P00-03 | Planned | — |
 | [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Accepted | Codex · 2026-12-22 · [R5-00 handoff](p00-reconciliation.md) · two independent review rounds, shared amendments remain with Relavium |
@@ -102,13 +102,15 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P04-03 Evaluate applicable windows](p04-usage-ledger.md#p04-03-evaluate-applicable-windows) | P04-01, P02-01 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · verify approved anchors, calendar, renewals and F14 restoration with the accepted account service. |
 | [P04-04 Select eligible funding in order](p04-usage-ledger.md#p04-04-select-eligible-funding-in-order) | P04-02, P04-03 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · repeat the [tie and shortfall checks](p04-evidence.md#policy-application) with signed precision examples and accepted price and account inputs. |
 | [P04-05 Reserve and settle once](p04-usage-ledger.md#p04-05-reserve-and-settle-once) | P04-04, P01-06 | In progress | [Complete](p04-evidence.md#pricing-and-funding) | Portal · qualify durability, gateway status proofs, Redis failover and recovery under production constraints. |
-| [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · compare R5-11 and P08-01 with the same account and term. Replace payment examples at P06-06. |
+| [P04-06 Expose account limits and warnings](p04-usage-ledger.md#p04-06-expose-account-limits-and-warnings) | P04-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · compare R5-11 and P08-01 with the same account and term. See [private P06 controls](p06-evidence.md#consent-and-documents). |
 | [P04-07 Track Free costs and exceptions](p04-usage-ledger.md#p04-07-track-free-costs-and-exceptions) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Portal · reconcile actual usage and late corrections and qualify operator notification delivery. |
 | [P04-08 Contain abnormal daily spending](p04-usage-ledger.md#p04-08-contain-abnormal-daily-spending) | P04-05, P02-05 | In progress | [Complete](p04-evidence.md#controls-and-operator-views) | Relavium and Portal · qualify [K6](p00-reconciliation.md#owner-direction-for-r5-00) limits, series isolation and recovery, then repeat the scenarios. |
 
 ## P05
 
-**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks · [Isolated evidence](p05-evidence.md) and [PR 5 review](p05-evidence.md#pr-5-review) on development. Codex started P05-03 with the P03 stream on 2026-12-22 and the remaining work on 2026-12-23. Six private implementations passed. The Portal host rehearsal covers part of P05-07. Apply the [additional prerequisites](#additional-prerequisites) before connected work.
+**Isolated implementation · 6 of 7 complete · 2026-12-24.** [PR 5](https://github.com/HodeTech/relavium-portal/pull/5) merged into Master at `ca505b8`. [Merge verification](p05-evidence.md#pr-5-merge-verification) covers P05-01 through P05-06 and the [review corrections](p05-evidence.md#pr-5-review). P05-07 has [Portal rehearsal evidence only](p05-evidence.md#client-handoff). Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p05-inference-gateway.md#phase-exit).
+
+**[Inference gateway and request safety](p05-inference-gateway.md)** · 7 tasks · Codex started P05-03 with the P03 stream on 2026-12-22 and the remaining work on 2026-12-23. The full task column tracks connected use.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
@@ -124,15 +126,17 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Checkout, payment events and purchases](p06-checkout.md)** · 7 tasks
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | Planned | — |
-| [P06-02 Define the billing profile and prices](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | P06-01, P02-02 | Planned | — |
-| [P06-03 Process payment outcomes once](p06-checkout.md#p06-03-process-payment-outcomes-once) | P06-01 | Planned | — |
-| [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | Planned | — |
-| [P06-05 Accept manual top-ups](p06-checkout.md#p06-05-accept-manual-top-ups) | P06-02, P06-03, P04-04 | Planned | — |
-| [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | Planned | — |
-| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | Planned | — |
+**Isolated implementation · 7 of 7 complete · pending PR review.** Codex started 2026-12-25 under [ADR-0018](../decisions/0018-isolated-checkout.md).
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | In progress | [Complete](p06-evidence.md#payment-authority-and-recovery) | Codex · 2026-12-25 · [Dodo offline profile](p06-evidence.md#dodo-protocol-rehearsal). Owner · confirm P00-02 and P00-07. Portal · qualify merchant capabilities and retries. |
+| [P06-02 Define the billing profile and prices](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | P06-01, P02-02 | In progress | [Complete](p06-evidence.md#profile-and-prices) | Portal and merchant · verify recipient fields, tax, FX and written USD terms at P00-06. |
+| [P06-03 Process payment outcomes once](p06-checkout.md#p06-03-process-payment-outcomes-once) | P06-01 | In progress | [Complete](p06-evidence.md#payment-authority-and-recovery) | Portal · verify authentic sandbox notifications, recovery and processor settlement. |
+| [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Portal · repeat all ten combinations on the approved rail with the supported client. |
+| [P06-05 Accept manual top-ups](p06-checkout.md#p06-05-accept-manual-top-ups) | P06-02, P06-03, P04-04 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Owner and Portal · qualify custom bounds, capture time, tax and receipts. |
+| [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · prove mandates, default and backup behavior with P07-03 and qualify outcome delivery. |
+| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents and HodeMail ownership. Compare lifecycle at P07-07. |
 
 ## P07
 

@@ -1,12 +1,29 @@
 # P05 · Private inference gateway evidence
 
-**2026-12-23 · Codex · Portal development · [P00-08 isolated individual pilot](entry-review.md#isolated-development)**
+**Updated 2026-12-24 · Codex · [PR 5 merge verification](#pr-5-merge-verification) · [register](tracking.md#p05)**
 
 Six private implementations passed. The [Portal rehearsal](#client-handoff) supplies partial evidence for P05-07. [Full task states](tracking.md#p05) include the outstanding permissions, installed client, infrastructure and supplier checks. No production or sandbox service participated.
 
+## PR 5 merge verification
+
+**2026-12-24 · Codex · [P00-08 isolated individual pilot](entry-review.md#isolated-development).** [PR 5](https://github.com/HodeTech/relavium-portal/pull/5) merged at 00:33:26 Istanbul time (2026-12-23 21:33:26 UTC). The final `development` head `e49756c85f3155a42348145ec38b06a8f1d4672f` and [Master `ca505b8`](https://github.com/HodeTech/relavium-portal/commit/ca505b8009e2afbec82e6c33734918f345d8a3ab) have the same Git tree `d15ed92277a9fe9dc2f3607b9b397b7010d06eb3`. All three review threads were resolved. The [review record](#pr-5-review) explains the changes since the original submission. Earlier results below apply to their named revisions.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/51427028937) | Validation and packaging passed. CodeRabbit completed successfully. The [PR quality gate](https://github.com/HodeTech/relavium-portal/runs/158910702620) reported zero new issues. | PASS |
+| Sourcery · PR | The change exceeded the review size limit. | NOT RUN |
+| [Master push](https://github.com/HodeTech/relavium-portal/actions/runs/51443228468) · Ubuntu x64 | All five applications passed validation. The receiver suite reported 55 tests with one skip. The static package was built. Upload and the Helsinki operation were skipped. | PASS |
+| [Master SonarCloud](https://github.com/HodeTech/relavium-portal/runs/158966525468) | The gate passed with 279 issues on the Master new-code baseline. The PR and Master use separate comparison baselines. Both reported zero security hotspots and 0.0% new-code coverage. Review the Master issues and coverage reporting separately. | PASS |
+| Clean merge · Darwin arm64 · Node 22.23.1 and pnpm 10.34.10 | `pnpm run ci` and `pnpm run check:preview` passed at `ca505b8`. Checks covered admission, scheduling, recovery, cost comparison, journal replay with an in-memory mirror, and English and Turkish account journeys at 320 and 1180 CSS pixels. The [Redis portfolio run](#pr-5-review) used the final PR sources. | PASS |
+| Dispatch order · isolated PostgreSQL at `e49756c` | In a temporary test, an independent policy writer could acquire the account lock before and after transport invocation. It was blocked during the handoff. Revoking paid fallback from revision 3 to 4 before handoff at the same fixture time produced zero sends, no spending and no open holds. See [sendBoundary](../../tests/gateway.ts) for the committed regression. | PASS |
+| Static previews | All six filenames and hashes match across PR, Master and local builds. The local archive and members match the [PR 2 digests](p02-evidence.md#pr-2-preview-digests). Private gateway, customer and staff services remain outside the package. | PASS |
+| Documentation · local checkouts | Checked links, anchors, tables, all 116 task definitions, 34 cross-repository dependencies, 136 product questions and 48 walkthroughs. The dependency graph stayed acyclic with conditional inputs. | PASS |
+| Helsinki publication and served files | No publication or host readback in this review. The package alone cannot establish what is served. | NOT RUN |
+| Connected [phase exit](p05-inference-gateway.md#phase-exit) | P05-01 through P05-06 are complete in isolation. Each still requires [route and operating evidence](tracking.md#p05). P05-07 requires [R5-13](#client-handoff), an approved Free route and [joint integration clearance](entry-review.md#real-integration). | BLOCKED |
+
 ## Scope and inputs
 
-The PR merge base is `c78dbf2`. The local P04 handoff `e8bbac7` follows [PR 4](p04-evidence.md#pr-4-merge-verification). Application code through `e397438` uses [ADR-0017](../decisions/0017-isolated-gateway.md) and the [private gateway profile](../reference/inference.md#private-gateway-profile). Local checks ran on Darwin arm64, Node 22.23.1, pnpm 10.34.10, pinned Bun, private PostgreSQL through migration 013 and controlled UTC instants starting 2026-12-22. The transport, vault references, bytes, usage, permissions, invoice and clock are synthetic. Each test owns its personal scope.
+Initial implementation · 2026-12-23. The PR merge base is `c78dbf2`. The local P04 handoff `e8bbac7` follows [PR 4](p04-evidence.md#pr-4-merge-verification). Application code through `e397438` uses [ADR-0017](../decisions/0017-isolated-gateway.md) and the [private gateway profile](../reference/inference.md#private-gateway-profile). Local checks ran on Darwin arm64, Node 22.23.1, pnpm 10.34.10, pinned Bun, private PostgreSQL through migration 013 and controlled UTC instants starting 2026-12-22. The transport, vault references, bytes, usage, permissions, invoice and clock are synthetic. Each test owns its personal scope.
 
 | Consumed input | Check at this revision | Verdict |
 | --- | --- | --- |

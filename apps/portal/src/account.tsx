@@ -186,7 +186,7 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
 export function Account({
   state,
   preferences,
-}: Readonly<{ state: Workspace; preferences: (language: Language, currency: string) => void }>) {
+}: Readonly<{ state: Workspace; preferences: (language: Language, currency?: string) => void }>) {
   const { user, busy, refresh, lang } = state;
   if (!user) return null;
   const tr = lang === "tr";
@@ -215,11 +215,7 @@ export function Account({
                 : "Used for the portal and account emails."}
             </p>
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => preferences(tr ? "en" : "tr", user.currency)}
-          >
+          <button type="button" disabled={busy} onClick={() => preferences(tr ? "en" : "tr")}>
             <Icon name="language" />
             {tr ? "İngilizceye geç" : "Switch to Turkish"}
           </button>
@@ -236,9 +232,12 @@ export function Account({
           <select
             id="currency"
             disabled={busy}
-            value={user.currency}
+            value={user.followCountry ? "" : user.currency}
             onChange={(e) => preferences(lang, e.target.value)}
           >
+            {user.checkoutEnabled && (
+              <option value="">{tr ? "Fatura ülkesine göre" : "Billing country"}</option>
+            )}
             {currency.options.map((code) => (
               <option key={code}>{code}</option>
             ))}

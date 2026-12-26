@@ -22,7 +22,7 @@ Project owner to identify the operating company, software rights, contracting an
 
 ### P00-02 Secure one payment agreement
 
-The project owner obtains written merchant-of-record (MoR) acceptance for subscriptions, margin on Managed inference, non-expiring prepaid purchases, gifts, separate automatic charges, saved methods, refunds, disputes and required documents. Identify the party handling sales taxes and chargebacks. Assess USD checkout including optional Link. For [K5](../decisions/0016-individual-pilot-policy.md) seek parallel written assessments from Dodo Payments and Lemon Squeezy. Reconsider Paddle only with explicit eligibility. Keep the single-merchant requirement. No agreement is implied by this shortlist.
+The project owner obtains written merchant-of-record (MoR) acceptance for subscriptions, margin on Managed inference, non-expiring prepaid purchases, gifts, separate automatic charges, saved methods, refunds, disputes and required documents. Identify the party handling sales taxes and chargebacks. Assess USD checkout including optional Link. [Owner decision · 2026-12-25](../decisions/0019-merchant-boundary.md) selects Dodo Payments first. This supersedes the parallel shortlist for K5. Obtain written acceptance for the whole model. Resolve a declined capability with the owner before considering an alternative. Keep one merchant per sale.
 
 **Acceptance.** Attach the written capability matrix and merchant agreement reference. Confirm that the signing entity matches P00-01 at the R1 review. A country listing or technical feature alone cannot close this task. Escalate incompatible terms without dropping a feature.
 

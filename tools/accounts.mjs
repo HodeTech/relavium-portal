@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import postgres from "postgres";
 import { build } from "vite";
+import { checkout } from "../apps/api/src/checkout/service.ts";
 import { deliverNotices, api as healthService } from "../apps/api/src/main.ts";
 import {
   ingest,
   inspect,
-  personal,
+  personalPlans,
   preflight,
   preview,
   recordReadback,
@@ -15,9 +17,11 @@ import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
 import { environment } from "../tests/environment.ts";
 import { row } from "../tests/fixtures/catalog.ts";
+import { DodoFixture } from "../tests/fixtures/dodo.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
 import { reading } from "../tests/fixtures/observe.ts";
+import { fixturePrices, Rail } from "../tests/fixtures/rail.ts";
 import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
@@ -73,7 +77,7 @@ async function signalChange() {
 const office = directory(staff);
 const { api, offer, messages, request, services } = lab(db);
 services.ledger = true;
-services.catalog = (signal) => personal(staff, signal);
+services.catalog = (signal) => personalPlans(staff, signal);
 async function verifyInventory() {
   const active = await inspect(staff);
   assert(active?.candidate.active);
@@ -194,6 +198,8 @@ async function privateRequest(route, service, delivery) {
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
   const headers = Object.fromEntries(res.headers);
+  if (headers["content-type"] === "application/pdf")
+    return route.fulfill({ headers, body: Buffer.from(await res.arrayBuffer()) });
   const cookies = res.headers.getSetCookie();
   if (cookies.length) headers["set-cookie"] = cookies.join("\n");
   if (action === "view") delivery.views++;
@@ -1203,6 +1209,10 @@ async function adminBrowser(browser) {
 try {
   await renew();
   await withChromium(async (browser) => {
+    for (const width of [320, 1180]) {
+      await checkoutBrowser(browser, width);
+      await checkoutBrowser(browser, width, true);
+    }
     await adminBrowser(browser);
     console.log("Staff access and live role changes passed");
     for (const width of [320, 1180]) {
@@ -1219,4 +1229,244 @@ try {
   await completion.end();
   await staff.end();
   await signals.end();
+}
+async function checkoutBrowser(browser, width, routed = false) {
+  const tr = width === 320;
+  const t = (en, local) => (tr ? local : en);
+  const { page, button, heading, fits, close } = await workspace(browser, "portal", width);
+  const email = `checkout-${routed ? "hosted" : "local"}-${width}@example.invalid`;
+  const root = connect("pilot");
+  const name = `${routed ? "hosted" : "shop"}${width}`;
+  const account = connect(`${name}_account`),
+    receipts = connect(`${name}_receipts`);
+  const rail = new Rail(),
+    rates = fixturePrices();
+  try {
+    await page.goto(`${portal}/account${tr ? "?lang=tr" : ""}`);
+    const emailField = page.getByLabel(t("Email", "E-posta"), { exact: true });
+    await emailField.fill(email);
+    await emailField.press("Enter");
+    const proof = page.getByLabel(t("Email sign-in code", "E-posta giriş kodu"));
+    await proof.waitFor();
+    await fillProof(proof, messages.at(-1).code);
+    await proof.press("Enter");
+    await heading(t("Get started", "Başlangıç"));
+    const [{ scope }] =
+      await root`select scope from identity.member m join identity.principal p on p.id=m.principal where p.email=${email}`;
+    for (const purpose of ["account", "receipts"]) {
+      const role = `${name}_${purpose}`,
+        group = `p_${purpose}`;
+      await root`create role ${root(role)} login in role ${root(group)}`;
+      await root`insert into pilot.authority(principal,scope,purpose) values(${role},${scope},${group})`;
+    }
+    const fixture = new DodoFixture(scope, Date.now, true);
+    fixture.config.recipient.name = "Sample Company";
+    const service = checkout(
+      account,
+      receipts,
+      routed ? { merchant: fixture.adapter(), capture: rail.capture.bind(rail) } : rail,
+      () => rates,
+    );
+    services.checkout = (s) => (s === scope ? service : undefined);
+    await page.reload();
+    await heading(t("Get started", "Başlangıç"));
+    await page.goto(`${portal}/account#billing`);
+    await heading(t("Billing", "Faturalandırma"));
+    await page.locator("select[name=kind]").selectOption("business");
+    await page.locator("input[name=recipient]").fill("Sample Company");
+    await page.locator("select[name=country]").selectOption("DE");
+    await button(t("Save profile", "Profili kaydet")).click();
+    const info = button(t("Exchange rate information", "Kur bilgisi"));
+    await page.locator(".estimate").filter({ hasText: "EUR" }).waitFor();
+    await info.hover();
+    await page.getByRole("tooltip").waitFor();
+    await info.focus();
+    await page.getByRole("tooltip").waitFor();
+    await page.keyboard.press("Escape");
+    await info.tap();
+    await page.getByRole("tooltip").waitFor();
+    await fits();
+    await button(t("Add test method", "Deneme yöntemi ekle")).click();
+    await page.getByText(t("Default", "Varsayılan"), { exact: true }).waitFor();
+    await button(t("Add test method", "Deneme yöntemi ekle")).click();
+    if (routed) {
+      await page
+        .getByText(
+          t(
+            "Select a saved method for auto-recharge.",
+            "Otomatik yükleme için kayıtlı bir yöntem seçin.",
+          ),
+        )
+        .waitFor();
+      await button(t("Review top-up", "Yüklemeyi incele")).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.locator("button.primary").press("Enter");
+      const link = page.getByRole("link", {
+        name: t("Continue to test checkout", "Deneme ödemesine devam et"),
+      });
+      await link.waitFor();
+      assert.equal(await link.getAttribute("href"), `https://checkout.invalid/${fixture.session}`);
+      await fits();
+      await page.reload();
+      await link.waitFor();
+      assert.equal(fixture.creates, 1);
+      assert.equal(await service.routed.ingest(fixture.event(), Date.now()), "paid");
+      await button(t("Check payment status", "Ödeme durumunu kontrol et")).click();
+      await button(t("Open receipt", "Makbuzu aç")).click();
+      await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+      await dialog.waitFor();
+      const transfer = page.waitForEvent("download");
+      await button(t("Download document", "Belgeyi indir")).click();
+      const pdf = await transfer;
+      assert(pdf.suggestedFilename().endsWith(".pdf"));
+      assert(readFileSync(await pdf.path(), "utf8").startsWith("%PDF-"));
+      await close();
+      console.log("Hosted checkout continuation and scoped issuer PDF passed", width);
+      return;
+    }
+    await button(t("Authorize renewal backup", "Yenileme yedeği yap")).tap();
+    await button(t("Revoke backup", "Yedek iznini kaldır")).waitFor();
+    const peer = await page.context().newPage();
+    await peer.goto(`${portal}/account#billing`);
+    const enable = t("Authorize auto-recharge", "Otomatik yüklemeye izin ver");
+    await peer.getByRole("button", { name: enable }).waitFor();
+    await page.locator("input[name=threshold]").fill("2");
+    await page.locator("input[name=cents]").fill("5");
+    await page.locator("input[name=cap]").fill("10");
+    await button(t("Authorize auto-recharge", "Otomatik yüklemeye izin ver")).tap();
+    await peer
+      .getByRole("button", { name: t("Disable auto-recharge", "Otomatik yüklemeyi kapat") })
+      .waitFor();
+    await button(t("Disable auto-recharge", "Otomatik yüklemeyi kapat")).click();
+    await peer.getByRole("button", { name: enable }).waitFor();
+    await peer.close();
+    await page.locator(".commerce > .row select").first().selectOption("TRY");
+    await page
+      .locator(".estimate")
+      .filter({ hasText: /TRY.*350|350.*TRY/ })
+      .waitFor();
+    rates.rates.TRY = 360000;
+    await button(t("Türkçe", "English")).click();
+    await page
+      .locator(".estimate")
+      .filter({ hasText: /TRY.*360|360.*TRY/ })
+      .waitFor();
+    await button(t("English", "Türkçe")).click();
+    await button(t("Review top-up", "Yüklemeyi incele")).waitFor();
+    await button(t("Review top-up", "Yüklemeyi incele")).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await dialog.locator("button.primary").click();
+    await page
+      .getByRole("heading", { name: t("Payment pending", "Ödeme kontrol ediliyor") })
+      .waitFor();
+    await page.reload();
+    await button(t("Check payment status", "Ödeme durumunu kontrol et")).waitFor();
+    assert.equal(rail.sent.size, 1);
+    const id = [...rail.sent.keys()][0];
+    rail.event(id, "paid", Date.now());
+
+    await button(t("Check payment status", "Ödeme durumunu kontrol et")).tap();
+    await button(t("Open receipt", "Makbuzu aç")).waitFor();
+    await service.deliver(scope);
+    const notice = rail.notices.get(`${scope}/${id}`);
+    assert.equal(rail.sent.get(id).total, 1000);
+    await page.locator("input[name=recipient]").fill("New Example");
+    await button(t("Save profile", "Profili kaydet")).click();
+    await page.getByText(t("Profile saved.", "Profil kaydedildi."), { exact: true }).waitFor();
+    assert.equal(notice.language, tr ? "tr" : "en");
+    await page.goto(notice.link);
+    await dialog.getByText("Sample Company", { exact: false }).waitFor();
+    const transfer = page.waitForEvent("download");
+    await button(t("Download document", "Belgeyi indir")).click();
+    const receipt = await transfer;
+    assert.equal(receipt.suggestedFilename(), `relavium-${id}.txt`);
+    const downloaded = readFileSync(await receipt.path(), "utf8");
+    assert(
+      downloaded.includes(id) &&
+        downloaded.includes("Sample Company") &&
+        !downloaded.includes("New Example") &&
+        downloaded.includes("USD"),
+    );
+    await page.keyboard.press("Escape");
+    await button(t("Explore plans", "Planları incele")).click();
+    await button(t("Annual", "Yıllık")).tap();
+    await fits();
+    const review = button(t("Review Plus", "Plus planını incele"));
+    await review.focus();
+    await review.press("Enter");
+    await dialog.waitFor();
+    await dialog
+      .getByRole("button", { name: t("Exchange rate information", "Kur bilgisi") })
+      .focus();
+    await dialog.getByRole("tooltip").waitFor();
+    await page.keyboard.press("Escape");
+    assert(await dialog.isVisible());
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.textContent?.includes("Plus"));
+    await review.tap();
+    await dialog.locator("button.primary").press("Enter");
+    const pending = button(t("Check payment status", "Ödeme durumunu kontrol et"));
+    await pending.waitFor();
+    const declined = [...rail.sent.keys()][1];
+    rail.event(declined, "declined", Date.now());
+    await pending.click();
+    await page.getByText(t(/Payment declined/, /Ödeme reddedildi/)).waitFor();
+    await review.tap();
+    await dialog.locator("button.primary").press("Enter");
+    await pending.waitFor();
+    const order = [...rail.sent.keys()][2];
+    assert.equal(rail.sent.get(order).total, 20000);
+    rail.event(order, "paid", Date.now());
+    await verifyInventory();
+    // The worker can finish without a browser status request.
+    await service.poll(scope, order);
+    await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+    await page.locator(".owner").getByText(/Plus/).waitFor();
+    await button(t("Manage billing", "Ödemeleri yönet")).click();
+    await button(t("Open invoice", "Faturayı aç")).waitFor();
+    const current = await page.evaluate(async () =>
+      (
+        await fetch("/private/v1/account", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "view" }),
+        })
+      ).json(),
+    );
+    assert.equal(current.usage.plan, "Plus");
+    assert.equal(current.inventory.plan, "plus");
+    assert(
+      current.inventory.offers.length &&
+        current.inventory.offers.every((o) => o.access === "included"),
+    );
+    await service.deliver(scope);
+    await page.goto(rail.notices.get(`${scope}/${order}`).link);
+    await dialog.getByText("New Example", { exact: false }).waitFor();
+    const invoiceFile = page.waitForEvent("download");
+    await button(t("Download document", "Belgeyi indir")).click();
+    const invoice = readFileSync(await (await invoiceFile).path(), "utf8");
+    assert(
+      invoice.includes(order) &&
+        invoice.includes("New Example") &&
+        invoice.includes("200") &&
+        invoice.includes("USD"),
+    );
+    await fits();
+    // A document already displayed must still require a fresh download check.
+    let secondDownload = false;
+    page.on("download", () => {
+      secondDownload = true;
+    });
+    await root`update identity.member set active=false where scope=${scope}`;
+    await button(t("Download document", "Belgeyi indir")).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(secondDownload, false);
+    await close();
+    console.log("Private checkout and authorized document passed", width);
+  } finally {
+    delete services.checkout;
+    await Promise.all([root.end(), account.end(), receipts.end()]);
+  }
 }

@@ -12,11 +12,17 @@ Integrate the one approved payment rail. Use the provider selected by the projec
 
 ## Work and acceptance
 
+**2026-12-25 · [Isolated implementation](p06-evidence.md)** covers P06-01 through P06-07 under [ADR-0018](../decisions/0018-isolated-checkout.md). See the [capability and retry matrix](../reference/commerce.md#isolated-checkout) before repeating any check. Real integration, written terms and live release have separate gates.
+
+For the first local checkout, recheck [P01-06 safeguards](p01-evidence.md#safeguards-and-local-receiver) and [P04-02 funding records](p04-evidence.md#pricing-and-funding) on the [merged baseline](p05-evidence.md#pr-5-merge-verification). Use a synthetic provider to identify which event can grant access and which service retries after an interruption. Verify a duplicate delivery creates only one posting. The installed inference client in P05-07 is independent of this rehearsal.
+
 ### P06-01 Bind the payment provider
 
 **Depends on** [P01-06](p01-foundation.md#p01-06-establish-observability-and-safeguards), [P04-02](p04-usage-ledger.md#p04-02-create-auditable-funding-records).
 
 **Scope.** Use local event fixtures for P06-01 through P06-07, including retries, declines, documents and refunds. Before provider binding or external sandbox access verify [P00-02](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) and [P00-07](entry-review.md#real-integration). Repeat against the approved sandbox and reconcile outcomes. Keep live charges off until P10-05.
+
+Start with [Dodo Payments](../reference/dodo-payments.md) under [ADR-0019](../decisions/0019-merchant-boundary.md). Repeat the [isolated evidence](p06-evidence.md#dodo-protocol-rehearsal) and use the [qualification and cutover checklist](../runbooks/merchant-qualification.md). Keep historical orders bound to their original issuer.
 
 Map checkout, saved methods, mandates, subscription, invoices, credit notes, adjustments, refunds and disputes to the selected provider. Keep raw card details out of Relavium. Establish the source of truth for transaction outcomes and the retry owner.
 

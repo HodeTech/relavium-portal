@@ -36,6 +36,17 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "workforce.preflight",
     "metering.journal",
     "metering.costs",
+    "checkout.settings",
+    "checkout.orders",
+    "checkout.refusals",
+    "checkout.evidence",
+    "checkout.conflicts",
+    "checkout.notices",
+    "checkout.merchants",
+    "checkout.methods",
+    "checkout.routes",
+    "checkout.links",
+    "checkout.deliveries",
     "workforce.sources",
     "workforce.catalog",
     "workforce.comparison",
@@ -45,7 +56,7 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     digest.update(JSON.stringify([table, rows.map((r) => r.item)]));
   }
   const definitions = await db`select pg_get_functiondef(oid) as body, proacl::text as privileges
-    from pg_proc where pronamespace='metering'::regnamespace order by 1`;
+    from pg_proc where pronamespace in ('metering'::regnamespace,'checkout'::regnamespace) order by 1`;
   const triggers = await db`select pg_get_triggerdef(oid) as body, tgenabled from pg_trigger
     where tgrelid='metering.journal'::regclass and not tgisinternal order by 1`;
   digest.update(JSON.stringify([definitions, triggers]));

@@ -13,7 +13,7 @@ Model ailelerini geniş tutma kararı kesinleşti. Tek tek model sürümleri, il
 | Karar | Önerim | Kararı değiştirecek bulgu |
 | --- | --- | --- |
 | 1 · Şirket | Önce Türkiye'de hak sahibi, uygun mevcut şirketi değerlendir. Yoksa yeni bir Ltd. Şti. için teklif al. | Türkiye'den tahsilat veya sağlayıcı sözleşmesi mümkün olmazsa, engelin gerçekten ülke kaynaklı olduğunu yazılı doğrula. Birleşik Krallık ve ABD'yi somut ticari gerekçelerle değerlendir. |
-| 2 · Ödeme | Dodo Payments ve Lemon Squeezy'ye aynı dosyayla ön değerlendirme. İlk tercih koşullu olarak Dodo. Tek sözleşmeli satıcı, USD, kart ve uygun işlemlerde Link. | Süresiz ön ödeme, otomatik yükleme veya marjlı model kullanımının reddi. Hiçbiri tüm kapsamı kabul etmezse ürün kararı yeniden açılır. |
+| 2 · Ödeme | [25 Aralık kararıyla](decisions/0019-merchant-boundary.md) ilk sağlayıcı Dodo Payments. Yazılı kabul bekleniyor. Tek sözleşmeli satıcı, USD, kart ve uygun işlemlerde Link. | Süresiz ön ödeme, otomatik yükleme veya marjlı model kullanımının reddi. Hiçbiri tüm kapsamı kabul etmezse ürün kararı yeniden açılır. |
 | 3 · Modeller | Tüm popüler model ailelerini kapsama al. Uygun bulunan modellerin tamamını sun. Free ve ücretli kullanıcılar için üçer başlangıç önerisi belirle. | Yazılı yetki, veri koşulları, model erişimi, ölçüm doğruluğu veya test başarısı eksikse ilgili rota yayımlanmaz. |
 | 4 · Teknik plan | Tek portal deposu, ayrı servisler, Bun ve Hono, iki Almanya lokasyonunda Hetzner. İki yük dengeleyici ve yedeklerle aylık **275 €** işletme bütçesi. | CX stokları ve yük testi bütçeyi en çok etkileyen iki değişken. İkinci lokasyona geçiş ölçülmeden hizmet garantisi verilmez. |
 
@@ -53,7 +53,9 @@ Bu rakamlar toplam sahip olma maliyetini karşılaştırmaya yetmez. Üç seçen
 
 **Link kullanılabilir, görünmesi işleme bağlı.** [Dodo'nun ödeme yöntemleri tablosu](https://docs.dodopayments.com/features/payment-methods) Stripe tarafından işlenen uygun ödemelerde Hindistan hariç Link'i ve abonelik desteğini listeliyor. Para birimi, müşteri ülkesi, işlem tipi ve işlemci seçimi sonucu değiştirebilir. Kart temel yol olsun. Apple Pay, Google Pay ve Link uygun olduğunda görünsün. Her birinin yenileme ve otomatik yükleme yetkisi ayrı doğrulansın.
 
-Dodo seçilirse Relavium yalnız Dodo ile entegre olur. Dodo'nun arka planda kullandığı işlemciyi Relavium ayrıca çağırmaz. Stripe Managed Payments seçeneğinde ise müşteri, satış ve işlem desteğinde Link markasını görür. [Stripe'ın açıklaması](https://docs.stripe.com/payments/managed-payments/how-it-works) ve [ADR-0014](https://github.com/HodeTech/Relavium/blob/main/docs/decisions/0014-managed-metering-quota-and-billing.md) uyarınca tek bir MoR, tek ödeme geçmişi ve tek iade hattı öneriyorum. Doğrudan Stripe Payments'a geçiş satıcı, vergi ve itiraz sorumluluğunu yeniden açar.
+**25 Aralık 2026 · Ürün sahibinin kararı.** İlk entegrasyonu Dodo ile hazırlıyoruz. Aşağıdaki alternatifler önceki maliyet ve uygunluk karşılaştırmasını koruyor. [Geçiş planı](runbooks/merchant-qualification.md#incident-handling-and-switching-mor) eski satışların, iadelerin ve belgelerin ilk satıcıda takibini öngörüyor.
+
+Relavium ilk aşamada yalnız Dodo ile entegre olacak. Dodo'nun arka planda kullandığı işlemciyi Relavium ayrıca çağırmaz. Stripe Managed Payments seçeneğinde ise müşteri, satış ve işlem desteğinde Link markasını görür. [Stripe'ın açıklaması](https://docs.stripe.com/payments/managed-payments/how-it-works) ve [ADR-0014](https://github.com/HodeTech/Relavium/blob/main/docs/decisions/0014-managed-metering-quota-and-billing.md) uyarınca tek bir MoR, tek ödeme geçmişi ve tek iade hattı öneriyorum. Doğrudan Stripe Payments'a geçiş satıcı, vergi ve itiraz sorumluluğunu yeniden açar.
 
 | Aday | Güçlü yanı | Karar ve maliyet |
 | --- | --- | --- |

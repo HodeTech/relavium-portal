@@ -1,16 +1,8 @@
 import { planName } from "@portal/contracts/access";
 import { modelId } from "@portal/contracts/catalog";
+import { concurrency } from "@portal/contracts/checkout";
 import { jobClass } from "@portal/contracts/gateway";
 import { z } from "zod";
-
-const concurrency = {
-  Free: [1, 2],
-  One: [3, 10],
-  Plus: [5, 15],
-  Pro: [10, 20],
-  Ultra: [20, 40],
-  Max: [35, 70],
-} as const;
 
 export const waitMs = {
   chat: 15000,
