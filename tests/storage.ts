@@ -927,7 +927,7 @@ try {
     await reconcileFunding(false);
     const original = await historyDigest();
     const pending = await legacy(worker);
-    await assert.rejects(migrate("004-identity", true), /simulated interruption/);
+    await assert.rejects(() => migrate("004-identity", true), /simulated interruption/);
     assert.equal(await historyDigest(), original);
     await migrate("004-identity");
     await migrate("005-devices");

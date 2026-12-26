@@ -8,6 +8,7 @@ import {
 import { type StaffAction, staffAction, staffReplies } from "@portal/contracts/staff";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { localize } from "./localize.ts";
 import "./private.css";
 
 export function renderWorkspace(view: ReactNode, surface: "workspace" | "customer" = "workspace") {
@@ -120,6 +121,37 @@ export function viewTimer() {
   const wall = Date.now();
   return () => Math.max(performance.now() - start, Date.now() - wall);
 }
+function focusTarget(unavailable: boolean, completed: boolean) {
+  if (unavailable) return "main [data-retry]";
+  return completed ? "main .message" : "main h1";
+}
+function failureReason(e: unknown) {
+  if (e instanceof TypeError || e instanceof DOMException) return "unavailable";
+  return e instanceof Error ? e.message : "unavailable";
+}
+function updatesUsage(body: Action | undefined, value: unknown) {
+  if (body?.action === "spending") return true;
+  if (body?.action === "preferences")
+    return (
+      !!value &&
+      typeof value === "object" &&
+      "checkoutEnabled" in value &&
+      value.checkoutEnabled === true
+    );
+  return body?.action === "checkout" && !["read", "document"].includes(body.command.kind);
+}
+function isSignIn(result: unknown) {
+  return !!result && typeof result === "object" && "signedIn" in result && result.signedIn === true;
+}
+function pendingCheckout(body: Action, reason: string, readError: unknown) {
+  return (
+    body.action === "checkout" &&
+    reason === "unavailable" &&
+    (readError instanceof TypeError ||
+      readError instanceof DOMException ||
+      (readError instanceof Error && readError.message === "unavailable"))
+  );
+}
 export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
   decode: (value: unknown, previous?: T) => T,
@@ -147,13 +179,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       document.getElementById(section)?.focus();
     if (document.activeElement === document.body)
       document
-        .querySelector<HTMLElement>(
-          user === undefined
-            ? "main [data-retry]"
-            : done && path === "staff"
-              ? "main .message"
-              : "main h1",
-        )
+        .querySelector<HTMLElement>(focusTarget(user === undefined, !!done && path === "staff"))
         ?.focus();
   }, [busy, checking, user, done, path]);
   const last = useRef<T | undefined>(undefined);
@@ -165,15 +191,18 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       if (background && activeAction.current) return false;
       activeAction.current = !!body;
       const run = ++generation.current;
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body) {
-        priorFocus.current = active;
-        priorSection.current = active.closest<HTMLElement>("[data-return-id]")?.dataset.returnId;
-      }
-      if (!background) {
-        setBusy(true);
-        setError("");
-        setDone("");
+      begin();
+      function begin() {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active !== document.body) {
+          priorFocus.current = active;
+          priorSection.current = active.closest<HTMLElement>("[data-return-id]")?.dataset.returnId;
+        }
+        if (!background) {
+          setBusy(true);
+          setError("");
+          setDone("");
+        }
       }
       const current = () => generation.current === run;
       const apply = async () => {
@@ -187,40 +216,34 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (value.language) setLang(value.language);
       };
       let signedIn = false;
-      try {
-        const result = body ? await send(path, body) : undefined;
+      function failedReadback(action: Action, reason: string, readError: unknown) {
         if (!current()) return;
-        // The shared cookie already changed, even if this tab's view cannot load.
-        if (
-          result &&
-          typeof result === "object" &&
-          "signedIn" in result &&
-          result.signedIn === true
-        ) {
-          signedIn = true;
-          peers.current?.postMessage("reset");
+        if (pendingCheckout(action, reason, readError)) {
+          setError(reason);
+          return;
         }
-        if (
-          body?.action === "spending" ||
-          (body?.action === "preferences" &&
-            last.current &&
-            "checkoutEnabled" in last.current &&
-            last.current.checkoutEnabled === true) ||
-          (body?.action === "checkout" && !["read", "document"].includes(body.command.kind))
-        )
-          peers.current?.postMessage("usage");
-        if (read) await apply();
-        if (!current()) return;
-        if (!background) setDone(success);
-        return background ? true : result;
-      } catch (e) {
-        if (!current()) return;
-        let reason =
-          e instanceof TypeError || e instanceof DOMException
-            ? "unavailable"
-            : e instanceof Error
-              ? e.message
-              : "unavailable";
+        const signedOut = readError instanceof Error && readError.message === "session";
+        last.current = undefined;
+        setUser(signedOut ? null : undefined);
+        if (signedOut && action.action === "signout") return;
+        // A sign-in refusal is expected to leave the browser signed out.
+        if (!signedOut || !["login", "verify", "signin"].includes(action.action))
+          reason = signedOut ? "session" : "unavailable";
+        if (current()) setError(reason);
+      }
+      async function reconcile(action: Action, reason: string) {
+        try {
+          await apply();
+          if (current() && ["login", "verify", "signin"].includes(action.action)) {
+            if (!signedIn) peers.current?.postMessage("reset");
+            return;
+          }
+        } catch (readError) {
+          return failedReadback(action, reason, readError);
+        }
+        if (current()) setError(reason);
+      }
+      function handleFailure(reason: string) {
         if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
           setError("delivery");
           return { unconfirmed: true };
@@ -234,34 +257,26 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           last.current = undefined;
           setUser(undefined);
         } else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
-          try {
-            await apply();
-            if (current() && ["login", "verify", "signin"].includes(body.action)) {
-              if (!signedIn) peers.current?.postMessage("reset");
-              return;
-            }
-          } catch (readError) {
-            if (!current()) return;
-            if (
-              body.action === "checkout" &&
-              reason === "unavailable" &&
-              (readError instanceof TypeError ||
-                readError instanceof DOMException ||
-                (readError instanceof Error && readError.message === "unavailable"))
-            ) {
-              setError(reason);
-              return;
-            }
-            const signedOut = readError instanceof Error && readError.message === "session";
-            last.current = undefined;
-            setUser(signedOut ? null : undefined);
-            if (signedOut && body.action === "signout") return;
-            // A sign-in refusal is expected to leave the browser signed out.
-            if (!signedOut || !["login", "verify", "signin"].includes(body.action))
-              reason = signedOut ? "session" : "unavailable";
-          }
+          return reconcile(body, reason);
         }
         if (current()) setError(reason);
+      }
+
+      try {
+        const result = body ? await send(path, body) : undefined;
+        if (!current()) return;
+        // The shared cookie already changed, even if this tab's view cannot load.
+        signedIn = isSignIn(result);
+        if (signedIn) peers.current?.postMessage("reset");
+        if (updatesUsage(body, last.current)) peers.current?.postMessage("usage");
+        if (read) await apply();
+        if (!current()) return;
+        if (!background) setDone(success);
+        return background ? true : result;
+      } catch (e) {
+        if (!current()) return;
+        const reason = failureReason(e);
+        return await handleFailure(reason);
       } finally {
         if (current()) {
           activeAction.current = false;
@@ -329,7 +344,8 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     document.addEventListener("visibilitychange", resume);
     // A valid response can still look expired on a fast client clock.
     const remaining = user.expires - Date.now();
-    const expiry = busy ? undefined : window.setTimeout(resume, remaining > 0 ? remaining : 30000);
+    const delay = remaining > 0 ? remaining : 30000;
+    const expiry = busy ? undefined : window.setTimeout(resume, delay);
     return () => {
       document.removeEventListener("visibilitychange", resume);
       clearTimeout(expiry);
@@ -354,7 +370,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       url.searchParams.set("lang", lang);
       history.replaceState(history.state, "", url);
     }
-    document.title = `Relavium Access · ${path === "account" ? "Portal" : lang === "en" ? "Admin" : "Yönetim"}`;
+    document.title = `Relavium Access · ${path === "account" ? "Portal" : localize(lang === "tr", "Admin", "Yönetim")}`;
   }, [lang, path]);
   return {
     user,
@@ -412,26 +428,29 @@ export function Frame({
             type="button"
             disabled={busy}
             lang={tr ? "en" : "tr"}
-            aria-description={tr ? "Switch language to English" : "Dili Türkçe yap"}
+            aria-describedby="language-description"
             onClick={toggle}
           >
-            {tr ? "English" : "Türkçe"}
+            {localize(tr, "Türkçe", "English")}
+            <span id="language-description" hidden>
+              {localize(tr, "Dili Türkçe yap", "Switch language to English")}
+            </span>
           </button>
           {signout && (
             <button type="button" disabled={busy} onClick={signout}>
-              {tr ? "Çıkış yap" : "Sign out"}
+              {localize(tr, "Sign out", "Çıkış yap")}
             </button>
           )}
         </div>
       </header>
       <main>
         <div className="bar">
-          {staff ? (tr ? "Yönetim" : "Admin") : "Portal"} ·{" "}
-          {tr ? "Yerel deneme" : "Local rehearsal"}
+          {staff ? localize(tr, "Admin", "Yönetim") : "Portal"} ·{" "}
+          {localize(tr, "Local rehearsal", "Yerel deneme")}
         </div>
-        <div className="message" tabIndex={-1} role="status">
-          {busy ? (tr ? "Kontrol ediliyor…" : "Checking…") : done}
-        </div>
+        <output className="message" tabIndex={-1}>
+          {busy ? localize(tr, "Checking…", "Kontrol ediliyor…") : done}
+        </output>
         {error && (
           <p className="error" role="alert">
             {notice(error, lang)}
@@ -439,7 +458,7 @@ export function Frame({
         )}
         {error && !busy && user === undefined && (
           <button data-retry type="button" onClick={() => location.reload()}>
-            {tr ? "Durumu kontrol et" : "Check status"}
+            {localize(tr, "Check status", "Durumu kontrol et")}
           </button>
         )}
         <div hidden={checking} aria-busy={busy}>

@@ -5,6 +5,9 @@ import { chromium } from "playwright";
 
 // Give Chromium a separate home even when a probe runs outside the launcher.
 export async function withChromium(check) {
+  // Keep Node's launcher profile local to this process when starting Chrome.
+  if (process.argv.includes("--measure") || process.argv.includes("measure"))
+    delete process.env.NODE_V8_COVERAGE;
   const home = mkdtempSync(join(tmpdir(), "portal-browser-"));
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   let browser;

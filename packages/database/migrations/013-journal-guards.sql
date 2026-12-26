@@ -87,14 +87,16 @@ REVOKE EXECUTE ON FUNCTION metering.write_entry(uuid,text,integer,text,text) FRO
 CREATE FUNCTION metering.close_case(target uuid,sid text,item text,effect text) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE cmd jsonb:=item::jsonb->'input'; state record;
+ incident_id CONSTANT text := cmd->>'incident';
+ decision_reason CONSTANT text := cmd->>'reason';
 BEGIN
  IF session_user<>'p_staff' OR cmd->>'type' IS DISTINCT FROM 'release'
-    OR cmd->>'incident' IS NULL OR coalesce(cmd->>'reason','') NOT IN ('false-positive','loop-stopped')
-    OR effect::jsonb IS DISTINCT FROM jsonb_build_object('closed',cmd->>'incident','reason',cmd->>'reason')
+    OR incident_id IS NULL OR coalesce(decision_reason,'') NOT IN ('false-positive','loop-stopped')
+    OR effect::jsonb IS DISTINCT FROM jsonb_build_object('closed',incident_id,'reason',decision_reason)
  THEN RAISE insufficient_privilege; END IF;
- SELECT * INTO state FROM metering.case_state(target,sid,(cmd->>'incident')::uuid);
+ SELECT * INTO state FROM metering.case_state(target,sid,incident_id::uuid);
  IF NOT FOUND THEN RETURN 'conflict'; END IF;
- IF state.pending AND cmd->>'reason'='loop-stopped' THEN RETURN 'pending'; END IF;
+ IF state.pending AND decision_reason='loop-stopped' THEN RETURN 'pending'; END IF;
  PERFORM metering.write_entry(target,sid,state.ordinal,item,effect);
  RETURN 'allowed';
 END

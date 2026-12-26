@@ -92,7 +92,9 @@ export function authority(
     database: drizzleAdapter(db, { provider: "pg", schema: staff ? workforce : accounts }),
     logger: { disabled: true },
     telemetry: { enabled: false },
-    verification: { storeIdentifier: { hash: async (value) => digest("identifier", value) } },
+    verification: {
+      storeIdentifier: { hash: (value) => Promise.resolve(digest("identifier", value)) },
+    },
     session: { expiresIn: staff ? 900 : 3600, disableSessionRefresh: true },
     advanced: {
       cookiePrefix: staff ? "staff" : "customer",
@@ -108,20 +110,20 @@ export function authority(
         validateClient: (id) => id === "relavium-cli",
       }),
       emailOTP({
-        storeOTP: { hash: async (otp) => digest("otp", otp) },
+        storeOTP: { hash: (otp) => Promise.resolve(digest("otp", otp)) },
         otpLength: 6,
         expiresIn: codeMinutes * 60,
         allowedAttempts: 3,
-        sendVerificationOTP: async ({ email, otp }) => capture(email, otp),
+        sendVerificationOTP: ({ email, otp }) => Promise.resolve(capture(email, otp)),
       }),
       {
         id: "verified-identity",
         endpoints: {
           // Staff have no OAuth account table or provider logout. Only clear local cookies.
-          clearStaff: createAuthEndpoint.serverOnly({ method: "POST" }, async (ctx) => {
-            if (!staff) throw new Error("denied");
+          clearStaff: createAuthEndpoint.serverOnly({ method: "POST" }, (ctx) => {
+            if (!staff) return Promise.reject(new Error("denied"));
             deleteSessionCookie(ctx);
-            return ctx.json({ ok: true });
+            return Promise.resolve(ctx.json({ ok: true }));
           }),
           // Server-only. The adapter has already verified a single-use local assertion.
           issueVerified: createAuthEndpoint.serverOnly(

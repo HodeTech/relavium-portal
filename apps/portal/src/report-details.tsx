@@ -1,17 +1,18 @@
+import { localize } from "@portal/ui/localize";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 import type { IncludedRequest, Report } from "./report.tsx";
 
 function RequestList({ lang, models, rows }: Report) {
   const [offset, setOffset] = useState(0);
-  const [item, select] = useState<IncludedRequest>();
+  const [item, setItem] = useState<IncludedRequest>();
   const dialog = useRef<HTMLDialogElement>(null);
   const tr = lang === "tr";
-  const included = tr ? "Plana dâhil" : "Included";
-  const title = tr ? "İstek ayrıntıları" : "Request details";
-  const duration = tr ? "Süre" : "Duration";
-  const source = tr ? "Kaynak" : "Source";
-  const date = tr ? "Tarih ve saat" : "Date and time";
+  const included = localize(tr, "Included", "Plana dâhil");
+  const title = localize(tr, "Request details", "İstek ayrıntıları");
+  const duration = localize(tr, "Duration", "Süre");
+  const source = localize(tr, "Source", "Kaynak");
+  const date = localize(tr, "Date and time", "Tarih ve saat");
   const when = new Intl.DateTimeFormat(lang, {
     day: "numeric",
     month: "short",
@@ -23,7 +24,8 @@ function RequestList({ lang, models, rows }: Report) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  const elapsed = (r: IncludedRequest) => `${seconds.format(r.duration / 1000)} ${tr ? "sn" : "s"}`;
+  const elapsed = (r: IncludedRequest) =>
+    `${seconds.format(r.duration / 1000)} ${localize(tr, "s", "sn")}`;
   const size = 6;
   return (
     <>
@@ -40,7 +42,7 @@ function RequestList({ lang, models, rows }: Report) {
             aria-haspopup="dialog"
             key={r.id}
             onClick={() => {
-              select(r);
+              setItem(r);
               dialog.current?.showModal();
             }}
           >
@@ -63,7 +65,7 @@ function RequestList({ lang, models, rows }: Report) {
           <button
             type="button"
             disabled={!offset}
-            aria-label={tr ? "Önceki sayfa" : "Previous page"}
+            aria-label={localize(tr, "Previous page", "Önceki sayfa")}
             onClick={() => setOffset(offset - size)}
           >
             <Icon name="next" size={16} />
@@ -71,7 +73,7 @@ function RequestList({ lang, models, rows }: Report) {
           <button
             type="button"
             disabled={offset + size >= rows.length}
-            aria-label={tr ? "Sonraki sayfa" : "Next page"}
+            aria-label={localize(tr, "Next page", "Sonraki sayfa")}
             onClick={() => setOffset(offset + size)}
           >
             <Icon name="next" size={16} />
@@ -82,14 +84,14 @@ function RequestList({ lang, models, rows }: Report) {
         className="report-dialog"
         aria-label={title}
         ref={dialog}
-        onClose={() => select(undefined)}
+        onClose={() => setItem(undefined)}
       >
         <div className="row between">
           <h2>{title}</h2>
           <button
             type="button"
             className="icon"
-            aria-label={tr ? "Kapat" : "Close"}
+            aria-label={localize(tr, "Close", "Kapat")}
             onClick={() => dialog.current?.close()}
           >
             <Icon name="close" />
@@ -124,22 +126,22 @@ function RequestList({ lang, models, rows }: Report) {
             {item.tokens ? (
               <>
                 <div>
-                  <dt>{tr ? "Girdi token sayısı" : "Input tokens"}</dt>
+                  <dt>{localize(tr, "Input tokens", "Girdi token sayısı")}</dt>
                   <dd>{item.tokens.input.toLocaleString(lang)}</dd>
                 </div>
                 <div>
-                  <dt>{tr ? "Çıktı token sayısı" : "Output tokens"}</dt>
+                  <dt>{localize(tr, "Output tokens", "Çıktı token sayısı")}</dt>
                   <dd>{item.tokens.output.toLocaleString(lang)}</dd>
                 </div>
               </>
             ) : (
               <div>
-                <dt>{tr ? "Token sayısı" : "Token count"}</dt>
-                <dd>{tr ? "Mevcut değil" : "Unavailable"}</dd>
+                <dt>{localize(tr, "Token count", "Token sayısı")}</dt>
+                <dd>{localize(tr, "Unavailable", "Mevcut değil")}</dd>
               </div>
             )}
             <div>
-              <dt>{tr ? "İstek kimliği" : "Request ID"}</dt>
+              <dt>{localize(tr, "Request ID", "İstek kimliği")}</dt>
               <dd>
                 <code>{item.id}</code>
               </dd>
@@ -154,11 +156,11 @@ function RequestList({ lang, models, rows }: Report) {
 function DailyRows(report: Report) {
   const { lang, days, model, models } = report;
   const tr = lang === "tr";
-  const [iso, openDay] = useState<string>();
+  const [iso, setIso] = useState<string>();
   const selected = days.find((d) => d.iso === iso);
   const back = useRef<HTMLButtonElement>(null);
   const dayButton = useRef<HTMLButtonElement>(null);
-  const [previous, remember] = useState<string>();
+  const [previous, setPrevious] = useState<string>();
   useLayoutEffect(() => {
     if (iso) {
       back.current?.focus();
@@ -172,15 +174,15 @@ function DailyRows(report: Report) {
           type="button"
           ref={back}
           onClick={() => {
-            remember(iso);
-            openDay(undefined);
+            setPrevious(iso);
+            setIso(undefined);
           }}
         >
-          {tr ? "Günlük döküme dön" : "Back to daily breakdown"}
+          {localize(tr, "Back to daily breakdown", "Günlük döküme dön")}
         </button>
         <h3>
           {selected.label} · {selected.requests.length.toLocaleString(lang)}{" "}
-          {tr ? "istek" : selected.requests.length === 1 ? "request" : "requests"}
+          {localize(tr, selected.requests.length === 1 ? "request" : "requests", "istek")}
         </h3>
         {selected.requests.length > 0 && (
           <RequestList {...report} rows={selected.requests.toReversed()} />
@@ -191,7 +193,7 @@ function DailyRows(report: Report) {
     <table>
       <thead>
         <tr>
-          <th scope="col">{tr ? "Tarih" : "Date"}</th>
+          <th scope="col">{localize(tr, "Date", "Tarih")}</th>
           {model < 0 &&
             models.map((name, i) => (
               <th key={name} scope="col">
@@ -199,7 +201,7 @@ function DailyRows(report: Report) {
                 {name}
               </th>
             ))}
-          <th scope="col">{tr ? "İstek" : "Requests"}</th>
+          <th scope="col">{localize(tr, "Requests", "İstek")}</th>
         </tr>
       </thead>
       <tbody>
@@ -210,7 +212,7 @@ function DailyRows(report: Report) {
                 className="text-button"
                 type="button"
                 ref={previous === d.iso ? dayButton : undefined}
-                onClick={() => openDay(d.iso)}
+                onClick={() => setIso(d.iso)}
                 aria-label={tr ? `${d.label} isteklerini göster` : `Show requests for ${d.label}`}
               >
                 {d.label}
@@ -229,18 +231,18 @@ function DailyRows(report: Report) {
 export function ReportDetails(report: Report) {
   const { lang, days, model, rows } = report;
   const scope = `${days.at(0)?.iso}-${days.at(-1)?.iso}-${model}`;
-  const [view, show] = useState("history");
+  const [view, setView] = useState("history");
   const tr = lang === "tr";
   const tabs = [
-    ["history", tr ? "İstek geçmişi" : "Request history"],
-    ["daily", tr ? "Günlük döküm" : "Daily breakdown"],
-    ["source", tr ? "Kullanım kaynağı" : "Funding source"],
+    ["history", localize(tr, "Request history", "İstek geçmişi")],
+    ["daily", localize(tr, "Daily breakdown", "Günlük döküm")],
+    ["source", localize(tr, "Funding source", "Kullanım kaynağı")],
   ] as const;
   return (
     <div className="report-details">
       <div className="switches">
         {tabs.map(([id, name]) => (
-          <button key={id} type="button" aria-pressed={view === id} onClick={() => show(id)}>
+          <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>
             {name}
           </button>
         ))}
@@ -249,22 +251,24 @@ export function ReportDetails(report: Report) {
         (rows.length ? (
           <RequestList key={scope} {...report} />
         ) : (
-          <p>{tr ? "Kayıt yok." : "No records."}</p>
+          <p>{localize(tr, "No records.", "Kayıt yok.")}</p>
         ))}
       {view === "daily" && <DailyRows key={scope} {...report} />}
       {view === "source" && (
         <div className="funding">
           <p>
-            {tr
-              ? "Seçili dönemdeki plan kullanımı ve bakiyelerden düşülen tutarlar."
-              : "Included requests and balance deductions for this period."}
+            {localize(
+              tr,
+              "Included requests and balance deductions for this period.",
+              "Seçili dönemdeki plan kullanımı ve bakiyelerden düşülen tutarlar.",
+            )}
           </p>
           <dl>
             <div>
-              <dt>{tr ? "Free planına dâhil" : "Included in Free"}</dt>
+              <dt>{localize(tr, "Included in Free", "Free planına dâhil")}</dt>
               <dd>
                 {rows.length.toLocaleString(lang)}{" "}
-                {tr ? "istek" : rows.length === 1 ? "request" : "requests"}
+                {localize(tr, rows.length === 1 ? "request" : "requests", "istek")}
               </dd>
             </div>
             {(tr
@@ -286,7 +290,8 @@ export function ReportDetails(report: Report) {
         </div>
       )}
       <small className="zone">
-        {tr ? "Yerel saat" : "Local time"} · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+        {localize(tr, "Local time", "Yerel saat")} ·{" "}
+        {Intl.DateTimeFormat().resolvedOptions().timeZone}
       </small>
     </div>
   );

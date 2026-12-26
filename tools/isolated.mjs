@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { restore, verifyRecoveryGuards } from "./restore.mjs";
@@ -30,7 +30,27 @@ const env = {
 let safeToRemove = true;
 let recoveryPending = false;
 const { run, interrupted, dispose } = children(env);
+const reports = process.env.PORTAL_REPORTS;
 function execute(file, ...args) {
+  if (reports && file.startsWith("tests/") && file !== "tests/isolation.ts") {
+    const dir = mkdtempSync(join(reports, "bun-"));
+    return run(
+      bun,
+      [
+        "--no-env-file",
+        "--no-install",
+        "test",
+        "--coverage",
+        "--coverage-reporter=lcov",
+        "--coverage-dir",
+        dir,
+        "./tools/coverage.test.mjs",
+      ],
+      {
+        env: { ...env, PORTAL_SUITE: JSON.stringify([file, ...args]) },
+      },
+    );
+  }
   const scale = file === "tests/ledger.ts" && args.includes("--portfolio");
   return run(bun, ["--no-env-file", "--no-install", file, ...args], {}, scale ? 300000 : undefined);
 }
@@ -99,6 +119,7 @@ async function withWriter(bin, dir, test, ...args) {
       await execute("tools/account-service.mjs");
       recoveryPending = false;
       await browser("tools/accounts.mjs");
+      if (reports) collectReports("browser");
     }
   } catch (error) {
     failure = error;
@@ -114,6 +135,18 @@ async function withWriter(bin, dir, test, ...args) {
     throw error;
   }
   if (failure) throw failure;
+}
+function collectReports(...names) {
+  cpSync(join(work, "node"), join(reports, "node"), {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+  });
+  for (const name of names) {
+    const dir = join(reports, name);
+    mkdirSync(dir);
+    copyFileSync(join(work, `${name}.lcov`), join(dir, "lcov.info"));
+  }
 }
 function browser(file, ...args) {
   // The account suite runs staff and four customer journeys sequentially on one restored writer.
@@ -131,11 +164,16 @@ function browser(file, ...args) {
     );
   return run(
     process.execPath,
-    accounts ? ["--experimental-transform-types", file] : [file, ...args],
+    accounts
+      ? ["--experimental-transform-types", file, ...(reports ? ["--measure"] : [])]
+      : [file, ...args],
     {
       env: {
         ...env,
         PLAYWRIGHT_BROWSERS_PATH: browsers,
+        ...(reports && file !== "tools/web-probe.mjs"
+          ? { NODE_V8_COVERAGE: join(work, "node") }
+          : {}),
         ...(process.env.PORTAL_BROWSER === "chrome" ? { PORTAL_BROWSER: "chrome" } : {}),
       },
       stdio: "inherit",
@@ -183,7 +221,11 @@ try {
       stdio: "inherit",
     });
     await execute("tools/rollback.mjs");
-    await browser("tools/browser.mjs");
+    await browser("tools/browser.mjs", ...(reports ? ["measure"] : []));
+    if (reports) {
+      await browser("tools/customer-preview.mjs", "--check", "--measure");
+      collectReports("portal", "admin", "review");
+    }
   } else throw new Error("Unknown isolated check");
 } finally {
   dispose();

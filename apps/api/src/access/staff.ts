@@ -61,12 +61,15 @@ async function authorize(
     sql`select intent=${intent}::jsonb as same,outcome from workforce.audit where actor=${actor} and operation=${operation}`,
   );
   if (prior) {
-    if (!prior.same) return refuse("conflict", 409);
-    // Exercises answer a current-policy question. Mutations retain historical receipts.
-    if (input.action === "exercise" && prior.outcome === "allowed" && input.revision !== revision)
-      return refuse("conflict", 409);
-    if (prior.outcome === "allowed") return reply({ recorded: true, outcome: prior.outcome });
-    return prior.outcome === "conflict" ? refuse("conflict", 409) : refuse();
+    const replay = () => {
+      if (!prior.same) return refuse("conflict", 409);
+      // Exercises answer a current-policy question. Mutations retain historical receipts.
+      if (input.action === "exercise" && prior.outcome === "allowed" && input.revision !== revision)
+        return refuse("conflict", 409);
+      if (prior.outcome === "allowed") return reply({ recorded: true, outcome: prior.outcome });
+      return prior.outcome === "conflict" ? refuse("conflict", 409) : refuse();
+    };
+    return replay();
   }
   const [resource] =
     input.action === "save"
@@ -86,45 +89,56 @@ async function authorize(
   if (input.actor !== actor || (!owner && input.action !== "exercise")) return record("denied");
   if (input.revision !== revision) return record("conflict");
   if (input.action === "exercise") {
-    if (!resource) return record("denied");
-    if (!owner) {
-      const [grant] =
-        await db.execute(sql`select 1 from workforce.assignment a join workforce.role r on r.id=a.role
+    const exercise = async () => {
+      if (!resource) return record("denied");
+      if (!owner) {
+        const [grant] =
+          await db.execute(sql`select 1 from workforce.assignment a join workforce.role r on r.id=a.role
     where a.resource=${input.resource} and a.staff=${actor} and r.permissions ? ${input.permission} limit 1`);
-      if (!grant) return record("denied");
-    }
+        if (!grant) return record("denied");
+      }
+      return record("allowed");
+    };
+    return exercise();
   } else if (input.action === "save") {
-    const role = input.role;
-    const [duplicate] = await db.execute(
-      sql`select id from workforce.role where lower(label)=lower(${role.label}) and id<>${role.id}`,
-    );
-    if (duplicate) return record("conflict");
-    before =
-      (
-        await db.execute(sql`select label,permissions from workforce.role where id=${role.id}`)
-      )[0] ?? null;
-    await db.execute(sql`insert into workforce.role values(${role.id},${role.label},${JSON.stringify(role.permissions)}::jsonb)
+    const saveRole = async () => {
+      const role = input.role;
+      const [duplicate] = await db.execute(
+        sql`select id from workforce.role where lower(label)=lower(${role.label}) and id<>${role.id}`,
+      );
+      if (duplicate) return record("conflict");
+      before =
+        (
+          await db.execute(sql`select label,permissions from workforce.role where id=${role.id}`)
+        )[0] ?? null;
+      await db.execute(sql`insert into workforce.role values(${role.id},${role.label},${JSON.stringify(role.permissions)}::jsonb)
    on conflict(id) do update set label=excluded.label,permissions=excluded.permissions`);
+      return record("allowed");
+    };
+    return saveRole();
   } else {
-    if (
-      !resource ||
-      !(
-        await db.execute(
-          sql`select id from workforce.principal where id=${input.staff} and not owner and (active or not ${input.enabled})`,
-        )
-      ).length ||
-      !(await db.execute(sql`select id from workforce.role where id=${input.role}`)).length
-    )
-      return record("denied");
-    const result = await db.execute(
-      input.enabled
-        ? sql`insert into workforce.assignment values(${input.role},${input.staff},${input.resource}) on conflict do nothing`
-        : sql`delete from workforce.assignment where staff=${input.staff} and role=${input.role} and resource=${input.resource}`,
-    );
-    if (!result.count) return record("conflict");
-    before = { enabled: !input.enabled };
+    const assign = async () => {
+      if (
+        !resource ||
+        !(
+          await db.execute(
+            sql`select id from workforce.principal where id=${input.staff} and not owner and (active or not ${input.enabled})`,
+          )
+        ).length ||
+        !(await db.execute(sql`select id from workforce.role where id=${input.role}`)).length
+      )
+        return record("denied");
+      const result = await db.execute(
+        input.enabled
+          ? sql`insert into workforce.assignment values(${input.role},${input.staff},${input.resource}) on conflict do nothing`
+          : sql`delete from workforce.assignment where staff=${input.staff} and role=${input.role} and resource=${input.resource}`,
+      );
+      if (!result.count) return record("conflict");
+      before = { enabled: !input.enabled };
+      return record("allowed");
+    };
+    return assign();
   }
-  return record("allowed");
 }
 export async function staff(
   db: DB,
@@ -150,9 +164,8 @@ export async function staff(
   if (!login)
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
-  const [policy] = await db.execute(
-    sql`select revision from workforce.policy ${input.action === "view" ? sql`for share` : sql`for update`}`,
-  );
+  const lock = input.action === "view" ? sql`for share` : sql`for update`;
+  const [policy] = await db.execute(sql`select revision from workforce.policy ${lock}`);
   const revision = z.int().parse(policy?.revision);
   const [person] =
     await db.execute(sql`select p.owner from workforce.principal p join workforce.session s on s."userId"=p.id
@@ -160,63 +173,69 @@ export async function staff(
   if (!person) return refuse("session", 401);
   const owner = person.owner === true;
   if (input.action === "view") {
-    const list = await resources(db, actor, owner);
-    return reply(
-      staffView.parse({
-        actor,
-        owner,
-        revision,
-        budget: owner && services.ledger ? await report(db, login.session.id) : undefined,
-        catalog: services.catalogDesk ? await catalogView(db, actor, owner, revision) : undefined,
-        expires: login.session.expiresAt.getTime(),
-        resources: owner
-          ? list.map((item) => ({ ...item, permissions: capability.options }))
-          : list,
-        roles: owner
-          ? Array.from(await db.execute(sql`select * from workforce.role order by label`))
-          : [],
-        staff: owner
-          ? Array.from(
-              await db.execute(
-                sql`select id,active from workforce.principal where not owner and (active or exists
+    const view = async () => {
+      const list = await resources(db, actor, owner);
+      return reply(
+        staffView.parse({
+          actor,
+          owner,
+          revision,
+          budget: owner && services.ledger ? await report(db, login.session.id) : undefined,
+          catalog: services.catalogDesk ? await catalogView(db, actor, owner, revision) : undefined,
+          expires: login.session.expiresAt.getTime(),
+          resources: owner
+            ? list.map((item) => ({ ...item, permissions: capability.options }))
+            : list,
+          roles: owner
+            ? Array.from(await db.execute(sql`select * from workforce.role order by label`))
+            : [],
+          staff: owner
+            ? Array.from(
+                await db.execute(
+                  sql`select id,active from workforce.principal where not owner and (active or exists
                     (select from workforce.assignment where staff=id)) order by active desc,id`,
-              ),
-            )
-          : [],
-        assignments: owner
-          ? Array.from(
-              await db.execute(
-                sql`select * from workforce.assignment order by staff,resource,role`,
-              ),
-            )
-          : [],
-      }),
-    );
+                ),
+              )
+            : [],
+          assignments: owner
+            ? Array.from(
+                await db.execute(
+                  sql`select * from workforce.assignment order by staff,resource,role`,
+                ),
+              )
+            : [],
+        }),
+      );
+    };
+    return view();
   }
-  if (input.action === "resolve") {
-    if (!services.ledger) return refuse();
+  const change = async () => {
+    if (input.action === "resolve") {
+      if (!services.ledger) return refuse();
+      if (
+        (
+          await db.execute(sql`select 1 from workforce.audit where actor=${actor} and operation=${input.decision}
+      union all select 1 from workforce.reviews where actor=${actor} and operation=${input.decision}`)
+        ).length
+      )
+        return refuse("conflict", 409);
+      return resolve(db, actor, login.session.id, owner, revision, input);
+    }
+    if (input.action === "signin") return refuse("conflict", 409);
+    // A staff operation has a single meaning across all journals under the policy lock.
+    const other = input.action === "catalog" ? sql`workforce.audit` : sql`workforce.reviews`;
     if (
       (
-        await db.execute(sql`select 1 from workforce.audit where actor=${actor} and operation=${input.decision}
-      union all select 1 from workforce.reviews where actor=${actor} and operation=${input.decision}`)
+        await db.execute(
+          sql`select 1 from ${other} where actor=${actor} and operation=${input.operation}
+        union all select 1 from workforce.interventions where actor=${actor} and decision=${input.operation}`,
+        )
       ).length
     )
       return refuse("conflict", 409);
-    return resolve(db, actor, login.session.id, owner, revision, input);
-  }
-  if (input.action === "signin") return refuse("conflict", 409);
-  // A staff operation has a single meaning across all journals under the policy lock.
-  const other = input.action === "catalog" ? sql`workforce.audit` : sql`workforce.reviews`;
-  if (
-    (
-      await db.execute(
-        sql`select 1 from ${other} where actor=${actor} and operation=${input.operation}
-        union all select 1 from workforce.interventions where actor=${actor} and decision=${input.operation}`,
-      )
-    ).length
-  )
-    return refuse("conflict", 409);
-  if (input.action === "catalog")
-    return services.catalogDesk ? moderate(db, input, actor, owner, revision) : refuse();
-  return authorize(db, input, actor, owner, revision);
+    if (input.action === "catalog")
+      return services.catalogDesk ? moderate(db, input, actor, owner, revision) : refuse();
+    return authorize(db, input, actor, owner, revision);
+  };
+  return change();
 }

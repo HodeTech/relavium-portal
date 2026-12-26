@@ -4,7 +4,8 @@ import { withChromium } from "./chromium.mjs";
 
 // This review consumes only the single generated file. Test the separate
 // authenticated journey with tools/accounts.mjs after a full build.
-export async function checkCustomerPreview(file) {
+export async function checkCustomerPreview(file, measure = false) {
+  const entries = [];
   await withChromium(async (browser) => {
     const page = await browser.newPage({
       offline: true,
@@ -24,40 +25,45 @@ export async function checkCustomerPreview(file) {
       if (m.type() === "error") faults.push("console error");
     });
     await page.clock.setFixedTime(new Date("2026-12-22T13:35:00+03:00"));
+    if (measure) await page.coverage.startJSCoverage();
     await page.goto(url);
     const click = (name) => page.getByRole("button", { name, exact: true }).click();
     await page.getByRole("slider").waitFor();
     for (const tr of [true, false]) {
+      const copy = (english, turkish) => (tr ? turkish : english);
+
       if (!tr) await click("English");
       await page.waitForFunction(
         (locale) => document.documentElement.lang === locale,
-        tr ? "tr" : "en",
+        copy("en", "tr"),
       );
       await checkDailyReport(page, tr);
-      await click(tr ? "Planı incele" : "View plan");
+      await click(copy("View plan", "Planı incele"));
       assert.equal(await page.locator(".personal-plan .row").count(), 3);
-      await click(tr ? "Faturaları görüntüle" : "View invoices");
+      await click(copy("View invoices", "Faturaları görüntüle"));
       await page
-        .getByRole("heading", { name: tr ? "Henüz fatura yok" : "No invoices yet" })
+        .getByRole("heading", { name: copy("No invoices yet", "Henüz fatura yok") })
         .waitFor();
-      await click(tr ? "Planlar" : "Plans");
-      await click(tr ? "Cihazları yönet" : "Manage devices");
+      await click(copy("Plans", "Planlar"));
+      await click(copy("Manage devices", "Cihazları yönet"));
       assert.ok(await page.locator('input[name="code"]').isDisabled());
-      await click(tr ? "Tüm bağlantıları kes" : "Disconnect all");
-      await click(tr ? "Vazgeç" : "Cancel");
+      await click(copy("Disconnect all", "Tüm bağlantıları kes"));
+      await click(copy("Cancel", "Vazgeç"));
       assert.equal(await page.locator(".device-list li").count(), 3);
-      await click(tr ? "Tüm bağlantıları kes" : "Disconnect all");
-      await click(tr ? "Bağlantıyı kesmeyi onayla" : "Confirm disconnect");
+      await click(copy("Disconnect all", "Tüm bağlantıları kes"));
+      await click(copy("Confirm disconnect", "Bağlantıyı kesmeyi onayla"));
       assert.equal(await page.locator(".device-list li").count(), 0);
-      await click(tr ? "Çıkış yap" : "Sign out");
+      await click(copy("Sign out", "Çıkış yap"));
       assert.ok(await page.locator('input[type="email"]').isDisabled());
-      await click(tr ? "Örnek hesaba dön" : "Return to sample account");
+      await click(copy("Return to sample account", "Örnek hesaba dön"));
       assert.equal(await page.locator(".connections li").count(), 3);
     }
+    if (measure) entries.push(...(await page.coverage.stopJSCoverage()));
     await page.close();
     assert.deepEqual(faults, []);
     await checkLocalHours(browser, url);
   });
+  return entries;
 }
 
 async function checkLocalHours(browser, url) {
@@ -94,6 +100,8 @@ async function checkLocalHours(browser, url) {
 }
 
 async function checkDailyReport(page, tr) {
+  const copy = (english, turkish) => (tr ? turkish : english);
+
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
   const slider = page.getByRole("slider");
   const calendar = page.locator(".filters > button[aria-haspopup]");
@@ -103,13 +111,13 @@ async function checkDailyReport(page, tr) {
   const original = await limits.innerText();
   assert.equal(
     await page.locator(".owner b").innerText(),
-    tr ? "Bireysel · Free" : "Personal · Free",
+    copy("Personal · Free", "Bireysel · Free"),
   );
-  assert.match(original, tr ? /2 saat sonra sıfırlanır/ : /Resets in 2h/);
+  assert.match(original, copy(/Resets in 2h/, /2 saat sonra sıfırlanır/));
   assert.match(original, /15:35/);
-  const daily = tr ? "Günlük döküm" : "Daily breakdown";
-  const history = tr ? "İstek geçmişi" : "Request history";
-  const next = tr ? "Sonraki sayfa" : "Next page";
+  const daily = copy("Daily breakdown", "Günlük döküm");
+  const history = copy("Request history", "İstek geçmişi");
+  const next = copy("Next page", "Sonraki sayfa");
   const dialog = page.getByRole("dialog");
   for (const width of [320, 1180]) {
     await page.setViewportSize({ width, height: 850 });
@@ -172,7 +180,7 @@ async function checkDailyReport(page, tr) {
         plot,
         amounts.toReversed().map((row) => row.slice(0, 4)),
       );
-      await click(tr ? "Çizgi grafiği" : "Line chart");
+      await click(copy("Line chart", "Çizgi grafiği"));
       assert.equal(await page.locator(".plot polyline").count(), 1);
       const points = await page
         .locator(".plot circle")
@@ -195,7 +203,7 @@ async function checkDailyReport(page, tr) {
       const peak = page.locator(".peak-day");
       await peak.press("Enter");
       const back = page.getByRole("button", {
-        name: tr ? "Döneme dön" : "Back to period",
+        name: copy("Back to period", "Döneme dön"),
         exact: true,
       });
       assert.ok(await back.evaluate((el) => el === document.activeElement));
@@ -205,7 +213,7 @@ async function checkDailyReport(page, tr) {
       assert.ok(await peak.evaluate((el) => el === document.activeElement));
       assert.equal(await total(), expected);
       assert.equal(await page.locator(".plot circle").count(), n);
-      await click(tr ? "Sütun grafiği" : "Bar chart");
+      await click(copy("Bar chart", "Sütun grafiği"));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await click(history);
     }
@@ -213,35 +221,35 @@ async function checkDailyReport(page, tr) {
     assert.doesNotMatch(await page.locator("main").innerText(), /token/i);
     await first.press("Enter");
     assert.match(await dialog.innerText(), /rv_30088/);
-    assert.match(await dialog.innerText(), tr ? /Girdi token/ : /Input tokens/);
+    assert.match(await dialog.innerText(), copy(/Input tokens/, /Girdi token/));
     await page.keyboard.press("Escape");
     assert.ok(await first.evaluate((el) => el === document.activeElement));
     await click(next);
     await page.locator(".history button").nth(3).click();
-    assert.match(await dialog.innerText(), tr ? /Mevcut değil/ : /Unavailable/);
+    assert.match(await dialog.innerText(), copy(/Unavailable/, /Mevcut değil/));
     await page.keyboard.press("Escape");
     await click(daily);
     const row = page.locator("tbody button").nth(1);
     await row.click();
     assert.match(await page.locator(".report-details h3").innerText(), /66/);
-    await click(tr ? "Günlük döküme dön" : "Back to daily breakdown");
+    await click(copy("Back to daily breakdown", "Günlük döküme dön"));
     assert.ok(await row.evaluate((el) => el === document.activeElement));
     await page.locator(".breakdown button").first().click();
     assert.equal(await total(), 631);
     assert.deepEqual(await page.locator(".totals b").allTextContents(), ["631", "21", "38"]);
     assert.deepEqual(await page.locator(".breakdown dd").allTextContents(), [
-      tr ? "2,62 sn" : "2.62 s",
+      copy("2.62 s", "2,62 sn"),
       "30 / 30",
-      tr ? "4,74 sn" : "4.74 s",
+      copy("4.74 s", "4,74 sn"),
     ]);
     assert.equal(await page.locator("tbody tr").count(), 30);
     await page.locator(".peak-day").tap();
     assert.equal(await total(), 38);
-    await click(tr ? "Döneme dön" : "Back to period");
+    await click(copy("Back to period", "Döneme dön"));
     assert.equal(await total(), 631);
     await click(history);
     assert.match(await page.locator(".pagination").innerText(), /^1–6/);
-    await click(tr ? "Kullanım kaynağı" : "Funding source");
+    await click(copy("Funding source", "Kullanım kaynağı"));
     assert.match(await page.locator(".funding").innerText(), /631/);
     assert.equal(await page.locator(".funding dd").count(), 4);
     await calendar.click();
@@ -257,7 +265,7 @@ async function checkDailyReport(page, tr) {
     assert.equal(await page.locator(".plot g").count(), 14);
     assert.equal(
       await slider.getAttribute("aria-label"),
-      tr ? "Saatlik istekler" : "Hourly requests",
+      copy("Hourly requests", "Saatlik istekler"),
     );
     assert.match(await slider.getAttribute("aria-valuetext"), /^13:00/);
     assert.equal(await total(), 38);
@@ -282,7 +290,7 @@ async function checkDailyReport(page, tr) {
     assert.equal(await total(), 34);
     assert.equal(await page.locator(".plot g").count(), 24);
     await calendar.click();
-    await dialog.getByRole("button", { name: tr ? "Dün" : "Yesterday", exact: true }).click();
+    await dialog.getByRole("button", { name: copy("Yesterday", "Dün"), exact: true }).click();
     assert.equal(await total(), 66);
     assert.equal(await page.locator(".plot g").count(), 24);
     await calendar.click();

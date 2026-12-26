@@ -16,6 +16,10 @@ export const preference = z.discriminatedUnion("control", [
 ]);
 export const planName = z.enum(["Free", "One", "Plus", "Pro", "Ultra", "Max"]);
 const threshold = z.union([z.literal(80), z.literal(100)]);
+function notice(used: number) {
+  if (used === 10000) return 100;
+  return used >= 8000 ? 80 : null;
+}
 const interval = o({
   state: z.enum(["first", "next", "active", "uncertain", "exhausted"]),
   usedBps: n.max(10000).nullable(),
@@ -31,7 +35,7 @@ const interval = o({
     w.reset !== null &&
     w.usedBps !== null &&
     (w.state === "exhausted") === (w.usedBps === 10000) &&
-    w.notice === (w.usedBps === 10000 ? 100 : w.usedBps >= 8000 ? 80 : null)
+    w.notice === notice(w.usedBps)
   );
 });
 const cap = o({
@@ -61,7 +65,7 @@ const category = z.enum([
   "stop",
   "review",
 ]);
-export const limits = o({
+const shape = o({
   version: z.literal("usage-1"),
   scope: z.uuid(),
   plan: planName,
@@ -94,15 +98,10 @@ export const limits = o({
   balances: o({ purchased: n, goodwill: n, promotion: n }),
   safety: z.enum(["clear", "review"]),
   payments: z.literal("pilot-2-fixture"),
-}).refine((x) => {
+});
+export type Limits = z.infer<typeof shape>;
+function validWindows(x: Limits) {
   const w = x.windows;
-  const at = new Date(x.asOf);
-  if (
-    x.daily.reset !== (Math.floor(x.asOf / 86400000) + 1) * 86400000 ||
-    x.monthly.reset !== Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)
-  )
-    return false;
-  if (x.safety === "review" && x.next !== "review") return false;
   if (
     (w.monthly && !["active", "exhausted"].includes(w.monthly.state)) ||
     (w.weekly && !["active", "exhausted"].includes(w.weekly.state))
@@ -117,6 +116,16 @@ export const limits = o({
       return false;
     if (!w.monthly?.reset || (w.weekly && !w.weekly.reset)) return false;
   }
+  return true;
+}
+function validTime(x: Limits) {
+  const w = x.windows;
+  const at = new Date(x.asOf);
+  if (
+    x.daily.reset !== (Math.floor(x.asOf / 86400000) + 1) * 86400000 ||
+    x.monthly.reset !== Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)
+  )
+    return false;
   if (
     (w.five?.state === "uncertain") !== !!x.lookup ||
     (x.lookup && (x.lookup.until < x.refreshAt || x.lookup.until > x.asOf + 18000000)) ||
@@ -127,16 +136,13 @@ export const limits = o({
     )
   )
     return false;
-  if (x.fallback && !x.monthly.limitUSD) return false;
-  const applicable = [w.monthly, w.weekly, w.five];
-  const anyLimit = applicable.some((v) => v?.state === "exhausted");
-  if (x.next === "wait" && !applicable.some((v) => v?.pending)) return false;
-  if (w.five?.state === "uncertain" && x.safety === "clear" && x.next !== "wait") return false;
+  return true;
+}
+function validFunding(x: Limits, anyLimit: boolean, credits: number) {
   if (x.next === "included" && anyLimit) return false;
   if (["purchased", "mixed", "promotion", "goodwill", "stop"].includes(x.next) && !anyLimit)
     return false;
   if ((x.next === "promotion" || x.next === "goodwill") && !x.balances[x.next]) return false;
-  const credits = x.balances.promotion + x.balances.goodwill;
   if (
     x.next === "stop" &&
     (credits >= 24 ||
@@ -146,63 +152,72 @@ export const limits = o({
         (x.daily.remaining ?? Infinity) >= 24 - credits))
   )
     return false;
-  if (x.next === "review" && x.active && x.safety !== "review" && !anyLimit) return false;
+  return true;
+}
+function validCredits(x: Limits, credits: number) {
   if (x.next === "mixed" && (!credits || credits >= 24 || x.extraState !== "allowed")) return false;
   if ((x.next === "promotion" || x.next === "goodwill") && credits < 24) return false;
   if (x.next === "purchased" && credits) return false;
+  return true;
+}
+function extraReason(x: Limits, credits: number) {
+  if (!x.extra) return null;
+  if (!x.active) return "expired";
+  if (x.safety === "review") return "review";
   const minimum = x.next === "mixed" ? 24 - credits : 24;
-  const extra = !x.extra
-    ? null
-    : !x.active
-      ? "expired"
-      : x.safety === "review"
-        ? "review"
-        : (x.daily.remaining ?? Infinity) < minimum
-          ? "daily"
-          : x.extraReason === "order" && x.balances.purchased > 0
-            ? "order"
-            : x.balances.purchased < minimum
-              ? "balance"
-              : null;
-  if (
-    x.extraReason !== extra ||
-    x.extraState !== (!x.extra ? "disabled" : extra ? "blocked" : "allowed")
-  )
-    return false;
-  const fallback = !x.fallback
-    ? null
-    : x.plan !== "Free"
-      ? "plan"
-      : x.extraState !== "allowed"
-        ? "extra"
-        : (x.monthly.remaining ?? 0) < 24
-          ? "monthly"
-          : anyLimit
-            ? "exhausted"
-            : x.next === "wait"
-              ? "pending"
-              : null;
-  if (
-    x.fallbackReason !== fallback ||
-    x.fallbackState !== (!x.fallback ? "disabled" : fallback ? "blocked" : "allowed")
-  )
-    return false;
-  if (x.next === "purchased" && x.extraState !== "allowed") return false;
-  const expected =
-    x.next === "review"
-      ? x.safety === "review"
-        ? ["support"]
-        : !x.active
-          ? ["plan"]
-          : ["wait", "review-spending"]
-      : x.next === "wait"
-        ? ["wait"]
-        : x.next === "stop"
-          ? ["wait", "review-spending", ...(x.plan === "Max" ? [] : ["plan"])]
-          : ["continue"];
-  return JSON.stringify(x.actions) === JSON.stringify(expected);
+  if ((x.daily.remaining ?? Infinity) < minimum) return "daily";
+  if (x.extraReason === "order" && x.balances.purchased > 0) return "order";
+  return x.balances.purchased < minimum ? "balance" : null;
+}
+function fallbackReason(x: Limits, anyLimit: boolean) {
+  if (!x.fallback) return null;
+  if (x.plan !== "Free") return "plan";
+  if (x.extraState !== "allowed") return "extra";
+  if ((x.monthly.remaining ?? 0) < 24) return "monthly";
+  if (anyLimit) return "exhausted";
+  return x.next === "wait" ? "pending" : null;
+}
+function permission(enabled: boolean, reason: string | null) {
+  if (!enabled) return "disabled";
+  return reason ? "blocked" : "allowed";
+}
+function expectedActions(x: Limits) {
+  if (x.next === "review") {
+    if (x.safety === "review") return ["support"];
+    return x.active ? ["wait", "review-spending"] : ["plan"];
+  }
+  if (x.next === "wait") return ["wait"];
+  if (x.next === "stop") return ["wait", "review-spending", ...(x.plan === "Max" ? [] : ["plan"])];
+  return ["continue"];
+}
+function validNext(x: Limits, anyLimit: boolean) {
+  const w = x.windows;
+  if (x.safety === "review" && x.next !== "review") return false;
+  if (x.next === "wait" && ![w.monthly, w.weekly, w.five].some((v) => v?.pending)) return false;
+  if (w.five?.state === "uncertain" && x.safety === "clear" && x.next !== "wait") return false;
+  if (x.next === "review" && x.active && x.safety !== "review" && !anyLimit) return false;
+  return x.next !== "purchased" || x.extraState === "allowed";
+}
+export const limits = shape.refine((x) => {
+  const w = x.windows;
+  const anyLimit = [w.monthly, w.weekly, w.five].some((v) => v?.state === "exhausted");
+  const credits = x.balances.promotion + x.balances.goodwill;
+  const extra = extraReason(x, credits);
+  const fallback = fallbackReason(x, anyLimit);
+  return (
+    validTime(x) &&
+    validWindows(x) &&
+    validNext(x, anyLimit) &&
+    validFunding(x, anyLimit, credits) &&
+    validCredits(x, credits) &&
+    (!x.fallback || !!x.monthly.limitUSD) &&
+    x.extraReason === extra &&
+    x.extraState === permission(x.extra, extra) &&
+    x.fallbackReason === fallback &&
+    x.fallbackState === permission(x.fallback, fallback) &&
+    JSON.stringify(x.actions) === JSON.stringify(expectedActions(x))
+  );
 });
-export type Limits = z.infer<typeof limits>;
 export function readLimits(value: unknown, scope: string, previous?: Limits) {
   const result = limits.safeParse(value);
   if (!result.success) return "unsupported";

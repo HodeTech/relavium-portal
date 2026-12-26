@@ -1,4 +1,5 @@
 import { type AccountView, accountView, currency, readLimits } from "@portal/contracts/access";
+import { localize } from "@portal/ui/localize";
 import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Account, SignIn } from "./account.tsx";
@@ -27,6 +28,17 @@ const groups = [
   ["plans", "billing", "account", "privacy"],
   ["support"],
 ] as const;
+function selectedArea(
+  user: AccountView | null | undefined,
+  page: Area | undefined,
+  link: string,
+): Area {
+  const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
+  const home = user?.success ? "usage" : "setup";
+  const linked = user?.checkoutEnabled && (link === "#billing" || link.startsWith("#receipt="));
+  const landing = linked ? "billing" : home;
+  return currentPage ?? (location.pathname === "/device" ? "devices" : landing);
+}
 function displayChoice(code?: string) {
   if (code === undefined) return "keep";
   return code ? "manual" : "country";
@@ -56,6 +68,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const drawer = useRef<HTMLDialogElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const tr = lang === "tr";
+  const otherLanguage = tr ? "en" : "tr";
   const index = tr ? 1 : 0;
   const scope = user?.scope;
   const [link, setLink] = useState(() => location.hash);
@@ -98,8 +111,6 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     observer.observe(button);
     return () => observer.disconnect();
   }, [scope, checking]);
-  const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
-  const home = user?.success ? "usage" : "setup";
   useLayoutEffect(() => {
     const live = user?.usage;
     if (!live || busy || checking) return;
@@ -126,9 +137,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
-  const linked = user?.checkoutEnabled && (link === "#billing" || link.startsWith("#receipt="));
-  const landing = linked ? "billing" : home;
-  const area = currentPage ?? (location.pathname === "/device" ? "devices" : landing);
+  const area = selectedArea(user, page, link);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
     heading.current = title;
     if (title) {
@@ -165,20 +174,25 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     );
   }
   function toggle() {
-    const next = tr ? "en" : "tr";
+    const next = otherLanguage;
     if (user) preferences(next);
     else {
       setDone("");
       setLang(next);
     }
   }
-  const menu = tr ? "Menü" : "Menu";
-  const signout = tr ? "Çıkış yap" : "Sign out";
-  const theme = dark ? (tr ? "Açık tema" : "Light theme") : tr ? "Koyu tema" : "Dark theme";
+  const menu = localize(tr, "Menu", "Menü");
+  const signout = localize(tr, "Sign out", "Çıkış yap");
+  const theme = dark
+    ? { label: localize(tr, "Light theme", "Açık tema"), icon: "sun" as const }
+    : { label: localize(tr, "Dark theme", "Koyu tema"), icon: "moon" as const };
+  const showHeader = !!user && !checking;
   const actions = (
     <div className="tools">
       <span className="environment">
-        {sample ? (tr ? "Örnek veriler" : "Sample data") : tr ? "Yerel deneme" : "Local rehearsal"}
+        {sample
+          ? localize(tr, "Sample data", "Örnek veriler")
+          : localize(tr, "Local rehearsal", "Yerel deneme")}
         {sample && (
           <time dateTime={new Date(sample.asOf).toISOString()}>
             ·{" "}
@@ -193,24 +207,27 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       <button
         type="button"
         disabled={busy}
-        lang={tr ? "en" : "tr"}
+        lang={otherLanguage}
         onClick={toggle}
-        aria-label={tr ? "English" : "Türkçe"}
-        aria-description={tr ? "Switch language to English" : "Dili Türkçe yap"}
+        aria-label={localize(tr, "Türkçe", "English")}
+        aria-describedby="language-description"
       >
         <Icon name="language" />
-        <span>{tr ? "English" : "Türkçe"}</span>
+        <span>{localize(tr, "Türkçe", "English")}</span>
+        <span id="language-description" hidden>
+          {localize(tr, "Dili Türkçe yap", "Switch language to English")}
+        </span>
       </button>
       <button
         type="button"
-        aria-label={theme}
-        title={theme}
+        aria-label={theme.label}
+        title={theme.label}
         className="icon"
         onClick={() => setDark(!dark)}
       >
-        <Icon name={dark ? "sun" : "moon"} />
+        <Icon name={theme.icon} />
       </button>
-      {user && !checking && (
+      {showHeader && (
         <button
           type="button"
           className="icon"
@@ -232,7 +249,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
           className="mobile icon"
           type="button"
           onClick={() => drawer.current?.close()}
-          aria-label={tr ? "Menüyü kapat" : "Close menu"}
+          aria-label={localize(tr, "Close menu", "Menüyü kapat")}
         >
           <Icon name="close" />
         </button>
@@ -262,9 +279,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const controls = user && { user, busy, refresh };
   return (
     <div className={dark ? "surface dark" : "surface"}>
-      <header className={user && !checking ? "compact-head" : undefined}>
+      <header className={showHeader ? "compact-head" : undefined}>
         <div className="mast">
-          {user && !checking && (
+          {showHeader && (
             <button
               type="button"
               className="mobile icon"
@@ -280,8 +297,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
           {actions}
         </div>
       </header>
-      <div className={user && !checking ? "shell" : "guest"}>
-        {user && !checking && (
+      <div className={showHeader ? "shell" : "guest"}>
+        {showHeader && (
           <>
             <aside className="rail">
               {navigation}
@@ -294,9 +311,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
         )}
         <div className="body">
           <main>
-            <div className="message" role="status">
-              {busy ? (tr ? "Kontrol ediliyor…" : "Checking…") : done}
-            </div>
+            <output className="message">
+              {busy ? localize(tr, "Checking…", "Kontrol ediliyor…") : done}
+            </output>
             {error && (
               <div>
                 <div role="alert" id="account-error">
@@ -304,7 +321,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                 </div>
                 {!busy && user === undefined && (
                   <button data-retry type="button" onClick={() => location.reload()}>
-                    {tr ? "Durumu kontrol et" : "Check status"}
+                    {localize(tr, "Check status", "Durumu kontrol et")}
                   </button>
                 )}
               </div>
@@ -326,7 +343,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       <div className="owner">
                         <span>{user.email}</span>
                         <b>
-                          {tr ? "Bireysel" : "Personal"} · {user.plan}
+                          {localize(tr, "Personal", "Bireysel")} · {user.plan}
                         </b>
                       </div>
                     )}

@@ -22,11 +22,10 @@ export async function append(
   db: DB,
   scope: string,
   history: ReturnType<typeof replay>,
-  actor: string,
+  { actor, sid }: { actor: string; sid?: string },
   id: string,
   value: unknown,
   now: number,
-  sid?: string,
 ) {
   const { book, prior } = history;
   const e = event.parse({
@@ -75,7 +74,7 @@ export function meter(client: postgres.Sql, cache: Mirror, fixtureClock?: () => 
     fn: (db: DB, scope: string, key: string, actor: string) => Promise<T>,
   ) {
     const scope = z.uuid().toLowerCase().parse(owner);
-    return store.transaction(async (db) => {
+    return await store.transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
       const [row] = await db.execute(
@@ -108,7 +107,7 @@ export function meter(client: postgres.Sql, cache: Mirror, fixtureClock?: () => 
             db,
             s,
             history,
-            actor,
+            { actor },
             `expired-${crypto.randomUUID()}`,
             {
               type: "cancel",
@@ -137,7 +136,7 @@ export function meter(client: postgres.Sql, cache: Mirror, fixtureClock?: () => 
         const before = projection(history.book);
         const now = await clock(db);
         const old = c.type === "settle" ? history.book.attempts.get(c.attempt) : undefined;
-        if (!(await append(db, s, history, device ?? actor, id, c, now)))
+        if (!(await append(db, s, history, { actor: device ?? actor }, id, c, now)))
           return { fresh: false, send: false, settlement: old?.actual };
         const after = projection(history.book);
         if (before !== after) {

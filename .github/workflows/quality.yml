@@ -1,0 +1,59 @@
+name: Coverage and SonarQube Cloud
+on:
+  pull_request:
+    branches: [Master]
+  push:
+    branches: [Master]
+
+permissions:
+  contents: read
+
+jobs:
+  analysis:
+    if: >-
+      github.repository == 'HodeTech/relavium-portal' &&
+      (github.event_name == 'push' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'development'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PORTAL_BROWSER: chrome
+    steps:
+      # The Helsinki candidate is built from GitHub's merge ref. Measure the PR head here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.1'
+          package-manager-cache: false
+      - name: Run isolated tests and collect workspace line coverage
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm run coverage
+          test -s coverage/lcov.info
+          awk -F: '/^SF:/{group=($2 ~ /^tools\// ? "Node tools" : "Workspace")}
+            /^LF:/{total[group]+=$2} /^LH:/{hit[group]+=$2}
+            END {if (!total["Workspace"] || !total["Node tools"]) exit 1
+              for (g in total) printf "%s · %d/%d measured lines (%.2f%%)\n\n", g, hit[g], total[g], 100*hit[g]/total[g]}' \
+            coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
+      # Switch only after provisioning the analysis secret and disabling automatic analysis.
+      - name: Import LCOV and check the quality gate
+        if: vars.SONAR_CI_ENABLED == 'true'
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >-
+            -Dsonar.organization=hodetech
+            -Dsonar.projectKey=HodeTech_relavium-platform
+            -Dsonar.sources=.
+            -Dsonar.tests=tests
+            -Dsonar.test.inclusions=tests/**
+            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+            -Dsonar.qualitygate.wait=true

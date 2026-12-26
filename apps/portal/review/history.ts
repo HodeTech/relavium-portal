@@ -29,7 +29,7 @@ export function history(now: number): ReportDay[] {
       offset += gaps[j] ?? 0;
       const seed = i * 71 + j * 31;
       const bucket = (seed * 13 + j * j) % 101;
-      const model = bucket < 41 ? 0 : bucket < 68 ? 1 : bucket < 88 || i % 5 === 0 ? 2 : 3;
+      const model = sampleModel(bucket, i);
       return {
         id: `rv_${String(i + 1).padStart(2, "0")}${String(j + 1).padStart(3, "0")}`,
         at: start.getTime() + Math.floor((span * offset) / total),
@@ -41,4 +41,10 @@ export function history(now: number): ReportDay[] {
     });
     return { at: start.getTime(), requests };
   });
+}
+
+function sampleModel(bucket: number, day: number) {
+  if (bucket < 41) return 0;
+  if (bucket < 68) return 1;
+  return bucket < 88 || day % 5 === 0 ? 2 : 3;
 }

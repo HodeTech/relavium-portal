@@ -67,7 +67,8 @@ async function requiresGatewayReader() {
   return row?.required;
 }
 async function seed(person: string) {
-  await root`insert into identity.principal values(${person},${`${person}@example.invalid`},'test',null,true,now(),now())`;
+  const email = `${person}@example.invalid`;
+  await root`insert into identity.principal values(${person},${email},'test',null,true,now(),now())`;
   const [row] =
     await root`insert into identity.member(principal,language) values(${person},'en') returning scope`;
   assert.ok(row);

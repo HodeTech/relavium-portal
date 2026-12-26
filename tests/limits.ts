@@ -28,6 +28,32 @@ export function notices() {
   const full = project(s.book(), scope, epoch);
   return { near, full };
 }
+function inconsistentLimits() {
+  const { near, full } = notices();
+  const idle = { state: "first", reset: null, usedBps: 0, notice: null, pending: false };
+  for (const windows of [
+    { ...near.windows, monthly: idle },
+    { ...near.windows, weekly: idle },
+    { ...near.windows, weekly: null },
+    { ...near.windows, five: null },
+    { ...near.windows, monthly: null },
+  ])
+    assert.equal(readLimits({ ...near, windows }, scope), "unsupported");
+  for (const next of ["purchased", "promotion", "goodwill", "mixed", "stop"])
+    assert.equal(readLimits({ ...near, next }, scope), "unsupported");
+  for (const extraReason of ["review", "expired", "order", "daily"])
+    assert.equal(
+      readLimits({ ...near, extra: true, extraReason, extraState: "blocked" }, scope),
+      "unsupported",
+    );
+  const credit = (goodwill: number) => ({ ...full, balances: { ...full.balances, goodwill } });
+  // A complete minimum charge is available at 24 parts, even with Extra Usage off.
+  assert.deepEqual(readLimits(credit(23), scope), credit(23));
+  assert.equal(readLimits(credit(24), scope), "unsupported");
+  const funded = { ...credit(24), next: "goodwill", actions: ["continue"] };
+  assert.deepEqual(readLimits(funded, scope), funded);
+  assert.equal(readLimits({ ...funded, next: "promotion" }, scope), "unsupported");
+}
 function presentation() {
   const { near, full } = notices();
   assert.deepEqual({ near, full }, JSON.parse(readFileSync("docs/reference/usage-1.json", "utf8")));
@@ -261,6 +287,41 @@ function behavior() {
   s.run(next, epoch + day);
   assert.equal(project(s.book(), scope, epoch + day).safety, "clear");
 }
+function freeSpending(start: number, cost: number) {
+  let total = 0;
+  const b = empty();
+  const write = (input: Command, at: number) =>
+    apply(b, {
+      input,
+      actor: device,
+      version: "ledger-1",
+      rules: "individual-1",
+      guards: 2,
+      at,
+      id: `e-${b.seq}`,
+    });
+  write(term("Free", start), start);
+  for (let week = 0; week < 4; week++) {
+    let left = cost / 4;
+    let d = 0;
+    while (left > 0) {
+      const at = start + (week * 7 + d) * day,
+        amount = Math.min(18750, left);
+      const r = request(device, `call-${week}-${d}`, amount, at);
+      write(r, at);
+      write(dispatch(r), at);
+      write(settle(r), at);
+      const a = b.attempts.get(r.attempt);
+      assert.ok(a);
+      const line = allocation(b, a);
+      assert.ok(line);
+      total += line.free;
+      left -= amount;
+      d++;
+    }
+  }
+  return total;
+}
 function portfolioCheck() {
   const start = Date.UTC(2024, 0, 1);
   const sums = { free: 0, subscription: 0, goodwill: 0, promotion: 0, purchased: 0 };
@@ -268,35 +329,7 @@ function portfolioCheck() {
   for (const cost of [200000, 500000]) {
     sums.free = 0;
     for (let i = 0; i < 2500; i++) {
-      const b = empty();
-      const write = (input: Command, at: number) =>
-        apply(b, {
-          input,
-          actor: device,
-          version: "ledger-1",
-          rules: "individual-1",
-          guards: 2,
-          at,
-          id: `e-${b.seq}`,
-        });
-      write(term("Free", start), start);
-      for (let week = 0; week < 4; week++) {
-        let left = cost / 4;
-        for (let d = 0; left > 0; d++) {
-          const at = start + (week * 7 + d) * day,
-            amount = Math.min(18750, left);
-          const r = request(device, `call-${week}-${d}`, amount, at);
-          write(r, at);
-          write(dispatch(r), at);
-          write(settle(r), at);
-          const a = b.attempts.get(r.attempt);
-          assert.ok(a);
-          const line = allocation(b, a);
-          assert.ok(line);
-          sums.free += line.free;
-          left -= amount;
-        }
-      }
+      sums.free += freeSpending(start, cost);
       if (i === 1999 && cost === 200000)
         assert.equal(portfolio(sums, start + 28 * day).alert, "approaching");
     }
@@ -312,6 +345,7 @@ function portfolioCheck() {
   assert.equal(project(simulation("Free", start).book(), scope, start).next, "included");
 }
 export function limitsSuite() {
+  inconsistentLimits();
   presentation();
   fundingPreview();
   permissions();

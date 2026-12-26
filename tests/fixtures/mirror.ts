@@ -8,17 +8,18 @@ export async function mirror(dir?: string) {
   if (!dir) {
     const map = new Map<string, string>();
     return {
-      get: async (k: string) => map.get(k) ?? null,
-      set: async (k: string, v: string) => {
+      get: (k: string) => Promise.resolve(map.get(k) ?? null),
+      set: (k: string, v: string) => {
         map.set(k, v);
+        return Promise.resolve();
       },
-      replace: async (k: string, before: string, next: string) => {
-        if (map.get(k) !== before) return false;
+      replace: (k: string, before: string, next: string) => {
+        if (map.get(k) !== before) return Promise.resolve(false);
         map.set(k, next);
-        return true;
+        return Promise.resolve(true);
       },
       clear: () => map.clear(),
-      close: async () => {},
+      close: () => Promise.resolve(),
     };
   }
   assert.ok(isAbsolute(dir));
@@ -68,19 +69,21 @@ export async function mirror(dir?: string) {
     }
     assert.equal(redis("PING"), "PONG");
     return {
-      get: async (k: string) => redis("GET", k) || null,
-      set: async (k: string, v: string) => {
-        assert.equal(redis("SET", k, v), "OK");
-      },
-      replace: async (k: string, before: string, next: string) =>
-        redis(
-          "EVAL",
-          "if redis.call('get',KEYS[1]) == ARGV[1] then redis.call('set',KEYS[1],ARGV[2]); return 1 end return 0",
-          "1",
-          k,
-          before,
-          next,
-        ) === "1",
+      get: (k: string) => Promise.resolve().then(() => redis("GET", k) || null),
+      set: (k: string, v: string) =>
+        Promise.resolve().then(() => assert.equal(redis("SET", k, v), "OK")),
+      replace: (k: string, before: string, next: string) =>
+        Promise.resolve().then(
+          () =>
+            redis(
+              "EVAL",
+              "if redis.call('get',KEYS[1]) == ARGV[1] then redis.call('set',KEYS[1],ARGV[2]); return 1 end return 0",
+              "1",
+              k,
+              before,
+              next,
+            ) === "1",
+        ),
       clear: () => assert.equal(redis("FLUSHDB"), "OK"),
       close,
     };

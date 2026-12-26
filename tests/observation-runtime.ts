@@ -180,16 +180,16 @@ async function scheduleFailure() {
     {
       ...monitor,
       finishIfDue() {
-        throw Error("pulse");
+        throw new Error("pulse");
       },
-      async tick() {
-        throw Error("tick");
+      tick() {
+        return Promise.reject(new Error("tick"));
       },
     },
     {
       signal: controller.signal,
-      accounts: async () => true,
-      admission: async () => true,
+      accounts: () => Promise.resolve(true),
+      admission: () => Promise.resolve(true),
       gauges: () => gauges,
       every(ms, task) {
         tasks.set(ms, task);
@@ -230,14 +230,14 @@ async function lifecycle(stalled: boolean) {
         tasks.set(ms, run);
         return () => tasks.delete(ms);
       },
-      async accounts(signal) {
+      accounts(signal) {
         checks++;
         signal.addEventListener("abort", () => {
           cancelled = true;
         });
         return probe.promise;
       },
-      admission: async () => true,
+      admission: () => Promise.resolve(true),
       gauges() {
         throw new Error("private-diagnostic");
       },

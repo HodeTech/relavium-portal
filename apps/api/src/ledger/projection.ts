@@ -4,15 +4,40 @@ import { type Book, current, Denied, requireThat } from "./model.ts";
 import { periods, shortMs, valid, windows } from "./windows.ts";
 
 type Interval = ReturnType<typeof windows>["monthly"];
+function windowState(w: Interval, first: boolean, used: number) {
+  if (w.reset === null) return first ? "first" : "next";
+  return used === 10000 ? "exhausted" : "active";
+}
+function notice(used: number) {
+  if (used === 10000) return 100;
+  return used >= 8000 ? 80 : null;
+}
+function permission(enabled: boolean, reason: string | null) {
+  if (!enabled) return "disabled";
+  return reason ? "blocked" : "allowed";
+}
+function actionsFor(
+  funding: Limits["next"],
+  review: boolean,
+  active: boolean,
+  plan: Limits["plan"],
+) {
+  if (funding === "review") {
+    if (review) return ["support"];
+    return active ? ["wait", "review-spending"] : ["plan"];
+  }
+  if (funding === "wait") return ["wait"];
+  if (funding === "stop") return ["wait", "review-spending", ...(plan === "Max" ? [] : ["plan"])];
+  return ["continue"];
+}
 function interval(w: Interval, first: boolean): Limits["windows"]["monthly"] {
   const usedBps = Math.floor((w.used * 10000) / w.limit);
   return {
-    state:
-      w.reset === null ? (first ? "first" : "next") : usedBps === 10000 ? "exhausted" : "active",
+    state: windowState(w, first, usedBps),
     reset: w.reset,
     pending: w.held > 0,
     usedBps,
-    notice: usedBps === 10000 ? 100 : usedBps >= 8000 ? 80 : null,
+    notice: notice(usedBps),
   };
 }
 export function project(b: Book, scope: string, now: number): Limits {
@@ -54,7 +79,7 @@ export function project(b: Book, scope: string, now: number): Limits {
     return !mixed && typeof paid === "string" ? paid : null;
   }
   const extraReason = extraBlock();
-  const extraState = !p.extra ? "disabled" : extraReason ? "blocked" : "allowed";
+  const extraState = permission(p.extra, extraReason);
   function fallbackBlock(): Limits["fallbackReason"] {
     if (!p.fallback) return null;
     if (t.plan !== "Free") return "plan";
@@ -65,7 +90,7 @@ export function project(b: Book, scope: string, now: number): Limits {
     return null;
   }
   const fallbackReason = fallbackBlock();
-  const fallbackState = !p.fallback ? "disabled" : fallbackReason ? "blocked" : "allowed";
+  const fallbackState = permission(p.fallback, fallbackReason);
   function next(): Limits["next"] {
     if (b.incident || !w) return "review";
     if (w.uncertain) return "wait";
@@ -86,18 +111,7 @@ export function project(b: Book, scope: string, now: number): Limits {
     lots[0]?.expires ?? Infinity,
   );
   // Only the host can offer a compatible local BYOK connection.
-  const actions =
-    funding === "review"
-      ? b.incident
-        ? ["support"]
-        : !w
-          ? ["plan"]
-          : ["wait", "review-spending"]
-      : funding === "wait"
-        ? ["wait"]
-        : funding === "stop"
-          ? ["wait", "review-spending", ...(t.plan === "Max" ? [] : ["plan"])]
-          : ["continue"];
+  const actions = actionsFor(funding, !!b.incident, !!w, t.plan);
   return limits.parse({
     version: "usage-1",
     scope,

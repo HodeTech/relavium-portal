@@ -10,6 +10,7 @@
   },
   "exports": {
     ".": "./src/index.tsx",
+    "./localize": "./src/localize.ts",
     "./private": "./src/private.tsx"
   }
 }

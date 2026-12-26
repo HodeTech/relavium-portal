@@ -90,7 +90,8 @@ export function windows(b: Book, now: number, except?: Attempt) {
   );
   const monthly = window(month, anniversary(t.anchor, m), anniversary(t.anchor, m + 1));
   const weekly = week ? window(week, w, w + 7 * day) : null;
-  const five = short ? window(short, h, h === undefined ? undefined : h + shortMs) : null;
+  const shortEnd = h === undefined ? undefined : h + shortMs;
+  const five = short ? window(short, h, shortEnd) : null;
   const applicable = [monthly, weekly, five].filter((x) => x !== null);
   return {
     monthly,
@@ -100,6 +101,13 @@ export function windows(b: Book, now: number, except?: Attempt) {
     exhausted: applicable.some((x) => x.used >= x.limit),
     available: Math.min(...applicable.map((x) => x.remaining)),
   };
+}
+function purchased(b: Book, a: Attempt, held: boolean) {
+  let amount = 0;
+  for (const p of held ? a.parts : (a.actual?.parts ?? [])) {
+    if (b.lots.get(p.lot)?.source === "purchased") amount += p.amount;
+  }
+  return amount;
 }
 export function periods(b: Book, now: number, except?: Attempt) {
   const date = new Date(now);
@@ -112,11 +120,9 @@ export function periods(b: Book, now: number, except?: Attempt) {
       if (a === except || (fallback && a.request.route.mode !== "fallback")) continue;
       const held = open(a);
       if (!held && (a.candidate ?? 0) < start) continue;
-      for (const p of held ? a.parts : (a.actual?.parts ?? [])) {
-        if (b.lots.get(p.lot)?.source !== "purchased") continue;
-        if (held) pending += p.amount;
-        else paid += p.amount;
-      }
+      const amount = purchased(b, a, held);
+      if (held) pending += amount;
+      else paid += amount;
     }
     exact(paid + pending);
     return {

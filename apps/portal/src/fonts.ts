@@ -13,7 +13,7 @@ function register(name: string, source: string, weight: string, extended = false
   if (typeof FontFace === "undefined") return;
   const binary = atob(source.slice(source.indexOf(",") + 1));
   const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.codePointAt(i) ?? 0;
   const face = new FontFace(name, bytes, {
     weight,
     display: "swap",

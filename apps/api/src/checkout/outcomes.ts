@@ -65,7 +65,7 @@ async function post(ctx: Context, r: Order, captured: number) {
           source: item.kind,
           issued: captured,
         };
-  requireThat(await append(db, scope, history, actor, key, input, now));
+  requireThat(await append(db, scope, history, { actor }, key, input, now));
 }
 async function recordEvidence(ctx: Context, r: Order, e: Outcome) {
   const { scope, db, now } = ctx;

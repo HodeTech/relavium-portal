@@ -63,7 +63,7 @@ export function funds(
 ) {
   if (c.type === "purchase" || c.type === "grant") return issue(b, c, now);
   const l = b.lots.get(c.lot);
-  requireThat(l && l.source === "purchased" && !l.refunded, "lot");
+  requireThat(l?.source === "purchased" && !l.refunded, "lot");
   if (c.type === "correct") {
     const charge = b.attempts.get(c.attempt)?.actual?.parts.find((p) => p.lot === l.id);
     const key = `${c.attempt}/${c.lot}`,
@@ -92,7 +92,7 @@ export function allocate(lots: (Lot & { free: number; posting: number })[], amou
   const parts: Part[] = [];
   for (const [i, l] of lots.entries()) {
     const next = lots[i + 1];
-    if (next && l.expires === next.expires && l.issued === next.issued)
+    if (next?.expires === l.expires && l.issued === next.issued)
       requireThat(l.posting < next.posting, "tie");
     const take = Math.min(l.free, amount);
     parts.push({ lot: l.id, amount: take });

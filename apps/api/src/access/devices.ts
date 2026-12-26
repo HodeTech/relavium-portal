@@ -23,15 +23,28 @@ export async function expireDevices(db: DB, id: string) {
   ).count;
 }
 export async function connected(db: DB, id: string, after?: string) {
+  const cursor = after ? sql`and device>${after}` : sql``;
   const devices = Array.from(
     await db.execute(sql`select device,label,${stamp("activity")} as activity
  from identity.connection c join identity.session s on s.id=c.session_id and s."userId"=c.principal
  where principal=${id} and "expiresAt">clock_timestamp()
- ${after ? sql`and device>${after}` : sql``} order by device limit ${devicePageSize + 1}`),
+ ${cursor} order by device limit ${devicePageSize + 1}`),
   );
   const more = devices.length > devicePageSize;
   if (more) devices.pop();
   return devicePage.parse({ devices, next: more ? devices.at(-1)?.device : null });
+}
+async function revoke(db: DB, id: string, input: Extract<Decision, { action: "revoke" }>) {
+  const all = input.device === "all";
+  const deviceFilter = all ? sql`` : sql`and device=${input.device}`;
+  const result = await db.execute(sql`delete from identity.session s using identity.connection c
+  where c.principal=${id} and s."userId"=${id} and s.id=c.session_id ${deviceFilter}`);
+  if (all)
+    await db.execute(
+      sql`delete from identity."deviceCode" where "userId"=${id} or target=${input.scope}`,
+    );
+  if (!all && !result.count) return refuse();
+  return reply({ revoked: true });
 }
 export async function decide(db: DB, auth: Auth, headers: Headers, id: string, input: Decision) {
   if (input.action === "acknowledge") {
@@ -42,15 +55,7 @@ export async function decide(db: DB, auth: Auth, headers: Headers, id: string, i
     return reply({ ok: true });
   }
   if (input.action === "revoke") {
-    const all = input.device === "all";
-    const result = await db.execute(sql`delete from identity.session s using identity.connection c
-  where c.principal=${id} and s."userId"=${id} and s.id=c.session_id ${all ? sql`` : sql`and device=${input.device}`}`);
-    if (all)
-      await db.execute(
-        sql`delete from identity."deviceCode" where "userId"=${id} or target=${input.scope}`,
-      );
-    if (!all && !result.count) return refuse();
-    return reply({ revoked: true });
+    return revoke(db, id, input);
   }
   if (input.action === "review") {
     const [guard] = await db.execute(sql`update identity.member set
@@ -59,9 +64,11 @@ export async function decide(db: DB, auth: Auth, headers: Headers, id: string, i
    where principal=${id} returning checks`);
     if (!guard || z.int().parse(guard.checks) > 10) return refuse("throttled", 429);
   }
+  const lookup =
+    input.action === "review" ? sql`"userCode"=${input.code}` : sql`challenge=${input.challenge}`;
   const [row] =
     await db.execute(sql`select challenge,label,"userCode","userId",${stamp("expiresAt")} as expires from identity."deviceCode"
- where ${input.action === "review" ? sql`"userCode"=${input.code}` : sql`challenge=${input.challenge}`}
+ where ${lookup}
  and status='pending' and ("userId" is null or "userId"=${id}) and (target is null or target=${input.scope})
  and "expiresAt">clock_timestamp() for update`);
   if (!row) return refuse("device", 403);
@@ -108,20 +115,23 @@ async function poll(db: DB, auth: Auth, input: Extract<Host, { action: "poll" | 
   // Binding may commit between the two reads. Retry in lock order on the next poll.
   const newlyBound = row.userId && !member;
   if (row.early || row.status === "pending" || newlyBound) {
-    const [updated] = await db.execute(sql`update identity."deviceCode" set
+    const deferPoll = async () => {
+      const [updated] = await db.execute(sql`update identity."deviceCode" set
     "pollingInterval"="pollingInterval"+${row.early ? 5000 : 0},
     next_poll=clock_timestamp()+("pollingInterval"+${row.early ? 5000 : 0})*interval '1 ms'
     where challenge=${row.challenge} returning "pollingInterval"/1000 as seconds`);
-    if (!updated || z.int().parse(updated.seconds) > 60) {
-      await db.execute(
-        sql`update identity."deviceCode" set status='denied' where challenge=${row.challenge}`,
+      if (!updated || z.int().parse(updated.seconds) > 60) {
+        await db.execute(
+          sql`update identity."deviceCode" set status='denied' where challenge=${row.challenge}`,
+        );
+        return refuse("access_denied", 400);
+      }
+      return reply(
+        { error: row.early ? "slow_down" : "authorization_pending", interval: updated.seconds },
+        400,
       );
-      return refuse("access_denied", 400);
-    }
-    return reply(
-      { error: row.early ? "slow_down" : "authorization_pending", interval: updated.seconds },
-      400,
-    );
+    };
+    return deferPoll();
   }
   if (!member?.active || member.principal !== row.userId || member.sharing === "verify")
     return refuse("access_denied", 400);

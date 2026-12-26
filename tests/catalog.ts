@@ -201,10 +201,7 @@ export async function catalogSuite(root: postgres.Sql, db: postgres.Sql) {
   await act({ kind: "stage", selection });
   const restricted = (await view(employee)).catalog?.publication;
   assert(
-    restricted &&
-      restricted.staged === null &&
-      !restricted.canPromote &&
-      restricted.stagedPaid.length === 0,
+    restricted?.staged === null && !restricted.canPromote && restricted.stagedPaid.length === 0,
   );
   await act({ kind: "discard" });
   const stage = { kind: "stage", selection } as const;

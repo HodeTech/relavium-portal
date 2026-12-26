@@ -357,11 +357,11 @@ export function Activity({
     setDetail(undefined);
     setPeriodRange(next);
   }
-  const [model, filter] = useState(-1);
+  const [model, setModel] = useState(-1);
   const [line, setLine] = useState(false);
   const picker = useRef<HTMLSelectElement>(null);
   function chooseModel(id: number) {
-    filter(id);
+    setModel(id);
     picker.current?.focus();
   }
   const tr = lang === "tr";
@@ -418,7 +418,7 @@ export function Activity({
           ))}
         </div>
         <div className="filters">
-          <Scope {...{ picker, lang, dates, range, apply, models, model, filter }} />
+          <Scope {...{ picker, lang, dates, range, apply, models, model, filter: setModel }} />
           <button
             type="button"
             aria-label={csv}
@@ -443,7 +443,7 @@ export function Activity({
         ) : (
           <div className="empty">
             <b>{tr ? "Bu seçimde istek yok." : "No requests match these filters."}</b>
-            <button className="text-button" type="button" onClick={() => filter(-1)}>
+            <button className="text-button" type="button" onClick={() => setModel(-1)}>
               {tr ? "Tüm modelleri göster" : "Show all models"}
             </button>
           </div>

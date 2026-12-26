@@ -8,7 +8,7 @@ import { Activity, Limits } from "../src/report.tsx";
 import { history, models } from "./history.ts";
 
 const now = Date.now();
-const hour = 3600_000;
+const hour = 3_600_000;
 const day = 24 * hour;
 const initial = accountView.parse({
   email: "deniz@example.invalid",
@@ -73,28 +73,30 @@ function Review() {
       setDone("");
       setError("");
     },
-    async refresh(body, message) {
-      setDone("");
-      setError("");
-      if (!body || !user) return;
-      const action = customerAction.parse(body);
-      if (action.action === "preferences") {
-        setUser({ ...user, language: action.language, currency: action.currency });
-        setLang(action.language);
-      } else if (action.action === "revoke") {
-        setUser({
-          ...user,
-          devices: user.devices.filter(
-            (d) => action.device !== "all" && d.device !== action.device,
-          ),
-        });
-      } else {
-        setDone(
-          tr ? "Çevrimdışı önizlemede hesap bağlanamaz." : "Account linking is disabled offline.",
-        );
-        return;
-      }
-      setDone(message ?? "");
+    refresh(body, message) {
+      return Promise.resolve().then(() => {
+        setDone("");
+        setError("");
+        if (!body || !user) return;
+        const action = customerAction.parse(body);
+        if (action.action === "preferences") {
+          setUser({ ...user, language: action.language, currency: action.currency });
+          setLang(action.language);
+        } else if (action.action === "revoke") {
+          setUser({
+            ...user,
+            devices: user.devices.filter(
+              (d) => action.device !== "all" && d.device !== action.device,
+            ),
+          });
+        } else {
+          setDone(
+            tr ? "Çevrimdışı önizlemede hesap bağlanamaz." : "Account linking is disabled offline.",
+          );
+          return;
+        }
+        setDone(message ?? "");
+      });
     },
   };
   return (

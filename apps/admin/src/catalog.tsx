@@ -1,4 +1,5 @@
 import type { Decision, Desk, Technical } from "@portal/contracts/catalog";
+import { localize } from "@portal/ui/localize";
 import { Publication } from "./publication.tsx";
 import "./catalog.css";
 
@@ -34,8 +35,8 @@ function Diff({
 }: Readonly<{ before: Technical | null; after: Technical | null; tr: boolean }>) {
   const format = (v: string | number | boolean | undefined) => {
     if (typeof v === "number") return v.toLocaleString(tr ? "tr-TR" : "en-US");
-    if (v === true) return tr ? "Evet" : "Yes";
-    if (v === false) return tr ? "Hayır" : "No";
+    if (v === true) return localize(tr, "Yes", "Evet");
+    if (v === false) return localize(tr, "No", "Hayır");
     return v ?? "—";
   };
   return (
@@ -75,47 +76,51 @@ export function Catalog({
   const date = (at: number) => new Date(at).toLocaleString(tr ? "tr-TR" : "en-US");
   return (
     <div className="catalog-desk">
-      <h2>{tr ? "Model incelemesi" : "Model review"}</h2>
+      <h2>{localize(tr, "Model review", "Model incelemesi")}</h2>
       <p>
         <strong>
-          {tr ? "İşlem kapsamı" : "Action scope"} · {scope}
+          {localize(tr, "Action scope", "İşlem kapsamı")} · {scope}
         </strong>{" "}
         · {data.resource}
       </p>
       {needsReason && (
         <p>
-          {tr
-            ? "İşlem yapmak için yukarıdan bir gerekçe seçin."
-            : "Select a reason above to enable actions."}
+          {localize(
+            tr,
+            "Select a reason above to enable actions.",
+            "İşlem yapmak için yukarıdan bir gerekçe seçin.",
+          )}
         </p>
       )}
       <p>
-        {tr ? "Özel deneme · Kaynak" : "Private rehearsal · Source"} {data.source} ·{" "}
+        {localize(tr, "Private rehearsal · Source", "Özel deneme · Kaynak")} {data.source} ·{" "}
         {labels[data.status][index]}
       </p>
       <p>
-        {tr ? "Son onaylanan sürüm" : "Last approved revision"} {data.approved || "—"} ·{" "}
-        {tr ? "Son işlem" : "Last action"} {date(data.effective)}
+        {localize(tr, "Last approved revision", "Son onaylanan sürüm")} {data.approved || "—"} ·{" "}
+        {localize(tr, "Last action", "Son işlem")} {date(data.effective)}
       </p>
       <p>
-        {tr ? "Son kontrol" : "Last checked"} {date(data.checked)} ·{" "}
-        {tr ? "Toplam kaçırılan bildirim" : "Total missed notifications"} {data.missed}
+        {localize(tr, "Last checked", "Son kontrol")} {date(data.checked)} ·{" "}
+        {localize(tr, "Total missed notifications", "Toplam kaçırılan bildirim")} {data.missed}
       </p>
       {data.withdrawn.length > 0 && (
         <p className="warn">
-          {tr ? "Geri çekilenler" : "Withdrawn"} · {data.withdrawn.join(", ")}
+          {localize(tr, "Withdrawn", "Geri çekilenler")} · {data.withdrawn.join(", ")}
         </p>
       )}
       {data.suspended.length > 0 && (
         <p className="warn">
-          {tr ? "Askıya alınanlar" : "Suspended"} · {data.suspended.join(", ")}
+          {localize(tr, "Suspended", "Askıya alınanlar")} · {data.suspended.join(", ")}
         </p>
       )}
       {data.recheck && (
         <p className="warn">
-          {tr
-            ? "İnceleme koşulları değişti. Aynı teknik sürümü yeniden inceleyin."
-            : "Review conditions changed. Review the same technical revision again."}
+          {localize(
+            tr,
+            "Review conditions changed. Review the same technical revision again.",
+            "İnceleme koşulları değişti. Aynı teknik sürümü yeniden inceleyin.",
+          )}
         </p>
       )}
       {data.recheck &&
@@ -142,8 +147,12 @@ export function Catalog({
           <p key={limit.id}>
             <small>
               {data.models.find((m) => m.id === limit.id)?.name ?? limit.name} ·{" "}
-              {tr ? "Güvenli üst sınır (bağlam / çıktı)" : "Safety ceiling (context / output)"} ·{" "}
-              {limit.context.toLocaleString(tr ? "tr-TR" : "en-US")} /{" "}
+              {localize(
+                tr,
+                "Safety ceiling (context / output)",
+                "Güvenli üst sınır (bağlam / çıktı)",
+              )}{" "}
+              · {limit.context.toLocaleString(tr ? "tr-TR" : "en-US")} /{" "}
               {limit.output.toLocaleString(tr ? "tr-TR" : "en-US")}
             </small>
           </p>
@@ -151,9 +160,11 @@ export function Catalog({
       {data.review && data.status === "pending" && (
         <>
           <p>
-            {tr
-              ? "Azaltılan sınırlar ve geri çekmeler hemen uygulanır. Onay yalnızca bu sürümü kapsar."
-              : "Lower limits and withdrawals apply immediately. Approval covers only this version."}
+            {localize(
+              tr,
+              "Lower limits and withdrawals apply immediately. Approval covers only this version.",
+              "Azaltılan sınırlar ve geri çekmeler hemen uygulanır. Onay yalnızca bu sürümü kapsar.",
+            )}
           </p>
           <div className="actions">
             <button
@@ -165,7 +176,7 @@ export function Catalog({
               {tr ? `${data.source}. sürümü onayla` : `Approve revision ${data.source}`}
             </button>
             <button type="button" disabled={busy} onClick={() => send({ kind: "reject" })}>
-              {tr ? "Reddet" : "Reject"}
+              {localize(tr, "Reject", "Reddet")}
             </button>
           </div>
         </>
@@ -183,7 +194,7 @@ export function Catalog({
       )}
       {data.publish && (
         <details>
-          <summary>{tr ? "Model erişimini yönet" : "Manage model access"}</summary>
+          <summary>{localize(tr, "Manage model access", "Model erişimini yönet")}</summary>
           {data.models
             .filter((m) => !data.withdrawn.includes(m.id))
             .map((model) => {
