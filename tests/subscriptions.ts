@@ -207,12 +207,26 @@ async function authorization(l: Lab) {
   l.advance(anniversary(clock(), 12) - clock());
   assert.equal(await service.renew(scope), undefined);
 }
+async function deactivation(l: Lab, { root }: Setup) {
+  const { scope, service, clock, rail } = l;
+  const q = await l.order(plus);
+  await root`update identity.member set active=false where scope=${scope}`;
+  await root`update identity.member set active=true where scope=${scope}`;
+  rail.event(q.id, "paid", clock());
+  assert.equal(await service.poll(scope, q.id), "paid");
+  const [row] =
+    await root`select body from checkout.settings where scope=${scope} order by revision desc limit 1`;
+  assert.equal(row?.body.contract.tax, null);
+  l.advance(28 * day);
+  assert.equal(await service.renew(scope), undefined);
+}
 export async function subscriptions(setup: Setup) {
   examples();
   for (const [name, test] of [
     ["switcher", transfers],
     ["retrying", recovery],
     ["delayedlookup", late],
+    ["reentry", deactivation],
     ["authoritycheck", authorization],
   ] as const) {
     const l = await fixture(setup, name);
