@@ -1,17 +1,31 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { requireThat } from "../../ledger/model.ts";
+import { Denied, requireThat } from "../../ledger/model.ts";
 import { type Envelope, type Notification, reference } from "../merchant.ts";
 
 const charge = z.object({
   payload_type: z.literal("Payment"),
   payment_id: reference,
   status: z.string(),
-  business_id: reference.optional(),
-  brand_id: reference.optional(),
   metadata: z.object({ portal_payment: z.uuid().optional() }).optional(),
   charge_type: z.literal("new").nullish(),
-  is_update_payment_method: z.literal(false).optional(),
+  is_update_payment_method: z.literal(false),
+  total_amount: z.int().positive().optional(),
+  tax: z.int().nonnegative().nullish(),
+  currency: z.string().length(3).optional(),
+  checkout_session_id: reference.nullish(),
+  payment_method_id: reference.nullish(),
+  subscription_id: reference.nullish(),
+  product_cart: z
+    .array(
+      z.object({
+        product_id: reference,
+        quantity: z.literal(1),
+        amount: z.int().nonnegative().nullish(),
+      }),
+    )
+    .max(1)
+    .nullish(),
 });
 const message = z.object({
   business_id: reference,
@@ -36,12 +50,13 @@ export function verifier(business: string, brand: string, keys: readonly Uint8Ar
     "key",
   );
   const secrets = keys.map((k) => Buffer.from(k));
-  return ({ body, headers }: Envelope, now: number): Notification => {
-    const delivery = reference.parse(headers.get("webhook-id"));
+  function verify({ body, headers }: Envelope, now: number): Notification {
+    const delivery = reference.safeParse(headers.get("webhook-id")).data;
     const ts = headers.get("webhook-timestamp");
     const signatures = headers.get("webhook-signature");
     requireThat(
-      Number.isSafeInteger(now) &&
+      delivery &&
+        Number.isSafeInteger(now) &&
         ts &&
         /^\d{10}$/.test(ts) &&
         Math.abs(Math.floor(now / 1000) - Number(ts)) <= 300 &&
@@ -66,26 +81,40 @@ export function verifier(business: string, brand: string, keys: readonly Uint8Ar
     requireThat(msg.business_id === business, "merchant");
     const at = Date.parse(msg.timestamp);
     const fingerprint = createHash("sha256").update(body).digest("hex");
-    const customer = z
-      .object({ customer: z.object({ customer_id: reference }).optional() })
-      .parse(msg.data).customer;
+    const { customer, business_id, brand_id } = z
+      .object({
+        customer: z.object({ customer_id: reference }).optional(),
+        business_id: reference.optional(),
+        brand_id: reference.optional(),
+      })
+      .parse(msg.data);
+    requireThat(
+      (!brand_id || brand_id === brand) && (!business_id || business_id === business),
+      "merchant",
+    );
     const base = { delivery, fingerprint, ...(customer ? { customer: customer.customer_id } : {}) };
     if (msg.type.startsWith("payment.")) {
       const data = charge.parse(msg.data);
       const status = z.enum(["succeeded", "failed", "cancelled"]).parse(data.status);
-      requireThat(
-        msg.type === `payment.${status}` &&
-          (!data.brand_id || data.brand_id === brand) &&
-          (!data.business_id || data.business_id === business),
-        "event",
-      );
+      requireThat(msg.type === `payment.${status}`, "event");
       const kind = statuses.get(status);
       requireThat(kind);
       const correlation = data.metadata?.portal_payment;
+      const item = data.product_cart?.[0];
+      const details = {
+        currency: data.currency,
+        total: data.total_amount,
+        tax: data.tax === null ? 0 : data.tax,
+        session: data.checkout_session_id ?? undefined,
+        product: item?.product_id,
+        amount: item?.amount ?? undefined,
+        method: data.payment_method_id ?? undefined,
+        subscription: data.subscription_id ?? undefined,
+      };
       return {
         ...base,
         ...(correlation ? { correlation } : {}),
-        signal: { payment: data.payment_id, kind, at },
+        signal: { payment: data.payment_id, kind, at, details },
       };
     }
     const data = reversal.parse(msg.data);
@@ -102,9 +131,17 @@ export function verifier(business: string, brand: string, keys: readonly Uint8Ar
         at,
         claim:
           data.payload_type === "Refund"
-            ? { kind: "refund", id: data.refund_id }
-            : { kind: "dispute", id: data.dispute_id },
+            ? { kind: "refund", id: data.refund_id, status: msg.type }
+            : { kind: "dispute", id: data.dispute_id, status: msg.type },
       },
     };
+  }
+  return (envelope: Envelope, now: number) => {
+    try {
+      return verify(envelope, now);
+    } catch (err) {
+      if (err instanceof Denied) throw err;
+      throw new Denied("event");
+    }
   };
 }

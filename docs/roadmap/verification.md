@@ -148,6 +148,17 @@ For scenario 3 use the [approved rule](../analysis/private/product-decisions.md#
 
 **K6 experiments only.** Replay the same labeled synthetic series with at least five distinct attempts and $0.25 series exposure in 60 seconds, then at least ten and $1 in 120 seconds. Require independent evidence of non-progress in both. Compare decisions without enforcing them. Vary one factor at a time. Measure false holds per legitimate series, misses per confirmed loop, delay, additional cost and operator time. Return results to [R5-00](p00-reconciliation.md#owner-direction-for-r5-00). Neither experiment nor the account-wide test fixture sets a live threshold.
 
+### Checkout financial checks
+
+For [P00-06](p00-entry-conditions.md#p00-06-settle-financial-edge-cases), obtain written examples per supported market. Compare the [private checkout assumptions](../reference/commerce.md#isolated-checkout) with seller and merchant terms before relying on them. Repeat on the approved sandbox after P00-07.
+
+| Scope | Input and required comparison |
+| --- | --- |
+| P06-02 and P06-07 · Recipient, FX and tax | Compare personal and business profiles, zero and positive tax, rounding and a changed recipient. Change country, language, display currency and exchange rate independently. Confirm the rate source, timestamp and expiry. Only the USD amount is charged. Retain the original invoice recipient and reconcile the tax, fee and payout. |
+| P06-03 through P06-05 · Time | Delay a payment notification across UTC month-end. Identify the authoritative capture timestamp for the 168-hour filing window, purchase ordering and automatic cap. Distinguish capture, journal posting, start of service and next renewal. Confirm a full paid term with the issuer even when activation was delayed. |
+| P06-06 · Automatic consent | With a $2 threshold, compare a temporary hold with a settled balance falling from $2.01 to $2.00. Verify one trigger and rearming only above the threshold. Changing the default method invalidates an open draft. Confirm how an already authorized rule follows the shared default. Require fresh consent after a tax change, including a return to the prior rate. A renewal backup cannot fund a top-up. |
+| P06-06 · Monthly exposure | With illustrative 20% tax, a $5 load adds $5 principal and uses $6 of gross headroom. Test $5.99 and $6 available. Carry pending exposure across the UTC reset, then count the confirmed amount once in the capture month. Reconcile declines and permission changes during handoff. |
+
 ## Additional release checks
 
 These checks cover failure paths that a successful walkthrough cannot establish. Use the same candidate and evidence format.
@@ -171,7 +182,7 @@ Apply the [mail profile](../reference/hodemail.md) by purpose. Use synthetic, lo
 | Check | Required evidence |
 | --- | --- |
 | Mail 1 · P02 · journeys 1, 18, 20, 23 | English and Turkish sign-in, replacement, expiry, independent recovery, connected and disconnected device notices. No approval by email state. Reject wrong application, account or language. Simulate delayed and reordered delivery and repeat after restore. |
-| Mail 2 · P06 and P07 · journeys 24, 26–29, 35 | Match authorized receipts, expected USD renewal amounts, reminder dates and destinations. Exercise cancellation, refund hold, failed renewal, revoked document access and overlap with mandatory merchant mail. Record the chosen [dispatch control](../reference/hodemail.md). After HodeMail accepts a renewal notice, revoke the recipient's billing authority while release is pending. Verify that the notice never reaches the delivery provider. |
+| Mail 2 · P06 and P07 · journeys 24, 26–29, 35 | Replay each [checkout notice](../reference/hodemail.md#checkout-notices) after a lost acknowledgement. Verify one authorized recipient and one sender, the exact destination and a fresh document check. Match expected USD renewal amounts and reminder dates. Exercise cancellation, refund hold, failed renewal, revoked document access and overlap with mandatory merchant mail. Record the chosen [dispatch control](../reference/hodemail.md). After HodeMail accepts a renewal notice, revoke the recipient's billing authority while release is pending. Verify that the notice never reaches the delivery provider. |
 | Mail 3 · P08 · journeys 21–23 | Match both reply directions to the same authorized ticket. Reject a forged sender, an unrelated owner, an unsafe attachment and a duplicate inbound event. No internal notes in customer messages. |
 | Mail 4 · P09 · journey 42 | Exercise every visibility mode. Withdraw consent during a wave. Verify suppression before handoff, independent subscriber preferences and no impact on code delivery. |
 | Mail 5 · P10-02/03/04 | Measure peak queue delay against code lifetime, quotas, per-application cost and non-email paging. Exercise a lost 202, duplicate key, changed body, stale event, expired cursor, bounce, complaint, cancellation race, unknown outcome and a send-disabled restore. No direct supplier fallback. |

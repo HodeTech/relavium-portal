@@ -3,8 +3,17 @@ import { z } from "zod";
 import { Denied, requireThat } from "../../ledger/model.ts";
 import { type Merchant, reference } from "../merchant.ts";
 import { verifier } from "./events.ts";
-import { channel, configuration, type Exchange, preflight, product, request } from "./protocol.ts";
-import { invoice, read } from "./read.ts";
+import {
+  accepts,
+  channel,
+  configuration,
+  type Exchange,
+  preflight,
+  product,
+  RetryRead,
+  request,
+} from "./protocol.ts";
+import { invoice, locate, read } from "./read.ts";
 import { compare, inspect } from "./reports.ts";
 
 const created = z.object({
@@ -15,17 +24,26 @@ const created = z.object({
 
 // The host is deliberately outside the protocol. This profile only admits
 // offline continuations, never a server-provided arbitrary redirect.
-export function dodo(input: unknown, exchange: Exchange, keys: readonly Uint8Array[]): Merchant {
+export function dodo(
+  input: unknown,
+  exchange: Exchange,
+  keys: readonly Uint8Array[],
+  // A retained independent payment index, scoped to this private enrollment.
+  findPayment?: (correlation: string) => string | undefined,
+): Merchant {
   const c = configuration.parse(input);
   const call = channel(exchange);
   const version = createHash("sha256")
-    .update(JSON.stringify([c.brand, c.plans, c.topup]))
+    .update(JSON.stringify(["private-v2", c]))
     .digest("hex");
   return {
     scope: c.scope,
     issuer: `dodo_private_${c.business}`,
     customer: c.customer,
     version,
+    methodCapacity: c.grants.length,
+    accepts: (profile) => accepts(c, profile),
+    locate: (payment) => locate(call, c, payment),
     method(index) {
       const grant = c.grants[index];
       requireThat(grant !== undefined, "method");
@@ -50,16 +68,18 @@ export function dodo(input: unknown, exchange: Exchange, keys: readonly Uint8Arr
       return now < authorized + 15 * 60000 ? `https://checkout.invalid/${id}` : undefined;
     },
     verify: verifier(c.business, c.brand, keys),
-    async read(p, proof) {
+    async read(p, proof, now) {
       try {
-        return await read(call, c, p, proof);
-      } catch {
-        return { state: "pending", links: {} };
+        const candidate =
+          !proof && !p.links.payment && !p.links.session ? findPayment?.(p.payment) : undefined;
+        return await read(call, c, p, proof, now, candidate && reference.parse(candidate));
+      } catch (err) {
+        return { state: err instanceof RetryRead ? "pending" : "review", links: {} };
       }
     },
     async compare(p, batch) {
       try {
-        return await compare(call, p, batch);
+        return await compare(call, c, p, batch);
       } catch {
         return false;
       }

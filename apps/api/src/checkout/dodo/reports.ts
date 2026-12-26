@@ -52,8 +52,10 @@ export async function inspect(call: Channel, c: Config, p: Purchase, claim: Clai
   return { kind: "dispute" as const, id, state: x.dispute_status, reportedAmount: x.amount };
 }
 
-const page = z.object({
+const page = z.strictObject({
   unattributed: z.literal(0),
+  has_more: z.boolean().optional(),
+  total_count: z.int().positive().optional(),
   items: z
     .array(
       z.object({
@@ -71,10 +73,14 @@ const page = z.object({
 
 // A clean USD payout requires every row, a zero difference and an independent
 // batch total. Unknown fee attribution or any conversion requires manual review.
-export async function compare(call: Channel, p: Purchase, input: unknown) {
-  const { payout, fees, total } = z
+export async function compare(call: Channel, c: Config, p: Purchase, input: unknown) {
+  // Count and issuer are supplied by an independent private payout statement.
+  const { payout, fees, total, count } = z
     .strictObject({
       payout: reference,
+      business: z.literal(c.business),
+      brand: z.literal(c.brand),
+      count: z.int().min(1).max(2500),
       fees: z.int().nonnegative(),
       total: z.int(),
       currency: z.literal("USD"),
@@ -82,13 +88,20 @@ export async function compare(call: Channel, p: Purchase, input: unknown) {
     .parse(input);
   requireThat(p.links.payment);
   const seen = new Set<string>();
-  let net = 0n,
-    charges = 0,
-    fee = 0n;
-  for (let i = 0; i < 25; i++) {
+  const payments = new Map<string, number>();
+  const deductions = new Map<string, bigint>();
+  let net = 0n;
+  for (let i = 0; i * 100 < count; i++) {
+    const more = (i + 1) * 100 < count;
     const x = page.parse(
       await call(`/payouts/${payout}/breakup/details?page_size=100&page_number=${i}`),
     );
+    if (
+      x.items.length !== Math.min(100, count - i * 100) ||
+      (x.has_more !== undefined && x.has_more !== more) ||
+      (x.total_count !== undefined && x.total_count !== count)
+    )
+      return false;
     for (const row of x.items) {
       const value = row.original_amount;
       if (
@@ -104,12 +117,20 @@ export async function compare(call: Channel, p: Purchase, input: unknown) {
         return false;
       seen.add(row.id);
       net += BigInt(value);
-      if (row.reference_object_id !== p.links.payment) continue;
-      if (row.event_type === "payment" && value === p.quote.total) charges++;
-      else if (row.event_type === "payment_fees" && value < 0) fee -= BigInt(value);
-      else return false;
+      const id = row.reference_object_id;
+      if (row.event_type === "payment") {
+        if (payments.has(id)) return false;
+        payments.set(id, value);
+      } else deductions.set(id, (deductions.get(id) ?? 0n) - BigInt(value));
     }
-    if (x.items.length < 100) return net === BigInt(total) && charges === 1 && BigInt(fees) === fee;
   }
-  return false;
+  for (const [id, fee] of deductions) {
+    const gross = payments.get(id);
+    if (!gross || fee > BigInt(gross)) return false;
+  }
+  return (
+    net === BigInt(total) &&
+    payments.get(p.links.payment) === p.quote.total &&
+    (deductions.get(p.links.payment) ?? 0n) === BigInt(fees)
+  );
 }

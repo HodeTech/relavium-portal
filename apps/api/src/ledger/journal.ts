@@ -109,6 +109,7 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
   else {
     if (!b.individual || anchor % 1000) b.legacyClocks.add(c.term);
     b.term = { id: c.term, plan: c.plan, anchor, months: c.months, paused: 0 };
+    b.lastPaid = b.term;
   }
   requireThat(valid(current(b), at), "term");
 }

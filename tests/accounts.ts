@@ -30,6 +30,25 @@ async function account(session: string) {
   assert.equal(res.headers.has("set-cookie"), false);
   return accountView.parse(await res.json());
 }
+async function displayPreference(session: string) {
+  const { scope } = await account(session);
+  async function change(currency: string, chosen: boolean, display?: string, expected = currency) {
+    const { revision, language } = await account(session);
+    const input = { action: "preferences", scope, revision, language, currency, display };
+    assert.equal((await request(input, session)).status, 200);
+    assert.equal((await account(session)).currency, expected);
+    const [row] = await root`select chosen_currency from identity.member where scope=${scope}`;
+    assert.equal(row?.chosen_currency, chosen);
+  }
+  // Older readers omit display. An unchanged USD value must retain either mode.
+  await change("USD", false);
+  await change("USD", true, "manual");
+  await change("USD", true);
+  await change("USD", false, "country");
+  await change("EUR", true);
+  await change("USD", true, "keep", "EUR");
+  await change("USD", false, "country");
+}
 async function send(email: string, recovery = false) {
   const input = { action: "send", language: "tr", email, recovery };
   const before = messages.length;
@@ -154,6 +173,7 @@ async function identity() {
   offer(b, "two");
   const other = cookie(await request(login));
   assert.notEqual((await account(other)).scope, scope);
+  await displayPreference(other);
   const pref = {
     action: "preferences",
     language: "en",
@@ -242,7 +262,8 @@ async function identity() {
 }
 async function permissions() {
   const tables =
-    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering')`;
+    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout')`;
+  assert.ok(tables.some((t) => t.schema === "checkout" && t.name === "delivery_conflicts"));
   for (const [role, schema, fn] of [
     ["p_identity", "identity", null],
     ["p_staff", "workforce", null],
@@ -257,7 +278,7 @@ async function permissions() {
         await assert.rejects(client`select * from ${relation} limit 0`, { code: "42501" });
       }
       const extra =
-        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering')
+        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout')
       and n.nspname is distinct from ${schema} and c.relkind='r' and
       (has_table_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or
       has_any_column_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`;
@@ -296,6 +317,7 @@ try {
       ["013-journal-guards", "metering.journal", "metering.ledger_settlement"],
       ["014-checkout", "identity.member", "checkout.orders"],
       ["015-merchant", "checkout.orders", "checkout.routes"],
+      ["016-checkout-guards", "checkout.orders", "checkout.delivery_conflicts"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;

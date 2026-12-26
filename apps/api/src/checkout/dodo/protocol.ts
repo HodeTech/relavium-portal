@@ -7,7 +7,7 @@ import { type Purchase, reference } from "../merchant.ts";
 const sku = z.strictObject({ month: reference, year: reference });
 export const configuration = z
   .strictObject({
-    scope: z.uuid(),
+    scope: z.uuid().toLowerCase(),
     business: reference.max(80),
     brand: reference,
     customer: reference,
@@ -21,7 +21,10 @@ export const configuration = z
     plans: z.strictObject({ One: sku, Plus: sku, Pro: sku, Ultra: sku, Max: sku }),
     topup: reference,
     // Enrollment grants are supplied by the isolated vault. Null selects hosted checkout.
-    grants: z.array(reference.nullable()).max(64),
+    grants: z
+      .array(reference.nullable())
+      .max(64)
+      .refine((v) => new Set(v).size === v.length),
   })
   .refine(
     (c) =>
@@ -61,6 +64,9 @@ export function channel(exchange: Exchange) {
           }, 4000);
         }),
       ]);
+      if (reply.status === 408 || reply.status === 429 || reply.status >= 500) {
+        throw new RetryRead("merchant");
+      }
       requireThat(
         reply.status >= 200 &&
           reply.status < 300 &&
@@ -68,14 +74,16 @@ export function channel(exchange: Exchange) {
         "merchant",
       );
       return reply.body;
-    } catch {
-      throw new Denied("merchant");
+    } catch (error) {
+      if (error instanceof Denied && !abort.signal.aborted) throw error;
+      throw new RetryRead("merchant");
     } finally {
       clearTimeout(timeout);
     }
   };
 }
 export type Channel = ReturnType<typeof channel>;
+export class RetryRead extends Denied {}
 export function product(c: Config, q: Quote) {
   const item = q.item;
   return item.kind === "subscription"
@@ -83,16 +91,23 @@ export function product(c: Config, q: Quote) {
     : c.topup;
 }
 
+export function accepts(c: Config, profile: Quote["profile"]) {
+  return (
+    c.recipient.name === profile.recipient &&
+    c.recipient.country === profile.country &&
+    (profile.kind === "business") === !!c.recipient.taxId
+  );
+}
+
 export function request(c: Config, p: Purchase) {
   const { quote: q } = p;
-  requireThat(p.method || q.item.kind !== "automatic", "method");
-  const recipient = c.recipient;
   requireThat(
-    recipient.name === q.profile.recipient &&
-      recipient.country === q.profile.country &&
-      (q.profile.kind === "business" ? !!recipient.taxId : !recipient.taxId),
-    "recipient",
+    c.scope === q.scope && c.customer === p.customer && product(c, q) === p.product,
+    "merchant",
   );
+  requireThat(c.grants.includes(p.method) && (p.method || q.item.kind !== "automatic"), "method");
+  const recipient = c.recipient;
+  requireThat(accepts(c, q.profile), "recipient");
   const cart = {
     product_id: p.product,
     quantity: 1,
@@ -174,6 +189,7 @@ const preview = z.object({
       z.object({
         product_id: reference,
         quantity: z.literal(1),
+        amount: amount.nullish(),
         currency: z.literal("USD"),
         og_currency: z.literal("USD"),
         is_subscription: z.boolean(),
@@ -266,25 +282,34 @@ export async function preflight(call: Channel, c: Config, p: Purchase) {
   );
   if (q.item.kind === "subscription") {
     const first = x.subscriptions?.[0];
-    const next = anniversary(p.authorized, q.item.months);
-    const matchesDate = (value?: string | null) =>
-      !value || Math.abs(Date.parse(value) - next) <= 60000;
+    // The five-minute quote can straddle midnight. The UTC anniversary
+    // offset can change when either date falls at the end of a month.
+    const months = q.item.months;
+    const next = Date.parse(x.next_billing_date ?? "");
+    const possible = [p.authorized, q.expires].some((anchor) => {
+      const start = next - (anniversary(anchor, months) - anchor);
+      return (
+        start >= Math.floor(p.authorized / 1000) * 1000 &&
+        start <= q.expires &&
+        anniversary(start, months) === next
+      );
+    });
     requireThat(
-      matchesDate(x.next_billing_date) &&
-        (!x.subscriptions ||
-          (first &&
-            first.product_id === p.product &&
-            first.recurring_amount === q.total &&
-            first.amount_due_now === q.total &&
-            matchesDate(first.next_billing_date) &&
-            (first.tax_due_now ?? 0) === q.total - q.principal &&
-            (first.recurring_tax ?? 0) === q.total - q.principal)),
+      possible &&
+        first &&
+        first.product_id === p.product &&
+        first.recurring_amount === q.total &&
+        first.amount_due_now === q.total &&
+        next === Date.parse(first.next_billing_date ?? "") &&
+        (first.tax_due_now ?? 0) === q.total - q.principal &&
+        (first.recurring_tax ?? 0) === q.total - q.principal,
       "cadence",
     );
   } else requireThat(!x.subscriptions?.length && !x.next_billing_date, "cadence");
   requireThat(
     x.billing_country === q.profile.country &&
       item?.product_id === p.product &&
+      (item.amount == null || item.amount === q.principal) &&
       item.is_subscription === recurring,
     "merchant",
   );

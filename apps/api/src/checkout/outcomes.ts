@@ -93,33 +93,33 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
       await db.execute(sql`insert into checkout.conflicts(scope,event,id,body,observed)
     values(${scope},${e.event},${q.id},${body}::jsonb,${now}) on conflict do nothing`);
   }
-  if (r.state !== "pending" && r.state !== "review") {
-    if (
-      collision ||
-      r.disputed ||
-      (e.state !== "unknown" && (r.state !== e.state || r.captured !== e.captured))
-    ) {
+  const terminal = r.state !== "pending" && r.state !== "review";
+  const stale = e.serial < r.serial;
+  const conflictingFinal =
+    e.state !== "unknown" &&
+    (terminal
+      ? r.state !== e.state || r.captured !== e.captured
+      : !stale && r.observed !== null && r.observed !== e.captured);
+  if (r.disputed || collision || conflictingFinal) {
+    if (!r.disputed)
       await db.execute(
         sql`update checkout.orders set disputed=true where scope=${scope} and id=${q.id}`,
       );
-      return "review";
-    }
-    return r.state;
+    return "review";
   }
+  if (terminal) return r.state;
+  // Higher uncertainty cannot supersede an accepted capture. Only that
+  // exact capture can finish after the independent usage hold closes.
+  const retry = r.deferred && e.state === "paid" && e.captured === r.observed;
+  if (stale && !retry) return "review";
   const blocked =
     e.state === "paid" &&
     q.item.kind === "subscription" &&
     (!ready(book, now, q.item) || current(book).id !== q.term);
-  // A known capture fences every older or contradictory final, even while
-  // an open reservation temporarily prevents posting the paid term.
   const serial = Math.max(r.serial, e.serial);
   const observed = r.observed ?? e.captured;
-  const matches = observed === e.captured;
-  const retry = r.deferred && matches && e.state === "paid";
-  const stale = e.serial < r.serial || (e.serial === r.serial && !retry);
-  const held = collision || !matches || stale || e.state === "unknown";
-  const deferred = e.serial < r.serial ? r.deferred : blocked && !held;
-  const result = held || blocked ? "review" : e.state;
+  const deferred = blocked || (r.deferred && e.state === "unknown");
+  const result = blocked || e.state === "unknown" ? "review" : e.state;
   if (result === "paid" && e.captured !== null) {
     await post(ctx, r, e.captured);
     if (above(book, s)) s.armed = true;
@@ -144,6 +144,7 @@ export type Notice = {
 };
 export async function deliver(ctx: Context, capture: (notice: Notice) => void) {
   const { db, scope, member } = ctx;
+  if (member.verify) return 0;
   const rows =
     await db.execute(sql`select n.id,o.state,o.quote#>>'{item,kind}' as kind from checkout.notices n join checkout.orders o using(scope,id)
  where n.scope=${scope} and not n.delivered and not o.disputed order by o.sequence limit 12`);

@@ -236,7 +236,7 @@ export function Account({
             onChange={(e) => preferences(lang, e.target.value)}
           >
             {user.checkoutEnabled && (
-              <option value="">{tr ? "Fatura ülkesine göre" : "Billing country"}</option>
+              <option value="">{tr ? "Fatura ülkesine göre" : "By billing country"}</option>
             )}
             {currency.options.map((code) => (
               <option key={code}>{code}</option>

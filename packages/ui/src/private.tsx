@@ -134,12 +134,17 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const priorFocus = useRef<HTMLElement | null>(null);
+  const priorSection = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (busy || checking) return;
     const prior = priorFocus.current;
+    const section = priorSection.current;
+    priorSection.current = undefined;
     priorFocus.current = null;
     if (document.activeElement !== document.body) return;
     if (prior?.isConnected) prior.focus({ preventScroll: true });
+    if (document.activeElement === document.body && section)
+      document.getElementById(section)?.focus();
     if (document.activeElement === document.body)
       document
         .querySelector<HTMLElement>(
@@ -161,7 +166,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       activeAction.current = !!body;
       const run = ++generation.current;
       const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body) priorFocus.current = active;
+      if (active instanceof HTMLElement && active !== document.body) {
+        priorFocus.current = active;
+        priorSection.current = active.closest<HTMLElement>("[data-return-id]")?.dataset.returnId;
+      }
       if (!background) {
         setBusy(true);
         setError("");
@@ -234,6 +242,16 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
             }
           } catch (readError) {
             if (!current()) return;
+            if (
+              body.action === "checkout" &&
+              reason === "unavailable" &&
+              (readError instanceof TypeError ||
+                readError instanceof DOMException ||
+                (readError instanceof Error && readError.message === "unavailable"))
+            ) {
+              setError(reason);
+              return;
+            }
             const signedOut = readError instanceof Error && readError.message === "session";
             last.current = undefined;
             setUser(signedOut ? null : undefined);

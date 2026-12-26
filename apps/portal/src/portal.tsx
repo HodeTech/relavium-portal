@@ -54,11 +54,18 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const tr = lang === "tr";
   const index = tr ? 1 : 0;
   const scope = user?.scope;
+  const [link, setLink] = useState(() => location.hash);
   const prior = useRef(scope);
   useLayoutEffect(() => {
-    if (prior.current !== scope) setPage(undefined);
+    if (prior.current !== scope) {
+      setPage(undefined);
+      if (prior.current && link.startsWith("#receipt=")) {
+        setLink("");
+        history.replaceState(null, "", location.pathname + location.search);
+      }
+    }
     prior.current = scope;
-  }, [scope]);
+  }, [scope, link]);
   useLayoutEffect(() => {
     const button = menuButton.current;
     if (!button || !scope || checking) return;
@@ -89,7 +96,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       window.clearTimeout(timer);
     };
   }, [user, busy, checking, state.elapsed, refresh]);
-  const [link, setLink] = useState(() => location.hash);
+
   useLayoutEffect(() => {
     function update() {
       setLink(location.hash);
@@ -130,7 +137,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
         revision: user.revision,
         language,
         currency: currency.parse(code || user.currency),
-        display: code === undefined ? "keep" : code ? "manual" : "country",
+        ...(user.followCountry !== undefined
+          ? { display: code === undefined ? "keep" : code ? "manual" : "country" }
+          : {}),
       },
       language === "tr" ? "Tercihler kaydedildi." : "Preferences saved.",
     );

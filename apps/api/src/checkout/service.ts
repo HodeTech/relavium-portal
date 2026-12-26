@@ -15,10 +15,13 @@ import {
 import { above, edit, lifecycle, preview, ready, type Schedule, schedule } from "./policy.ts";
 import { merchantOperations } from "./settlement.ts";
 import {
+  auditIntent,
   type Context,
+  cancelUnsent,
   eligible,
   exposure,
   find,
+  profileEligible,
   reserve,
   save,
   transactions,
@@ -45,26 +48,24 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   if (op.kind === "read") return view(ctx, {}, op.before);
   if (op.kind === "document") {
     const r = await find(ctx, op.order);
-    requireThat(r.state === "paid" && r.captured, "document");
+    requireThat(r.state === "paid" && r.captured && !r.disputed, "document");
     return view(ctx, {
       document: {
         quote: r.quote,
         captured: r.captured,
-        ...(ctx.merchant
-          ? { issuerPdf: r.disputed ? ("held" as const) : ("available" as const) }
-          : {}),
+        ...(ctx.merchant ? { issuerPdf: "available" as const } : {}),
       },
     });
   }
   const [previous] = await db.execute(
-    sql`select revision,intent=${JSON.stringify(c)}::jsonb as same from checkout.settings where scope=${scope} and operation=${c.operation}`,
+    sql`select revision,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.settings where scope=${scope} and operation=${c.operation}`,
   );
   if (previous) {
     requireThat(previous.same, "operation");
     return view(ctx, { receipt: z.int().parse(previous.revision) });
   }
   const [refused] = await db.execute(
-    sql`select reason,intent=${JSON.stringify(c)}::jsonb as same from checkout.refusals where scope=${scope} and operation=${c.operation}`,
+    sql`select reason,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.refusals where scope=${scope} and operation=${c.operation}`,
   );
   if (refused) return new Denied(refused.same ? String(refused.reason) : "operation");
   try {
@@ -72,6 +73,7 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
     const revoke = (op.kind === "recharge" && !op.rule) || (op.kind === "backup" && !op.method);
     requireThat(!member.verify || revoke, "owner");
     if (op.kind === "preview" || op.kind === "confirm") {
+      requireThat(profileEligible(ctx), "recipient");
       const { inFlight, dispute } = await exposure(ctx);
       requireThat(!inFlight && !dispute, "pending");
       if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
@@ -98,7 +100,10 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
         requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
       if (ctx.merchant) {
         if (op.kind === "recharge" && op.rule)
-          requireThat(s.primary && (await selected(ctx, s.primary)), "method");
+          requireThat(
+            profileEligible(ctx) && s.primary && (await selected(ctx, s.primary)),
+            "method",
+          );
         if (op.kind === "backup" && op.method)
           requireThat(await selected(ctx, op.method), "method");
         if (op.kind === "default" && s.recharge)
@@ -109,7 +114,7 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   } catch (error) {
     if (!(error instanceof Denied)) throw error;
     await db.execute(
-      sql`insert into checkout.refusals(scope,operation,intent,refused,reason) values(${scope},${c.operation},${JSON.stringify(c)}::jsonb,${now},${error.message})`,
+      sql`insert into checkout.refusals(scope,operation,intent,refused,reason,actor,prior_revision) values(${scope},${c.operation},${auditIntent(c)}::jsonb,${now},${error.message},${member.principal},${s.revision})`,
     );
     return error;
   }
@@ -133,40 +138,64 @@ export function checkout(
   const locked = transactions(account, receipts, () => schedule.parse(prices()), clock, m);
   const routed = m ? merchantOperations(m, locked) : undefined;
 
-  // Only a newly committed reservation returns an ID here. Lost acknowledgements
-  // cannot reach this call a second time, even when the caller repeats its command.
+  async function authorized(
+    ctx: Context,
+    id: string,
+    sid: string | null,
+    claimed: boolean,
+    prepared = true,
+  ) {
+    const r = await find(ctx, id);
+    if (r.state !== "pending" || r.claimed !== claimed || r.disputed) return;
+    const [authority] = await ctx.db.execute(
+      sql`select checkout.owner(${ctx.scope},${sid}) is not null as valid`,
+    );
+    if (
+      !prepared ||
+      !authority?.valid ||
+      !eligible(ctx, r) ||
+      !ready(ctx.history.book, ctx.now, r.quote.item) ||
+      (await exposure(ctx)).dispute
+    ) {
+      await cancelUnsent(ctx, r);
+      return;
+    }
+    return r;
+  }
   async function send(scope: string, id: string, sid: string | null) {
-    const prepared = routed ? await routed.prepare(scope, id) : true;
-    const started = await locked(scope, "term", null, async (ctx) => {
-      const r = await find(ctx, id);
-      if (r.state !== "pending") return;
-      const { dispute } = await exposure(ctx);
-      const [authority] = await ctx.db.execute(
-        sql`select checkout.owner(${scope},${sid}) is not null as valid`,
-      );
-      if (
-        !prepared ||
-        !authority?.valid ||
-        dispute ||
-        !eligible(ctx, r) ||
-        !ready(ctx.history.book, ctx.now, r.quote.item)
-      ) {
-        await ctx.db.execute(
-          sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
-        );
-        if (r.quote.item.kind === "automatic")
-          await ctx.db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${id})`);
-        return;
+    // An unclaimed reservation may expire during preparation. Claim before
+    // calling the transport so even a lost commit reply cannot allow a resend.
+    let prepared = true;
+    if (m) {
+      const p = await locked(scope, "term", null, async (ctx) => {
+        const r = await authorized(ctx, id, sid, false);
+        return r && purchase(ctx, m, r);
+      });
+      if (!p) return;
+      try {
+        await m.prepare(p);
+      } catch {
+        prepared = false;
       }
+    }
+    const claimed = await locked(scope, "term", null, async (ctx) => {
+      if (!(await authorized(ctx, id, sid, false, prepared))) return false;
+      await ctx.db.execute(
+        sql`update checkout.orders set claimed=true where scope=${scope} and id=${id}`,
+      );
+      return true;
+    });
+    if (!claimed) return;
+    const started = await locked(scope, "term", null, async (ctx) => {
+      const r = await authorized(ctx, id, sid, true);
+      if (!r) return;
       if ("handoff" in rail) return rail.handoff(instruction(r));
       const p = await purchase(ctx, rail.merchant, r);
-      // Enqueue in process under authority. Do not await the exchange under lock.
-      const result = rail.merchant.start(p).catch(() => null);
-      return { result };
+      return { result: rail.merchant.start(p).catch(() => null) };
     });
     if (started && m) {
       const refs = await started.result;
-      if (refs) await locked(scope, "term", null, (ctx) => remember(ctx, m, id, refs));
+      if (refs) await locked(scope, "term", null, (ctx) => remember(ctx, m, id, refs), "inbox");
     }
   }
   async function poll(scope: string, id: string) {
@@ -181,12 +210,22 @@ export function checkout(
     );
     return locked(scope, kind === "subscription" ? "term" : "purchase", null, async (ctx) => {
       const r = await find(ctx, id);
+      if (!r.claimed) return r.disputed ? "review" : r.state;
       const raw = rail.lookup(ctx.scope, id);
       if (raw == null) return r.disputed ? "review" : r.state;
       return applyOutcome(ctx, r, raw);
     });
   }
   return {
+    async recordDocument(
+      scope: string,
+      actor: string,
+      target: string | null,
+      format: "pdf" | "record",
+    ) {
+      await account`insert into checkout.document_access(scope,actor,target,format,allowed)
+        values(${scope},${actor},${target},${format},${target !== null})`;
+    },
     async customer(sid: string, input: unknown) {
       z.string().min(1).parse(sid);
       const c = checkoutAction.parse(input);
@@ -237,19 +276,22 @@ export function checkout(
         scope,
         "term",
         null,
-        async (ctx) => reconcile(ctx, await find(ctx, id), value),
+        async (ctx) => {
+          requireThat(!ctx.merchant, "merchant");
+          return reconcile(ctx, await find(ctx, id), value);
+        },
         "compare",
       ),
     // P07 supplies the verified lifecycle. There is no renewal transport in P06.
     cancellation: (scope: string, term: string) =>
       locked(scope, "term", null, async (ctx) => {
         const active = current(ctx.history.book);
-        requireThat(active.id === term && active.plan !== "Free");
+        requireThat(!ctx.history.book.paused && active.id === term && active.plan !== "Free");
         ctx.s.cancelled = term;
         ctx.s.preview = null;
         await save(ctx);
       }),
-    backup: (
+    simulatedBackup: (
       scope: string,
       term: string,
       method: string,
@@ -262,7 +304,8 @@ export function checkout(
           now,
           history: { book },
         } = ctx;
-        if ((await exposure(ctx)).dispute) return null;
+        const { dispute, inFlight } = await exposure(ctx);
+        if (book.paused || dispute || inFlight) return null;
         const { retryUntil } = lifecycle(book, s, now);
         return term === (current(book).plan === "Free" ? s.paidTerm?.id : current(book).id) &&
           retryUntil &&

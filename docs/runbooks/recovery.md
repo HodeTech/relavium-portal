@@ -20,6 +20,10 @@ Run [the ledger suite](development-environment.md#reproduce-locally) on an uncha
 
 [Reconcile each attempt](../reference/usage-ledger.md#held-and-uncertain-work) from its original scope. Confirm a late receipt can close prior exposure without allowing a new dispatch from an old device. The recovered Redis mirror starts empty. Require a deliberate scoped rebuild and verify a live incident still blocks new work. Check the previous alert month against the original dispatch, including settlements received later. Repeat on a fresh disposable writer after any failure. Never use these local repair fixtures on a connected target.
 
+## Private checkout recovery
+
+With migrations 014 through 016 applied, follow the [checkout comparison](../reference/data-ownership.md#private-checkout-recovery). Check recipient preferences, pending orders, disputes and merchant links against the source snapshot. Invalidate restored sessions. Reconcile each open payment with the [original merchant](merchant-qualification.md#incident-handling-and-switching-mor) before resuming collection. Keep independent evidence of cold restore separate from service restarts on the same database.
+
 ## Account restore
 
 Run `pnpm build` and `pnpm test:accounts` from the same checkout. The launcher retains the stopped source, encrypted archive and recovered directory on a restore or validation failure. Keep that directory private. Do not start either application, publish the copy or reuse its sessions. Check shutdown, directory identity and the last successful comparison. Investigate the mismatch before removing the disposable evidence under the [local cleanup procedure](development-environment.md#reproduce-locally).

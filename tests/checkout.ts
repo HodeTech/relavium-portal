@@ -11,7 +11,7 @@ import { charge } from "../apps/api/src/checkout/policy.ts";
 import { checkout } from "../apps/api/src/checkout/service.ts";
 import { day } from "../apps/api/src/ledger/model.ts";
 import { type Mirror, meter } from "../apps/api/src/ledger/store.ts";
-import { windows } from "../apps/api/src/ledger/windows.ts";
+import { anniversary, windows } from "../apps/api/src/ledger/windows.ts";
 import {
   type CheckoutAction,
   type Item,
@@ -150,9 +150,10 @@ async function outcomes(l: Lab, root: postgres.Sql) {
   assert.equal((await usage.inspect(scope)).lots.size, 0);
   rail.event(q.id, "paid", q.created);
   await assert.rejects(service.poll(scope, q.id), /time/);
-  const unknown = rail.event(q.id, "unknown", clock(), 2);
+  rail.event(q.id, "unknown", clock(), 2);
   assert.equal(await service.poll(scope, q.id), "review");
-  const paid = rail.event(q.id, "paid", clock(), 1);
+  l.advance(1000);
+  rail.event(q.id, "paid", clock() - 1000, 1);
   assert.equal(await service.poll(scope, q.id), "review");
   const success = rail.event(q.id, "paid", clock(), 3);
   for (const change of [
@@ -168,19 +169,18 @@ async function outcomes(l: Lab, root: postgres.Sql) {
     rail.records.set(q.id, { ...success, intent: { ...success.intent, ...change } });
     await assert.rejects(service.poll(scope, q.id));
   }
-  rail.records.set(q.id, { ...success, event: unknown.event, serial: 2 });
-  assert.equal(await service.poll(scope, q.id), "review");
-  rail.event(q.id, "paid", clock(), 2);
-  for (let i = 0; i < 2; i++) assert.equal(await service.poll(scope, q.id), "review");
   rail.records.set(q.id, success);
   l.advance(5000);
   // Fail after the journal append. All dependent rows must roll back.
   await root`alter table checkout.notices add constraint interrupt check(false) not valid`;
-  await assert.rejects(service.poll(scope, q.id));
-  await root`alter table checkout.notices drop constraint interrupt`;
+  try {
+    await assert.rejects(service.poll(scope, q.id));
+  } finally {
+    await root`alter table checkout.notices drop constraint interrupt`;
+  }
   assert.equal((await usage.inspect(scope)).lots.size, 0);
   await Promise.all([service.poll(scope, q.id), service.poll(scope, q.id)]);
-  rail.event(q.id, "paid", paid.captured ?? 0, 4);
+  rail.event(q.id, "paid", success.captured ?? 0, 4);
   assert.equal(await service.poll(scope, q.id), "paid");
   const book = await usage.inspect(scope);
   assert.equal(book.lots.size, 1);
@@ -282,6 +282,11 @@ async function planMatrix(setup: Setup, foreign: string) {
         assert.equal(book.term?.plan, plan);
         assert.equal(book.term?.months, months);
         assert.equal(book.free?.id, "start");
+        for (let i = 0; i < months; i++) {
+          const month = windows(book, anniversary(l.clock(), i)).monthly;
+          assert.equal(month.reset, anniversary(l.clock(), i + 1));
+          assert.equal(month.used, 0);
+        }
         assert.equal(
           windows(book, l.clock()).monthly.limit,
           [5000000, 10000000, 25000000, 50000000, 100000000][Math.floor((n - 1) / 2)],
@@ -309,11 +314,23 @@ async function planMatrix(setup: Setup, foreign: string) {
         else {
           assert.equal(state.reason, "retry");
           assert.equal(
-            await service.backup(scope, `paid-${q.id}`, second.primary, "unknown", state.revision),
+            await service.simulatedBackup(
+              scope,
+              `paid-${q.id}`,
+              second.primary,
+              "unknown",
+              state.revision,
+            ),
             null,
           );
           assert.equal(
-            await service.backup(scope, `paid-${q.id}`, second.primary, "declined", state.revision),
+            await service.simulatedBackup(
+              scope,
+              `paid-${q.id}`,
+              second.primary,
+              "declined",
+              state.revision,
+            ),
             backup,
           );
           if (n === 2) await submit({ kind: "recharge", taxBps: 0, rule: null });
@@ -341,6 +358,8 @@ async function automatic(l: Lab, root: postgres.Sql) {
   l.rates.taxBps = 2100;
   assert.equal((await read()).reason, "tax");
   l.rates.taxBps = 2000;
+  assert.equal((await read()).reason, "tax");
+  await submit({ kind: "recharge", taxBps: 2000, rule: taxable });
   assert.deepEqual((await submit({ kind: "default", method: backup })).recharge, taxable);
   await submit({ kind: "default", method: second.primary });
   await submit({ kind: "backup", method: backup });
@@ -351,6 +370,11 @@ async function automatic(l: Lab, root: postgres.Sql) {
   assert.equal(await service.trigger(scope), undefined);
   await usage.record(scope, "dispatch", dispatch(r));
   await usage.record(scope, "settle", settle(r));
+  assert.equal(
+    (await submit({ kind: "recharge", taxBps: 2000, rule: { ...taxable, cap: 700 } })).armed,
+    true,
+  );
+  await submit({ kind: "recharge", taxBps: 2000, rule: taxable });
   const orders = (await Promise.all([service.trigger(scope), service.trigger(scope)])).filter(
     Boolean,
   );
@@ -376,6 +400,8 @@ async function automatic(l: Lab, root: postgres.Sql) {
   assert.equal(rail.notices.get(`${scope}/${id}`)?.purpose, "recharge-paid");
   const lot = `paid-${id}`;
   await l.funds.record(scope, "file", { type: "file", lot, claim: "claim" });
+  assert.equal((await read()).reason, "paused");
+  assert.equal(await service.trigger(scope), undefined);
   await l.funds.record(scope, "refund", {
     type: "refund",
     lot,
@@ -431,9 +457,309 @@ async function automatic(l: Lab, root: postgres.Sql) {
   await service.deliver(scope);
   assert.equal(rail.notices.get(`${scope}/${failure}`)?.purpose, "recharge-failed");
 }
+export async function buyOne(
+  { root, connect }: Pick<Setup, "root" | "connect">,
+  scope: string,
+  name: string,
+  clock: () => number,
+) {
+  const a = connect(`${name}_account`),
+    r = connect(`${name}_receipts`);
+  try {
+    const sid = "checkout-browser";
+    await session(root, name, sid);
+    const rail = new Rail();
+    const svc = checkout(a, r, rail, fixturePrices, clock);
+    let expected = 1;
+    const submit = async (command: CheckoutAction["command"]) => {
+      const result = await svc.customer(sid, {
+        action: "checkout",
+        version: "checkout-1",
+        scope,
+        revision: 3,
+        operation: crypto.randomUUID(),
+        expected,
+        command,
+      });
+      expected = result.revision;
+      return result;
+    };
+    await submit({ kind: "profile", profile: business });
+    await submit({ kind: "save" });
+    const { preview: q } = await submit({
+      kind: "preview",
+      item: { kind: "subscription", months: 1, plan: "One" },
+    });
+    assert(q);
+    await submit({ kind: "confirm", order: q.id, consent: "pay-usd" });
+    rail.event(q.id, "paid", clock());
+    assert.equal(await svc.poll(scope, q.id), "paid");
+  } finally {
+    await Promise.all([a.end(), r.end()]);
+  }
+}
+async function reviewCases(setup: Setup) {
+  const { root } = setup;
+  const c = await fixture(setup, "collision");
+  try {
+    const { scope, clock, rail, service } = c;
+    const q = await c.order(manual);
+    const u = rail.event(q.id, "unknown", clock(), 2);
+    assert.equal(await service.poll(scope, q.id), "review");
+    const changed = rail.event(q.id, "paid", clock(), 3);
+    rail.records.set(q.id, { ...changed, event: u.event });
+    assert.equal(await service.poll(scope, q.id), "review");
+    rail.event(q.id, "paid", clock(), 4);
+    assert.equal(await service.poll(scope, q.id), "review");
+    assert.equal((await c.usage.inspect(scope)).lots.size, 0);
+    assert.equal(await service.deliver(scope), 0);
+    await assert.rejects(c.preview(manual));
+    await assert.rejects(root`update checkout.orders set disputed=false where scope=${scope}`);
+    await assert.rejects(root`update checkout.evidence set body='{}' where scope=${scope}`);
+    await assert.rejects(root`delete from checkout.conflicts where scope=${scope}`);
+  } finally {
+    await c.close();
+  }
+
+  const wall = await fixture(setup, "wall");
+  try {
+    const { scope, clock, service, rail } = wall;
+    // Kill the claim transaction after reservation, then wait for safe expiry.
+    await root`create function checkout.stop_claim() returns trigger language plpgsql as $$begin raise exception 'stop claim'; end$$`;
+    await root`create trigger stop_claim before update of claimed on checkout.orders for each row execute function checkout.stop_claim()`;
+    try {
+      await assert.rejects(wall.order(manual), /update checkout.orders set claimed/);
+    } finally {
+      await root`drop function checkout.stop_claim() cascade`;
+    }
+    assert((await wall.read()).inFlight);
+    assert.equal(rail.sent.size, 0);
+    wall.advance(300000);
+    assert.equal((await wall.read()).history[0]?.status, "cancelled");
+    const q = await wall.order(manual);
+    wall.advance(day);
+    assert.equal((await wall.read()).inFlight?.order, q.id);
+    await assert.rejects(root`update checkout.orders set claimed=false where id=${q.id}`);
+    await assert.rejects(
+      root`update checkout.orders set state='paid',captured=authorized,observed=authorized where id=${q.id}`,
+    );
+    rail.event(q.id, "unknown", clock(), 2);
+    assert.equal(await service.poll(scope, q.id), "review");
+    rail.event(q.id, "paid", clock(), 2);
+    assert.equal(await service.poll(scope, q.id), "paid");
+    await assert.rejects(
+      wall.receipts`update checkout.orders set state='pending',captured=null where id=${q.id}`,
+    );
+    await assert.rejects(
+      wall.account`update checkout.orders set captured=captured+1,observed=observed+1 where id=${q.id}`,
+    );
+    rail.event(q.id, "declined", clock(), 3);
+    assert.equal(await service.poll(scope, q.id), "review");
+    await assert.rejects(wall.submit({ kind: "document", order: q.id }), /document/);
+    assert.equal(await service.deliver(scope), 0);
+  } finally {
+    await wall.close();
+  }
+
+  const late = await fixture(setup, "revchange", "saved");
+  try {
+    late.merchant.beforeStart = async () => {
+      await root`update identity.member set revision=revision+1,language='tr' where scope=${late.scope}`;
+    };
+    await late.order(manual);
+    assert.equal(late.merchant.creates, 0);
+    assert.equal((await late.read()).history[0]?.status, "cancelled");
+  } finally {
+    await late.close();
+  }
+
+  const hold = await fixture(setup, "underreview");
+  try {
+    const item = { kind: "subscription", plan: "One", months: 1 } as const;
+    const { scope, plans, clock } = hold;
+    const q = await hold.pay(item);
+    const paid = `paid-${q.id}`;
+    await hold.submit({ kind: "recharge", taxBps: 0, rule });
+    await plans.record(scope, "pause", { type: "pause", term: paid, free: "review" });
+    assert.equal((await hold.read()).reason, "paused");
+    await assert.rejects(hold.preview(item));
+    await hold.pay(manual);
+    hold.advance(day);
+    await plans.record(scope, "restore", { type: "restore", term: paid });
+    hold.advance(Date.UTC(2026, 1, 28, 9) + day - clock());
+    await plans.record(scope, "renew", { type: "renew", term: paid, months: 1 });
+    hold.advance(Date.UTC(2026, 2, 31, 9) + day - clock());
+    await plans.record(scope, "return", { ...term("Free", clock()), term: "returned" });
+    assert.equal((await hold.read()).retryUntil, clock() + 3 * day);
+    hold.advance(3 * day);
+    assert.equal((await hold.read()).recharge, null);
+    assert.equal((await hold.submit({ kind: "recharge", taxBps: 0, rule })).reason, "allowed");
+    assert.deepEqual((await hold.read()).recharge, rule);
+  } finally {
+    await hold.close();
+  }
+
+  const clash = await fixture(setup, "deliveryclash", "saved");
+  try {
+    const { scope, clock, merchant: m, service } = clash;
+    const q = await clash.order(manual);
+    const flow = service.routed;
+    assert(flow);
+    m.unavailable = true;
+    const event = m.event();
+    const id = event.headers.get("webhook-id");
+    assert(id);
+    assert.equal(await flow.ingest(event, clock()), "pending");
+    const changed = m.send(
+      { ...m.result, payload_type: "Payment", currency: "EUR" },
+      "payment.succeeded",
+      id,
+    );
+    for (let i = 0; i < 2; i++) assert.equal(await flow.ingest(changed, clock()), "review");
+    m.unavailable = false;
+    assert.equal(await flow.ingest(event, clock()), "review");
+    assert.equal(await service.poll(scope, q.id), "review");
+    assert.equal((await clash.usage.inspect(scope)).lots.size, 0);
+    assert.equal(
+      (await root`select from checkout.delivery_conflicts where scope=${scope}`).length,
+      1,
+    );
+    await assert.rejects(flow.inspect("not_a_delivery"), /case/);
+  } finally {
+    await clash.close();
+  }
+  const freeze = await fixture(setup, "frozen", "saved");
+  try {
+    const { scope, merchant, service, sid } = freeze;
+    const other = (await freeze.submit({ kind: "save" })).methods[1];
+    assert(other);
+    await freeze.submit({ kind: "backup", method: other });
+    await freeze.submit({ kind: "recharge", taxBps: 0, rule });
+    const q = await freeze.order(manual);
+    await root`update identity.member set active=false where scope=${scope}`;
+    assert.equal(await service.routed?.ingest(merchant.event(), freeze.clock()), "review");
+    await assert.rejects(service.poll(scope, q.id));
+    await assert.rejects(service.customer(sid, freeze.action({ kind: "read" })));
+    const [stored] = await root`select id from checkout.deliveries where scope=${scope}`;
+    assert.equal(stored?.id, q.id);
+    await root`update identity.member set active=true where scope=${scope}`;
+    assert.equal(await service.poll(scope, q.id), "paid");
+    await session(root, "frozen", "thawed");
+    const view = await service.customer("thawed", freeze.action({ kind: "read" }));
+    assert.equal(view.recharge, null);
+    assert.equal(view.backup, null);
+    assert.equal(view.methods.length, 2);
+  } finally {
+    await freeze.close();
+  }
+
+  const fix = await fixture(setup, "corrected");
+  const adjust = setup.connect("corrected_correct");
+  try {
+    const { scope, clock, usage, service } = fix;
+    const q = await fix.pay(manual);
+    const devices =
+      await root`select device from identity.connection where principal='corrected' order by session_id`;
+    await fix.plans.record(scope, "enable", enable);
+    await usage.repair(scope);
+    const consume = async (i: number) => {
+      const req = request(String(devices[i]?.device), `usage${i}`, 500000, clock(), "manual", 2);
+      await usage.record(scope, `reserve${i}`, req);
+      await usage.record(scope, `dispatch${i}`, dispatch(req));
+      await usage.record(scope, `settle${i}`, settle(req));
+      return req.attempt;
+    };
+    const attempt = await consume(0);
+    const below = await fix.submit({ kind: "recharge", taxBps: 0, rule });
+    assert.equal(below.armed, false);
+    await meter(adjust, setup.cache, clock).record(scope, "adjust", {
+      type: "correct",
+      reason: "meter-error",
+      attempt,
+      lot: `paid-${q.id}`,
+      verifiedOvercharge: "1.000000",
+      amountUSD: "1.000000",
+    });
+    assert.equal(await service.trigger(scope), undefined);
+    assert.equal((await fix.read()).armed, true);
+    await consume(1);
+    assert(await service.trigger(scope));
+    assert.equal(await service.trigger(scope), undefined);
+  } finally {
+    await adjust.end();
+    await fix.close();
+  }
+  const cold = await fixture(setup, "cold", "saved");
+  try {
+    const { merchant: m, scope } = cold;
+    m.lost = true;
+    const q = await cold.order(manual);
+    assert.equal(m.creates, 1);
+    m.unavailable = true;
+    assert.equal(await cold.service.routed?.ingest(m.event(), cold.clock()), "pending");
+    const { config, session, id, result, sub, submitted } = m;
+    writeFileSync(
+      `${proofFile()}-routed`,
+      JSON.stringify({
+        scope,
+        order: q.id,
+        at: cold.clock(),
+        config,
+        session,
+        id,
+        result,
+        sub,
+        submitted,
+      }),
+      { mode: 0o600 },
+    );
+  } finally {
+    await cold.close();
+  }
+}
+
+async function restoredMerchant(root: Setup["root"], connect: Setup["connect"]) {
+  const { scope, order, at, config, ...remote } = JSON.parse(
+    readFileSync(`${proofFile()}-routed`, "utf8"),
+  );
+  const clock = () => at + 1000;
+  const m = new DodoFixture(scope, clock);
+  Object.assign(m.config, config);
+  Object.assign(m, remote);
+  const a = connect("cold_account"),
+    r = connect("cold_receipts");
+  try {
+    const service = checkout(
+      a,
+      r,
+      { merchant: m.adapter(), capture: () => {} },
+      fixturePrices,
+      clock,
+    );
+    assert.equal(await service.poll(scope, order), "paid");
+    assert.equal(await service.routed?.ingest(m.event(), clock()), "paid");
+    assert(service.routed);
+    await assert.rejects(service.routed.invoice("cold-web", order));
+    await session(root, "cold", "cold-restored");
+    assert((await service.routed.invoice("cold-restored", order)).length > 0);
+    assert.equal(m.creates, 0);
+    const posts =
+      await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${`paid-${order}`}`;
+    assert.equal(posts.length, 1);
+  } finally {
+    await Promise.all([a.end(), r.end()]);
+  }
+}
+
 export async function checkoutSuite(setup: Setup) {
-  assert.equal(charge(manual, 5).total, 1000);
-  assert.equal(charge(manual, 15).total, 1002);
+  await reviewCases(setup);
+  assert.deepEqual(charge(manual, 5), { principal: 1000, total: 1000, taxBps: 5, rounding: -5000 });
+  assert.deepEqual(charge(manual, 15), {
+    principal: 1000,
+    total: 1002,
+    taxBps: 15,
+    rounding: 5000,
+  });
   assert.deepEqual(shortcuts, [500, 1000, 2000, 5000, 10000, 20000]);
   assert.equal(billingImpact("delayed", true, 10), null);
   assert.equal(billingImpact("declined", true, 10), null);
@@ -502,7 +828,9 @@ export async function checkoutSuite(setup: Setup) {
     );
     const q = await lab.order({ ...manual, cents: 20000 });
     // Rehearse the earlier settings shape with an already submitted payment.
-    await setup.root`update checkout.settings set body=body-'approvedTax' where scope=${lab.scope}`;
+    await setup.root`insert into checkout.settings(scope,revision,body,actor)
+    select scope,revision+1,jsonb_set(body-'approvedTax','{revision}',to_jsonb(revision+1)),actor
+    from checkout.settings where scope=${lab.scope} order by revision desc limit 1`;
     const priorShape = await lab.read();
     assert.equal(priorShape.inFlight?.order, q.id);
     assert.equal(priorShape.reason, "pending");
@@ -516,6 +844,7 @@ export async function checkoutSuite(setup: Setup) {
   console.log("Private checkout matrix, replay, recharge, consent and documents passed");
 }
 export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "connect">) {
+  await restoredMerchant(root, connect);
   const [row] =
     await root`select scope,id,payment,quote from checkout.orders where state='pending' and scope=(select scope from identity.member where principal='buyer')`;
   assert(row);
@@ -555,7 +884,7 @@ export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "
       command: { kind: "document", order: id },
     });
     assert.equal(doc.document?.quote.total, 20000);
-    assert.equal(doc.reason, "tax");
+    assert.equal(doc.reason, "disabled");
     const postings =
       await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${`paid-${id}`}`;
     assert.equal(postings.length, 1);
@@ -581,6 +910,8 @@ async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   const paid = rail.event(q.id, "paid", clock(), 3);
   assert.equal(await service.poll(scope, q.id), "review");
   rail.event(q.id, "declined", clock(), 2);
+  assert.equal(await service.poll(scope, q.id), "review");
+  rail.event(q.id, "unknown", clock(), 4);
   assert.equal(await service.poll(scope, q.id), "review");
   await assert.rejects(l.preview(item));
   await usage.record(scope, "send", dispatch(r));
@@ -644,6 +975,8 @@ async function revokedBeforeHandoff(setup: Setup) {
 }
 
 async function merchantSuite(setup: Setup) {
+  const { dodoChecks } = await import("./dodo.ts");
+  await dodoChecks();
   const l = await fixture(setup, "routed", "saved");
   const { service, merchant: m, scope, clock, sid, usage, order, submit, read } = l;
   const routed = service.routed;
@@ -664,6 +997,10 @@ async function merchantSuite(setup: Setup) {
     await assert.rejects(routed.ingest({ ...paid, body: invalid }, clock()), /signature/);
     await assert.rejects(routed.ingest(paid, clock() + 301000), /signature/);
     assert.equal(await service.poll(scope, q.id), "pending");
+    const [discovered] =
+      await setup.root`select reference from checkout.links where scope=${scope} and id=${q.id} and kind='payment'`;
+    assert.equal(discovered?.reference, m.id);
+    assert.equal(m.creates, 1);
     const alt = new DodoFixture(scope, clock);
     await assert.rejects(
       checkout(
@@ -700,7 +1037,15 @@ async function merchantSuite(setup: Setup) {
     assert.equal((await usage.inspect(scope)).lots.size, 1);
     assert.equal((await usage.inspect(scope)).lots.get(`paid-${q.id}`)?.amount, 100000000);
     assert.equal(m.creates, 1);
-    const batch = { currency: "USD", payout: "batch", total: 950, fees: 50 };
+    const batch = {
+      business: m.config.business,
+      brand: m.config.brand,
+      count: 2,
+      currency: "USD",
+      payout: "batch",
+      total: 950,
+      fees: 50,
+    };
     assert(await routed.compare(q.id, batch));
     assert(!(await routed.compare(q.id, { ...batch, total: 949 })));
     assert(!(await routed.compare(q.id, { ...batch, fees: 49 })));
@@ -708,6 +1053,12 @@ async function merchantSuite(setup: Setup) {
     assert(!(await routed.compare(q.id, { ...batch, total: 850 })));
     m.unknownEntry = false;
     await assert.rejects(routed.invoice("routed", q.id));
+    const other = await fixture(setup, "otherinvoice");
+    try {
+      await assert.rejects(routed.invoice(other.sid, q.id), /session/);
+    } finally {
+      await other.close();
+    }
     assert((await routed.invoice(sid, q.id)).length > 0);
     const [device] =
       await setup.root`select device from identity.connection where principal='routed' limit 1`;
@@ -739,6 +1090,8 @@ async function merchantSuite(setup: Setup) {
     const unsent = await service.trigger(scope);
     assert(unsent);
     assert.equal(m.creates, 2);
+    assert.equal((await read()).reason, "reapprove");
+    assert.equal((await read()).armed, true);
     await service.deliver(scope);
     assert.equal(l.rail.notices.get(`${scope}/${unsent}`)?.purpose, "recharge-failed");
     assert.equal(await service.trigger(scope), undefined);
@@ -766,10 +1119,16 @@ async function merchantSuite(setup: Setup) {
         clock(),
       ),
     );
-    assert.equal(await routed.ingest(m.event(), clock()), "paid");
-    assert.equal((await read()).renewal, Date.UTC(2027, 0, 31, 9));
+    const active = m.event();
     m.sub.cancel_at_next_billing_date = true;
+    assert.equal(await routed.ingest(active, clock()), "paid");
+    assert.equal((await read()).renewal, Date.UTC(2027, 0, 31, 9));
+    const originalTerm = (await usage.inspect(scope)).term;
+    const originalCapture = (await read()).history[0]?.captured;
+    assert(originalCapture);
     assert.equal(await routed.ingest(m.event(), clock()), "paid");
+    assert.deepEqual((await usage.inspect(scope)).term, originalTerm);
+    assert.equal((await read()).history[0]?.captured, originalCapture);
     assert(!(await read()).dispute);
     const invoice = await routed.invoice(sid, annual.id);
     assert(invoice.length);
@@ -806,7 +1165,8 @@ async function merchantSuite(setup: Setup) {
     });
     assert((await read()).dispute);
     await assert.rejects(l.preview(manual));
-    await assert.rejects(routed.invoice(sid, annual.id));
+    await assert.rejects(routed.invoice(sid, annual.id), /document/);
+    await assert.rejects(submit({ kind: "document", order: annual.id }), /document/);
   } finally {
     await l.close();
   }
@@ -852,6 +1212,60 @@ async function merchantSuite(setup: Setup) {
   } finally {
     await h.close();
   }
+  const expiry = await fixture(setup, "expirytest", "hosted");
+  try {
+    const q = await expiry.order(manual);
+    expiry.advance(15 * 60000 - 1);
+    assert((await expiry.read()).continuation);
+    expiry.advance(1);
+    assert.equal((await expiry.read()).continuation, undefined);
+    assert.equal(await expiry.service.poll(expiry.scope, q.id), "pending");
+    assert.equal(expiry.merchant.creates, 1);
+  } finally {
+    await expiry.close();
+  }
+  const missing = await fixture(setup, "missingmetadata", "hosted");
+  try {
+    const q = await missing.order(manual);
+    const flow = missing.service.routed,
+      m = missing.merchant;
+    assert(flow);
+    m.result.status = "succeeded";
+    const message = m.send({ ...m.result, payload_type: "Payment", metadata: undefined });
+    assert.equal(await flow.ingest(message, missing.clock()), "review");
+    assert.equal(await missing.service.poll(missing.scope, q.id), "paid");
+    assert.equal((await missing.usage.inspect(missing.scope)).lots.size, 1);
+  } finally {
+    await missing.close();
+  }
+  const refund = await fixture(setup, "missingpayer", "hosted");
+  try {
+    const q = await refund.order(manual);
+    const m = refund.merchant,
+      flow = refund.service.routed;
+    assert(flow);
+    const message = m.send(
+      { payload_type: "Refund", refund_id: "ref_test", payment_id: m.id },
+      "refund.succeeded",
+      "msg_prior",
+    );
+    assert.equal(await flow.ingest(message, refund.clock()), "review");
+    m.result.status = "succeeded";
+    m.result.refunds = [{ refund_id: "ref_test" }];
+    assert.equal(await refund.service.poll(refund.scope, q.id), "review");
+    const restart = checkout(
+      refund.account,
+      refund.receipts,
+      { merchant: m.adapter(), capture: () => {} },
+      fixturePrices,
+      refund.clock,
+    );
+    assert.equal((await restart.routed?.inspect("msg_prior"))?.id, "ref_test");
+    assert.equal((await refund.usage.inspect(refund.scope)).lots.size, 0);
+    await assert.rejects(refund.preview(manual));
+  } finally {
+    await refund.close();
+  }
   const early = await fixture(setup, "early", "hosted");
   try {
     const flow = early.service.routed;
@@ -883,6 +1297,7 @@ async function merchantSuite(setup: Setup) {
     { customer: { customer_id: "cus_other" } },
     { metadata: {} },
     { product_cart: [{ product_id: "pdt_wrong", quantity: 1 }] },
+    { product_cart: [{ product_id: "pdt_funds", quantity: 1, amount: 2000 }] },
     { brand_id: "other" },
     { refunds: [{}] },
     { charge_type: "plan_change" },
@@ -898,6 +1313,31 @@ async function merchantSuite(setup: Setup) {
       Object.assign(test.merchant.result, changes);
       assert.equal(await flow.ingest(envelope, test.clock()), "review");
       assert.equal((await test.usage.inspect(test.scope)).lots.size, 0);
+      assert(!(await test.read()).renewal);
+      await test.service.deliver(test.scope);
+      assert.equal(test.rail.notices.size, 0);
+    } finally {
+      await test.close();
+    }
+  }
+  for (const [i, changes] of [
+    { currency: "EUR" },
+    { total_amount: 999 },
+    { checkout_session_id: "cks_wrong" },
+  ].entries()) {
+    const test = await fixture(setup, `signedmismatch${i}`, "saved");
+    try {
+      const m = test.merchant,
+        flow = test.service.routed;
+      assert(flow);
+      await test.order(manual);
+      m.result.status = "succeeded";
+      const message = m.send({ ...m.result, ...changes, payload_type: "Payment" });
+      assert.equal(await flow.ingest(message, test.clock()), "review");
+      assert.equal((await test.usage.inspect(test.scope)).lots.size, 0);
+      assert(!(await test.read()).renewal);
+      await test.service.deliver(test.scope);
+      assert.equal(test.rail.notices.size, 0);
     } finally {
       await test.close();
     }
@@ -950,7 +1390,17 @@ async function merchantSuite(setup: Setup) {
       claim: "claim",
       reference: "ref",
     });
-    assert(!(await flow.compare(q.id, { currency: "USD", payout: "batch", total: 950, fees: 50 })));
+    assert(
+      !(await flow.compare(q.id, {
+        business: reversed.merchant.config.business,
+        brand: reversed.merchant.config.brand,
+        count: 2,
+        currency: "USD",
+        payout: "batch",
+        total: 950,
+        fees: 50,
+      })),
+    );
   } finally {
     await reversed.close();
   }
@@ -1002,7 +1452,7 @@ async function otherSeller(setup: Setup) {
       assert.equal(body.body[0], 1);
       return {
         delivery: "example",
-        fingerprint: "private",
+        fingerprint: "0".repeat(64),
         signal: { kind: "paid", payment: "other_ref", at: now },
       };
     },

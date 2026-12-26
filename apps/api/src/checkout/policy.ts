@@ -21,6 +21,8 @@ export const settings = z.strictObject({
   backup: id.nullable(),
   recharge: recharge.nullable(),
   armed: z.boolean(),
+  reapprove: z.boolean().default(false),
+  epoch: z.int().nonnegative().default(0),
   // Before tax confirmation was captured, no automatic mandate covered tax.
   approvedTax: quote.shape.taxBps.nullable().default(null),
   preview: quote.nullable(),
@@ -39,6 +41,8 @@ export function initial(now: number): Settings {
     backup: null,
     recharge: null,
     armed: false,
+    reapprove: false,
+    epoch: 0,
     approvedTax: null,
     preview: null,
     paidTerm: null,
@@ -53,7 +57,7 @@ export { charge };
 export function ready(book: Book, now: number, item: Quote["item"]) {
   const t = current(book);
   return (
-    !book.paused &&
+    (!book.paused || item.kind === "manual") &&
     valid(t, now) &&
     !Array.from(book.attempts.values()).some(open) &&
     (item.kind !== "subscription" || t.plan === "Free")
@@ -100,7 +104,7 @@ export function lifecycle(book: Book, s: Settings, now: number) {
 export function above(b: Book, s: Settings) {
   let settled = 0;
   for (const l of b.lots.values())
-    if (l.source === "purchased" && !l.refunded)
+    if (l.source === "purchased" && !l.refunded && !l.claim)
       settled = exact(settled + l.amount + l.restored - l.spent);
   return !!s.recharge && settled > s.recharge.threshold * 100000;
 }
@@ -113,6 +117,12 @@ export function edit(
 ) {
   switch (c.kind) {
     case "profile":
+      if (s.profile && JSON.stringify(s.profile) !== JSON.stringify(c.profile)) {
+        s.recharge = null;
+        s.reapprove = false;
+        s.armed = false;
+        s.approvedTax = null;
+      }
       s.profile = c.profile;
       break;
     case "save": {
@@ -141,8 +151,10 @@ export function edit(
       requireThat(!c.method || (s.primary !== c.method && s.methods.includes(c.method)));
       s.backup = c.method;
       break;
-    case "recharge":
-      requireThat(!c.rule || (s.primary && s.profile && !lifecycle(book, s, now).ended));
+    case "recharge": {
+      requireThat(
+        !c.rule || (s.primary && s.profile && !book.paused && !lifecycle(book, s, now).ended),
+      );
 
       if (c.rule)
         requireThat(
@@ -150,10 +162,13 @@ export function edit(
             c.taxBps === tax,
           "stale",
         );
+      s.reapprove = false;
       s.approvedTax = c.rule ? tax : null;
+      const crossing = !!c.rule && s.armed && s.recharge?.threshold === c.rule.threshold;
       s.recharge = c.rule;
-      s.armed = above(book, s);
+      s.armed = crossing || above(book, s);
       break;
+    }
     default:
       requireThat(false);
   }

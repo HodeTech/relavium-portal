@@ -22,7 +22,11 @@ export type Purchase = {
   method: string | null;
   links: Links;
 };
-const claim = z.strictObject({ id: reference, kind: z.enum(["refund", "dispute"]) });
+const claim = z.strictObject({
+  id: reference,
+  kind: z.enum(["refund", "dispute"]),
+  status: z.string().max(80).optional(),
+});
 export type Claim = z.infer<typeof claim>;
 type Finding = { id: string; state: string } & (
   | { kind: "refund"; cents: number }
@@ -33,6 +37,19 @@ export const signal = z.strictObject({
   kind: z.enum(["paid", "declined", "cancelled", "review"]),
   at: z.int().positive(),
   claim: claim.optional(),
+  details: z
+    .strictObject({
+      currency: z.string().max(8),
+      total: z.int().nonnegative(),
+      tax: z.int().nonnegative(),
+      session: reference,
+      product: reference,
+      amount: z.int().nonnegative(),
+      method: reference,
+      subscription: reference,
+    })
+    .partial()
+    .optional(),
 });
 export type Signal = z.infer<typeof signal>;
 export type Notification = {
@@ -43,6 +60,7 @@ export type Notification = {
   signal: Signal;
 };
 export type Observation = {
+  captured?: number;
   links: Links;
   state: "pending" | "review" | "paid" | "declined" | "cancelled";
 };
@@ -55,12 +73,15 @@ export interface Merchant {
   readonly issuer: string;
   readonly version: string;
   readonly customer: string;
+  readonly methodCapacity?: number;
+  accepts?(profile: Quote["profile"]): boolean;
+  locate?(payment: string): Promise<string | undefined>;
   method(index: number): string | null;
   product(quote: Quote): string;
   prepare(p: Purchase): Promise<void>;
   // Start a local exchange synchronously. Only its result may be asynchronous.
   start(p: Purchase): Promise<Links>;
-  read(p: Purchase, proof?: Signal): Promise<Observation>;
+  read(p: Purchase, proof?: Signal, now?: number): Promise<Observation>;
   verify(envelope: Envelope, now: number): Notification;
   inspect(p: Purchase, claim: Claim): Promise<Finding>;
   compare(p: Purchase, batch: unknown): Promise<boolean>;
@@ -83,7 +104,7 @@ export async function binding(ctx: Context, m: Merchant | undefined) {
     );
   } else {
     // Existing 014 profiles must be reconciled explicitly before enrollment.
-    requireThat(ctx.s.revision === 1, "merchant");
+    requireThat(ctx.s.revision === 1 && ctx.member.active, "merchant");
     await db.execute(sql`insert into checkout.merchants(scope,issuer,version,customer)
    values(${scope},${reference.parse(m.issuer)},${reference.parse(m.version)},${reference.parse(m.customer)})`);
   }
@@ -167,20 +188,30 @@ export async function receive(ctx: Context, m: Merchant, id: string | null, n: N
     await db.execute(sql`select 1 from checkout.deliveries where scope=${scope} and (id is null or id=${id})
  and issuer=${m.issuer} and delivery=${n.delivery} and fingerprint=${n.fingerprint} and signal=${body}::jsonb`);
   if (!same) {
+    await db.execute(sql`insert into checkout.delivery_conflicts(scope,id,issuer,delivery,fingerprint,signal,observed)
+      values(${scope},${id},${m.issuer},${n.delivery},${n.fingerprint},${body}::jsonb,${ctx.now}) on conflict do nothing`);
+    const affected = await db.execute(sql`select id from checkout.deliveries
+      where scope=${scope} and issuer=${m.issuer} and delivery=${n.delivery}`);
+    for (const row of affected) if (row.id) await dispute(ctx, String(row.id));
     if (id) await dispute(ctx, id);
-    else requireThat(false, "delivery");
     return false;
   }
   return true;
 }
 
 export async function evidence(ctx: Context, id: string) {
+  const [conflict] = await ctx.db.execute(sql`select 1 from checkout.delivery_conflicts c
+  join checkout.deliveries d using (scope,issuer,delivery)
+  where c.scope=${ctx.scope} and (c.id=${id} or d.id=${id} or exists (
+  select 1 from checkout.links where scope=c.scope and id=${id} and kind='payment'
+  and reference in (c.signal->>'payment',d.signal->>'payment'))) limit 1`);
+  if (conflict) return "conflict";
   const rows =
-    await ctx.db.execute(sql`select distinct on (signal->>'kind',signal->>'payment') signal,event from checkout.deliveries
+    await ctx.db.execute(sql`select distinct on (signal->>'kind',signal->>'payment',signal->'details') signal,event from checkout.deliveries
  where scope=${ctx.scope} and (id=${id} or (id is null and signal->>'payment' in (
  select reference from checkout.links where scope=${ctx.scope} and id=${id} and kind='payment'
  union all select signal->>'payment' from checkout.deliveries where scope=${ctx.scope} and id=${id})))
- order by signal->>'kind',signal->>'payment',position limit 2`);
+ order by signal->>'kind',signal->>'payment',signal->'details',position limit 2`);
   // A replay with a different delivery time cannot rewrite the first observation.
   if (rows.length > 1) return "conflict";
   const row = rows[0];

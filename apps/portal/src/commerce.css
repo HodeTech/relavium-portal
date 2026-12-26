@@ -4,7 +4,13 @@
   & .shortcuts {
     gap: 0.25rem 1.1rem;
   }
-  & h2[id] {
+  & ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  & h2[id],
+  & p[id] {
     scroll-margin-top: 6rem;
   }
   & section {
@@ -65,10 +71,14 @@
     font-size: 0.85rem;
     color: var(--muted);
   }
+  & .rate-info {
+    position: relative;
+    display: inline-block;
+  }
   & button.info {
     margin-left: 0.3rem;
-    width: 1.85rem;
-    min-height: 1.85rem;
+    width: 2.75rem;
+    min-height: 2.75rem;
     padding: 0;
     border-radius: 50%;
     color: var(--accent);
@@ -78,9 +88,13 @@
     display: none;
   }
   & .estimate small:not([hidden]) {
-    margin-top: 0.5rem;
+    position: absolute;
+    z-index: 1;
+    top: 100%;
+    width: 18rem;
+    border: 1px solid var(--control);
     color: var(--ink);
-    max-width: 28rem;
+    box-shadow: 0 0.4rem 1.25rem rgb(10 26 21 / 14%);
     background: var(--tint);
     padding: 0.65rem;
     border-radius: 0.4rem;

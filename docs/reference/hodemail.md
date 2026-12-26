@@ -8,9 +8,21 @@
 
 The [private API](../../apps/api/src/access/common.ts) captures typed local intentions for sign-in, recovery and [device changes](../../apps/api/src/access/devices.ts). Only the [test fixture](../../tests/fixtures/identity.ts) renders sample messages. Code captures occur after the private transaction. Device notices use a bounded local outbox and the test sink deduplicates by notice ID. Its `delivered` flag means local capture. Neither mechanism is a durable HodeMail submission, and neither can be replaced with a network call inside the current transaction.
 
-The [checkout outbox](../../apps/api/src/checkout/outcomes.ts) captures a synthetic owner reference, language, outcome and protected Portal link. It rechecks active membership before capture. The local sink deduplicates lost acknowledgements. Only the browser session can open the original record. A successful recharge uses one combined receipt notice. A failed recharge links to Billing. Qualify templates, recipient resolution and duplicate ownership with the merchant before connecting HodeMail.
-
 The [pilot mailbox validator](../../packages/contracts/src/access.ts) restricts addresses to synthetic users and lowercases them. Keep this isolation. Before real binding, agree the verified address and account matching policy with identity. Preserve the confirmed delivery address, including local-part case, dots and tags. HodeMail permits an ASCII mailbox and lowercases the domain only. Never broaden the pilot validator as a shortcut.
+
+## Checkout notices
+
+The private [checkout outbox](../../apps/api/src/checkout/outcomes.ts) captures `Notice` with the active member’s language, `recipient` set to the personal account scope, a key of `${scope}/${id}` for that order, one `purpose` and a reserved Portal link. The local sink deduplicates by key after a lost acknowledgement. `delivered` records local capture only. Never send this internal key, the scope or a fixture URL to a provider.
+
+| Local purpose | Trigger | Portal destination |
+| --- | --- | --- |
+| `receipt` | Successful subscription or manual purchase | `#receipt=<order>` |
+| `recharge-paid` | Successful automatic purchase, one combined receipt | `#receipt=<order>` |
+| `recharge-failed` | Unsuccessful automatic purchase | `#billing` |
+
+The fragment locates a record. Require a fresh authorized browser session to open it. A Portal summary and the merchant’s PDF have separate access checks. Only `issuerPdf: available` allows an [issuer download request](service-contracts.md#private-checkout-reader). Never attach a PDF or place a merchant URL in a notice.
+
+**2026-12-26 · Producer comparison.** HodeMail is now HodeConnect. Its [0.7.0 API](https://github.com/HodeTech/HodeConnect/blob/f329aa76cd648fafe4fe419176f6ce5b57a6821d/contracts/openapi.yaml) has no checkout template for these purposes. The [producer inventory](https://github.com/HodeTech/HodeConnect/blob/f329aa76cd648fafe4fe419176f6ce5b57a6821d/docs/integrations/relavium.md) assigns transactional mail to M6-02. Require a published mapping for each purpose, verified recipient resolution from current billing authority and a single sender per event. Repeat the [mail checks](../roadmap/verification.md#hodemail-acceptance) on paired revisions before relying on delivery.
 
 ## Coverage and producer requests
 

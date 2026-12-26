@@ -1,10 +1,12 @@
 import type { Billing, CheckoutAction } from "@portal/contracts/checkout";
-import { useId, useState } from "react";
+import { concurrency, windowShares } from "@portal/contracts/checkout";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 export type Command = CheckoutAction["command"];
 export type Actions = Readonly<{
   data: Billing;
   tr: boolean;
   busy: boolean;
+  restricted: boolean;
   run: (command: Command, message?: string) => Promise<Billing | undefined>;
 }>;
 export function usd(cents: number, tr: boolean) {
@@ -14,21 +16,114 @@ export function usd(cents: number, tr: boolean) {
     currencyDisplay: "code",
   }).format(cents / 100);
 }
-export function cents(text: string) {
-  if (!/^\d{1,5}(?:[.,]\d{1,2})?$/.test(text)) return -1;
+export function cents(text: string, tr: boolean) {
+  const valid = tr ? /^\d{1,5}(?:,\d{1,2})?$/ : /^\d{1,5}(?:\.\d{1,2})?$/;
+  if (!valid.test(text)) return -1;
   const [whole, fraction = ""] = text.split(/[.,]/);
   return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+export function country(code: string, tr: boolean) {
+  return new Intl.DisplayNames(tr ? "tr" : "en", { type: "region" }).of(code) ?? code;
+}
+export function planTerms(plan: keyof typeof windowShares, tr: boolean) {
+  const [week, five] = windowShares[plan];
+  const [normal, peak] = concurrency[plan];
+  return [
+    tr ? "Aylık kullanım hakkı" : "Monthly allowance",
+    week && (tr ? `Haftalık sınır (aylık pay) %${week}` : `Weekly limit: ${week}% of monthly`),
+    five && (tr ? `5 saatlik sınır (haftalık pay) %${five}` : `5-hour limit: ${five}% of weekly`),
+    tr
+      ? `Paralel istek ${normal} / ${peak} (yoğun kullanım)`
+      : `Concurrent calls: ${normal} / ${peak} (burst)`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function RateInfo({ tr }: { tr: boolean }) {
+  const id = useId();
+  const ref = useRef<HTMLSpanElement>(null);
+  const [open, show] = useState(false);
+  const tapped = useRef(false);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    const tip = box?.querySelector("small");
+    if (!box || !open || !tip) return;
+    function outside(e: Event) {
+      if (!box?.contains(e.target as Node)) show(false);
+    }
+    function dismissTooltip(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        show(false);
+      }
+    }
+    const position = () => {
+      const bounds = box.closest("dialog")?.getBoundingClientRect();
+      const x = box.getBoundingClientRect().left;
+      const left = (bounds?.left ?? 0) + 12;
+      const right = (bounds?.right ?? innerWidth) - 12;
+      tip.style.maxWidth = `${Math.max(0, right - left)}px`;
+      tip.style.left = `${Math.max(left, Math.min(x, right - tip.offsetWidth)) - x}px`;
+    };
+    position();
+    window.addEventListener("resize", position);
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", dismissTooltip);
+    return () => {
+      window.removeEventListener("resize", position);
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", dismissTooltip);
+    };
+  }, [open]);
+  return (
+    <span
+      className="rate-info"
+      ref={ref}
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") show(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse" && !e.currentTarget.contains(document.activeElement))
+          show(false);
+      }}
+    >
+      <button
+        type="button"
+        className="info"
+        aria-label={tr ? "Kur bilgisi" : "Exchange rate information"}
+        aria-expanded={open}
+        aria-describedby={id}
+        aria-controls={id}
+        onPointerDown={(e) => {
+          tapped.current = e.pointerType === "touch";
+        }}
+        onFocus={() => {
+          if (!tapped.current) show(true);
+        }}
+        onBlur={() => {
+          tapped.current = false;
+          show(false);
+        }}
+        onClick={() => {
+          show(!open);
+          tapped.current = false;
+        }}
+      >
+        i
+      </button>
+      <small hidden={!open} id={id} role="tooltip">
+        {tr
+          ? "Ödeme USD olarak alınır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir."
+          : "You’ll be charged in USD. The local amount is an estimate and may vary with your bank’s exchange rate."}
+      </small>
+    </span>
+  );
 }
 export function Price({
   data,
   tr,
   value,
 }: Readonly<{ data: Billing; tr: boolean; value: number }>) {
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  const note = tr
-    ? "Ödeme USD olarak alınır. Yerel tutar tahminidir ve bankanızın döviz kuruna göre değişebilir."
-    : "You’ll be charged in USD. The estimate may vary with your bank’s exchange rate.";
   return (
     <div className="money">
       <strong>{usd(value, tr)}</strong>
@@ -40,31 +135,7 @@ export function Price({
             currency: data.currency,
             currencyDisplay: "code",
           }).format((value * data.rate) / 1000000)}
-          <button
-            type="button"
-            className="info"
-            aria-label={tr ? "Kur bilgisi" : "Exchange rate information"}
-            aria-describedby={id}
-            onFocus={() => setOpen(true)}
-            onBlur={() => setOpen(false)}
-            onClick={() => setOpen(true)}
-            onMouseEnter={() => setOpen(true)}
-            onMouseLeave={(e) => {
-              if (!e.currentTarget.matches(":focus")) setOpen(false);
-            }}
-            onKeyDown={(e) => {
-              if (open && e.key === "Escape") {
-                e.preventDefault();
-                setOpen(false);
-                e.stopPropagation();
-              }
-            }}
-          >
-            i
-          </button>
-          <small hidden={!open} id={id} role="tooltip">
-            {note}
-          </small>
+          <RateInfo tr={tr} />
         </div>
       )}
     </div>

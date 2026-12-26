@@ -16,6 +16,7 @@ inference with local execution.
 | [P03 checks](roadmap/p03-evidence.md#pr-3-merge-verification) | Verify merged model publication, the four private readers and [remaining integration checks](roadmap/tracking.md#p03). |
 | [P04 checks](roadmap/p04-evidence.md#pr-4-merge-verification) | Verify the merged [usage ledger](roadmap/p04-usage-ledger.md), replay [personal usage and funding](reference/usage-ledger.md) and review [remaining financial and safety evidence](roadmap/tracking.md#p04). |
 | [P05 checks](roadmap/p05-evidence.md#pr-5-merge-verification) | Reproduce the merged [private gateway](reference/inference.md#private-gateway-profile), review cost comparisons and check the [installed client dependency](roadmap/p05-evidence.md#client-handoff). |
+| [P06 checks](roadmap/p06-evidence.md) | Review [private checkout](roadmap/p06-checkout.md), the [Dodo rehearsal](reference/dodo-payments.md) and [remaining merchant checks](runbooks/merchant-qualification.md). |
 | [Technology evaluation](tech-stack.md) | Compare candidates and required evidence before adoption. |
 | [Decision records](decisions/README.md) | Separate accepted boundaries, pending choices and product amendments. |
 | [Reference contracts](reference/README.md) | Locate authority, rules, state transitions, units and errors. |

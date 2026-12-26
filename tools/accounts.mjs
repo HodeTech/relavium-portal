@@ -146,6 +146,8 @@ function usageExample(view, example) {
 async function privateRequest(route, service, delivery) {
   const req = route.request();
   const action = req.postDataJSON().action;
+  if (delivery.checkoutOffline && (action === "view" || action === "checkout"))
+    return route.fulfill({ status: 503, json: { error: "unavailable" } });
   if (delivery.incident && action === "resolve") {
     const { reason, scope, incident } = req.postDataJSON();
     assert.equal(scope, delivery.incident.scope);
@@ -198,8 +200,13 @@ async function privateRequest(route, service, delivery) {
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
   const headers = Object.fromEntries(res.headers);
-  if (headers["content-type"] === "application/pdf")
+  if (headers["content-type"] === "application/pdf") {
+    assert.equal(headers["cache-control"], "private, no-store");
+    assert.equal(headers["content-disposition"], "attachment; filename=invoice.pdf");
+    assert.equal(headers["content-security-policy"], "sandbox");
+    assert.equal(headers["x-content-type-options"], "nosniff");
     return route.fulfill({ headers, body: Buffer.from(await res.arrayBuffer()) });
+  }
   const cookies = res.headers.getSetCookie();
   if (cookies.length) headers["set-cookie"] = cookies.join("\n");
   if (action === "view") delivery.views++;
@@ -409,7 +416,9 @@ async function customer(browser, tr, width) {
     if (width === 1180) return;
     const control = target.getByRole("button", { name: tr ? "Menü" : "Menu", exact: true });
     await control.focus();
-    await target.keyboard.press("Enter");
+    await target.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
+    assert.ok(await focused(control));
+    await control.press("Enter");
     await target.getByRole("dialog").waitFor();
   };
   if (width === 320) {
@@ -1210,8 +1219,9 @@ try {
   await renew();
   await withChromium(async (browser) => {
     for (const width of [320, 1180]) {
-      await checkoutBrowser(browser, width);
-      await checkoutBrowser(browser, width, true);
+      await checkoutBrowser(browser, width, false, true);
+      await checkoutBrowser(browser, width, false, false);
+      await checkoutBrowser(browser, width, true, width === 320);
     }
     await adminBrowser(browser);
     console.log("Staff access and live role changes passed");
@@ -1230,13 +1240,16 @@ try {
   await staff.end();
   await signals.end();
 }
-async function checkoutBrowser(browser, width, routed = false) {
-  const tr = width === 320;
+async function checkoutBrowser(browser, width, routed, tr) {
   const t = (en, local) => (tr ? local : en);
-  const { page, button, heading, fits, close } = await workspace(browser, "portal", width);
-  const email = `checkout-${routed ? "hosted" : "local"}-${width}@example.invalid`;
+  const { page, button, heading, fits, close, delivery } = await workspace(
+    browser,
+    "portal",
+    width,
+  );
+  const name = `${routed ? "hosted" : "shop"}${width}${tr ? "tr" : "en"}`;
+  const email = `checkout-${name}@example.invalid`;
   const root = connect("pilot");
-  const name = `${routed ? "hosted" : "shop"}${width}`;
   const account = connect(`${name}_account`),
     receipts = connect(`${name}_receipts`);
   const rail = new Rail(),
@@ -1272,20 +1285,44 @@ async function checkoutBrowser(browser, width, routed = false) {
     await heading(t("Get started", "Başlangıç"));
     await page.goto(`${portal}/account#billing`);
     await heading(t("Billing", "Faturalandırma"));
+    if (!tr) await button("Dark theme").click();
+    const commitSettings = async (target = page) => {
+      const sheet = target.getByRole("dialog");
+      await sheet.getByRole("button", { name: t("Confirm changes", "Değişikliği onayla") }).click();
+      await sheet.waitFor({ state: "hidden" });
+    };
+    const saveProfile = async () => {
+      await button(t("Save profile", "Profili kaydet")).click();
+      await commitSettings();
+    };
+    const verifyRevocation = async () => {
+      let secondDownload = false;
+      page.on("download", () => {
+        secondDownload = true;
+      });
+      await root`update identity.member set active=false where scope=${scope}`;
+      await button(t("Download document", "Belgeyi indir")).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      assert.equal(secondDownload, false);
+    };
     await page.locator("select[name=kind]").selectOption("business");
     await page.locator("input[name=recipient]").fill("Sample Company");
     await page.locator("select[name=country]").selectOption("DE");
-    await button(t("Save profile", "Profili kaydet")).click();
+    await saveProfile();
+    await page.waitForFunction(() => document.activeElement?.id === "billing-profile");
     const info = button(t("Exchange rate information", "Kur bilgisi"));
     await page.locator(".estimate").filter({ hasText: "EUR" }).waitFor();
     await info.hover();
-    await page.getByRole("tooltip").waitFor();
+    await page.getByRole("tooltip").hover();
+    assert.equal(await info.getAttribute("aria-expanded"), "true");
     await info.focus();
     await page.getByRole("tooltip").waitFor();
     await page.keyboard.press("Escape");
     await info.tap();
     await page.getByRole("tooltip").waitFor();
     await fits();
+    await info.tap();
+    await page.getByRole("tooltip").waitFor({ state: "hidden" });
     await button(t("Add test method", "Deneme yöntemi ekle")).click();
     await page.getByText(t("Default", "Varsayılan"), { exact: true }).waitFor();
     await button(t("Add test method", "Deneme yöntemi ekle")).click();
@@ -1298,6 +1335,19 @@ async function checkoutBrowser(browser, width, routed = false) {
           ),
         )
         .waitFor();
+      await page
+        .getByText(t("No more test methods available.", "Eklenebilecek başka deneme yöntemi yok."))
+        .waitFor();
+      assert(await button(t("Add test method", "Deneme yöntemi ekle")).isDisabled());
+      const topUp = button(t("Review top-up", "Yüklemeyi incele"));
+      await page.locator("input[name=recipient]").fill("Different Company");
+      await saveProfile();
+      await page.getByText(t(/Recipient details differ/, /Alıcı bilgileri ödeme/)).waitFor();
+      assert(await topUp.isDisabled());
+      await page.locator("input[name=recipient]").fill("Sample Company");
+      await saveProfile();
+      // A fast client clock must not suppress an unexpired server quote.
+      await page.clock.setFixedTime(Date.now() + 600000);
       await button(t("Review top-up", "Yüklemeyi incele")).click();
       const dialog = page.getByRole("dialog");
       await dialog.locator("button.primary").press("Enter");
@@ -1319,28 +1369,123 @@ async function checkoutBrowser(browser, width, routed = false) {
       await button(t("Download document", "Belgeyi indir")).click();
       const pdf = await transfer;
       assert(pdf.suggestedFilename().endsWith(".pdf"));
-      assert(readFileSync(await pdf.path(), "utf8").startsWith("%PDF-"));
+      const contents = readFileSync(await pdf.path(), "utf8");
+      assert(
+        contents.startsWith("%PDF-") &&
+          contents.includes(fixture.id) &&
+          contents.includes("Sample Company") &&
+          contents.includes("USD cents 1000"),
+      );
+      const audit =
+        await root`select format,target from checkout.document_access where scope=${scope} and allowed order by position`;
+      assert.deepEqual(
+        audit.map((r) => r.format),
+        ["record", "pdf"],
+      );
+      assert.equal(audit[0].target, audit[1].target);
+      await verifyRevocation();
       await close();
       console.log("Hosted checkout continuation and scoped issuer PDF passed", width);
       return;
     }
     await button(t("Authorize renewal backup", "Yenileme yedeği yap")).tap();
+    await commitSettings();
     await button(t("Revoke backup", "Yedek iznini kaldır")).waitFor();
     const peer = await page.context().newPage();
     await peer.goto(`${portal}/account#billing`);
     const enable = t("Authorize auto-recharge", "Otomatik yüklemeye izin ver");
     await peer.getByRole("button", { name: enable }).waitFor();
-    await page.locator("input[name=threshold]").fill("2");
-    await page.locator("input[name=cents]").fill("5");
-    await page.locator("input[name=cap]").fill("10");
-    await button(t("Authorize auto-recharge", "Otomatik yüklemeye izin ver")).tap();
+    const draft = async () => {
+      await page.locator("input[name=threshold]").fill("2");
+      await page.locator("input[name=cents]").fill("5");
+      await page.locator("input[name=cap]").fill("10");
+      await button(enable).tap();
+      await page.getByRole("dialog").waitFor();
+    };
+    const discarded = async () => {
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      assert.equal(await page.locator("input[name=threshold]").inputValue(), "");
+      assert(await button(enable).isVisible());
+    };
+    await draft();
+    await peer.getByRole("button", { name: t("Make default", "Varsayılan yap") }).click();
+    await commitSettings(peer);
+    await discarded();
+    await draft();
+    rates.taxBps = 2000;
+    await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+    await discarded();
+    rates.taxBps = 0;
+    const nextRead = () =>
+      page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/private/v1/account") &&
+          r.request().postDataJSON()?.command?.kind === "read",
+      );
+    const read = nextRead();
+    await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+    await read;
+    await page.locator(".commerce select:enabled").first().waitFor();
+    await draft();
+    await commitSettings();
     await peer
       .getByRole("button", { name: t("Disable auto-recharge", "Otomatik yüklemeyi kapat") })
       .waitFor();
     await button(t("Disable auto-recharge", "Otomatik yüklemeyi kapat")).click();
     await peer.getByRole("button", { name: enable }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "billing-auto");
     await peer.close();
-    await page.locator(".commerce > .row select").first().selectOption("TRY");
+    // Re-verification blocks new consent and purchases. Recovery preserves the billing view.
+    await root`update identity.member set sharing='verify',revision=revision+1 where scope=${scope}`;
+    await page.reload();
+    await page
+      .getByText(t(/Verify your account before changing/, /Ödeme ayarlarını değiştirmek/))
+      .waitFor();
+    const topUp = button(t("Review top-up", "Yüklemeyi incele"));
+    assert((await button(enable).isDisabled()) && (await topUp.isDisabled()));
+    await root`update identity.member set sharing='clear',revision=revision+1 where scope=${scope}`;
+    await page.reload();
+    await topUp.waitFor();
+    delivery.checkoutOffline = true;
+    await topUp.click();
+    await page.getByText(t(/Showing the last details/, /Son bilgiler gösteriliyor/)).waitFor();
+    assert((await topUp.isDisabled()) && (await page.locator("#billing-history").isVisible()));
+    delivery.checkoutOffline = false;
+    await button(t("Refresh status", "Durumu yenile")).click();
+    await page
+      .getByText(t(/Showing the last details/, /Son bilgiler gösteriliyor/))
+      .waitFor({ state: "hidden" });
+    const display = page.locator(".commerce > .row select").first();
+    const choose = async (code) => {
+      const updated = nextRead();
+      await display.selectOption(code);
+      await updated;
+      await page.waitForFunction(
+        (wanted) => document.querySelector(".commerce > .row select:enabled")?.value === wanted,
+        code,
+      );
+    };
+    await choose("USD");
+    await page.locator("select[name=country]").selectOption("TR");
+    await saveProfile();
+    rates.rates.TRY = 370000;
+    await button(t("Türkçe", "English")).click();
+    await button(t("English", "Türkçe")).waitFor();
+    assert.equal(await display.inputValue(), "USD");
+    assert.equal(await page.locator(".estimate").count(), 0);
+    const localized = nextRead();
+    await button(t("English", "Türkçe")).click();
+    await localized;
+    await choose("");
+    await page
+      .locator(".estimate")
+      .filter({ hasText: /TRY.*370|370.*TRY/ })
+      .waitFor();
+    await page.locator("select[name=country]").selectOption("DE");
+    await saveProfile();
+    await page.locator(".estimate").filter({ hasText: "EUR" }).waitFor();
+    rates.rates.TRY = 350000;
+    await choose("TRY");
     await page
       .locator(".estimate")
       .filter({ hasText: /TRY.*350|350.*TRY/ })
@@ -1373,9 +1518,12 @@ async function checkoutBrowser(browser, width, routed = false) {
     const notice = rail.notices.get(`${scope}/${id}`);
     assert.equal(rail.sent.get(id).total, 1000);
     await page.locator("input[name=recipient]").fill("New Example");
-    await button(t("Save profile", "Profili kaydet")).click();
+    await saveProfile();
     await page.getByText(t("Profile saved.", "Profil kaydedildi."), { exact: true }).waitFor();
     assert.equal(notice.language, tr ? "tr" : "en");
+    await page.goto(`${portal}/account#receipt=invalid`);
+    await page.getByText(t(/Could not open the document/, /Belge açılamadı/)).waitFor();
+    assert.equal(new URL(page.url()).hash, "#billing");
     await page.goto(notice.link);
     await dialog.getByText("Sample Company", { exact: false }).waitFor();
     const transfer = page.waitForEvent("download");
@@ -1401,6 +1549,7 @@ async function checkoutBrowser(browser, width, routed = false) {
       .getByRole("button", { name: t("Exchange rate information", "Kur bilgisi") })
       .focus();
     await dialog.getByRole("tooltip").waitFor();
+    assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await page.keyboard.press("Escape");
     assert(await dialog.isVisible());
     await page.keyboard.press("Escape");
@@ -1426,15 +1575,27 @@ async function checkoutBrowser(browser, width, routed = false) {
     await page.locator(".owner").getByText(/Plus/).waitFor();
     await button(t("Manage billing", "Ödemeleri yönet")).click();
     await button(t("Open invoice", "Faturayı aç")).waitFor();
-    const current = await page.evaluate(async () =>
-      (
-        await fetch("/private/v1/account", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "view" }),
-        })
-      ).json(),
-    );
+    const readAccount = () =>
+      page.evaluate(async () =>
+        (
+          await fetch("/private/v1/account", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "view" }),
+          })
+        ).json(),
+      );
+    const current = await readAccount();
+    const desk = services.checkout;
+    delete services.checkout;
+    try {
+      const legacy = await readAccount();
+      assert.equal(legacy.usage.plan, "Plus");
+      for (const key of ["checkoutEnabled", "followCountry", "inventory", "catalogEnabled"])
+        assert.equal(key in legacy, false);
+    } finally {
+      services.checkout = desk;
+    }
     assert.equal(current.usage.plan, "Plus");
     assert.equal(current.inventory.plan, "plus");
     assert(
@@ -1455,16 +1616,9 @@ async function checkoutBrowser(browser, width, routed = false) {
     );
     await fits();
     // A document already displayed must still require a fresh download check.
-    let secondDownload = false;
-    page.on("download", () => {
-      secondDownload = true;
-    });
-    await root`update identity.member set active=false where scope=${scope}`;
-    await button(t("Download document", "Belgeyi indir")).click();
-    await dialog.waitFor({ state: "hidden" });
-    assert.equal(secondDownload, false);
+    await verifyRevocation();
     await close();
-    console.log("Private checkout and authorized document passed", width);
+    console.log("Private checkout and authorized document passed", tr ? "tr" : "en", width);
   } finally {
     delete services.checkout;
     await Promise.all([root.end(), account.end(), receipts.end()]);

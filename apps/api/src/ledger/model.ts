@@ -169,6 +169,7 @@ export function empty() {
     revokedExtra: 0,
     revokedFallback: 0,
     at: 0,
+    lastPaid: undefined as Term | undefined,
     term: undefined as Term | undefined,
     paused: undefined as { term: Term; since: number } | undefined,
     terms: new Set<string>(),

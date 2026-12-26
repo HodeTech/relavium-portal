@@ -1,6 +1,6 @@
 # Customer Portal design review
 
-**2026-12-22 · Individual pilot · Local implementation and offline design study**
+**2026-12-22 · Checkout update 2026-12-25 · Individual pilot · Local implementation and offline design study**
 
 The goal is to help a person decide what to do next in the CLI. A new user needs a short route from installation to a successful request. A returning user needs to know which account is active, how close each applicable limit is, and when it resets. A user handling an unexpected device needs an identifiable target and a safe way to decline.
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type Billing,
   billing,
@@ -31,6 +32,9 @@ const owner = z.strictObject({
   language: z.enum(["tr", "en"]),
   currency,
   chosen: z.boolean(),
+  active: z.boolean(),
+  principal: z.string().min(1),
+  epoch: z.int().nonnegative(),
   revision: z.int().positive(),
   verify: z.boolean(),
 });
@@ -45,6 +49,8 @@ const order = z.object({
   serial: z.int(),
   disputed: z.boolean(),
   deferred: z.boolean(),
+  claimed: z.boolean(),
+  member_revision: z.int().positive().nullable(),
 });
 export type Order = z.infer<typeof order>;
 export type Context = {
@@ -58,6 +64,12 @@ export type Context = {
   prices: Schedule;
   merchant: Merchant | undefined;
 };
+export function auditIntent(c: CheckoutAction) {
+  return JSON.stringify({
+    kind: c.command.kind,
+    digest: createHash("sha256").update(JSON.stringify(c)).digest("hex"),
+  });
+}
 export async function save(ctx: Context, c?: CheckoutAction) {
   const { db, scope, s, now, actor } = ctx;
   const t = current(ctx.history.book);
@@ -66,7 +78,7 @@ export async function save(ctx: Context, c?: CheckoutAction) {
   s.effective = now;
   settings.parse(s);
   await db.execute(sql`insert into checkout.settings(scope,revision,body,actor,operation,intent)
- values(${scope},${s.revision},${JSON.stringify(s)}::jsonb,${c ? "owner" : actor},${c?.operation ?? null},${c ? JSON.stringify(c) : null}::jsonb)`);
+ values(${scope},${s.revision},${JSON.stringify(s)}::jsonb,${c ? ctx.member.principal : actor},${c?.operation ?? null},${c ? auditIntent(c) : null}::jsonb)`);
 }
 export function transactions(
   account: postgres.Sql,
@@ -81,7 +93,7 @@ export function transactions(
     action: keyof typeof pools,
     sid: string | null,
     work: (ctx: Context) => Promise<T>,
-    mode: "maintain" | "compare" = "maintain",
+    mode: "maintain" | "compare" | "inbox" = "maintain",
   ) {
     scope = z.uuid().toLowerCase().parse(scope);
     return pools[action].transaction(async (db) => {
@@ -90,8 +102,12 @@ export function transactions(
       const [auth] = await db.execute(
         sql`select session_user as actor,metering.authorize(${scope},null,${action}) as allowed`,
       );
-      requireThat(auth?.allowed, "owner");
-      const [row] = await db.execute(sql`select checkout.owner(${scope},${sid}) as member,
+      requireThat(
+        auth && (auth.allowed || (mode === "inbox" && sid === null && action === "term")),
+        "owner",
+      );
+      const [row] =
+        await db.execute(sql`select checkout.member_context(${scope},${sid},${mode === "inbox"}) as member,
    (select body from checkout.settings where scope=${scope} order by revision desc limit 1) as body`);
       requireThat(row?.member, "session");
       const member = owner.parse(row.member);
@@ -112,7 +128,14 @@ export function transactions(
         merchant,
       };
       await binding(ctx, merchant);
-      if (mode === "compare") return work(ctx);
+      if (mode !== "maintain") return work(ctx);
+      // Rebuild from journal replay, including renewals and time restored by F14.
+      if (book.lastPaid && !book.paused) {
+        const t = book.lastPaid;
+        const end = anniversary(t.anchor, t.months) + t.paused;
+        if (s.paidTerm || end > s.effective || current(book).plan !== "Free")
+          s.paidTerm = { id: t.id, end };
+      }
       const refunded = new Set<string>();
       for (const e of history.prior.values())
         if (
@@ -124,18 +147,49 @@ export function transactions(
       const refunds = refunded.size;
       const { ended } = lifecycle(book, s, now);
       const retire = ended && current(book).plan === "Free" && s.paidTerm !== null;
-      if (refunds > s.refunds || (s.recharge && ended) || retire) {
-        if (retire) s.paidTerm = null;
-        s.recharge = null;
+      if (retire) s.paidTerm = null;
+      const reset = s.epoch !== member.epoch;
+      const taxChanged =
+        !!s.recharge && s.approvedTax !== null && s.approvedTax !== ctx.prices.taxBps;
+      const disable = reset || refunds > s.refunds || (s.recharge && ended);
+      if (retire || disable || taxChanged) {
+        if (reset) {
+          s.epoch = member.epoch;
+          s.backup = null;
+        }
+        if (disable) {
+          s.recharge = null;
+          s.reapprove = false;
+          s.armed = false;
+        }
         s.approvedTax = null;
-        s.armed = false;
         s.preview = null;
         s.refunds = refunds;
         await save(ctx);
       }
+      // Expiry is safe only before the durable dispatch claim. A later
+      // claimant sees the cancellation under this same membership lock.
+      const [unclaimed] = await db.execute(sql`select * from checkout.orders where scope=${scope}
+        and state='pending' and not claimed and not disputed and (quote->>'expires')::bigint<=${now}`);
+      if (unclaimed) await cancelUnsent(ctx, order.parse(unclaimed));
       return work(ctx);
     });
   };
+}
+export async function cancelUnsent(ctx: Context, r: Order) {
+  const { db, scope } = ctx;
+  const id = r.quote.id;
+  await db.execute(
+    sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
+  );
+  if (r.quote.item.kind !== "automatic") return;
+  const { s } = ctx;
+  if (s.recharge && s.revision === r.sequence) {
+    s.armed = true;
+    s.reapprove = true;
+    await save(ctx);
+  }
+  await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${id})`);
 }
 export async function find({ db, scope }: Context, id: string) {
   const [row] = await db.execute(
@@ -170,7 +224,7 @@ export async function exposure(ctx: Context) {
   const period = Date.UTC(year, month, 1),
     reset = Date.UTC(year, month + 1, 1);
   const [row] =
-    await db.execute(sql`select coalesce(sum((quote->>'total')::int),0)::float8 as amount from checkout.orders
+    await db.execute(sql`select coalesce(sum((quote->>'total')::int),0)::bigint as amount from checkout.orders
  where scope=${scope} and state='paid' and captured>=${period} and captured<${reset} and quote#>>'{item,kind}'='automatic'`);
   const [pendingRow] = await db.execute(
     sql`select * from checkout.orders where scope=${scope} and state in ('pending','review')`,
@@ -179,16 +233,25 @@ export async function exposure(ctx: Context) {
     sql`select 1 from checkout.orders where scope=${scope} and disputed limit 1`,
   );
   const inFlight = pendingRow ? line(ctx, order.parse(pendingRow)) : null;
-  const committed = z.int().nonnegative().parse(row?.amount);
+  const committed = z.coerce.number().int().nonnegative().parse(row?.amount);
   const pending = inFlight?.item.kind === "automatic" ? inFlight.total : 0;
   const remaining = s.recharge ? Math.max(0, s.recharge.cap - committed - pending) : null;
   const { renewal, retryUntil, ended } = lifecycle(book, s, now);
   function reason(): Billing["reason"] {
     if (!s.recharge) return "disabled";
     if (retryUntil) return "retry";
-    if (book.paused || ctx.member.verify || ended || dispute) return "paused";
+    if (
+      book.paused ||
+      ctx.member.verify ||
+      ended ||
+      dispute ||
+      Array.from(book.lots.values()).some((l) => l.claim && !l.refunded) ||
+      !profileEligible(ctx)
+    )
+      return "paused";
     if (inFlight) return "pending";
     if (s.approvedTax !== ctx.prices.taxBps) return "tax";
+    if (s.reapprove) return "reapprove";
     if (!s.primary) return "method";
     if (
       (remaining ?? 0) <
@@ -210,6 +273,9 @@ export async function exposure(ctx: Context) {
     dispute: !!dispute,
   };
 }
+export function profileEligible(ctx: Context) {
+  return !!ctx.s.profile && (ctx.merchant?.accepts?.(ctx.s.profile) ?? true);
+}
 export async function view(
   ctx: Context,
   opts: Pick<Billing, "preview" | "document" | "receipt"> = {},
@@ -229,6 +295,9 @@ export async function view(
   const { dispute, ...limits } = await exposure(ctx);
   const code = !member.chosen && s.profile ? countries[s.profile.country] : member.currency;
   const { revision, effective, methods, primary, backup, profile, recharge } = s;
+  const [used] = ctx.merchant
+    ? await db.execute(sql`select count(*)::int as n from checkout.methods where scope=${scope}`)
+    : [];
   const hosted = ctx.merchant
     ? (
         await db.execute(
@@ -255,6 +324,11 @@ export async function view(
     ...(hosted ? { hosted } : {}),
     ...(continuation ? { continuation } : {}),
     version: "checkout-1",
+    canAddMethod:
+      methods.length < 8 &&
+      (ctx.merchant?.methodCapacity === undefined || Number(used?.n) < ctx.merchant.methodCapacity),
+    profileEligible: profileEligible(ctx),
+    armed: s.armed,
     sequence: ctx.history.book.seq,
     scope,
     revision,
@@ -281,7 +355,7 @@ export async function reserve(ctx: Context, q: Order["quote"], c?: CheckoutActio
   s.preview = null;
   await save(ctx, c);
   await db.execute(
-    sql`insert into checkout.orders(scope,id,sequence,payment,authorized,quote) values(${scope},${q.id},${s.revision},${payment},${ctx.now},${JSON.stringify(q)}::jsonb)`,
+    sql`insert into checkout.orders(scope,id,sequence,payment,authorized,member_revision,quote) values(${scope},${q.id},${s.revision},${payment},${ctx.now},${ctx.member.revision},${JSON.stringify(q)}::jsonb)`,
   );
   if (ctx.merchant) await pin(ctx, ctx.merchant, q);
   return q.id;
@@ -295,12 +369,19 @@ export function eligible(ctx: Context, r: Order) {
     q = r.quote;
   return (
     !ctx.member.verify &&
+    ctx.member.revision === r.member_revision &&
+    profileEligible(ctx) &&
     s.revision === q.revision + (q.item.kind === "automatic" ? 0 : 1) &&
     s.primary === q.method &&
     q.expires > now &&
     current(book).id === q.term &&
     q.taxBps === ctx.prices.taxBps &&
     (q.item.kind !== "automatic" ||
-      (!!s.recharge && !above(book, s) && !lifecycle(book, s, now).retryUntil))
+      (!!s.recharge &&
+        !s.reapprove &&
+        s.approvedTax === q.taxBps &&
+        !Array.from(book.lots.values()).some((l) => l.claim && !l.refunded) &&
+        !above(book, s) &&
+        !lifecycle(book, s, now).retryUntil))
   );
 }

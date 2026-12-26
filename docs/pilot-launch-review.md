@@ -1,6 +1,6 @@
 # Relavium Managed Inference pilotu için dört karar önerisi
 
-**19 Aralık 2026 · Product Phase 2 · Build Phase 5 · Pilot planı ve öneriler**
+**19 Aralık 2026 · Ödeme sağlayıcısı güncellemesi 25 Aralık 2026 · Product Phase 2 · Build Phase 5 · Pilot planı ve öneriler**
 
 [Ürün kararları](analysis/private/product-decisions.md) 136. soruya kadar alınan kararları ve [88. karardaki kapsam açıklamasını](analysis/private/product-decisions.md#88-pilot-managed-model-catalog) içerir. Proje sahibi şirket kuruluşunu, ödeme sağlayıcısı anlaşmasını ve model sağlayıcılarının ticari izinlerini paralel yürütecek. İlk iki bölüm bu çalışmaya kaynak sağlar. [Model kapsamı ve öneriler](#3-model-erişimi-free-listesi-ve-iki-öneri-grubu) ile [teknik altyapı](#4-mimari-yayın-ve-işletme) pilotun planlama temelidir.
 

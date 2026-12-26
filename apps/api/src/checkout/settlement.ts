@@ -16,20 +16,8 @@ import { applyOutcome, instruction } from "./outcomes.ts";
 import { find, type transactions } from "./store.ts";
 
 export function merchantOperations(m: Merchant, locked: ReturnType<typeof transactions>) {
-  async function prepare(scope: string, id: string) {
-    const p = await locked(scope, "term", null, async (ctx) =>
-      purchase(ctx, m, await find(ctx, id)),
-    );
-    try {
-      await m.prepare(p);
-      return true;
-    } catch {
-      // No call to start was made. Do not leave a non-payable quote in flight.
-      return false;
-    }
-  }
-
-  async function poll(scope: string, id: string) {
+  async function poll(scope: string, id: string, join = true): Promise<string> {
+    requireThat(scope.toLowerCase() === m.scope, "owner");
     const snapshot = await locked(scope, "term", null, async (ctx) => {
       const r = await find(ctx, id);
       const proof = await evidence(ctx, id);
@@ -39,12 +27,13 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
         if (proof && proof.signal.kind !== r.state) return dispute(ctx, id);
         return r.state;
       }
-      return { p: await purchase(ctx, m, r), proof };
+      if (!r.claimed || (proof && proof.signal.at > ctx.now)) return r.state;
+      return { p: await purchase(ctx, m, r), proof, now: ctx.now };
     });
     if (typeof snapshot === "string") return snapshot;
     const { p, proof } = snapshot;
-    const result = await m.read(p, proof?.signal);
-    return locked(
+    const result = await m.read(p, proof?.signal, snapshot.now);
+    const status = await locked(
       scope,
       p.quote.item.kind === "subscription" ? "term" : "purchase",
       null,
@@ -55,14 +44,16 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
           return dispute(ctx, id);
         if (r.state !== "pending" && r.state !== "review") return r.state;
         if (current?.event !== proof?.event) return "pending";
-        if (result.state === "review" || !(await remember(ctx, m, id, result.links)))
+        if (!(await remember(ctx, m, id, result.links)) || result.state === "review")
           return dispute(ctx, id);
         if (!proof && result.links.payment) {
           const joined = await evidence(ctx, id);
           if (joined === "conflict" || joined?.signal.kind === "review") return dispute(ctx, id);
+          if (joined && join) return "linked";
         }
         if (!proof || result.state === "pending") return r.state;
-        if (proof.signal.at < r.authorized || proof.signal.at > ctx.now) return dispute(ctx, id);
+        if (proof.signal.at < Math.floor(r.authorized / 1000) * 1000) return dispute(ctx, id);
+        if (proof.signal.at > ctx.now) return "pending";
         if (result.state !== proof.signal.kind || result.links.payment !== proof.signal.payment)
           return dispute(ctx, id);
         // There is one independently verified final outcome per initial purchase.
@@ -72,57 +63,71 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
           event: proof.event,
           serial: 1,
           state: result.state,
-          captured: result.state === "paid" ? proof.signal.at : null,
+          captured:
+            result.state === "paid"
+              ? (result.captured ?? Math.max(proof.signal.at, r.authorized))
+              : null,
         });
       },
     );
+    // If an orphan delivery just joined, verify the newly found signal
+    // against the merchant outside the lock before considering a posting.
+    return status === "linked" ? poll(scope, id, false) : status;
   }
   async function ingest(envelope: Envelope, now: number) {
     const n = m.verify(envelope, now);
     const { scope } = m;
-    const id = await locked(scope, "term", null, async (ctx) => {
-      const [row] = n.correlation
-        ? await ctx.db.execute(
-            sql`select id from checkout.orders where scope=${scope} and payment=${n.correlation}`,
-          )
-        : await ctx.db.execute(
-            sql`select id from checkout.links where scope=${scope} and issuer=${m.issuer} and kind='payment' and reference=${n.signal.payment}`,
-          );
-      if (n.customer) requireThat(n.customer === m.customer, "owner");
-      if (!row) {
-        // A signed reversal can arrive before a hosted payment can be looked up.
-        requireThat(!n.correlation && n.customer === m.customer && n.signal.at <= ctx.now, "order");
-        await receive(ctx, m, null, n);
-        return null;
-      }
-      const id = z.uuid().parse(row.id);
-      const r = await find(ctx, id);
-      const p = await purchase(ctx, m, r);
-      if (
-        n.signal.at < p.authorized ||
-        n.signal.at > ctx.now ||
-        (p.links.payment && p.links.payment !== n.signal.payment)
-      ) {
-        await dispute(ctx, id);
-        return null;
-      }
-      if (!(await receive(ctx, m, id, n))) return null;
-      // Preserve the signed customer and payment association for case inspection
-      // even when an earlier reversal bars settlement.
-      if (
-        !p.links.payment &&
-        n.correlation &&
-        n.customer === m.customer &&
-        !(await remember(ctx, m, id, { payment: n.signal.payment }))
-      )
-        return null;
-      const proof = await evidence(ctx, id);
-      if (proof === "conflict" || n.signal.kind === "review") {
-        await dispute(ctx, id);
-        return null;
-      }
-      return id;
-    });
+    const customer =
+      n.customer ?? (n.signal.claim ? await m.locate?.(n.signal.payment) : undefined);
+    const id = await locked(
+      scope,
+      "term",
+      null,
+      async (ctx) => {
+        const [row] = n.correlation
+          ? await ctx.db.execute(
+              sql`select id from checkout.orders where scope=${scope} and payment=${n.correlation}`,
+            )
+          : await ctx.db.execute(
+              sql`select id from checkout.links where scope=${scope} and issuer=${m.issuer} and kind='payment' and reference=${n.signal.payment}`,
+            );
+        if (customer) requireThat(customer === m.customer, "owner");
+        if (!row) {
+          // A signed reversal can arrive before a hosted payment can be looked up.
+          requireThat(!n.correlation && customer === m.customer, "order");
+          await receive(ctx, m, null, n);
+          return null;
+        }
+        const id = z.uuid().parse(row.id);
+        const r = await find(ctx, id);
+        const p = await purchase(ctx, m, r);
+        if (!(await receive(ctx, m, id, n))) return null;
+        if (
+          !r.claimed ||
+          n.signal.at < Math.floor(p.authorized / 1000) * 1000 ||
+          (p.links.payment && p.links.payment !== n.signal.payment)
+        ) {
+          await dispute(ctx, id);
+          return null;
+        }
+        // Preserve the signed customer and payment association for case inspection
+        // even when an earlier reversal bars settlement.
+        if (
+          !p.links.payment &&
+          n.correlation &&
+          n.customer === m.customer &&
+          !(await remember(ctx, m, id, { payment: n.signal.payment }))
+        )
+          return null;
+        const proof = await evidence(ctx, id);
+        if (proof === "conflict" || n.signal.kind === "review") {
+          await dispute(ctx, id);
+          return null;
+        }
+        return ctx.member.active ? id : null;
+      },
+      "inbox",
+    );
     // The inbox transaction has committed before any remote read. Retry by
     // polling this order, never by creating another session.
     return id ? poll(scope, id) : "review";
@@ -159,14 +164,15 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
             left join checkout.links l on l.scope=d.scope and l.issuer=d.issuer and l.kind='payment' and l.reference=d.signal->>'payment'
             where d.issuer=${m.issuer} and d.scope=${m.scope} and d.delivery=${reference.parse(delivery)}`,
         );
-        const proof = signal.parse(row?.signal);
+        requireThat(row?.id, "case");
+        const proof = signal.parse(row.signal);
         requireThat(proof.claim, "case");
         const r = await find(ctx, z.uuid().parse(row?.id));
         const p = await purchase(ctx, m, r);
         requireThat(p.links.payment === proof.payment, "case");
         return { p, claim: proof.claim };
       },
-      "compare",
+      "inbox",
     );
     return m.inspect(snapshot.p, snapshot.claim);
   }
@@ -188,5 +194,5 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
     if (!p || !(await m.compare(p, batch))) return false;
     return (await check())?.links.payment === p.links.payment;
   }
-  return { prepare, poll, ingest, invoice, inspect, compare, scope: m.scope };
+  return { poll, ingest, invoice, inspect, compare, scope: m.scope };
 }

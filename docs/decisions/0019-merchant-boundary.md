@@ -1,7 +1,7 @@
 # ADR-0019 — Start with Dodo Payments and retain the original merchant
 
 **2026-12-25 · Author Codex · Owner Relavium product owner**
-**Accepted for merchant direction and isolated P06.** The owner chose Dodo first and requested a portable boundary with no test or live connection. This amends the parallel shortlist in [K5](../roadmap/p00-entry-conditions.md#p00-02-secure-one-payment-agreement) only. Written eligibility, real binding, customer data, settlement and public release remain separate decisions.
+**Accepted for merchant direction and isolated P06.** The owner chose Dodo first and requested a portable boundary with no test or live connection. This amends the parallel shortlist in [P00-02](../roadmap/p00-entry-conditions.md#p00-02-secure-one-payment-agreement) only. Written eligibility, real binding, customer data, settlement and public release remain separate decisions.
 
 ## Context
 
@@ -18,4 +18,10 @@
 
 A provider SDK throughout Portal would simplify initial code but couple financial records and browser behavior to vendor releases. A second wallet would duplicate P04 authority. An internal seller from day one would also require invoicing, compliance and dispute operations. A small adapter costs extra mapping and evidence storage but keeps one ledger and one place to enforce consent.
 
-Expand after 014 before enabling the reader. Keep the old fixture for unbound rows. Stop new dispatch and drain incompatible readers before switching or rolling back. Preserve routed rows, lookup, webhook history and access to old documents across restores. Never downgrade an active routed writer to a pre-route reader. Revisit the transaction boundary before adding an outbound transport. [Entry review](../roadmap/entry-review.md#real-integration) still applies.
+Expand through 016 before enabling the reader. Keep the old fixture for unbound rows. Stop new dispatch and drain incompatible readers before switching or rolling back. Preserve routed rows, lookup, webhook history and access to old documents across restores. Never downgrade an active routed writer to a pre-route reader. Revisit the transaction boundary before adding an outbound transport. [Entry review](../roadmap/entry-review.md#real-integration) still applies.
+
+## 2026-12-26 amendment · enrollment and recovery
+
+The product owner's 25 December instruction selected Dodo as the first merchant and required a replaceable interface. This supersedes only the parallel merchant shortlist. Preserve K5 purchase bounds and filing rules. The qualification agreement remains open.
+
+Apply 014 → 015 → 016 even for local orders. An unbound fixture may continue on the local service only while it has no merchant enrollment. Stop incompatible writers before enrollment. Retain the exact original configuration for old orders. A revised catalog or vault configuration requires a separately reviewed enrollment transition. Never select a fallback for a bound customer. Signed delivery evidence and an independent payment lookup must agree before posting. A discovered reference permits lookup and claim inspection only. Record conflicting observations and block further settlement. A suspended account may retain evidence for reconciliation but cannot receive entitlements or notices while inactive.

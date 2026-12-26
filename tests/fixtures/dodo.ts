@@ -15,23 +15,59 @@ const cents = new Map([
 function sku(plan: string) {
   return { month: `pdt_${plan}_month`, year: `pdt_${plan}_year` };
 }
-const intent = z.object({
+const intent = z.strictObject({
   customer: z.object({ customer_id: z.string() }),
   metadata: z.object({ portal_payment: z.uuid() }),
   billing_address: z.object({ country: z.string(), zipcode: z.string().min(2) }),
+  customer_business_name: z.string().optional(),
+  tax_id: z.string().optional(),
   minimal_address: z.literal(true),
   billing_currency: z.literal("USD"),
   product_cart: z.tuple([
     z.object({ product_id: z.string(), quantity: z.literal(1), amount: z.int().optional() }),
   ]),
-  feature_flags: z.object({
+  feature_flags: z.strictObject({
     allow_currency_selection: z.literal(false),
     allow_discount_code: z.literal(false),
+    allow_customer_editing_country: z.literal(false),
+    allow_customer_editing_name: z.literal(false),
+    allow_customer_editing_email: z.literal(false),
+    allow_customer_editing_business_name: z.literal(false),
+    allow_tax_id: z.boolean(),
+    allow_customer_editing_tax_id: z.literal(false),
+    allow_customer_editing_zipcode: z.literal(false),
   }),
   confirm: z.boolean().optional(),
   payment_method_id: z.string().optional(),
   session_expires_in_minutes: z.literal(15).optional(),
+  return_url: z.literal("https://portal.invalid/account#billing").optional(),
+  cancel_url: z.literal("https://portal.invalid/account#billing").optional(),
+  show_saved_payment_methods: z.literal(false).optional(),
 });
+
+// Standalone one-page document for the offline issuer. All offsets are byte offsets.
+function document(lines: string[]) {
+  const text = lines
+    .map((s) => `(${s.replace(/[^ -~]/g, "?").replace(/[()\\]/g, "\\$&")}) Tj T*`)
+    .join("\n");
+  const content = `BT /F1 10 Tf 40 740 Td 18 TL\n${text}\nET\n`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+  ];
+  let bytes = "%PDF-1.4\n";
+  const offsets = objects.map((object, i) => {
+    const offset = bytes.length;
+    bytes += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    return `${String(offset).padStart(10, "0")} 00000 n \n`;
+  });
+  return Buffer.from(
+    `${bytes}xref\n0 6\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${bytes.length}\n%%EOF\n`,
+  );
+}
 
 export class DodoFixture {
   readonly config: Config;
@@ -43,6 +79,10 @@ export class DodoFixture {
   submitted = false;
   wrongPreview = false;
   wrongCadence = false;
+  previewFields: Record<string, unknown> = {};
+  payoutFields: Record<string, unknown> = {};
+  pdf?: Uint8Array;
+  paymentError?: number;
   unknownEntry = false;
   lost = false;
   unavailable = false;
@@ -74,7 +114,14 @@ export class DodoFixture {
     };
   }
   adapter() {
-    return dodo(this.config, this.exchange, [this.key]);
+    return dodo(this.config, this.exchange, [this.key], (correlation) => {
+      if (
+        z.object({ portal_payment: z.uuid() }).safeParse(this.result.metadata).data
+          ?.portal_payment !== correlation
+      )
+        return;
+      return this.id;
+    });
   }
   date() {
     return new Date(this.clock()).toISOString();
@@ -85,9 +132,17 @@ export class DodoFixture {
     delivery = `msg_${crypto.randomUUID()}`,
     time = this.clock(),
   ) {
-    const body = Buffer.from(
-      JSON.stringify({ business_id: this.config.business, data, type, timestamp: this.date() }),
-    );
+    const body =
+      data instanceof Uint8Array
+        ? Buffer.from(data)
+        : Buffer.from(
+            JSON.stringify({
+              business_id: this.config.business,
+              data,
+              type,
+              timestamp: this.date(),
+            }),
+          );
     const ts = String(Math.floor(time / 1000));
     const sig = createHmac("sha256", this.key)
       .update(Buffer.concat([Buffer.from(`${delivery}.${ts}.`), body]))
@@ -137,6 +192,16 @@ export class DodoFixture {
       const [cart] = x.product_cart;
       const [, plan, freq] = cart.product_id.split("_");
       assert.equal(x.customer.customer_id, this.config.customer);
+      assert.equal(x.tax_id, this.config.recipient.taxId);
+      assert.equal(x.customer_business_name, x.tax_id ? this.config.recipient.name : undefined);
+      assert.equal(x.feature_flags.allow_tax_id, !!x.tax_id);
+      assert.deepEqual(x.billing_address, {
+        country: this.config.recipient.country,
+        zipcode: this.config.recipient.zipcode,
+      });
+      assert.equal(!!x.return_url, !x.payment_method_id);
+      assert.equal(x.return_url, x.cancel_url);
+      assert.equal(x.show_saved_payment_methods, x.payment_method_id ? undefined : false);
       assert.equal(cmd.method, "POST");
       const recurring = plan !== "funds";
       const year = freq === "year";
@@ -146,14 +211,15 @@ export class DodoFixture {
       const breakup = { subtotal: principal, tax: this.tax, total_amount: total, discount: 0 };
       if (path === "/checkouts/preview") {
         if (this.beforeStart) await this.beforeStart();
+        const next = recurring
+          ? new Date(anniversary(this.clock(), year && !this.wrongCadence ? 12 : 1)).toISOString()
+          : null;
         return json({
           billing_country: x.billing_address.country,
           currency: "USD",
           total_price: principal,
           tax_id_business_name: this.config.recipient.name,
-          next_billing_date: recurring
-            ? new Date(anniversary(this.clock(), year && !this.wrongCadence ? 12 : 1)).toISOString()
-            : null,
+          next_billing_date: next,
           total_tax: this.tax,
           is_byop: false,
           payment_method_required: true,
@@ -179,9 +245,11 @@ export class DodoFixture {
                   recurring_amount: total,
                   tax_due_now: this.tax,
                   recurring_tax: this.tax,
+                  next_billing_date: next,
                 },
               ]
             : null,
+          ...this.previewFields,
         });
       }
       assert.equal(cmd.headers["Idempotency-Key"], x.metadata.portal_payment);
@@ -266,14 +334,25 @@ export class DodoFixture {
         payment_status: this.result.status,
       });
     if (path === `/payments/${this.id}`)
-      return this.unavailable ? { ...json({}), status: 503 } : json(this.result);
+      return this.unavailable || this.paymentError
+        ? { ...json({}), status: this.paymentError ?? 503 }
+        : json(this.result);
     if (path === `/subscriptions/${String(this.sub.subscription_id)}`) return json(this.sub);
     if (path === `/invoices/payments/${this.id}`) {
       if (this.afterInvoice) await this.afterInvoice();
       return {
         status: 200,
         media: "application/pdf",
-        body: Buffer.from("%PDF-1.4\n% private fixture\n%%EOF"),
+        body:
+          this.pdf ??
+          document([
+            "PRIVATE TEST INVOICE",
+            String(this.result.invoice_id),
+            this.config.recipient.name,
+            this.config.customer,
+            this.id,
+            `USD cents ${this.result.total_amount}`,
+          ]),
       };
     }
     const details = {
@@ -309,6 +388,7 @@ export class DodoFixture {
           ...(this.unknownEntry ? [{ ...entry("dispute", -100), reference_object_id: null }] : []),
         ],
         unattributed: 0,
+        ...this.payoutFields,
       });
     }
     throw new Error("unknown operation");

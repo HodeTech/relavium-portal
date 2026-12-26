@@ -7,16 +7,16 @@ import { bodyLimit } from "hono/body-limit";
 import type postgres from "postgres";
 import { authority, codeMinutes, portal } from "./auth.ts";
 
+type Checkout = ReturnType<typeof import("../checkout/service.ts").checkout>;
+type BrowserCheckout = Pick<Checkout, "customer" | "recordDocument"> & {
+  routed?: Pick<NonNullable<Checkout["routed"]>, "scope" | "invoice"> | undefined;
+};
 export interface LocalServices {
   database: postgres.Sql;
   catalog?: (signal: AbortSignal) => Promise<unknown>;
   catalogDesk?: boolean;
   ledger?: boolean;
-  checkout?: (
-    scope: string,
-  ) =>
-    | Pick<ReturnType<typeof import("../checkout/service.ts").checkout>, "customer" | "routed">
-    | undefined;
+  checkout?: (scope: string) => BrowserCheckout | undefined;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
   // Synchronous test capture only. Never substitute network I/O here.
@@ -117,7 +117,21 @@ export function endpoint(
     const body = decodeObject(new Uint8Array(await req.arrayBuffer()));
     if (!body || typeof body !== "object") return refuse("invalid", 400);
     const headers = new Headers({ cookie: req.headers.get("cookie") ?? "", origin });
-    if (req.headers.get("accept") === "application/pdf") headers.set("accept", "application/pdf");
+    if (
+      req.headers
+        .get("accept")
+        ?.split(",")
+        .some((part) => {
+          const [type, ...params] = part
+            .toLowerCase()
+            .split(";")
+            .map((s) => s.trim());
+          if (type !== "application/pdf") return false;
+          const quality = params.find((p) => p.startsWith("q="));
+          return !quality || Number(quality.slice(2)) > 0;
+        })
+    )
+      headers.set("accept", "application/pdf");
     const mail: LocalMail[] = [];
     const intent =
       origin === portal && "action" in body && (body.action === "send" || body.action === "verify")
