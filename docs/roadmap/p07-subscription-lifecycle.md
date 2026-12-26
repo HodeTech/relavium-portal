@@ -12,6 +12,8 @@ Use [remaining value](../analysis/private/product-decisions.md#25-value-transfer
 
 **[Isolated development](entry-review.md#isolated-development).** Exercise changes, refunds, retries and renewals on test balances and a controlled clock. Hold undecided rules for P00-06 and repeat the lifecycle against approved P06 events after P00-07. No real subscriptions or funds move here.
 
+[Implementation and review evidence](p07-evidence.md) · [Private lifecycle](../reference/commerce.md#private-lifecycle) · [Recovery](../reference/data-ownership.md#subscription-recovery)
+
 ## Work and acceptance
 
 **Isolated starting point · 2026-12-27.** [PR 7 verification](p06-evidence.md#pr-7-quality-verification) at Master `f313196` rechecked [paid terms](p06-evidence.md#terms-and-funds) and [usage reservations](p04-evidence.md#pricing-and-funding). Replay `pnpm test:ledger` with the [private environment](../runbooks/development-environment.md#reproduce-locally) before using those inputs. For P07-01, compare the preview to the [approved examples](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade). Assert that previewing leaves the term, reserved usage and purchased funds unchanged. The existing [Dodo rehearsal](p06-evidence.md#dodo-protocol-rehearsal) covers the initial purchase. Supply controlled events for later renewals and refunds.

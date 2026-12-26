@@ -138,21 +138,23 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · prove mandates, default and backup behavior with P07-03 and qualify outcome delivery. |
 | [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents, protected downloads and [HodeConnect sender ownership](handoffs.md#hodemail-in-parallel). Retain the originals. |
 
-**[PR 7 quality follow-up](p06-evidence.md#pr-7-quality-verification) · 2026-12-27.** CI coverage and the Master issue recount are complete at `f313196`. The merged gate failed security and reliability. Portal engineering owns the five findings affecting those ratings. Connected acceptance remains open.
+**[PR 7 quality follow-up](p06-evidence.md#pr-7-quality-verification) · 2026-12-27.** CI coverage and the Master issue recount are complete at `f313196`. The merged gate failed security and reliability. The [maintenance review](p06-evidence.md#master-maintenance-after-pr-7) covers all 169 findings and addresses all five affecting the ratings locally. Repeat the analysis after merge. Connected acceptance remains open.
 
 ## P07
 
 **[Plan changes, renewals and refunds](p07-subscription-lifecycle.md)** · 7 tasks
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
-| [P07-02 Commit or schedule a plan change](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change) | P07-01, P06-03 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
-| [P07-03 Renew and recover a paid term](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | P07-02, P06-06 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
-| [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
-| [P07-05 Settle approved and external refunds](p07-subscription-lifecycle.md#p07-05-settle-approved-and-external-refunds) | P07-04, P07-03 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
-| [P07-06 Correct usage and issue goodwill](p07-subscription-lifecycle.md#p07-06-correct-usage-and-issue-goodwill) | P04-04, P02-05 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
-| [P07-07 Reconcile the customer lifecycle](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) | P07-05, P07-06, P05-06 | In progress | Codex · 2026-12-27 · [Isolated lifecycle](../decisions/0020-isolated-lifecycle.md). |
+**Isolated implementation complete · 7 of 7 · 2026-12-27.** [Local evidence](p07-evidence.md) on `development` through `134ae11`. Pending PR review. The [connected checks](p07-evidence.md#connected-acceptance) still apply.
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | In progress | [Complete](p07-evidence.md#paid-value-and-changes) | Portal and merchant · verify written tax, discount and rounding examples against receipts. |
+| [P07-02 Commit or schedule a plan change](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change) | P07-01, P06-03 | In progress | [Complete](p07-evidence.md#paid-value-and-changes) | Portal · qualify successful and declined plan changes and prevent processor proration. |
+| [P07-03 Renew and recover a paid term](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | P07-02, P06-06 | In progress | [Complete](p07-evidence.md#renewals) | Portal and HodeMail · verify mandates, backup outcomes, reminder v3 delivery and revocation. |
+| [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | In progress | [Complete](p07-evidence.md#refunds-and-restoration) | Portal · repeat with live grants, P06 receipts and the P08-04 support inbox. |
+| [P07-05 Settle approved and external refunds](p07-subscription-lifecycle.md#p07-05-settle-approved-and-external-refunds) | P07-04, P07-03 | In progress | [Complete](p07-evidence.md#refunds-and-restoration) | Merchant and Portal · verify original-method return, remedies and chargeback evidence. |
+| [P07-06 Correct usage and issue goodwill](p07-subscription-lifecycle.md#p07-06-correct-usage-and-issue-goodwill) | P04-04, P02-05 | In progress | [Complete](p07-evidence.md#adjustments) | Portal · qualify trusted evidence, staff revocation and recovery on the connected ledger. |
+| [P07-07 Reconcile the customer lifecycle](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) | P07-05, P07-06, P05-06 | In progress | [Complete](p07-evidence.md#period-comparison) | Operating owner · reconcile authentic processor, supplier, bank and document exports. |
 
 ## P08
 
