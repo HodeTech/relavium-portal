@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import type postgres from "postgres";
 import { z } from "zod";
 import type { DB } from "../access/common.ts";
-import { requireThat, time } from "../ledger/model.ts";
+import { requireThat, time, units } from "../ledger/model.ts";
 import { append, instant, readBook } from "../ledger/store.ts";
 import { finish, offer } from "./refunds.ts";
 import { type Context, exposure, find, save, type transactions } from "./store.ts";
@@ -47,7 +47,7 @@ async function adjust(scope: string, input: Finance, source: Adjustments, clock?
       const history = await readBook(db, scope);
       const id = `case-${t.reference}`;
       const evidence = gift ? undefined : source.verified(scope, t.reference);
-      requireThat(gift || evidence?.verifiedOvercharge === t.amountUSD);
+      requireThat(gift || (evidence && units(evidence.verifiedOvercharge) === units(t.amountUSD)));
       const command = gift
         ? {
             type: "grant",
@@ -79,7 +79,7 @@ export function staffFinance(locked: Lock, clock?: () => number) {
         : ("purchase" as const);
     });
     return locked(scope, pool, null, async (ctx) => {
-      if (t.kind === "refund" && !(await record(ctx.db, scope, input, ctx.now)))
+      if (!(await record(ctx.db, scope, input, ctx.now)) && t.kind === "refund")
         return { recorded: true };
       const r = await find(ctx, t.order),
         v = offer(ctx, r);
@@ -124,8 +124,13 @@ const instruction = z.strictObject({
 });
 export type ReturnInstruction = z.infer<typeof instruction>;
 const result = z.discriminatedUnion("state", [
-  z.strictObject({ instruction, state: z.literal("failed"), reference: z.uuid() }),
-  z.strictObject({ instruction, state: z.literal("posted"), reference: z.uuid(), posted: time }),
+  z.strictObject({ instruction, state: z.literal("failed"), reference: z.uuid().toLowerCase() }),
+  z.strictObject({
+    instruction,
+    state: z.literal("posted"),
+    reference: z.uuid().toLowerCase(),
+    posted: time,
+  }),
 ]);
 export interface LocalReturns {
   send(value: ReturnInstruction): void;
@@ -193,7 +198,7 @@ export function release(locked: Lock) {
 
 const external = z.strictObject({
   order: z.uuid(),
-  reference: z.uuid(),
+  reference: z.uuid().toLowerCase(),
   payment: z.uuid(),
   kind: z.enum(["mandatory", "provider", "duplicate", "chargeback"]),
   amount: z.int().positive(),

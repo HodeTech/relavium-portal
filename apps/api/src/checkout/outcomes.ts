@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requireThat, time } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
 import { above } from "./policy.ts";
-import { type Context, type Order, save } from "./store.ts";
+import { type Context, closeOrder, type Order, save } from "./store.ts";
 import { activated, canPost } from "./subscriptions.ts";
 
 const intent = z.strictObject({
@@ -147,6 +147,7 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},capture_serial=${captureSerial},captured=${result === "paid" ? e.captured : null}
  where scope=${scope} and id=${q.id}`);
   if (result !== "review") {
+    await closeOrder(ctx, q.id);
     if (s.reservedCrossing === q.id) s.reservedCrossing = null;
     if (result === "paid" || q.item.kind === "automatic" || q.cycle?.kind === "renewal")
       await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${q.id})`);

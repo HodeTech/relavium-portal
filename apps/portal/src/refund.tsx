@@ -76,7 +76,7 @@ export function Refund({
       : "This top-up has been used and cannot be refunded.",
   };
   const blocked = restricted || busy;
-  const wait = plan && (v.waiting || !!data.inFlight || data.dispute);
+  const wait = request && plan && (v.waiting || !!data.inFlight || data.dispute);
   return (
     <Sheet title={copy[state]} close={close} busy={busy} tr={tr} returnId="billing-history">
       <b>
@@ -96,8 +96,8 @@ export function Refund({
         <p>
           {plan
             ? tr
-              ? "Kullanım kesinleşene kadar planınız açık kalır. Son tutarı burada tekrar onaylayın."
-              : "Your plan stays active while usage settles. Return here to confirm the final amount."
+              ? "Kullanım ve ödeme kayıtları kesinleşene kadar planınız açık kalır. Son tutarı burada tekrar onaylayın."
+              : "Your plan stays active while usage or payment checks are pending. Return here to confirm the final amount."
             : tr
               ? "Ayrılan tutar serbest bırakılana kadar ödeme yapılmaz. Kısmi kullanım iadeyi engeller."
               : "Payment waits for the hold to clear. Any confirmed use rules out a refund."}

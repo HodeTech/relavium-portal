@@ -24,6 +24,7 @@ export const settings = z.strictObject({
         state: caseState,
         sequence: z.int().positive(),
         amount: z.int().nonnegative(),
+        term: z.string().optional(),
         frozen: time.optional(),
         basis: basis.optional(),
         decided: time.optional(),

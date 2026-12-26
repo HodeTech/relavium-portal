@@ -103,7 +103,10 @@ const finance = z.strictObject({
     }),
     z.strictObject({
       kind: z.literal("correction"),
-      amountUSD,
+      amountUSD: z
+        .string()
+        .regex(/^(0|[1-9]\d{0,6})\.\d{6,7}$/)
+        .refine((x) => Number(x) > 0),
       reference: uuid,
       reason: z.literal("meter-error"),
     }),

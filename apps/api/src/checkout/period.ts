@@ -3,9 +3,10 @@ import { z } from "zod";
 import { held } from "../ledger/funds.ts";
 import { replay } from "../ledger/journal.ts";
 import { exact, open, requireThat, time, units } from "../ledger/model.ts";
+import { initial, settings } from "./policy.ts";
 import { type Context, type Order, order as record } from "./store.ts";
 
-const id = z.uuid(),
+const id = z.uuid().toLowerCase(),
   amount = z.int().nonnegative();
 const rows = <T extends z.ZodType>(schema: T) => z.array(schema).max(10000);
 const period = z.strictObject({
@@ -105,7 +106,7 @@ function activation(ctx: Context, r: Order) {
 // return can post in a later period than the original collection and invoice.
 export async function compare(ctx: Context, raw: unknown) {
   const b = period.parse(raw);
-  const { scope, now, db, s } = ctx;
+  const { scope, now, db } = ctx;
   requireThat(!ctx.merchant && b.scope === scope && b.asOf <= now && b.start < b.asOf, "cutoff");
   const exceptions: { owner: string; reason: string; source: string }[] = [];
   const flag: Queue = (owner, reason, source) => exceptions.push({ owner, reason, source });
@@ -113,33 +114,49 @@ export async function compare(ctx: Context, raw: unknown) {
     sql`select sequence,body,result from metering.journal where scope=${scope} and (body::jsonb->>'at')::bigint<${b.asOf} order by sequence`,
   );
   const history = replay(Array.from(entries), scope);
-  balances({ ...ctx, history, now: b.asOf }, b, flag);
+  const [prior] = await db.execute(
+    sql`select body from checkout.settings where scope=${scope} and (body->>'effective')::bigint<${b.asOf} order by revision desc limit 1`,
+  );
+  const s = prior ? settings.parse(prior.body) : initial(b.start);
+  const snapshot = { ...ctx, history, s, now: b.asOf };
+  balances(snapshot, b, flag);
   const lines = index(b.lines, (v) => v.order),
     docs = index(b.documents, (v) => v.order);
   index(b.lines, (v) => v.payment);
+  index(
+    b.lines.filter((l) => l.reference),
+    (v) => String(v.reference),
+  );
   const orders = await db.execute(
-    sql`select * from checkout.orders where scope=${scope} order by sequence`,
+    sql`select o.*,coalesce(c.observed<${b.asOf},false) as closed
+ from checkout.orders o left join checkout.closures c using(scope,id)
+ where o.scope=${scope} and o.authorized<${b.asOf} order by o.sequence`,
   );
   let bank = 0n;
   for (const row of orders) {
     const r = record.parse(row),
       q = r.quote,
       c = s.claims[q.id];
-    if (r.authorized >= b.asOf) continue;
     const issue = (reason: string) => flag("billing", reason, q.id);
-    if (r.disputed || r.state === "review" || r.state === "pending") issue("payment");
+    // A new dispute still vetoes a historical close. Never use a later
+    // resolution to clear exposure that was open at the snapshot boundary.
+    if (r.disputed) issue("dispute");
+    if (!row.closed || r.state === "review" || r.state === "pending") {
+      issue("payment");
+      continue;
+    }
     if (
       c &&
       c.filed < b.asOf &&
       ["approved", "submitted", "failed", "pending", "filed"].includes(c.state)
     )
       issue("return");
-    if (!c && ctx.history.book.lots.get(`paid-${q.id}`)?.refunded) issue("unmatched-return");
+    if (!c && history.book.lots.get(`paid-${q.id}`)?.refunded) issue("unmatched-return");
     if (!r.captured) continue;
     const sale = r.captured >= b.start && r.captured < b.asOf;
     const refunded = c?.posted !== undefined && c.posted >= b.start && c.posted < b.asOf;
     if (!sale && !refunded) continue;
-    if (!activation(ctx, r)) issue("activation");
+    if (!activation(snapshot, r)) issue("activation");
     if (sale) {
       const d = docs.get(q.id);
       if (!d || d.captured !== r.captured || d.total !== q.total || d.principal !== q.principal)

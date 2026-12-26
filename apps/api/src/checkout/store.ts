@@ -206,12 +206,19 @@ export function transactions(
     });
   };
 }
+export async function closeOrder({ db, scope, now, merchant }: Context, id: string) {
+  if (!merchant)
+    await db.execute(
+      sql`insert into checkout.closures(scope,id,observed) values(${scope},${id},${now})`,
+    );
+}
 export async function cancelUnsent(ctx: Context, r: Order) {
   const { db, scope } = ctx;
   const id = r.quote.id;
   await db.execute(
     sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
   );
+  await closeOrder(ctx, id);
   if (r.quote.item.kind !== "automatic") return;
   const { s } = ctx;
   if (s.recharge && s.reservedCrossing === id) {

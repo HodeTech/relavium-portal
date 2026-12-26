@@ -243,9 +243,10 @@ export async function staff(
  union all select from workforce.interventions where actor=${actor} and decision=${op}`);
       if (prior.length || (used?.recorded && input.task.kind === "inspect"))
         return refuse("conflict", 409);
-      const reject = async (denied: boolean) => {
-        await db.execute(sql`insert into workforce.finance_refusals(actor,operation,kind,resource,revision,outcome)
- select ${actor},${op},${input.task.kind},${input.resource},${revision},${denied ? "denied" : "conflict"}
+      const reject = async (reason: "authority" | "assignment" | "evidence") => {
+        const denied = reason !== "evidence";
+        await db.execute(sql`insert into workforce.finance_refusals(actor,operation,kind,resource,revision,outcome,reason)
+ select ${actor},${op},${input.task.kind},${input.resource},${revision},${denied ? "denied" : "conflict"},${reason}
  where not workforce.finance_recorded(${actor},${op}) on conflict do nothing`);
         return denied ? refuse() : refuse("conflict", 409);
       };
@@ -253,20 +254,20 @@ export async function staff(
         !services.finance ||
         services.financialResource?.(input.resource) === false ||
         input.actor !== actor ||
-        input.revision !== revision
+        (input.revision !== revision && (!used?.recorded || input.task.kind === "inspect"))
       )
-        return reject(true);
+        return reject("authority");
       const permission = input.task.kind === "inspect" ? "refund" : input.task.kind;
       const [resource] =
         await db.execute(sql`select scope from workforce.resource where id=${input.resource} and
  (${owner} or exists(select from workforce.assignment a join workforce.role r on r.id=a.role
  where a.staff=${actor} and a.resource=${input.resource} and r.permissions ? ${permission}))`);
-      if (!resource) return reject(true);
+      if (!resource) return reject("assignment");
       // Keep the live policy and session locked through the scoped decision commit.
       try {
         return reply(financeReply.parse(await services.finance(String(resource.scope), input)));
       } catch {
-        return reject(false);
+        return reject("evidence");
       }
     }
     if (input.action === "resolve") {

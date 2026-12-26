@@ -3,7 +3,7 @@ import { held } from "../ledger/funds.ts";
 import { current, day, open, requireThat } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
 import { valid } from "../ledger/windows.ts";
-import type { Settings } from "./policy.ts";
+import { above, type Settings } from "./policy.ts";
 import type { Context, Order } from "./store.ts";
 import { remaining } from "./subscriptions.ts";
 
@@ -39,8 +39,11 @@ export function offer(ctx: Context, r: Order): ReturnView | undefined {
   if (item.kind === "subscription") {
     const t = current(book),
       c = s.contract;
+    // A continuous renewal keeps the original service history while the
+    // filing and settlement refer to the new payment.
+    const serviceTerm = prior?.term ?? (c?.order === id ? c.term : undefined);
     const waiting = Array.from(book.attempts.values()).some(
-      (a) => open(a) && a.term === `paid-${id}` && !a.parts.length,
+      (a) => open(a) && a.term === serviceTerm && !a.parts.length,
     );
     if (!c?.eligible || c.order !== id || t.id !== c.term || !valid(t, now))
       return prior ? { ...info, state, waiting, amount: 0, filed: prior.filed } : undefined;
@@ -87,14 +90,16 @@ export async function file(ctx: Context, op: FileCommand, r: Order, blocked: boo
     filed: prior?.filed ?? now,
     sequence: v.sequence,
   };
-  if (plan && !wait) {
+  if (plan) {
     const c = s.contract;
-    requireThat(c);
-    claim.basis = remaining(ctx.history.book, now, c.value, c.item.months);
-    claim.frozen = now;
-    await post(ctx, `pause-${id}`, { type: "pause", term: c.term, free: `review-${id}` });
-  } else if (!plan)
-    await post(ctx, `file-${id}`, { type: "file", lot: `paid-${id}`, claim: `case-${id}` });
+    requireThat(c?.order === id);
+    claim.term = c.term;
+    if (!wait) {
+      claim.basis = remaining(ctx.history.book, now, c.value, c.item.months);
+      claim.frozen = now;
+      await post(ctx, `pause-${id}`, { type: "pause", term: c.term, free: `review-${id}` });
+    }
+  } else await post(ctx, `file-${id}`, { type: "file", lot: `paid-${id}`, claim: `case-${id}` });
   s.claims[id] = claim;
   s.preview = null;
 }
@@ -145,6 +150,9 @@ export async function finish(
         });
     }
   }
+  // Crossings while paid automation was suspended are not collection authority.
+  if (item.kind === "subscription" && s.contract?.order === id && !approve)
+    s.armed = above(book, s);
   c.state = state;
   c.decided = ctx.now;
   s.preview = null;

@@ -27,7 +27,7 @@ function Desk({ user, tr, busy, refresh, row }: { row: Row } & Props) {
     new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
       style: "currency",
       currency: "USD",
-      maximumFractionDigits: 6,
+      maximumFractionDigits: 7,
     }).format(x);
   async function invoke(c: Finance) {
     const view = c.task.kind === "inspect";
@@ -159,7 +159,9 @@ function Desk({ user, tr, busy, refresh, row }: { row: Row } & Props) {
                   <input
                     name="amount"
                     required
-                    pattern="[0-9]+([.,][0-9]{1,6})?"
+                    pattern={
+                      kind === "correction" ? "[0-9]+([.,][0-9]{1,7})?" : "[0-9]+([.,][0-9]{1,6})?"
+                    }
                     inputMode="decimal"
                   />
                 </label>

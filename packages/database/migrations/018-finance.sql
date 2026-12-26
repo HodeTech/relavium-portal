@@ -17,6 +17,18 @@ BEGIN
  GRANT SELECT,INSERT ON metering.decisions TO p_account,p_receipts,p_correct,p_worker;
  GRANT INSERT ON checkout.refusals TO p_receipts;
 
+ -- Order state is mutable. Retain the local observation time for an as-of replay.
+ CREATE TABLE checkout.closures(
+  scope uuid NOT NULL, id uuid NOT NULL, observed bigint NOT NULL CHECK(observed>0),
+  PRIMARY KEY(scope,id), FOREIGN KEY(scope,id) REFERENCES checkout.orders
+ );
+ CREATE TRIGGER keep_closure BEFORE UPDATE OR DELETE OR TRUNCATE ON checkout.closures
+  FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
+ ALTER TABLE checkout.closures ENABLE ROW LEVEL SECURITY;
+ ALTER TABLE checkout.closures FORCE ROW LEVEL SECURITY;
+ CREATE POLICY scoped ON checkout.closures USING(checkout.bound(scope));
+ GRANT SELECT,INSERT ON checkout.closures TO p_account,p_receipts;
+
  CREATE TABLE checkout.exceptions(
   scope uuid NOT NULL, id uuid NOT NULL, reference uuid NOT NULL, observed bigint NOT NULL,
   body jsonb NOT NULL, PRIMARY KEY(scope,reference,id,body), FOREIGN KEY(scope,id) REFERENCES checkout.orders
@@ -31,7 +43,9 @@ BEGIN
 -- The staff writer can test uniqueness without reading any financial payload.
  CREATE TABLE workforce.finance_refusals(
   actor text NOT NULL REFERENCES workforce.principal, operation uuid NOT NULL, kind text NOT NULL,
-  resource uuid NOT NULL, revision integer NOT NULL, outcome text NOT NULL, PRIMARY KEY(actor,operation)
+  resource uuid NOT NULL, revision integer NOT NULL, outcome text NOT NULL,
+  reason text NOT NULL CHECK(reason IN ('authority','assignment','evidence')),
+  observed timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(actor,operation)
  );
  CREATE TRIGGER keep_finance_refusal BEFORE UPDATE OR DELETE OR TRUNCATE ON workforce.finance_refusals
   FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();

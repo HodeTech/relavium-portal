@@ -408,7 +408,16 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
                 {usd(r.total, tr)}
                 <small>
                   {states[r.status]}
-                  {r.refunded && (tr ? " · İade edildi" : " · Refunded")}
+                  {r.refunded && (
+                    <span>
+                      {" "}
+                      ·{" "}
+                      {r.claim && r.claim.amount < r.total
+                        ? localize(tr, "Partial refund", "Kısmi iade")
+                        : localize(tr, "Refunded", "İade edildi")}{" "}
+                      {usd(r.claim?.amount ?? r.total, tr)}
+                    </span>
+                  )}
                 </small>
               </div>
               {r.captured && r.status !== "review" && (
