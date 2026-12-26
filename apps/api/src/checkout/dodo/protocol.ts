@@ -86,9 +86,8 @@ export type Channel = ReturnType<typeof channel>;
 export class RetryRead extends Denied {}
 export function product(c: Config, q: Quote) {
   const item = q.item;
-  return item.kind === "subscription"
-    ? c.plans[item.plan][item.months === 1 ? "month" : "year"]
-    : c.topup;
+  if (item.kind !== "subscription") return c.topup;
+  return c.plans[item.plan][item.months === 1 ? "month" : "year"];
 }
 
 export function accepts(c: Config, profile: Quote["profile"]) {
@@ -242,10 +241,9 @@ const offer = z.object({
     }),
   ]),
 });
-export async function preflight(call: Channel, c: Config, p: Purchase) {
-  const { quote: q } = p;
+async function checkOffer(call: Channel, c: Config, p: Purchase) {
+  const q = p.quote;
   const recurring = q.item.kind === "subscription";
-  const body = request(c, p);
   const sku = offer.parse(await call(`/products/${p.product}`));
   requireThat(
     sku.business_id === c.business &&
@@ -273,6 +271,12 @@ export async function preflight(call: Channel, c: Config, p: Purchase) {
       "method",
     );
   }
+}
+export async function preflight(call: Channel, c: Config, p: Purchase) {
+  const { quote: q } = p;
+  const recurring = q.item.kind === "subscription";
+  const body = request(c, p);
+  await checkOffer(call, c, p);
   const x = preview.parse(await call("/checkouts/preview", body));
   const item = x.product_cart[0];
   requireThat(
@@ -296,8 +300,7 @@ export async function preflight(call: Channel, c: Config, p: Purchase) {
     });
     requireThat(
       possible &&
-        first &&
-        first.product_id === p.product &&
+        first?.product_id === p.product &&
         first.recurring_amount === q.total &&
         first.amount_due_now === q.total &&
         next === Date.parse(first.next_billing_date ?? "") &&

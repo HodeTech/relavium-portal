@@ -67,18 +67,9 @@ async function post(ctx: Context, r: Order, captured: number) {
         };
   requireThat(await append(db, scope, history, actor, key, input, now));
 }
-export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
-  const {
-    scope,
-    db,
-    history: { book },
-    now,
-    s,
-  } = ctx;
+async function recordEvidence(ctx: Context, r: Order, e: Outcome) {
+  const { scope, db, now } = ctx;
   const q = r.quote;
-  const e = outcome.parse(raw);
-  requireThat(JSON.stringify(e.intent) === JSON.stringify(instruction(r)), "match");
-  requireThat(!e.captured || (e.captured >= r.authorized && e.captured <= now), "time");
   const body = JSON.stringify(e);
   const inserted = await db.execute(
     sql`insert into checkout.evidence(scope,event,id,body) values(${scope},${e.event},${q.id},${body}::jsonb) on conflict do nothing`,
@@ -96,6 +87,16 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
     values(${scope},${e.event},${q.id},${body}::jsonb,${now}) on conflict do nothing`);
     }
   }
+  return collision;
+}
+
+export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
+  const { scope, db, now } = ctx;
+  const q = r.quote;
+  const e = outcome.parse(raw);
+  requireThat(JSON.stringify(e.intent) === JSON.stringify(instruction(r)), "match");
+  requireThat(!e.captured || (e.captured >= r.authorized && e.captured <= now), "time");
+  const collision = await recordEvidence(ctx, r, e);
   const terminal = r.state !== "pending" && r.state !== "review";
   const stale = e.serial < r.serial;
   const conflictingFinal =
@@ -115,6 +116,17 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
   // exact capture can finish after the independent usage hold closes.
   const retry = r.deferred && e.state === "paid" && e.captured === r.observed;
   if (stale && !retry) return "review";
+  return settle(ctx, r, e);
+}
+async function settle(ctx: Context, r: Order, e: Outcome) {
+  const {
+    scope,
+    db,
+    s,
+    now,
+    history: { book },
+  } = ctx;
+  const q = r.quote;
   const blocked =
     e.state === "paid" &&
     q.item.kind === "subscription" &&
@@ -156,11 +168,12 @@ export async function deliver(ctx: Context, capture: (notice: Notice) => void) {
   for (const r of rows) {
     const id = z.uuid().parse(r.id);
     const paid = r.state === "paid";
+    const recharge = paid ? "recharge-paid" : "recharge-failed";
     capture({
       key: `${scope}/${id}`,
       recipient: scope,
       language: member.language,
-      purpose: r.kind === "automatic" ? (paid ? "recharge-paid" : "recharge-failed") : "receipt",
+      purpose: r.kind === "automatic" ? recharge : "receipt",
       link: paid
         ? `https://portal.invalid/account#receipt=${id}`
         : "https://portal.invalid/account#billing",
@@ -183,7 +196,7 @@ const statement = z.strictObject({
   transfers: cents,
   payout: z.int(),
 });
-export async function reconcile(ctx: Context, r: Order, raw: unknown) {
+export function reconcile(ctx: Context, r: Order, raw: unknown) {
   const x = statement.parse(raw);
   const refunded = !!ctx.history.book.lots.get(`paid-${r.quote.id}`)?.refunded;
   return (

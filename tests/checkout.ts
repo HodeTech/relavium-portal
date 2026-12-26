@@ -235,12 +235,10 @@ async function checkDodoOffer(original: Quote) {
     method: m.method(0),
     links: {},
   };
-  assert.equal(
-    p.product,
-    item.kind === "subscription"
-      ? `pdt_${item.plan}_${item.months === 1 ? "month" : "year"}`
-      : "pdt_funds",
-  );
+  if (item.kind === "subscription") {
+    const period = item.months === 1 ? "month" : "year";
+    assert.equal(p.product, `pdt_${item.plan}_${period}`);
+  } else assert.equal(p.product, "pdt_funds");
   f.tax = original.principal / 5;
   await m.prepare(p);
   const links = await m.start(p);
@@ -256,87 +254,103 @@ async function checkDodoOffer(original: Quote) {
   f.result.tax = f.tax + 1;
   assert.equal((await m.read(purchase, proof.signal)).state, "review");
 }
+async function paymentPosts(root: postgres.Sql, scope: string, order: string) {
+  const key = `paid-${order}`;
+  const posts =
+    await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${key}`;
+  return posts.length;
+}
+
+async function checkPlan(
+  l: Lab,
+  root: postgres.Sql,
+  foreign: string,
+  plan: keyof typeof prices,
+  months: 1 | 12,
+  n: number,
+) {
+  const { scope, read, service, usage, submit } = l;
+  await assert.rejects(submit({ kind: "document", order: foreign }));
+  const item = { kind: "subscription", plan, months } as const;
+  if (n === 1) {
+    const aborted = await l.order(item);
+    l.rail.event(aborted.id, "declined", l.clock());
+    await service.poll(scope, aborted.id);
+    assert.equal((await usage.inspect(scope)).term?.plan, "Free");
+  }
+  const q = n === 1 ? await blockedCapture(l, root, item) : await l.pay(item);
+  assert.equal(
+    q.total,
+    Number([1000, 2000, 5000, 10000, 20000][Math.floor((n - 1) / 2)]) * (months === 1 ? 1 : 10),
+  );
+  await checkDodoOffer(q);
+  const book = await usage.inspect(scope);
+  assert.equal(book.term?.plan, plan);
+  assert.equal(book.term?.months, months);
+  assert.equal(book.free?.id, "start");
+  for (let i = 0; i < months; i++) {
+    const month = windows(book, anniversary(l.clock(), i)).monthly;
+    assert.equal(month.reset, anniversary(l.clock(), i + 1));
+    assert.equal(month.used, 0);
+  }
+  assert.equal(
+    windows(book, l.clock()).monthly.limit,
+    [5000000, 10000000, 25000000, 50000000, 100000000][Math.floor((n - 1) / 2)],
+  );
+  await assert.rejects(l.preview(item));
+  const second = await submit({ kind: "save" });
+  const backup = second.methods[1];
+  assert(backup && second.primary);
+  await submit({ kind: "backup", method: backup });
+  await submit({ kind: "recharge", taxBps: 0, rule });
+  const end = (await read()).renewal;
+  assert(end);
+  assert.equal(end, months === 1 ? Date.UTC(2026, 1, 28, 9) : Date.UTC(2027, 0, 31, 9));
+  if (n === 1) {
+    assert.equal(book.operations.get("active")?.plan, "Free");
+    assert.equal(book.operations.get("active")?.actual?.provider, 1);
+    assert.equal(windows(book, l.clock()).monthly.used, 0);
+  }
+  if (n === 1) await service.cancellation(scope, `paid-${q.id}`);
+  l.advance(end - l.clock());
+  if (n <= 2)
+    await l.plans.record(scope, "return", { ...term("Free", l.clock()), term: "returned" });
+  const state = await read();
+  if (n === 1) assert.equal(state.recharge, null);
+  else {
+    assert.equal(state.reason, "retry");
+    assert.equal(
+      await service.simulatedBackup(
+        scope,
+        `paid-${q.id}`,
+        second.primary,
+        "unknown",
+        state.revision,
+      ),
+      null,
+    );
+    assert.equal(
+      await service.simulatedBackup(
+        scope,
+        `paid-${q.id}`,
+        second.primary,
+        "declined",
+        state.revision,
+      ),
+      backup,
+    );
+    if (n === 2) await submit({ kind: "recharge", taxBps: 0, rule: null });
+    l.advance(3 * day);
+    assert.equal((await read()).recharge, null);
+  }
+}
 async function planMatrix(setup: Setup, foreign: string) {
   let n = 0;
   for (const plan of Object.keys(prices) as (keyof typeof prices)[]) {
     for (const months of [1, 12] as const) {
       const l = await fixture(setup, `plan${n++}`);
       try {
-        const { scope, read, service, usage, submit } = l;
-        await assert.rejects(submit({ kind: "document", order: foreign }));
-        const item = { kind: "subscription", plan, months } as const;
-        if (n === 1) {
-          const aborted = await l.order(item);
-          l.rail.event(aborted.id, "declined", l.clock());
-          await service.poll(scope, aborted.id);
-          assert.equal((await usage.inspect(scope)).term?.plan, "Free");
-        }
-        const q = n === 1 ? await blockedCapture(l, setup.root, item) : await l.pay(item);
-        assert.equal(
-          q.total,
-          Number([1000, 2000, 5000, 10000, 20000][Math.floor((n - 1) / 2)]) *
-            (months === 1 ? 1 : 10),
-        );
-        await checkDodoOffer(q);
-        const book = await usage.inspect(scope);
-        assert.equal(book.term?.plan, plan);
-        assert.equal(book.term?.months, months);
-        assert.equal(book.free?.id, "start");
-        for (let i = 0; i < months; i++) {
-          const month = windows(book, anniversary(l.clock(), i)).monthly;
-          assert.equal(month.reset, anniversary(l.clock(), i + 1));
-          assert.equal(month.used, 0);
-        }
-        assert.equal(
-          windows(book, l.clock()).monthly.limit,
-          [5000000, 10000000, 25000000, 50000000, 100000000][Math.floor((n - 1) / 2)],
-        );
-        await assert.rejects(l.preview(item));
-        const second = await submit({ kind: "save" });
-        const backup = second.methods[1];
-        assert(backup && second.primary);
-        await submit({ kind: "backup", method: backup });
-        await submit({ kind: "recharge", taxBps: 0, rule });
-        const end = (await read()).renewal;
-        assert(end);
-        assert.equal(end, months === 1 ? Date.UTC(2026, 1, 28, 9) : Date.UTC(2027, 0, 31, 9));
-        if (n === 1) {
-          assert.equal(book.operations.get("active")?.plan, "Free");
-          assert.equal(book.operations.get("active")?.actual?.provider, 1);
-          assert.equal(windows(book, l.clock()).monthly.used, 0);
-        }
-        if (n === 1) await service.cancellation(scope, `paid-${q.id}`);
-        l.advance(end - l.clock());
-        if (n <= 2)
-          await l.plans.record(scope, "return", { ...term("Free", l.clock()), term: "returned" });
-        const state = await read();
-        if (n === 1) assert.equal(state.recharge, null);
-        else {
-          assert.equal(state.reason, "retry");
-          assert.equal(
-            await service.simulatedBackup(
-              scope,
-              `paid-${q.id}`,
-              second.primary,
-              "unknown",
-              state.revision,
-            ),
-            null,
-          );
-          assert.equal(
-            await service.simulatedBackup(
-              scope,
-              `paid-${q.id}`,
-              second.primary,
-              "declined",
-              state.revision,
-            ),
-            backup,
-          );
-          if (n === 2) await submit({ kind: "recharge", taxBps: 0, rule: null });
-          l.advance(3 * day);
-          assert.equal((await read()).recharge, null);
-        }
+        await checkPlan(l, setup.root, foreign, plan, months, n);
       } finally {
         await l.close();
       }
@@ -789,9 +803,7 @@ async function restoredMerchant(root: Setup["root"], connect: Setup["connect"]) 
     await session(root, "cold", "cold-restored");
     assert((await service.routed.invoice("cold-restored", order)).length > 0);
     assert.equal(m.creates, 0);
-    const posts =
-      await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${`paid-${order}`}`;
-    assert.equal(posts.length, 1);
+    assert.equal(await paymentPosts(root, scope, order), 1);
   } finally {
     await Promise.all([a.end(), r.end()]);
   }
@@ -850,6 +862,16 @@ export async function beforeCheckoutGuards({ root, seed, connect, cache }: Setup
   const conflict = { ...rail.event(id, "paid", at, 2), event: unknown.event };
   await root`insert into checkout.orders(scope,id,sequence,payment,quote,state,authorized,observed,serial)
     values(${scope},${id},3,${payment},${root.json(q)},'review',${at},${at},2)`;
+  // A new order defaults to pending and cannot coexist with this review.
+  await assert.rejects(
+    root`insert into checkout.orders(scope,id,sequence,payment,quote,authorized)
+         values(${scope},gen_random_uuid(),4,gen_random_uuid(),${root.json(q)},${at})`,
+    /checkout_open/,
+  );
+  await assert.rejects(
+    root`update checkout.orders set state='invalid' where scope=${scope}`,
+    /orders_state_check/,
+  );
   await root`insert into checkout.evidence values(${scope},${unknown.event},${id},${root.json(unknown)})`;
   await root`insert into checkout.conflicts values(${scope},${unknown.event},${id},${root.json(conflict)},${at})`;
   await session(root, "priorreader", "priorreader-web");
@@ -862,6 +884,11 @@ export async function beforeCheckoutGuards({ root, seed, connect, cache }: Setup
         "private",
       );
       await assert.rejects(insertLegacy("new_record"), /delivery_shape/);
+      await assert.rejects(
+        root`insert into checkout.delivery_conflicts(scope,issuer,delivery,fingerprint,signal,observed)
+             values(${stub},'prior_stub','new_record','private','{}',1)`,
+        /delivery_conflicts_fingerprint_check/,
+      );
       const view = await svc.customer("priorreader-web", {
         scope,
         action: "checkout",
@@ -875,12 +902,7 @@ export async function beforeCheckoutGuards({ root, seed, connect, cache }: Setup
       assert.equal(view.dispute, true);
       rail.event(id, "paid", at, 3);
       assert.equal(await svc.poll(scope, id), "review");
-      assert.equal(
-        (
-          await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${`paid-${id}`}`
-        ).length,
-        0,
-      );
+      assert.equal(await paymentPosts(root, scope, id), 0);
     } finally {
       await Promise.all([a.end(), r.end()]);
     }
@@ -1020,9 +1042,7 @@ export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "
     });
     assert.equal(doc.document?.quote.total, 20000);
     assert.equal(doc.reason, "disabled");
-    const postings =
-      await root`select from metering.journal where scope=${scope} and body::jsonb->>'id'=${`paid-${id}`}`;
-    assert.equal(postings.length, 1);
+    assert.equal(await paymentPosts(root, scope, id), 1);
     assert(rail.notices.has(`${scope}/${id}`));
     await assert.rejects(r`update checkout.notices set delivered=true where scope=${scope}`);
     await assert.rejects(r`insert into checkout.orders select * from checkout.orders limit 0`);
@@ -1620,13 +1640,14 @@ async function merchantSuite(setup: Setup) {
   );
 }
 
+function unsupported(): never {
+  throw new Error("unsupported");
+}
+
 // Minimal second issuer to prove the posting path needs no Dodo data types.
 // This fixture only sells one item. There is no merchant switch in customer input.
 async function otherSeller(setup: Setup) {
   const sent = new Set<string>();
-  function unsupported(): never {
-    throw new Error("unsupported");
-  }
   const desk = await fixture(setup, "alternative", (scope) => ({
     scope,
     issuer: "other_private",

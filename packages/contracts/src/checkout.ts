@@ -81,8 +81,9 @@ export const quote = o({
 export type Quote = z.infer<typeof quote>;
 // Exact basis in 1/10000 cent. Round collection once, retaining the signed delta.
 export function charge(item: z.infer<typeof orderItem>, taxBps: number) {
-  const principal =
-    item.kind === "subscription" ? prices[item.plan] * (item.months === 12 ? 10 : 1) : item.cents;
+  let principal: number;
+  if (item.kind === "subscription") principal = prices[item.plan] * (item.months === 12 ? 10 : 1);
+  else principal = item.cents;
   const raw = principal * (10000 + taxBps);
   if (!Number.isSafeInteger(raw) || raw < 0) throw new Error("precision");
   const floor = Math.floor(raw / 10000),

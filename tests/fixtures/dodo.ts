@@ -5,6 +5,10 @@ import { dodo } from "../../apps/api/src/checkout/dodo/index.ts";
 import type { Config, Exchange } from "../../apps/api/src/checkout/dodo/protocol.ts";
 import { anniversary } from "../../apps/api/src/ledger/windows.ts";
 
+function json(body: unknown) {
+  return { status: 200, media: "application/json", body };
+}
+type Request = Parameters<Exchange>[0];
 const cents = new Map([
   ["One", 1000],
   ["Plus", 2000],
@@ -47,8 +51,9 @@ const intent = z.strictObject({
 
 // Standalone one-page document for the offline issuer. All offsets are byte offsets.
 function document(lines: string[]) {
+  const pdfEscape = String.raw`\$&`;
   const text = lines
-    .map((s) => `(${s.replace(/[^ -~]/g, "?").replace(/[()\\]/g, "\\$&")}) Tj T*`)
+    .map((s) => `(${s.replace(/[^ -~]/g, "?").replace(/[()\\]/g, pdfEscape)}) Tj T*`)
     .join("\n");
   const content = `BT /F1 10 Tf 40 740 Td 18 TL\n${text}\nET\n`;
   const objects = [
@@ -168,183 +173,176 @@ export class DodoFixture {
     this.result.status = status;
     return this.send({ ...this.result, payload_type: "Payment" }, `payment.${status}`);
   }
-  exchange: Exchange = async (cmd) => {
-    this.calls.push(cmd);
-    const { path, body } = cmd;
-    const json = (body: unknown) => ({ status: 200, media: "application/json", body });
-    if (path.startsWith("/products/")) {
-      const product = path.slice("/products/".length);
-      const [, plan, freq] = product.split("_");
-      const year = freq === "year";
-      return json({
-        product_id: product,
-        business_id: this.config.business,
-        brand_id: this.config.brand,
-        is_recurring: !!freq,
-        license_key_enabled: false,
-        entitlements: [],
-        credit_entitlements: [],
-        price: freq
-          ? {
-              type: "recurring_price",
-              price: (cents.get(plan ?? "") ?? 0) * (year ? 10 : 1),
-              currency: "USD",
-              payment_frequency_count: 1,
-              payment_frequency_interval: year ? "Year" : "Month",
-            }
-          : { type: "one_time_price", pay_what_you_want: true, price: 500, currency: "USD" },
-      });
-    }
-    if (path === "/checkouts/preview" || path === "/checkouts") {
-      const x = intent.parse(body);
-      const [cart] = x.product_cart;
-      const [, plan, freq] = cart.product_id.split("_");
-      assert.equal(x.customer.customer_id, this.config.customer);
-      assert.equal(x.tax_id, this.config.recipient.taxId);
-      assert.equal(x.customer_business_name, x.tax_id ? this.config.recipient.name : undefined);
-      assert.equal(x.feature_flags.allow_tax_id, !!x.tax_id);
-      assert.deepEqual(x.billing_address, {
-        country: this.config.recipient.country,
-        zipcode: this.config.recipient.zipcode,
-      });
-      assert.equal(!!x.return_url, !x.payment_method_id);
-      assert.equal(x.return_url, x.cancel_url);
-      assert.equal(x.show_saved_payment_methods, x.payment_method_id ? undefined : false);
-      assert.equal(cmd.method, "POST");
-      const recurring = plan !== "funds";
-      const year = freq === "year";
-      const principal = recurring ? (cents.get(plan ?? "") ?? 0) * (year ? 10 : 1) : cart.amount;
-      assert(principal);
-      const total = principal + this.tax;
-      const breakup = { subtotal: principal, tax: this.tax, total_amount: total, discount: 0 };
-      if (path === "/checkouts/preview") {
-        if (this.beforeStart) await this.beforeStart();
-        const next = recurring
-          ? new Date(anniversary(this.clock(), year && !this.wrongCadence ? 12 : 1)).toISOString()
-          : null;
-        return json({
-          billing_country: x.billing_address.country,
+  private product(path: string) {
+    const product = path.slice("/products/".length);
+    const [, plan, freq] = product.split("_");
+    const year = freq === "year";
+    return json({
+      product_id: product,
+      business_id: this.config.business,
+      brand_id: this.config.brand,
+      is_recurring: !!freq,
+      license_key_enabled: false,
+      entitlements: [],
+      credit_entitlements: [],
+      price: freq
+        ? {
+            type: "recurring_price",
+            price: (cents.get(plan ?? "") ?? 0) * (year ? 10 : 1),
+            currency: "USD",
+            payment_frequency_count: 1,
+            payment_frequency_interval: year ? "Year" : "Month",
+          }
+        : { type: "one_time_price", pay_what_you_want: true, price: 500, currency: "USD" },
+    });
+  }
+  private checkout(cmd: Request) {
+    const x = intent.parse(cmd.body);
+    const [cart] = x.product_cart;
+    const [, plan, freq] = cart.product_id.split("_");
+    assert.equal(x.customer.customer_id, this.config.customer);
+    assert.equal(x.tax_id, this.config.recipient.taxId);
+    assert.equal(x.customer_business_name, x.tax_id ? this.config.recipient.name : undefined);
+    assert.equal(x.feature_flags.allow_tax_id, !!x.tax_id);
+    assert.deepEqual(x.billing_address, {
+      country: this.config.recipient.country,
+      zipcode: this.config.recipient.zipcode,
+    });
+    assert.equal(!!x.return_url, !x.payment_method_id);
+    assert.equal(x.return_url, x.cancel_url);
+    assert.equal(x.show_saved_payment_methods, x.payment_method_id ? undefined : false);
+    assert.equal(cmd.method, "POST");
+    const recurring = plan !== "funds";
+    const year = freq === "year";
+    const multiplier = year ? 10 : 1;
+    const principal = recurring ? (cents.get(plan ?? "") ?? 0) * multiplier : cart.amount;
+    assert(principal);
+    const total = principal + this.tax;
+    return { x, cart, year, recurring, principal, total };
+  }
+  private async preview(cmd: Request) {
+    const { x, cart, year, recurring, principal, total } = this.checkout(cmd);
+    const breakup = { subtotal: principal, tax: this.tax, total_amount: total, discount: 0 };
+    if (this.beforeStart) await this.beforeStart();
+    const months = year && !this.wrongCadence ? 12 : 1;
+    const next = recurring ? new Date(anniversary(this.clock(), months)).toISOString() : null;
+    return json({
+      billing_country: x.billing_address.country,
+      currency: "USD",
+      total_price: principal,
+      tax_id_business_name: this.config.recipient.name,
+      next_billing_date: next,
+      total_tax: this.tax,
+      is_byop: false,
+      payment_method_required: true,
+      product_cart: [
+        {
+          ...cart,
           currency: "USD",
-          total_price: principal,
-          tax_id_business_name: this.config.recipient.name,
-          next_billing_date: next,
-          total_tax: this.tax,
-          is_byop: false,
-          payment_method_required: true,
-          product_cart: [
+          og_currency: "USD",
+          tax_inclusive: false,
+          is_subscription: recurring,
+          is_usage_based: false,
+          meters: [],
+          credit_entitlements: [],
+        },
+      ],
+      current_breakup: { ...breakup, total_amount: this.wrongPreview ? total + 1 : total },
+      recurring_breakup: recurring ? breakup : null,
+      subscriptions: recurring
+        ? [
             {
-              ...cart,
-              currency: "USD",
-              og_currency: "USD",
-              tax_inclusive: false,
-              is_subscription: recurring,
-              is_usage_based: false,
-              meters: [],
-              credit_entitlements: [],
+              product_id: cart.product_id,
+              amount_due_now: total,
+              recurring_amount: total,
+              tax_due_now: this.tax,
+              recurring_tax: this.tax,
+              next_billing_date: next,
             },
-          ],
-          current_breakup: { ...breakup, total_amount: this.wrongPreview ? total + 1 : total },
-          recurring_breakup: recurring ? breakup : null,
-          subscriptions: recurring
-            ? [
-                {
-                  product_id: cart.product_id,
-                  amount_due_now: total,
-                  recurring_amount: total,
-                  tax_due_now: this.tax,
-                  recurring_tax: this.tax,
-                  next_billing_date: next,
-                },
-              ]
-            : null,
-          ...this.previewFields,
-        });
-      }
-      assert.equal(cmd.headers["Idempotency-Key"], x.metadata.portal_payment);
-      assert.equal(!!x.payment_method_id, !!x.confirm);
-      assert.equal(x.session_expires_in_minutes, x.confirm ? undefined : 15);
-      if (this.id)
-        this.prior.set(
-          this.id,
-          structuredClone({
-            result: this.result,
-            sub: this.sub,
-            session: this.session,
-            recipient: this.config.recipient.name,
-          }),
-        );
-      this.creates++;
-      this.id = `pay_${crypto.randomUUID()}`;
-      this.session = `cks_${crypto.randomUUID()}`;
-      const sub = recurring ? `sub_${this.id}` : null;
-      const ends = new Date(anniversary(this.clock(), year ? 12 : 1)).toISOString();
-      this.sub = {
-        subscription_id: sub,
-        product_id: cart.product_id,
-        customer: x.customer,
-        brand_id: this.config.brand,
-        status: "active",
-        currency: "USD",
-        quantity: 1,
-        payment_frequency_count: 1,
-        payment_frequency_interval: year ? "Year" : "Month",
-        recurring_pre_tax_amount: principal,
-        on_demand: false,
-        tax_inclusive: false,
-        trial_period_days: 0,
-        next_billing_date: ends,
-        payment_method_id: x.payment_method_id ?? (recurring ? `pm_${this.id}` : undefined),
-        cancel_at_next_billing_date: false,
-        addons: [],
-        meters: [],
-        credit_entitlement_cart: [],
-      };
-      this.result = {
-        payment_id: this.id,
-        business_id: this.config.business,
-        brand_id: this.config.brand,
-        checkout_session_id: this.session,
-        metadata: x.metadata,
-        created_at: this.date(),
-        customer: x.customer,
-        billing: x.billing_address,
-        currency: "USD",
-        total_amount: total,
-        tax: this.tax,
-        invoice_id: `inv_${this.id}`,
-        payment_method_id: x.payment_method_id ?? (recurring ? `pm_${this.id}` : undefined),
-        charge_type: recurring ? "new" : null,
-        subscription_id: sub,
-        subscription_ids: sub ? [sub] : [],
-        service_periods: sub
-          ? [{ starts_at: this.date(), ends_at: ends, subscription_id: sub, proration_factor: "1" }]
-          : [],
-        retry_attempt: 0,
-        includes_usage: false,
-        is_multi_subscription: false,
-        is_update_payment_method: false,
-        product_cart: sub ? null : [cart],
-        refunds: [],
-        disputes: [],
-        status: "processing",
-      };
-      if (this.lost) throw new Error("interrupted");
-      return json({
-        session_id: this.session,
-        ...(x.confirm
-          ? { payment_id: this.id }
-          : { checkout_url: `https://checkout.invalid/${this.session}` }),
-      });
-    }
-    assert.equal(cmd.method, "GET");
-    if (path === `/customers/${this.config.customer}/payment-methods`)
-      return json({
-        items: this.config.grants.filter(Boolean).map((payment_method_id) => ({
-          payment_method_id,
-          vault_stored: true,
-          recurring_enabled: this.method,
-        })),
-      });
+          ]
+        : null,
+      ...this.previewFields,
+    });
+  }
+  private start(cmd: Request) {
+    const { x, cart, year, recurring, principal, total } = this.checkout(cmd);
+    assert.equal(cmd.headers["Idempotency-Key"], x.metadata.portal_payment);
+    assert.equal(!!x.payment_method_id, !!x.confirm);
+    assert.equal(x.session_expires_in_minutes, x.confirm ? undefined : 15);
+    if (this.id)
+      this.prior.set(
+        this.id,
+        structuredClone({
+          result: this.result,
+          sub: this.sub,
+          session: this.session,
+          recipient: this.config.recipient.name,
+        }),
+      );
+    this.creates++;
+    this.id = `pay_${crypto.randomUUID()}`;
+    this.session = `cks_${crypto.randomUUID()}`;
+    const sub = recurring ? `sub_${this.id}` : null;
+    const ends = new Date(anniversary(this.clock(), year ? 12 : 1)).toISOString();
+    this.sub = {
+      subscription_id: sub,
+      product_id: cart.product_id,
+      customer: x.customer,
+      brand_id: this.config.brand,
+      status: "active",
+      currency: "USD",
+      quantity: 1,
+      payment_frequency_count: 1,
+      payment_frequency_interval: year ? "Year" : "Month",
+      recurring_pre_tax_amount: principal,
+      on_demand: false,
+      tax_inclusive: false,
+      trial_period_days: 0,
+      next_billing_date: ends,
+      payment_method_id: x.payment_method_id ?? (recurring ? `pm_${this.id}` : undefined),
+      cancel_at_next_billing_date: false,
+      addons: [],
+      meters: [],
+      credit_entitlement_cart: [],
+    };
+    this.result = {
+      payment_id: this.id,
+      business_id: this.config.business,
+      brand_id: this.config.brand,
+      checkout_session_id: this.session,
+      metadata: x.metadata,
+      created_at: this.date(),
+      customer: x.customer,
+      billing: x.billing_address,
+      currency: "USD",
+      total_amount: total,
+      tax: this.tax,
+      invoice_id: `inv_${this.id}`,
+      payment_method_id: x.payment_method_id ?? (recurring ? `pm_${this.id}` : undefined),
+      charge_type: recurring ? "new" : null,
+      subscription_id: sub,
+      subscription_ids: sub ? [sub] : [],
+      service_periods: sub
+        ? [{ starts_at: this.date(), ends_at: ends, subscription_id: sub, proration_factor: "1" }]
+        : [],
+      retry_attempt: 0,
+      includes_usage: false,
+      is_multi_subscription: false,
+      is_update_payment_method: false,
+      product_cart: sub ? null : [cart],
+      refunds: [],
+      disputes: [],
+      status: "processing",
+    };
+    if (this.lost) throw new Error("interrupted");
+    return json({
+      session_id: this.session,
+      ...(x.confirm
+        ? { payment_id: this.id }
+        : { checkout_url: `https://checkout.invalid/${this.session}` }),
+    });
+  }
+  private lookup(path: string) {
     for (const [id, record] of this.prior) {
       if (path === `/payments/${id}`) return json(record.result);
       if (path === `/subscriptions/${record.sub.subscription_id}`) return json(record.sub);
@@ -362,26 +360,27 @@ export class DodoFixture {
         ? { ...json({}), status: this.paymentError ?? 503 }
         : json(this.result);
     if (path === `/subscriptions/${String(this.sub.subscription_id)}`) return json(this.sub);
-    const invoice = path.match(/^\/invoices\/payments\/([\w-]+)$/)?.[1];
-    if (invoice && (invoice === this.id || this.prior.has(invoice))) {
-      const record = this.prior.get(invoice);
-      const result = record?.result ?? this.result;
-      if (this.afterInvoice) await this.afterInvoice();
-      return {
-        status: 200,
-        media: "application/pdf",
-        body:
-          this.pdf ??
-          document([
-            "PRIVATE TEST INVOICE",
-            String(result.invoice_id),
-            record?.recipient ?? this.config.recipient.name,
-            this.config.customer,
-            invoice,
-            `USD cents ${result.total_amount}`,
-          ]),
-      };
-    }
+  }
+  private async invoice(invoice: string) {
+    const record = this.prior.get(invoice);
+    const result = record?.result ?? this.result;
+    if (this.afterInvoice) await this.afterInvoice();
+    return {
+      status: 200,
+      media: "application/pdf",
+      body:
+        this.pdf ??
+        document([
+          "PRIVATE TEST INVOICE",
+          String(result.invoice_id),
+          record?.recipient ?? this.config.recipient.name,
+          this.config.customer,
+          invoice,
+          `USD cents ${result.total_amount}`,
+        ]),
+    };
+  }
+  private report(path: string) {
     const details = {
       business_id: this.config.business,
       brand_id: this.config.brand,
@@ -419,5 +418,27 @@ export class DodoFixture {
       });
     }
     throw new Error("unknown operation");
+  }
+  exchange: Exchange = async (cmd) => {
+    this.calls.push(cmd);
+    const { path } = cmd;
+    if (path.startsWith("/products/")) return this.product(path);
+    if (path === "/checkouts/preview") return this.preview(cmd);
+    if (path === "/checkouts") return this.start(cmd);
+    assert.equal(cmd.method, "GET");
+    if (path === `/customers/${this.config.customer}/payment-methods`)
+      return json({
+        items: this.config.grants.filter(Boolean).map((payment_method_id) => ({
+          payment_method_id,
+          vault_stored: true,
+          recurring_enabled: this.method,
+        })),
+      });
+
+    const record = this.lookup(path);
+    if (record) return record;
+    const invoice = /^\/invoices\/payments\/([\w-]+)$/.exec(path)?.[1];
+    if (invoice && (invoice === this.id || this.prior.has(invoice))) return this.invoice(invoice);
+    return this.report(path);
   };
 }

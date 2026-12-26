@@ -81,6 +81,56 @@ export async function save(ctx: Context, c?: CheckoutAction) {
   await db.execute(sql`insert into checkout.settings(scope,revision,body,actor,operation,intent)
  values(${scope},${s.revision},${JSON.stringify(s)}::jsonb,${c ? ctx.member.principal : actor},${c?.operation ?? null},${c ? auditIntent(c) : null}::jsonb)`);
 }
+function rebuildTerm({ history: { book }, s, now }: Context) {
+  // Rebuild from journal replay, including renewals and time restored by F14.
+  if (book.lastPaid && !book.paused) {
+    const t = book.lastPaid;
+    const end = anniversary(t.anchor, t.months) + t.paused;
+    if (
+      s.paidTerm ||
+      end > s.effective ||
+      (s.cancelled !== t.id && now < end + 3 * day) ||
+      current(book).plan !== "Free"
+    )
+      s.paidTerm = { id: t.id, end };
+  }
+}
+async function maintain(ctx: Context) {
+  const { s, now, member, history } = ctx;
+  const { book } = history;
+  rebuildTerm(ctx);
+  const refunded = new Set<string>();
+  for (const e of history.prior.values())
+    if (
+      e.input.type === "purchase" &&
+      e.input.source === "automatic" &&
+      book.lots.get(e.input.lot)?.refunded
+    )
+      refunded.add(e.input.lot);
+  const refunds = refunded.size;
+  const { ended } = lifecycle(book, s, now);
+  const retire = ended && current(book).plan === "Free" && s.paidTerm !== null;
+  if (retire) s.paidTerm = null;
+  const reset = s.epoch !== member.epoch;
+  const taxChanged = !!s.recharge && s.approvedTax !== null && s.approvedTax !== ctx.prices.taxBps;
+  const disable = reset || refunds > s.refunds || (s.recharge && ended);
+  if (retire || disable || taxChanged) {
+    if (reset) {
+      s.epoch = member.epoch;
+      s.backup = null;
+    }
+    if (disable) {
+      s.recharge = null;
+      s.reapprove = false;
+      s.reservedCrossing = null;
+      s.armed = false;
+    }
+    s.approvedTax = null;
+    s.preview = null;
+    s.refunds = refunds;
+    await save(ctx);
+  }
+}
 export function transactions(
   account: postgres.Sql,
   receipts: postgres.Sql,
@@ -97,7 +147,7 @@ export function transactions(
     mode: "maintain" | "compare" | "inbox" = "maintain",
   ) {
     scope = z.uuid().toLowerCase().parse(scope);
-    return pools[action].transaction(async (db) => {
+    return await pools[action].transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
       const [auth] = await db.execute(
@@ -130,50 +180,7 @@ export function transactions(
       };
       await binding(ctx, merchant);
       if (mode !== "maintain") return work(ctx);
-      // Rebuild from journal replay, including renewals and time restored by F14.
-      if (book.lastPaid && !book.paused) {
-        const t = book.lastPaid;
-        const end = anniversary(t.anchor, t.months) + t.paused;
-        if (
-          s.paidTerm ||
-          end > s.effective ||
-          (s.cancelled !== t.id && now < end + 3 * day) ||
-          current(book).plan !== "Free"
-        )
-          s.paidTerm = { id: t.id, end };
-      }
-      const refunded = new Set<string>();
-      for (const e of history.prior.values())
-        if (
-          e.input.type === "purchase" &&
-          e.input.source === "automatic" &&
-          book.lots.get(e.input.lot)?.refunded
-        )
-          refunded.add(e.input.lot);
-      const refunds = refunded.size;
-      const { ended } = lifecycle(book, s, now);
-      const retire = ended && current(book).plan === "Free" && s.paidTerm !== null;
-      if (retire) s.paidTerm = null;
-      const reset = s.epoch !== member.epoch;
-      const taxChanged =
-        !!s.recharge && s.approvedTax !== null && s.approvedTax !== ctx.prices.taxBps;
-      const disable = reset || refunds > s.refunds || (s.recharge && ended);
-      if (retire || disable || taxChanged) {
-        if (reset) {
-          s.epoch = member.epoch;
-          s.backup = null;
-        }
-        if (disable) {
-          s.recharge = null;
-          s.reapprove = false;
-          s.reservedCrossing = null;
-          s.armed = false;
-        }
-        s.approvedTax = null;
-        s.preview = null;
-        s.refunds = refunds;
-        await save(ctx);
-      }
+      await maintain(ctx);
       // Expiry is safe only before the durable dispatch claim. A later
       // claimant sees the cancellation under this same membership lock.
       const [unclaimed] = await db.execute(sql`select * from checkout.orders where scope=${scope}

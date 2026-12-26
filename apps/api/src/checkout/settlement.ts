@@ -13,8 +13,13 @@ import {
   signal,
 } from "./merchant.ts";
 import { applyOutcome, instruction } from "./outcomes.ts";
-import { find, type transactions } from "./store.ts";
+import { type Context, find, type transactions } from "./store.ts";
 
+async function joinedDelivery(ctx: Context, id: string, join: boolean) {
+  const joined = await evidence(ctx, id);
+  if (joined === "conflict" || joined?.signal.kind === "review") return dispute(ctx, id);
+  if (joined && join) return "linked";
+}
 export function merchantOperations(m: Merchant, locked: ReturnType<typeof transactions>) {
   async function poll(scope: string, id: string, join = true): Promise<string> {
     requireThat(scope.toLowerCase() === m.scope, "owner");
@@ -47,9 +52,8 @@ export function merchantOperations(m: Merchant, locked: ReturnType<typeof transa
         if (!(await remember(ctx, m, id, result.links)) || result.state === "review")
           return dispute(ctx, id);
         if (!proof && result.links.payment) {
-          const joined = await evidence(ctx, id);
-          if (joined === "conflict" || joined?.signal.kind === "review") return dispute(ctx, id);
-          if (joined && join) return "linked";
+          const status = await joinedDelivery(ctx, id, join);
+          if (status) return status;
         }
         if (!proof || result.state === "pending") return r.state;
         if (proof.signal.at < Math.floor(r.authorized / 1000) * 1000) return dispute(ctx, id);

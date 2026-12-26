@@ -1,5 +1,8 @@
 DO $migration$
-DECLARE t text;
+DECLARE
+ t text;
+ open_states CONSTANT text[] := ARRAY['pending','review'];
+ closed_states CONSTANT text[] := ARRAY['declined','paid','cancelled'];
 BEGIN
 SET LOCAL lock_timeout='2s';
 SET LOCAL search_path=pg_catalog,pg_temp;
@@ -45,10 +48,13 @@ CREATE TABLE checkout.orders (
  payment uuid NOT NULL,quote jsonb NOT NULL,state text NOT NULL DEFAULT 'pending',
  deferred boolean NOT NULL DEFAULT false, authorized bigint NOT NULL, observed bigint, captured bigint, serial integer NOT NULL DEFAULT 0, disputed boolean NOT NULL DEFAULT false,
  PRIMARY KEY(scope,id), UNIQUE(scope,payment), UNIQUE(scope,sequence),
- CHECK (state IN ('pending','review','declined','paid','cancelled')),
  CHECK ((state='paid')=(captured IS NOT NULL))
 );
-CREATE UNIQUE INDEX checkout_open ON checkout.orders(scope) WHERE state IN ('pending','review');
+-- The same open states must be valid and exclude a second checkout.
+EXECUTE format('ALTER TABLE checkout.orders ADD CONSTRAINT orders_state_check CHECK (state = ANY(%L::text[]))',
+               open_states || closed_states);
+EXECUTE format('CREATE UNIQUE INDEX checkout_open ON checkout.orders(scope) WHERE state = ANY(%L::text[])',
+               open_states);
 CREATE INDEX checkout_month ON checkout.orders(scope,captured) WHERE state='paid';
 CREATE TABLE checkout.evidence (
  scope uuid NOT NULL, event uuid NOT NULL, id uuid NOT NULL, body jsonb NOT NULL,

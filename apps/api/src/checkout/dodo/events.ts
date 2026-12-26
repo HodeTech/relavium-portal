@@ -68,6 +68,51 @@ const statuses = new Map([
   ["cancelled", "cancelled"],
 ] as const);
 
+function paymentNotification(
+  msg: z.infer<typeof message>,
+  base: Pick<Notification, "delivery" | "fingerprint" | "customer">,
+  at: number,
+): Notification {
+  const data = charge.parse(msg.data);
+  const status = z.enum(["succeeded", "failed", "cancelled"]).parse(data.status);
+  requireThat(msg.type === `payment.${status}`, "event");
+  const kind = statuses.get(status);
+  requireThat(kind);
+  const correlation = data.metadata?.portal_payment;
+  const item = data.product_cart?.[0];
+  const ids = data.subscription_ids,
+    periods = data.service_periods;
+  const period = periods?.[0];
+  const consistent =
+    initial.safeParse(msg.data).success &&
+    (!ids ||
+      (ids.length === (data.subscription_id ? 1 : 0) &&
+        ids[0] === (data.subscription_id ?? undefined))) &&
+    (!periods ||
+      (periods.length <= 1 &&
+        (!period ||
+          (period.subscription_id === data.subscription_id && period.proration_factor === "1"))));
+  const details = {
+    country: data.billing?.country,
+    recurring: data.charge_type === undefined ? undefined : data.charge_type === "new",
+    period: period
+      ? ([Date.parse(period.starts_at), Date.parse(period.ends_at)] as [number, number])
+      : undefined,
+    currency: data.currency,
+    total: data.total_amount,
+    tax: data.tax === null ? 0 : data.tax,
+    session: data.checkout_session_id ?? undefined,
+    product: item?.product_id,
+    amount: item?.amount ?? undefined,
+    method: data.payment_method_id ?? undefined,
+    subscription: data.subscription_id ?? undefined,
+  };
+  return {
+    ...base,
+    ...(correlation ? { correlation } : {}),
+    signal: { payment: data.payment_id, kind: consistent ? kind : "review", at, details },
+  };
+}
 export function verifier(business: string, brand: string, keys: readonly Uint8Array[]) {
   // Keys are decoded bytes supplied by the private harness. No secret lookup.
   requireThat(
@@ -119,46 +164,7 @@ export function verifier(business: string, brand: string, keys: readonly Uint8Ar
     );
     const base = { delivery, fingerprint, ...(customer ? { customer: customer.customer_id } : {}) };
     if (msg.type.startsWith("payment.")) {
-      const data = charge.parse(msg.data);
-      const status = z.enum(["succeeded", "failed", "cancelled"]).parse(data.status);
-      requireThat(msg.type === `payment.${status}`, "event");
-      const kind = statuses.get(status);
-      requireThat(kind);
-      const correlation = data.metadata?.portal_payment;
-      const item = data.product_cart?.[0];
-      const ids = data.subscription_ids,
-        periods = data.service_periods;
-      const period = periods?.[0];
-      const consistent =
-        initial.safeParse(msg.data).success &&
-        (!ids ||
-          (ids.length === (data.subscription_id ? 1 : 0) &&
-            ids[0] === (data.subscription_id ?? undefined))) &&
-        (!periods ||
-          (periods.length <= 1 &&
-            (!period ||
-              (period.subscription_id === data.subscription_id &&
-                period.proration_factor === "1"))));
-      const details = {
-        country: data.billing?.country,
-        recurring: data.charge_type === undefined ? undefined : data.charge_type === "new",
-        period: period
-          ? ([Date.parse(period.starts_at), Date.parse(period.ends_at)] as [number, number])
-          : undefined,
-        currency: data.currency,
-        total: data.total_amount,
-        tax: data.tax === null ? 0 : data.tax,
-        session: data.checkout_session_id ?? undefined,
-        product: item?.product_id,
-        amount: item?.amount ?? undefined,
-        method: data.payment_method_id ?? undefined,
-        subscription: data.subscription_id ?? undefined,
-      };
-      return {
-        ...base,
-        ...(correlation ? { correlation } : {}),
-        signal: { payment: data.payment_id, kind: consistent ? kind : "review", at, details },
-      };
+      return paymentNotification(msg, base, at);
     }
     const data = reversal.parse(msg.data);
     const supported =

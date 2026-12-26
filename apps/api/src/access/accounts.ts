@@ -262,11 +262,11 @@ export async function customer(
     const enabled = !!usage && !!services.checkout?.(String(member.scope));
     // Pre-checkout account readers only understand Free inventory.
     const showCatalog = active && (enabled || plan === "Free");
-    const data = showCatalog
-      ? accountView.shape.inventory.safeParse(
-          typeof inventory === "function" ? inventory(plan.toLowerCase()) : inventory,
-        ).data
-      : undefined;
+    let data: z.infer<typeof accountView.shape.inventory>;
+    if (showCatalog) {
+      const available = typeof inventory === "function" ? inventory(plan.toLowerCase()) : inventory;
+      data = accountView.shape.inventory.safeParse(available).data;
+    }
     return reply(
       accountView.parse({
         ...identity,

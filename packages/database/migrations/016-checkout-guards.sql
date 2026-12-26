@@ -1,5 +1,7 @@
 DO $migration$
-DECLARE t text;
+DECLARE
+ t text;
+ digest_pattern CONSTANT text := '^[0-9a-f]{64}$';
 BEGIN
 SET LOCAL lock_timeout='2s';
 SET LOCAL search_path=pg_catalog,pg_temp;
@@ -30,21 +32,23 @@ GRANT UPDATE(claimed) ON checkout.orders TO p_account;
 ALTER TABLE checkout.settings ADD CONSTRAINT revision_match CHECK
  (revision>0 AND body @> jsonb_build_object('revision',revision));
 ALTER TABLE checkout.refusals ADD COLUMN actor text, ADD COLUMN prior_revision integer;
-ALTER TABLE checkout.deliveries ADD UNIQUE(position),
- ADD CONSTRAINT delivery_shape CHECK(fingerprint ~ '^[0-9a-f]{64}$' AND delivery ~ '^[A-Za-z0-9_-]{1,128}$') NOT VALID;
+ALTER TABLE checkout.deliveries ADD UNIQUE(position);
+EXECUTE format('ALTER TABLE checkout.deliveries ADD CONSTRAINT delivery_shape '
+ 'CHECK(fingerprint ~ %L AND delivery ~ ''^[A-Za-z0-9_-]{1,128}$'') NOT VALID', digest_pattern);
 -- Preserve the alternate issuer's historical opaque fixture fingerprints.
 -- New rows always have to pass the digest check.
-IF NOT EXISTS (SELECT FROM checkout.deliveries WHERE fingerprint !~ '^[0-9a-f]{64}$') THEN
+IF NOT EXISTS (SELECT FROM checkout.deliveries WHERE fingerprint !~ digest_pattern) THEN
  ALTER TABLE checkout.deliveries VALIDATE CONSTRAINT delivery_shape;
 END IF;
 CREATE TABLE checkout.delivery_conflicts (
  scope uuid NOT NULL, id uuid, issuer text NOT NULL, delivery text NOT NULL,
- fingerprint text NOT NULL CHECK(fingerprint ~ '^[0-9a-f]{64}$'), signal jsonb NOT NULL,
+ fingerprint text NOT NULL, signal jsonb NOT NULL,
  observed bigint NOT NULL CHECK(observed>0),
  PRIMARY KEY(scope,issuer,delivery,fingerprint),
  FOREIGN KEY(scope,issuer) REFERENCES checkout.merchants(scope,issuer),
  FOREIGN KEY(scope,id,issuer) REFERENCES checkout.routes(scope,id,issuer)
 );
+EXECUTE format('ALTER TABLE checkout.delivery_conflicts ADD CHECK(fingerprint ~ %L)', digest_pattern);
 CREATE INDEX unmatched_conflict ON checkout.delivery_conflicts(scope,(signal->>'payment'));
 CREATE TABLE checkout.document_access (
  position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -63,8 +67,8 @@ END LOOP;
 GRANT SELECT ON checkout.delivery_conflicts TO p_account,p_receipts;
 FOREACH t IN ARRAY ARRAY['settings','refusals','evidence','conflicts','merchants','methods',
  'routes','links','deliveries','delivery_conflicts','document_access'] LOOP
- EXECUTE format('CREATE TRIGGER keep_history BEFORE UPDATE OR DELETE OR TRUNCATE ON checkout.%I
-   FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history()',t);
+ EXECUTE format('CREATE TRIGGER keep_history BEFORE UPDATE OR DELETE OR TRUNCATE ON checkout.%I '
+   'FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history()',t);
 END LOOP;
 CREATE TRIGGER keep_orders BEFORE DELETE OR TRUNCATE ON checkout.orders
  FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
@@ -73,6 +77,15 @@ CREATE TRIGGER keep_notices BEFORE DELETE OR TRUNCATE ON checkout.notices
 
 CREATE FUNCTION checkout.guard_order() RETURNS trigger LANGUAGE plpgsql
  SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+ state_key CONSTANT text := 'state';
+ capture_key CONSTANT text := 'captured';
+ dispute_flag CONSTANT text := 'disputed';
+ transition_fields CONSTANT text[] := ARRAY[
+   'claimed','observed','capture_serial','serial',state_key,dispute_flag,'deferred',capture_key
+ ];
+ payment_key CONSTANT text := 'payment';
+ method_key CONSTANT text := 'method';
 BEGIN
  IF TG_OP='INSERT' THEN
    IF NEW.member_revision IS NULL OR NEW.state<>'pending' OR NEW.claimed OR NEW.serial<>0
@@ -84,24 +97,24 @@ BEGIN
       OR NEW.capture_serial IS DISTINCT FROM OLD.capture_serial))
     OR (OLD.disputed AND NEW IS DISTINCT FROM OLD)
     OR (OLD.state IN ('paid','declined','cancelled') AND
-       (to_jsonb(OLD)-'disputed') <> (to_jsonb(NEW)-'disputed'))
-    OR (to_jsonb(OLD)-ARRAY['claimed','observed','capture_serial','serial','state','disputed','deferred','captured'])
-       <> (to_jsonb(NEW)-ARRAY['claimed','observed','capture_serial','serial','state','disputed','deferred','captured'])
+       (to_jsonb(OLD)-dispute_flag) <> (to_jsonb(NEW)-dispute_flag))
+    OR (to_jsonb(OLD)-transition_fields)
+       <> (to_jsonb(NEW)-transition_fields)
  THEN RAISE insufficient_privilege; END IF;
  IF NEW.state='paid' AND OLD.state<>'paid' THEN
    IF NOT OLD.claimed OR NEW.disputed OR NOT EXISTS (
      SELECT FROM checkout.evidence WHERE scope=NEW.scope AND id=NEW.id AND
-       body @> jsonb_build_object('state','paid','captured',NEW.captured,'intent',
-          jsonb_build_object('payment',NEW.payment,'order',NEW.id,'total',NEW.quote->'total','scope',NEW.scope,
-          'purpose',NEW.quote->'item','method',NEW.quote->'method','currency','USD'))
+       body @> jsonb_build_object(state_key,'paid',capture_key,NEW.captured,'intent',
+          jsonb_build_object(payment_key,NEW.payment,'order',NEW.id,'total',NEW.quote->'total','scope',NEW.scope,
+          'purpose',NEW.quote->'item',method_key,NEW.quote->method_key,'currency','USD'))
    ) OR (EXISTS(SELECT FROM checkout.merchants WHERE scope=NEW.scope) AND NOT EXISTS(
      SELECT FROM checkout.evidence e
      JOIN checkout.deliveries d USING(scope,event)
      JOIN checkout.links l ON l.scope=e.scope AND l.id=e.id AND l.issuer=d.issuer
-       AND l.kind='payment' AND l.reference=d.signal->>'payment'
+       AND l.kind=payment_key AND l.reference=d.signal->>payment_key
      WHERE e.scope=NEW.scope AND e.id=NEW.id AND (d.id IS NULL OR d.id=NEW.id)
-       AND d.signal->>'kind'='paid' AND e.body->>'state'='paid'
-       AND (e.body->>'captured')::bigint=NEW.captured
+       AND d.signal->>'kind'='paid' AND e.body->>state_key='paid'
+       AND (e.body->>capture_key)::bigint=NEW.captured
    )
    ) OR NOT EXISTS (
      SELECT FROM metering.journal WHERE scope=NEW.scope AND body::jsonb->>'id'='paid-'||NEW.id

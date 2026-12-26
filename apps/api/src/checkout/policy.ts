@@ -91,12 +91,8 @@ export function preview(
 }
 export function lifecycle(book: Book, s: Settings, now: number) {
   const t = current(book);
-  const renewal =
-    t.plan === "Free"
-      ? book.paused
-        ? null
-        : (s.paidTerm?.end ?? null)
-      : anniversary(t.anchor, t.months) + t.paused;
+  const previousEnd = book.paused ? null : (s.paidTerm?.end ?? null);
+  const renewal = t.plan === "Free" ? previousEnd : anniversary(t.anchor, t.months) + t.paused;
   const cancelled =
     s.cancelled !== null && s.cancelled === (t.plan === "Free" ? s.paidTerm?.id : t.id);
   const expired = renewal !== null && now >= renewal;
@@ -154,26 +150,34 @@ export function edit(
       requireThat(!c.method || (s.primary !== c.method && s.methods.includes(c.method)));
       s.backup = c.method;
       break;
-    case "recharge": {
-      requireThat(
-        !c.rule || (s.primary && s.profile && !book.paused && !lifecycle(book, s, now).ended),
-      );
-
-      if (c.rule)
-        requireThat(
-          c.rule.cap >= charge({ kind: "automatic", cents: c.rule.cents }, tax).total &&
-            c.taxBps === tax,
-          "stale",
-        );
-      s.reapprove = false;
-      s.approvedTax = c.rule ? tax : null;
-      const crossing = !!c.rule && s.armed && s.recharge?.threshold === c.rule.threshold;
-      if (!c.rule || s.recharge?.threshold !== c.rule.threshold) s.reservedCrossing = null;
-      s.recharge = c.rule;
-      s.armed = crossing || above(book, s);
-      break;
-    }
+    case "recharge":
+      return editRecharge(s, c, book, now, tax);
     default:
       requireThat(false);
   }
+}
+
+function editRecharge(
+  s: Settings,
+  c: Extract<CheckoutAction["command"], { kind: "recharge" }>,
+  book: Book,
+  now: number,
+  tax: number,
+) {
+  requireThat(
+    !c.rule || (s.primary && s.profile && !book.paused && !lifecycle(book, s, now).ended),
+  );
+
+  if (c.rule)
+    requireThat(
+      c.rule.cap >= charge({ kind: "automatic", cents: c.rule.cents }, tax).total &&
+        c.taxBps === tax,
+      "stale",
+    );
+  s.reapprove = false;
+  s.approvedTax = c.rule ? tax : null;
+  const crossing = !!c.rule && s.armed && s.recharge?.threshold === c.rule.threshold;
+  if (!c.rule || s.recharge?.threshold !== c.rule.threshold) s.reservedCrossing = null;
+  s.recharge = c.rule;
+  s.armed = crossing || above(book, s);
 }

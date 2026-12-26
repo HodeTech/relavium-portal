@@ -233,6 +233,24 @@ export async function read(
   } catch (error) {
     return error instanceof RetryRead ? waiting : hold;
   }
+  return inspectPayment({ call, c, p, now, proof }, id, raw, waiting);
+}
+
+type PaymentCheck = Readonly<{
+  call: Channel;
+  c: Config;
+  p: Purchase;
+  now: number;
+  proof: Signal | undefined;
+}>;
+async function inspectPayment(
+  check: PaymentCheck,
+  id: string,
+  raw: unknown,
+  waiting: Observation,
+): Promise<Observation> {
+  const { c, p } = check;
+  const hold = { state: "review", links: {} } as const;
   const attempt = z.object({ payment_id: reference, status: z.string().nullish() }).safeParse(raw);
   if (!attempt.success || attempt.data.payment_id !== id) return hold;
   const status = z.enum(["succeeded", "failed", "cancelled"]).safeParse(attempt.data.status);
@@ -259,13 +277,22 @@ export async function read(
   }
   // Preserve confirmed ownership even if a refund or dispute disqualifies settlement.
   if (!relation.success || !associated(c, p, relation.data, id)) return hold;
-  const review = {
+  const review: Observation = {
     state: "review",
     links: { payment: id, session: relation.data.checkout_session_id },
-  } as const;
+  };
   const result = payment.safeParse(raw);
   if (!result.success || !identity(c, p, result.data, id)) return review;
-  const x = result.data;
+  return confirmPayment(check, result.data, review, final[status.data]);
+}
+
+async function confirmPayment(
+  { call, c, p, proof, now }: PaymentCheck,
+  x: z.infer<typeof payment>,
+  review: Observation,
+  expected: (typeof final)[keyof typeof final],
+): Promise<Observation> {
+  const id = x.payment_id;
   const period = x.service_periods[0];
   const earliest = Math.max(
     p.authorized,
@@ -274,7 +301,7 @@ export async function read(
   );
   if (
     proof &&
-    (proof.kind !== final[status.data] ||
+    (proof.kind !== expected ||
       !matchesProof(proof, x) ||
       proof.at < Math.floor(earliest / 1000) * 1000)
   )

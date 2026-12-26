@@ -34,15 +34,68 @@ export interface LocalRail {
   lookup(scope: string, order: string): unknown;
   capture(notice: Notice): void;
 }
-async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string | Denied> {
+type Command = CheckoutAction["command"];
+
+async function checkMethod(ctx: Context, op: Command) {
+  const { s } = ctx;
+  if (op.kind === "remove" && op.method === s.primary)
+    requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
+  if (!ctx.merchant) return;
+  if (op.kind === "recharge" && op.rule)
+    requireThat(profileEligible(ctx) && s.primary && (await selected(ctx, s.primary)), "method");
+  if (op.kind === "backup" && op.method) requireThat(await selected(ctx, op.method), "method");
+  if (op.kind === "default" && s.recharge) requireThat(await selected(ctx, op.method), "method");
+}
+
+async function preparePurchase(
+  ctx: Context,
+  op: Extract<Command, { kind: "preview" | "confirm" }>,
+) {
   const {
-    scope,
-    member,
-    db,
     s,
-    history: { book },
     now,
+    history: { book },
   } = ctx;
+  requireThat(profileEligible(ctx), "recipient");
+  const { inFlight, dispute } = await exposure(ctx);
+  requireThat(!inFlight && !dispute, "pending");
+  if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
+    requireThat(!lifecycle(book, s, now).retryUntil, "pending");
+
+  if (op.kind === "preview") {
+    s.preview = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
+    return;
+  }
+  const q = s.preview;
+  requireThat(
+    q &&
+      q.id === op.order &&
+      q.revision === s.revision &&
+      q.expires > now &&
+      q.term === current(book).id &&
+      q.taxBps === ctx.prices.taxBps &&
+      q.method === s.primary &&
+      ready(book, now, q.item),
+    "stale",
+  );
+  return q;
+}
+
+async function replay(ctx: Context, c: CheckoutAction) {
+  const { db, scope } = ctx;
+  const [previous] = await db.execute(
+    sql`select revision,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.settings where scope=${scope} and operation=${c.operation}`,
+  );
+  if (previous) {
+    requireThat(previous.same, "operation");
+    return view(ctx, { receipt: z.int().parse(previous.revision) });
+  }
+  const [refused] = await db.execute(
+    sql`select reason,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.refusals where scope=${scope} and operation=${c.operation}`,
+  );
+  if (refused) return new Denied(refused.same ? String(refused.reason) : "operation");
+}
+async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string | Denied> {
   const op = c.command;
   if (op.kind === "status") return view(ctx);
   if (op.kind === "read") return view(ctx, {}, op.before);
@@ -57,58 +110,31 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
       },
     });
   }
-  const [previous] = await db.execute(
-    sql`select revision,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.settings where scope=${scope} and operation=${c.operation}`,
-  );
-  if (previous) {
-    requireThat(previous.same, "operation");
-    return view(ctx, { receipt: z.int().parse(previous.revision) });
-  }
-  const [refused] = await db.execute(
-    sql`select reason,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.refusals where scope=${scope} and operation=${c.operation}`,
-  );
-  if (refused) return new Denied(refused.same ? String(refused.reason) : "operation");
+  return updateCheckout(ctx, c);
+}
+
+async function updateCheckout(ctx: Context, c: CheckoutAction) {
+  const {
+    scope,
+    member,
+    db,
+    s,
+    now,
+    history: { book },
+  } = ctx;
+  const op = c.command;
+  const prior = await replay(ctx, c);
+  if (prior) return prior;
   try {
     requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
     const revoke = (op.kind === "recharge" && !op.rule) || (op.kind === "backup" && !op.method);
     requireThat(!member.verify || revoke, "owner");
     if (op.kind === "preview" || op.kind === "confirm") {
-      requireThat(profileEligible(ctx), "recipient");
-      const { inFlight, dispute } = await exposure(ctx);
-      requireThat(!inFlight && !dispute, "pending");
-      if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
-        requireThat(!lifecycle(book, s, now).retryUntil, "pending");
-      if (op.kind === "confirm") {
-        const q = s.preview;
-        requireThat(
-          q &&
-            q.id === op.order &&
-            q.revision === s.revision &&
-            q.expires > now &&
-            q.term === current(book).id &&
-            q.taxBps === ctx.prices.taxBps &&
-            q.method === s.primary &&
-            ready(book, now, q.item),
-          "stale",
-        );
-        return reserve(ctx, q, c);
-      }
-      s.preview = preview(s, book, scope, now, op.item, ctx.prices.taxBps);
+      const quote = await preparePurchase(ctx, op);
+      if (quote) return reserve(ctx, quote, c);
     } else {
       s.preview = null;
-      if (op.kind === "remove" && op.method === s.primary)
-        requireThat((await exposure(ctx)).inFlight?.item.kind !== "subscription", "pending");
-      if (ctx.merchant) {
-        if (op.kind === "recharge" && op.rule)
-          requireThat(
-            profileEligible(ctx) && s.primary && (await selected(ctx, s.primary)),
-            "method",
-          );
-        if (op.kind === "backup" && op.method)
-          requireThat(await selected(ctx, op.method), "method");
-        if (op.kind === "default" && s.recharge)
-          requireThat(await selected(ctx, op.method), "method");
-      }
+      await checkMethod(ctx, op);
       edit(s, op, book, now, ctx.prices.taxBps);
     }
   } catch (error) {
@@ -127,6 +153,31 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
 }
 
+async function authorized(
+  ctx: Context,
+  id: string,
+  sid: string | null,
+  claimed: boolean,
+  prepared = true,
+) {
+  const r = await find(ctx, id);
+  if (r.state !== "pending" || r.claimed !== claimed || r.disputed) return;
+  const [authority] = await ctx.db.execute(
+    sql`select checkout.owner(${ctx.scope},${sid}) is not null as valid`,
+  );
+  if (
+    !prepared ||
+    !authority?.valid ||
+    !eligible(ctx, r) ||
+    !ready(ctx.history.book, ctx.now, r.quote.item) ||
+    (await exposure(ctx)).dispute
+  ) {
+    await cancelUnsent(ctx, r);
+    return;
+  }
+  return r;
+}
+
 export function checkout(
   account: postgres.Sql,
   receipts: postgres.Sql,
@@ -138,30 +189,6 @@ export function checkout(
   const locked = transactions(account, receipts, () => schedule.parse(prices()), clock, m);
   const routed = m ? merchantOperations(m, locked) : undefined;
 
-  async function authorized(
-    ctx: Context,
-    id: string,
-    sid: string | null,
-    claimed: boolean,
-    prepared = true,
-  ) {
-    const r = await find(ctx, id);
-    if (r.state !== "pending" || r.claimed !== claimed || r.disputed) return;
-    const [authority] = await ctx.db.execute(
-      sql`select checkout.owner(${ctx.scope},${sid}) is not null as valid`,
-    );
-    if (
-      !prepared ||
-      !authority?.valid ||
-      !eligible(ctx, r) ||
-      !ready(ctx.history.book, ctx.now, r.quote.item) ||
-      (await exposure(ctx)).dispute
-    ) {
-      await cancelUnsent(ctx, r);
-      return;
-    }
-    return r;
-  }
   async function send(scope: string, id: string, sid: string | null) {
     // An unclaimed reservation may expire during preparation. Claim before
     // calling the transport so even a lost commit reply cannot allow a resend.
@@ -308,7 +335,9 @@ export function checkout(
         const { dispute, inFlight } = await exposure(ctx);
         if (book.paused || dispute || inFlight) return null;
         const { retryUntil } = lifecycle(book, s, now);
-        return term === (current(book).plan === "Free" ? s.paidTerm?.id : current(book).id) &&
+        const active = current(book);
+        const expected = active.plan === "Free" ? s.paidTerm?.id : active.id;
+        return term === expected &&
           retryUntil &&
           outcome === "declined" &&
           s.revision === revision &&

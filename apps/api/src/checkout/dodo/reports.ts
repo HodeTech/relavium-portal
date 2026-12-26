@@ -71,6 +71,33 @@ const page = z.strictObject({
     .max(100),
 });
 
+function addPayoutRow(
+  row: z.infer<typeof page>["items"][number],
+  seen: Set<string>,
+  payments: Map<string, number>,
+  deductions: Map<string, bigint>,
+) {
+  const value = row.original_amount;
+  if (
+    !row.reference_object_id ||
+    !(
+      (row.event_type === "payment" && value > 0) ||
+      (row.event_type === "payment_fees" && value < 0)
+    ) ||
+    seen.has(row.id) ||
+    row.payout_currency_amount !== value ||
+    row.usd_equivalent_amount !== value
+  )
+    return false;
+  seen.add(row.id);
+  const id = row.reference_object_id;
+  if (row.event_type === "payment") {
+    if (payments.has(id)) return false;
+    payments.set(id, value);
+  } else deductions.set(id, (deductions.get(id) ?? 0n) - BigInt(value));
+  return true;
+}
+
 // A clean USD payout requires every row, a zero difference and an independent
 // batch total. Unknown fee attribution or any conversion requires manual review.
 export async function compare(call: Channel, c: Config, p: Purchase, input: unknown) {
@@ -103,25 +130,8 @@ export async function compare(call: Channel, c: Config, p: Purchase, input: unkn
     )
       return false;
     for (const row of x.items) {
-      const value = row.original_amount;
-      if (
-        !row.reference_object_id ||
-        !(
-          (row.event_type === "payment" && value > 0) ||
-          (row.event_type === "payment_fees" && value < 0)
-        ) ||
-        seen.has(row.id) ||
-        row.payout_currency_amount !== value ||
-        row.usd_equivalent_amount !== value
-      )
-        return false;
-      seen.add(row.id);
-      net += BigInt(value);
-      const id = row.reference_object_id;
-      if (row.event_type === "payment") {
-        if (payments.has(id)) return false;
-        payments.set(id, value);
-      } else deductions.set(id, (deductions.get(id) ?? 0n) - BigInt(value));
+      if (!addPayoutRow(row, seen, payments, deductions)) return false;
+      net += BigInt(row.original_amount);
     }
   }
   for (const [id, fee] of deductions) {
