@@ -24,3 +24,7 @@ For changes to the [P01-01](roadmap/p01-foundation.md#p01-01-test-the-stack-and-
 [ADR-0008](decisions/0008-isolated-toolchain.md) records the isolated subset and remaining evaluations. [Workspace pins](../package.json) and the [lockfile](../pnpm-lock.yaml) govern private builds. See [P01 evidence](roadmap/p01-evidence.md) before expanding that scope.
 
 [ADR-0012](decisions/0012-isolated-accounts.md) adds Better Auth 1.7.31 for [isolated individual accounts](roadmap/p02-evidence.md) only. The API owns the adapter. External identity, actual staff authenticators and organization lifecycle remain separate evaluations.
+
+### Test coverage tooling · 2026-12-27
+
+Portal engineering uses the pinned Bun test runner for service lines and Playwright Chromium for browser ranges. Bun alone misses rendered journeys. The [coverage collector](runbooks/development-environment.md#coverage-and-sonar) uses `source-map-js` 1.3.0 (BSD-3-Clause), already locked through PostCSS, as an explicit development dependency to map the generated positions. It adds no packages to the lock graph or application dependencies. Maps remain in memory. Check mapping compatibility when changing Vite, Bun or Chromium on the supported Node hosts. The uninstrumented CI command remains independent of Sonar availability.

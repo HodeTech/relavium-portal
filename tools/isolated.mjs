@@ -30,7 +30,27 @@ const env = {
 let safeToRemove = true;
 let recoveryPending = false;
 const { run, interrupted, dispose } = children(env);
+const reports = process.env.PORTAL_REPORTS;
 function execute(file, ...args) {
+  if (reports && file.startsWith("tests/") && file !== "tests/isolation.ts") {
+    const dir = mkdtempSync(join(reports, "bun-"));
+    return run(
+      bun,
+      [
+        "--no-env-file",
+        "--no-install",
+        "test",
+        "--coverage",
+        "--coverage-reporter=lcov",
+        "--coverage-dir",
+        dir,
+        "./tools/coverage.test.mjs",
+      ],
+      {
+        env: { ...env, PORTAL_SUITE: JSON.stringify([file, ...args]) },
+      },
+    );
+  }
   const scale = file === "tests/ledger.ts" && args.includes("--portfolio");
   return run(bun, ["--no-env-file", "--no-install", file, ...args], {}, scale ? 300000 : undefined);
 }
@@ -131,7 +151,9 @@ function browser(file, ...args) {
     );
   return run(
     process.execPath,
-    accounts ? ["--experimental-transform-types", file] : [file, ...args],
+    accounts
+      ? ["--experimental-transform-types", file, ...(reports ? [reports] : [])]
+      : [file, ...args],
     {
       env: {
         ...env,
@@ -183,7 +205,8 @@ try {
       stdio: "inherit",
     });
     await execute("tools/rollback.mjs");
-    await browser("tools/browser.mjs");
+    await browser("tools/browser.mjs", ...(reports ? ["measure", reports] : []));
+    if (reports) await browser("tools/customer-preview.mjs", "--check", reports);
   } else throw new Error("Unknown isolated check");
 } finally {
   dispose();

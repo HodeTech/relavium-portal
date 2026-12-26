@@ -8,3 +8,6 @@ dist/
 *.tsbuildinfo
 
 .portal-build-*/
+
+/coverage/
+/.scannerwork/

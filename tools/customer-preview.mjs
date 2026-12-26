@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "vite";
 import { checkBrowser } from "./boundaries.mjs";
+import { browserLines, writeReport } from "./lines.mjs";
 
+const reports = process.argv[2] === "--check" ? process.argv[3] : undefined;
 const root = resolve("apps/portal");
 const { output } = await build({
   root,
@@ -16,7 +18,11 @@ const { output } = await build({
   publicDir: false,
   logLevel: "error",
   css: { postcss: { plugins: [] } },
-  build: { write: false, rolldownOptions: { input: resolve(root, "review/customer.tsx") } },
+  build: {
+    write: false,
+    sourcemap: reports ? "hidden" : false,
+    rolldownOptions: { input: resolve(root, "review/customer.tsx") },
+  },
   plugins: [
     {
       name: "browser-scope",
@@ -26,8 +32,9 @@ const { output } = await build({
     },
   ],
 });
-assert.equal(output.length, 2);
-const js = output.find((part) => part.type === "chunk")?.code;
+assert.equal(output.filter((item) => !item.fileName.endsWith(".map")).length, 2);
+const chunk = output.find((part) => part.type === "chunk");
+const js = chunk?.code;
 const css = output.find((part) => part.fileName.endsWith(".css"))?.source;
 assert.ok(js && typeof css === "string");
 assert.doesNotMatch(js, /<\/script/i);
@@ -46,6 +53,13 @@ writeFileSync(
 );
 if (process.argv.includes("--check")) {
   const { checkCustomerPreview } = await import("./check-customer-preview.mjs");
-  await checkCustomerPreview(file);
+  const entries = await checkCustomerPreview(file, !!reports);
+  if (reports) {
+    const files = new Map();
+    const entry = entries.find((x) => x.source === js);
+    assert.ok(entry, "Missing inline review script");
+    browserLines(files, entry, chunk, root);
+    writeReport(reports, "review", files);
+  }
 }
 console.log(file);

@@ -29,10 +29,14 @@ import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
 import { withChromium } from "./chromium.mjs";
+import { browserLines, writeReport } from "./lines.mjs";
 
 const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, ...isolated } = process.env;
 const { socket } = environment(isolated);
 // Build private workspaces only in memory. They never enter either release directory.
+const reports = process.argv[2];
+const chunks = new Map();
+const covered = new Map();
 async function compile(name) {
   validate(name);
   const root = resolve("apps", name);
@@ -44,7 +48,7 @@ async function compile(name) {
     publicDir: false,
     logLevel: "error",
     css: { postcss: { plugins: [] } },
-    build: { write: false },
+    build: { write: false, sourcemap: reports ? "hidden" : false },
     plugins: [
       {
         name: "private-workspace",
@@ -58,8 +62,16 @@ async function compile(name) {
       },
     ],
   });
+  if (reports) {
+    for (const item of output) {
+      if (item.type === "chunk")
+        chunks.set(`https://${name}.invalid/${item.fileName}`, { item, root });
+    }
+  }
   return new Map(
-    output.map((item) => [item.fileName, item.type === "chunk" ? item.code : item.source]),
+    output
+      .filter((item) => !item.fileName.endsWith(".map"))
+      .map((item) => [item.fileName, item.type === "chunk" ? item.code : item.source]),
   );
 }
 const assets = { admin: await compile("admin"), portal: await compile("portal") };
@@ -101,6 +113,19 @@ function contentType(file) {
 }
 
 // Render otherwise unreachable states without fabricating journal writes.
+function setUsageThreshold(u, until, full) {
+  u.windows.five = {
+    state: full ? "exhausted" : "active",
+    reset: until,
+    usedBps: full ? 10000 : 8000,
+    notice: full ? 100 : 80,
+    pending: false,
+  };
+  if (full) {
+    u.next = "stop";
+    u.actions = ["wait", "review-spending", "plan"];
+  }
+}
 function usageExample(view, example) {
   const u = view.usage;
   const until = u.asOf + 3600000;
@@ -130,25 +155,12 @@ function usageExample(view, example) {
     u.next = "wait";
     u.actions = ["wait"];
   } else {
-    const full = example === "full";
-    u.windows.five = {
-      state: full ? "exhausted" : "active",
-      reset: until,
-      usedBps: full ? 10000 : 8000,
-      notice: full ? 100 : 80,
-      pending: false,
-    };
-    if (full) {
-      u.next = "stop";
-      u.actions = ["wait", "review-spending", "plan"];
-    }
+    setUsageThreshold(u, until, example === "full");
   }
   return view;
 }
 
-async function privateRequest(route, service, delivery) {
-  const req = route.request();
-  const action = req.postDataJSON().action;
+function simulateFailure(route, req, action, delivery) {
   if (delivery.checkoutOffline && (action === "view" || action === "checkout"))
     return route.fulfill({ status: 503, json: { error: "unavailable" } });
   if (delivery.incident && action === "resolve") {
@@ -167,6 +179,12 @@ async function privateRequest(route, service, delivery) {
     return route.fulfill({ status: 503, json: { error: "unavailable" } });
   if (action === "review" && delivery.unavailable)
     return route.fulfill({ status: 503, json: { error: "unavailable" } });
+}
+async function privateRequest(route, service, delivery) {
+  const req = route.request();
+  const action = req.postDataJSON().action;
+  const simulated = simulateFailure(route, req, action, delivery);
+  if (simulated) return simulated;
   if (action === "view" && delivery.view) {
     delivery.arrived.resolve();
     await delivery.view.promise;
@@ -178,6 +196,9 @@ async function privateRequest(route, service, delivery) {
     headers: await req.allHeaders(),
     body: req.postDataBuffer(),
   });
+  return replyToRequest(route, action, delivery, res);
+}
+async function replyToRequest(route, action, delivery, res) {
   if (action === "view" && delivery.captured) {
     const pending = delivery.captured;
     delivery.captured = undefined;
@@ -202,6 +223,9 @@ async function privateRequest(route, service, delivery) {
   if (action === "signout" && delivery.signout === "after") return route.abort();
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
+  return deliverResponse(route, action, delivery, res);
+}
+async function deliverResponse(route, action, delivery, res) {
   const headers = Object.fromEntries(res.headers);
   if (headers["content-type"] === "application/pdf") {
     assert.equal(headers["cache-control"], "private, no-store");
@@ -213,7 +237,17 @@ async function privateRequest(route, service, delivery) {
   const cookies = res.headers.getSetCookie();
   if (cookies.length) headers["set-cookie"] = cookies.join("\n");
   if (action === "view") delivery.views++;
-  if (action === "view" && (delivery.clockOffset || delivery.extraChoice) && res.ok) {
+  if (action === "preview-spending" && delivery.shortPreview && res.ok) {
+    const preview = await res.json();
+    preview.refreshAt = Math.min(preview.refreshAt, preview.asOf + 1500);
+    return route.fulfill({ headers, json: preview });
+  }
+  if (action === "view" && res.ok) return deliverView(route, delivery, res, headers);
+  return route.fulfill({ status: res.status, headers, body: await res.text() });
+}
+
+async function deliverView(route, delivery, res, headers) {
+  if (delivery.clockOffset || delivery.extraChoice) {
     const view = await res.json();
     const report = view.catalog?.publication ?? view.inventory;
     assert(report);
@@ -223,20 +257,15 @@ async function privateRequest(route, service, delivery) {
     if (delivery.extraChoice) report.economical.push("opus");
     return route.fulfill({ headers, json: view });
   }
-  if (action === "preview-spending" && delivery.shortPreview && res.ok) {
-    const preview = await res.json();
-    preview.refreshAt = Math.min(preview.refreshAt, preview.asOf + 1500);
-    return route.fulfill({ headers, json: preview });
-  }
-  if (action === "view" && delivery.example && res.ok)
+  if (delivery.example)
     return route.fulfill({ headers, json: usageExample(await res.json(), delivery.example) });
-  if (action === "view" && delivery.incident && res.ok) {
+  if (delivery.incident) {
     const view = await res.json();
     view.budget.incidents = [delivery.incident];
     view.budget.previous = [{ month: "2025-01", parts: 9600000000 }];
     return route.fulfill({ headers, json: view });
   }
-  if (action === "view" && delivery.paid && res.ok) {
+  if (delivery.paid) {
     // A later paid term in a separate browser session. Keep the real journal unchanged.
     const view = await res.json();
     const { usage } = view;
@@ -254,13 +283,12 @@ async function privateRequest(route, service, delivery) {
     };
     return route.fulfill({ headers, json: view });
   }
-  if (action === "view" && delivery.skew && res.ok) {
+  if (delivery.skew) {
     const view = await res.json();
     return route.fulfill({ headers, json: { ...view, expires: Date.now() - 1000 } });
   }
   return route.fulfill({ status: res.status, headers, body: await res.text() });
 }
-
 async function workspace(browser, name, width) {
   const origin = `https://${name}.invalid`;
   const files = assets[name];
@@ -322,6 +350,7 @@ async function workspace(browser, name, width) {
     return route.abort();
   });
   const page = await context.newPage();
+  if (reports) await page.coverage.startJSCoverage({ resetOnNavigation: false });
   if (name === "portal") {
     listeners.add(page);
     page.on("close", () => listeners.delete(page));
@@ -332,6 +361,7 @@ async function workspace(browser, name, width) {
   const fits = async () =>
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const close = async () => {
+    if (reports) await collect(page);
     await context.close();
     assert.deepEqual(faults, []);
   };
@@ -345,14 +375,15 @@ async function fillProof(field, value) {
   }
 }
 await assert.rejects(
-  fillProof(
-    {
-      fill() {
-        throw new Error("sensitive");
+  () =>
+    fillProof(
+      {
+        fill() {
+          throw new Error("sensitive");
+        },
       },
-    },
-    "",
-  ),
+      "",
+    ),
   { message: "Private proof input failed" },
 );
 async function readiness(probe, expected) {
@@ -368,13 +399,14 @@ async function customer(browser, tr, width) {
     "portal",
     width,
   );
+  const copy = (english, turkish) => (tr ? turkish : english);
   const login = new Readiness();
-  const key = `${tr ? "tr" : "en"}${width}`;
+  const key = `${copy("en", "tr")}${width}`;
   const email = `${key}@example.invalid`;
-  const setup = tr ? "Başlangıç" : "Get started";
-  const usage = tr ? "Kullanım" : "Usage";
-  await page.goto(`${portal}/account${tr ? "?lang=tr" : ""}`);
-  await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
+  const setup = copy("Get started", "Başlangıç");
+  const usage = copy("Usage", "Kullanım");
+  await page.goto(`${portal}/account${copy("", "?lang=tr")}`);
+  await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
   assert.equal(await page.locator("header .wordmark").textContent(), "Relavium Access");
   assert.equal(await page.locator("header .portal-mark").count(), 1);
   assert.equal(
@@ -389,7 +421,7 @@ async function customer(browser, tr, width) {
   assert.ok(await login.refresh(() => page.getByRole("heading", { level: 1 }).isVisible()));
   await readiness(login, true);
   await fits();
-  const input = page.getByLabel(tr ? "E-posta" : "Email", { exact: true });
+  const input = page.getByLabel(copy("Email", "E-posta"), { exact: true });
   await input.fill(email);
   const pending = Promise.withResolvers();
   delivery.readyToSend = pending.promise;
@@ -397,17 +429,17 @@ async function customer(browser, tr, width) {
   await input.press("Enter");
   await page.locator("input:disabled").waitFor();
   pending.resolve();
-  await heading(tr ? "E-postanızı kontrol edin" : "Check your email");
+  await heading(copy("Check your email", "E-postanızı kontrol edin"));
   if (tr) await page.getByRole("alert").waitFor();
   const mail = messages.at(-1);
-  assert.ok(mail?.code && mail.to === email && mail.language === (tr ? "tr" : "en"));
+  assert.ok(mail?.code && mail.to === email && mail.language === copy("en", "tr"));
   assert.equal(mail.purpose, "sign-in");
-  assert.equal(mail.locale, tr ? "tr-TR" : "en-US");
+  assert.equal(mail.locale, copy("en-US", "tr-TR"));
   assert.equal(mail.validMinutes, 5);
-  const code = page.getByLabel(tr ? "E-posta giriş kodu" : "Email sign-in code");
+  const code = page.getByLabel(copy("Email sign-in code", "E-posta giriş kodu"));
   await fillProof(code, mail.code === "000000" ? "111111" : "000000");
   await code.press("Enter");
-  await page.getByText(tr ? /Kod geçersiz veya/ : /That code is invalid/).waitFor();
+  await page.getByText(copy(/That code is invalid/, /Kod geçersiz veya/)).waitFor();
   assert.ok(await focused(code));
   await fillProof(code, mail.code);
   await code.press("Enter");
@@ -417,7 +449,7 @@ async function customer(browser, tr, width) {
   await fits();
   const openMenu = async (target) => {
     if (width === 1180) return;
-    const control = target.getByRole("button", { name: tr ? "Menü" : "Menu", exact: true });
+    const control = target.getByRole("button", { name: copy("Menu", "Menü"), exact: true });
     await control.focus();
     await target.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
     assert.ok(await focused(control));
@@ -427,7 +459,7 @@ async function customer(browser, tr, width) {
   if (width === 320) {
     await openMenu(page);
     await page.keyboard.press("Escape");
-    assert.ok(await button(tr ? "Menü" : "Menu").evaluate((el) => el === document.activeElement));
+    assert.ok(await button(copy("Menu", "Menü")).evaluate((el) => el === document.activeElement));
   }
   // Check both clipboard outcomes without touching the system clipboard.
   await page.evaluate(() => {
@@ -439,13 +471,13 @@ async function customer(browser, tr, width) {
       },
     });
   });
-  await button(tr ? "Kopyala · npm install -g relavium" : "Copy · npm install -g relavium").tap();
-  await page.getByText(tr ? "Elle kopyalayın." : "Copy manually.").waitFor();
-  await button(tr ? "Kopyala · relavium login" : "Copy · relavium login").tap();
-  await page.getByText(tr ? "Kopyalandı" : "Copied", { exact: true }).waitFor();
-  await button(tr ? "Cihaz kodu gir" : "Enter device code").tap();
-  await heading(tr ? "CLI cihazları" : "CLI devices");
-  await page.getByLabel(tr ? "CLI cihaz kodu" : "CLI device code").waitFor();
+  await button(copy("Copy · npm install -g relavium", "Kopyala · npm install -g relavium")).tap();
+  await page.getByText(copy("Copy manually.", "Elle kopyalayın.")).waitFor();
+  await button(copy("Copy · relavium login", "Kopyala · relavium login")).tap();
+  await page.getByText(copy("Copied", "Kopyalandı"), { exact: true }).waitFor();
+  await button(copy("Enter device code", "Cihaz kodu gir")).tap();
+  await heading(copy("CLI devices", "CLI cihazları"));
+  await page.getByLabel(copy("CLI device code", "CLI cihaz kodu")).waitFor();
   await openMenu(page);
   await button(setup).tap();
   await heading(setup);
@@ -455,11 +487,11 @@ async function customer(browser, tr, width) {
   await fits();
   await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
   await openMenu(page);
-  const models = tr ? "Modeller" : "Models";
+  const models = copy("Models", "Modeller");
   delivery.clockOffset = tr ? 3600000 : -3600000;
   await button(models).tap();
   await heading(models);
-  const search = page.getByLabel(tr ? "Model ara" : "Search models");
+  const search = page.getByLabel(copy("Search models", "Model ara"));
   await page.locator(".model-list summary").first().waitFor();
   delivery.clockOffset = 0;
   if (tr && width === 320) {
@@ -485,7 +517,7 @@ async function customer(browser, tr, width) {
   resumeCatalog();
   await search.fill("opus");
   await page
-    .getByText(tr ? "Ek Kullanım · Onay gerekir" : "Extra Usage · Confirmation required", {
+    .getByText(copy("Extra Usage · Confirmation required", "Ek Kullanım · Onay gerekir"), {
       exact: true,
     })
     .waitFor();
@@ -504,26 +536,26 @@ async function customer(browser, tr, width) {
   assert(await focused(search));
   await fits();
   delivery.readFailure = true;
-  await button(tr ? "Yenile" : "Refresh").tap();
-  await page.getByText(tr ? /Model listesi alınamadı/ : /Could not load models/).waitFor();
+  await button(copy("Refresh", "Yenile")).tap();
+  await page.getByText(copy(/Could not load models/, /Model listesi alınamadı/)).waitFor();
   assert.equal(await page.locator(".model-toolbar output").count(), 0);
   assert.equal(await search.inputValue(), "opus");
   delivery.readFailure = false;
-  const finishRetry = await holdRead(delivery, () => button(tr ? "Yenile" : "Refresh").tap());
+  const finishRetry = await holdRead(delivery, () => button(copy("Refresh", "Yenile")).tap());
   assert.equal(await page.locator(".model-list summary").count(), 0);
   assert.equal(await page.locator(".model-toolbar output").count(), 0);
   finishRetry();
   await page.locator(".model-list summary").waitFor();
   assert.equal(await page.locator(".model-toolbar output").innerText(), "1 model");
-  await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
-  await page.getByText(tr ? "Eşleşen model yok." : "No matching models.").waitFor();
-  await button(tr ? "Yalnızca plana dahil" : "Included only").tap();
+  await button(copy("Included only", "Yalnızca plana dahil")).tap();
+  await page.getByText(copy("No matching models.", "Eşleşen model yok.")).waitFor();
+  await button(copy("Included only", "Yalnızca plana dahil")).tap();
   await page.locator(".model-list summary").waitFor();
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { get: () => false, configurable: true });
     window.dispatchEvent(new Event("offline"));
   });
-  await page.getByText(tr ? /Çevrimdışısınız/ : /You’re offline/).waitFor();
+  await page.getByText(copy(/You’re offline/, /Çevrimdışısınız/)).waitFor();
   const reconnect = await holdRead(delivery, () =>
     page.evaluate(() => {
       Object.defineProperty(navigator, "onLine", { get: () => true, configurable: true });
@@ -533,45 +565,45 @@ async function customer(browser, tr, width) {
   assert.equal(await page.locator(".model-list summary").count(), 0);
   reconnect();
   await page.locator(".model-list summary").waitFor();
-  await button(tr ? "Şimdilik atla" : "Skip for now").tap();
+  await button(copy("Skip for now", "Şimdilik atla")).tap();
   await heading(usage);
-  const theme = button(tr ? "Koyu tema" : "Dark theme");
+  const theme = button(copy("Dark theme", "Koyu tema"));
   await theme.tap();
-  await button(tr ? "Açık tema" : "Light theme").tap();
+  await button(copy("Light theme", "Açık tema")).tap();
   await openMenu(page);
   await button(usage).tap();
   await heading(usage);
   assert.equal(await page.locator(".owner span").innerText(), email);
   assert.equal(
     await page.locator(".owner b").innerText(),
-    tr ? "Bireysel · Free" : "Personal · Free",
+    copy("Personal · Free", "Bireysel · Free"),
   );
-  await page.getByText(tr ? /Henüz başarılı istek yok/ : /No successful requests yet/).waitFor();
+  await page.getByText(copy(/No successful requests yet/, /Henüz başarılı istek yok/)).waitFor();
   await page
     .getByText(
-      tr ? /İlk paket içi kullanımınızda başlayacak/ : /Starts with your first included request/,
+      copy(/Starts with your first included request/, /İlk paket içi kullanımınızda başlayacak/),
     )
     .waitFor();
-  await page.getByText(tr ? /İsteği küçültebilir/ : /Try a smaller request/).waitFor();
+  await page.getByText(copy(/Try a smaller request/, /İsteği küçültebilir/)).waitFor();
   await fits();
-  const confirmSpend = () => button(tr ? "Değişikliği onayla" : "Confirm change").click();
-  const allow = button(tr ? "Ek Kullanımı aç" : "Enable Extra Usage");
+  const confirmSpend = () => button(copy("Confirm change", "Değişikliği onayla")).click();
+  const allow = button(copy("Enable Extra Usage", "Ek Kullanımı aç"));
   await allow.focus();
   await page.keyboard.press("Enter");
-  const cancelSpend = button(tr ? "Vazgeç" : "Cancel");
+  const cancelSpend = button(copy("Cancel", "Vazgeç"));
   await cancelSpend.waitFor();
   assert.ok(await focused(cancelSpend));
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.closest(".spending fieldset"));
   assert.ok(await focused(allow));
-  const confirmButton = button(tr ? "Değişikliği onayla" : "Confirm change");
+  const confirmButton = button(copy("Confirm change", "Değişikliği onayla"));
   if (width === 320) {
     delivery.shortPreview = true;
     await allow.tap();
     await confirmButton.waitFor();
     assert.ok(await confirmButton.isEnabled());
     await page
-      .getByText(tr ? /Önizleme artık geçerli değil/ : /preview is no longer valid/)
+      .getByText(copy(/preview is no longer valid/, /Önizleme artık geçerli değil/))
       .waitFor();
     assert.ok(await confirmButton.isDisabled());
     await cancelSpend.click();
@@ -590,33 +622,34 @@ async function customer(browser, tr, width) {
     ).includes(email),
   );
   await confirmButton.press("Enter");
-  await button(tr ? "Ek Kullanımı kapat" : "Disable Extra Usage").waitFor();
-  const daily = page.getByLabel(tr ? "Günlük limit (USD)" : "Daily limit (USD)");
-  await daily.fill(tr ? "1.000" : "1,000");
-  await button(tr ? "Limiti düzenle" : "Set daily limit").tap();
+  await button(copy("Disable Extra Usage", "Ek Kullanımı kapat")).waitFor();
+  const daily = page.getByLabel(copy("Daily limit (USD)", "Günlük limit (USD)"));
+  await daily.fill(copy("1,000", "1.000"));
+  await button(copy("Set daily limit", "Limiti düzenle")).tap();
   await page
     .getByRole("alert")
-    .filter({ hasText: tr ? /virgül/ : /decimal point/ })
+    .filter({ hasText: copy(/decimal point/, /virgül/) })
     .waitFor();
-  await daily.fill(tr ? "2,75" : "2.75");
-  await button(tr ? "Limiti düzenle" : "Set daily limit").tap();
+  await daily.fill(copy("2.75", "2,75"));
+  await button(copy("Set daily limit", "Limiti düzenle")).tap();
   await confirmSpend();
-  await button(tr ? "Günlük limiti kaldır" : "Remove daily limit").waitFor();
-  await button(tr ? "Limitle etkinleştir" : "Enable with limit").click();
+  await button(copy("Remove daily limit", "Günlük limiti kaldır")).waitFor();
+  await button(copy("Enable with limit", "Limitle etkinleştir")).click();
   await page.getByRole("alert").waitFor();
   await page
-    .getByLabel(tr ? "Aylık otomatik geçiş limiti (USD)" : "Monthly fallback limit (USD)")
+    .getByLabel(copy("Monthly fallback limit (USD)", "Aylık otomatik geçiş limiti (USD)"))
     .fill("4");
-  await button(tr ? "Limitle etkinleştir" : "Enable with limit").click();
+  await button(copy("Enable with limit", "Limitle etkinleştir")).click();
   await confirmSpend();
-  await button(tr ? "Aylık limiti değiştir" : "Update monthly limit").waitFor();
+  await button(copy("Update monthly limit", "Aylık limiti değiştir")).waitFor();
   await fits();
   await openMenu(page);
   await button(setup).tap();
   await heading(setup);
-  for (const name of tr
-    ? ["Planlar", "Faturalandırma", "Gizlilik", "Destek", "Hesap"]
-    : ["Plans", "Billing", "Privacy", "Support", "Account"]) {
+  for (const name of copy(
+    ["Plans", "Billing", "Privacy", "Support", "Account"],
+    ["Planlar", "Faturalandırma", "Gizlilik", "Destek", "Hesap"],
+  )) {
     await openMenu(page);
     await button(name).focus();
     await page.keyboard.press("Enter");
@@ -636,28 +669,28 @@ async function customer(browser, tr, width) {
   const select = page.getByRole("combobox");
   await select.focus();
   await select.selectOption("EUR");
-  await page.getByText(tr ? "Tercihler kaydedildi." : "Preferences saved.").waitFor();
+  await page.getByText(copy("Preferences saved.", "Tercihler kaydedildi.")).waitFor();
   assert.ok(await focused(select));
   offer(email, key);
-  await button(tr ? "GitHub bağla" : "Link GitHub").tap();
-  await page.getByText(tr ? "Hesap bağlandı." : "Account linked.").waitFor();
+  await button(copy("Link GitHub", "GitHub bağla")).tap();
+  await page.getByText(copy("Account linked.", "Hesap bağlandı.")).waitFor();
   const peer = await page.context().newPage();
   peer.setDefaultTimeout(3500);
   await peer.goto(`${portal}/account`);
   await openMenu(peer);
-  await peer.getByRole("button", { name: tr ? "Hesap" : "Account", exact: true }).click();
-  await button(tr ? "English" : "Türkçe").click();
-  await heading(tr ? "Account" : "Hesap");
+  await peer.getByRole("button", { name: copy("Account", "Hesap"), exact: true }).click();
+  await button(copy("Türkçe", "English")).click();
+  await heading(copy("Hesap", "Account"));
   assert.equal(await select.inputValue(), "EUR");
   const peerCurrency = peer.getByRole("combobox");
   await peerCurrency.selectOption("GBP");
   await peer.getByRole("alert").waitFor();
-  await peer.getByRole("heading", { name: tr ? "Account" : "Hesap", exact: true }).waitFor();
+  await peer.getByRole("heading", { name: copy("Hesap", "Account"), exact: true }).waitFor();
   await peerCurrency.selectOption("GBP");
-  await peer.getByText(tr ? "Preferences saved." : "Tercihler kaydedildi.").waitFor();
-  await page.reload();
-  await heading(tr ? "Get started" : "Başlangıç");
-  await button(tr ? "Türkçe" : "English").click();
+  await peer.getByText(copy("Tercihler kaydedildi.", "Preferences saved.")).waitFor();
+  await reload(page);
+  await heading(copy("Başlangıç", "Get started"));
+  await button(copy("English", "Türkçe")).click();
   await heading(setup);
   const [{ scope }] =
     await db`select scope from identity.member join identity.principal on id=principal where email=${email}`;
@@ -667,51 +700,54 @@ async function customer(browser, tr, width) {
       (await completion`select identity.confirm_success(${scope}) as ok`)[0].ok,
       expected,
     );
-  await page.reload();
+  await reload(page);
   await heading(usage);
   await page
-    .getByText(tr ? "İlk istek tamamlandı" : "First request completed", { exact: true })
+    .getByText(copy("First request completed", "İlk istek tamamlandı"), { exact: true })
     .waitFor();
   assert.equal(await page.getByRole("slider").count(), 0);
-  await button(tr ? "Aylık limiti değiştir" : "Update monthly limit").waitFor();
+  await button(copy("Update monthly limit", "Aylık limiti değiştir")).waitFor();
   assert.equal(await page.locator("meter").count(), 3);
   await fits();
-  for (const [example, expected] of [
-    ["near", tr ? /uyarı eşiğine/ : /warning threshold/],
-    ["full", tr ? /kullanım hakkınız tükendi/ : /allowance exhausted/],
-    ["pending", /probe \/ pending-attempt/],
-    ["expired", tr ? /Plan süresi doldu/ : /Plan expired/],
-    ["review", tr ? /Tekrarlanan istekler nedeniyle/ : /Access is paused/],
-  ]) {
-    delivery.example = example;
-    await page.reload();
+  await checkUsageStates();
+  async function checkUsageStates() {
+    for (const [example, expected] of [
+      ["near", copy(/warning threshold/, /uyarı eşiğine/)],
+      ["full", copy(/allowance exhausted/, /kullanım hakkınız tükendi/)],
+      ["pending", /probe \/ pending-attempt/],
+      ["expired", copy(/Plan expired/, /Plan süresi doldu/)],
+      ["review", copy(/Access is paused/, /Tekrarlanan istekler nedeniyle/)],
+    ]) {
+      delivery.example = example;
+      await reload(page);
+      await heading(usage);
+      await page.getByText(expected).first().waitFor();
+      await fits();
+    }
+    delivery.example = undefined;
+    delivery.paid = true;
+    await reload(page);
     await heading(usage);
-    await page.getByText(expected).first().waitFor();
+    assert.equal(await page.locator("meter").count(), 1);
+    await button(
+      copy("Disable fallback and remove limit", "Geçişi kapat ve limiti kaldır"),
+    ).waitFor();
     await fits();
+    await button(copy("View plan", "Planı incele")).tap();
+    await page.getByRole("heading", { name: copy("Max plan", "Max planı") }).waitFor();
+    await button(copy("View invoices", "Faturaları görüntüle")).tap();
+    await heading(copy("Billing", "Faturalandırma"));
+    assert.doesNotMatch(await page.locator("main").innerText(), /Free/);
+    await fits();
+    delivery.paid = false;
+    await reload(page);
+    await heading(usage);
   }
-  delivery.example = undefined;
-  delivery.paid = true;
-  await page.reload();
-  await heading(usage);
-  assert.equal(await page.locator("meter").count(), 1);
-  await button(
-    tr ? "Geçişi kapat ve limiti kaldır" : "Disable fallback and remove limit",
-  ).waitFor();
-  await fits();
-  await button(tr ? "Planı incele" : "View plan").tap();
-  await page.getByRole("heading", { name: tr ? "Max planı" : "Max plan" }).waitFor();
-  await button(tr ? "Faturaları görüntüle" : "View invoices").tap();
-  await heading(tr ? "Faturalandırma" : "Billing");
-  assert.doesNotMatch(await page.locator("main").innerText(), /Free/);
-  await fits();
-  delivery.paid = false;
-  await page.reload();
-  await heading(usage);
   await peer.reload();
   await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
   await openMenu(peer);
   await peer.getByRole("button", { name: usage, exact: true }).click();
-  const exit = button(tr ? "Çıkış yap" : "Sign out");
+  const exit = button(copy("Sign out", "Çıkış yap"));
   if (tr) {
     delivery.signout = "before";
     await exit.tap();
@@ -721,12 +757,12 @@ async function customer(browser, tr, width) {
     delivery.signout = "after";
   }
   await exit.tap();
-  await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
+  await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
   assert.ok(!(await page.locator("body").innerText()).includes(email));
   assert.ok(await focused(page.locator("main h1")));
   assert.equal(await page.getByRole("alert").count(), 0);
   await peer
-    .getByRole("heading", { name: tr ? "Giriş yap veya kaydol" : "Sign in or register" })
+    .getByRole("heading", { name: copy("Sign in or register", "Giriş yap veya kaydol") })
     .waitFor();
   // A successful login changes the shared cookie even if only the initiating tab loses its view.
   const failedView = tr && width === 320;
@@ -752,10 +788,10 @@ async function customer(browser, tr, width) {
   await heading(setup);
   // Device tests advance the clock for the entire browser context.
   await peer.close();
-  await deviceBrowser(page, button, heading, fits, tr, `new${email}`, delivery, login);
+  await deviceBrowser({ page, button, heading, fits, delivery }, tr, `new${email}`, login);
   await page.context().clearCookies();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await heading(tr ? "Giriş yap veya kaydol" : "Sign in or register");
+  await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
   assert.ok(!(await page.locator("body").innerText()).includes(email));
   await close();
 }
@@ -777,19 +813,21 @@ async function holdRead(delivery, action) {
     delivery.view = undefined;
   };
 }
-async function deviceBrowser(page, button, heading, fits, tr, email, delivery, login) {
+async function deviceBrowser({ page, button, heading, fits, delivery }, tr, email, login) {
+  const copy = (english, turkish) => (tr ? turkish : english);
+
   delivery.drop = false;
   const cli = (input) => request(input, "", portal, "cli");
   const client_id = "relavium-cli";
   const label = "Mobile workstation";
-  const all = button(tr ? "Tüm bağlantıları kes" : "Disconnect all");
-  const confirm = button(tr ? "Bağlantıyı kesmeyi onayla" : "Confirm disconnect");
-  const cancel = button(tr ? "Vazgeç" : "Cancel");
-  const approve = button(tr ? "Bağlantıyı onayla" : "Approve connection");
-  const deny = button(tr ? "Reddet" : "Deny");
-  const refresh = button(tr ? "Yenile" : "Refresh");
-  const code = page.getByLabel(tr ? "CLI cihaz kodu" : "CLI device code");
-  const ready = tr ? "CLI cihazları" : "CLI devices";
+  const all = button(copy("Disconnect all", "Tüm bağlantıları kes"));
+  const confirm = button(copy("Confirm disconnect", "Bağlantıyı kesmeyi onayla"));
+  const cancel = button(copy("Cancel", "Vazgeç"));
+  const approve = button(copy("Approve connection", "Bağlantıyı onayla"));
+  const deny = button(copy("Deny", "Reddet"));
+  const refresh = button(copy("Refresh", "Yenile"));
+  const code = page.getByLabel(copy("CLI device code", "CLI cihaz kodu"));
+  const ready = copy("CLI devices", "CLI cihazları");
   const [{ scope }] =
     await db`select scope from identity.member join identity.principal on id=principal where email=${email}`;
   const report = () =>
@@ -797,34 +835,46 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
   const status = (pattern) => page.getByRole("status").filter({ hasText: pattern }).waitFor();
   await page.clock.install({ time: new Date(Date.now() - 1000) });
   await page.clock.pauseAt(new Date());
+  async function checkLoginDuringOutage(user_code) {
+    // The login UI is available even when the separate approval component fails.
+    const approval = new Readiness();
+    delivery.unavailable = true;
+    await fillProof(code, user_code);
+    await code.press("Enter");
+    await page.getByRole("alert").waitFor();
+    assert.ok(!(await approval.refresh(() => approve.isVisible())));
+    // Exercise another signed-out page during the outage, independently of the approval view.
+    const probe = await workspace(page.context().browser(), "portal", 320);
+    try {
+      await probe.page.goto(`${portal}/account`);
+      await probe.heading("Sign in or register");
+      assert.ok(
+        await login.refresh(() => probe.page.getByRole("heading", { level: 1 }).isVisible()),
+      );
+    } finally {
+      await probe.close();
+    }
+    await readiness(login, true);
+    await readiness(approval, false);
+    delivery.unavailable = false;
+  }
+  async function switchDuringGrant(challenge) {
+    await button(copy("Türkçe", "English")).click();
+    await heading(copy("CLI cihazları", "CLI devices"));
+    await button(copy("Reddet", "Deny")).waitFor();
+    await button(copy("English", "Türkçe")).click();
+    await heading(ready);
+    assert.ok((await page.locator("#request-details").innerText()).includes(reference(challenge)));
+  }
   async function grant(mode = "approve") {
     const start = await cli({ action: "start", client_id, label, version: "pilot-2" });
     assert.equal(start.status, 200);
     const { user_code, device_code, challenge, verification_uri } = await start.json();
+    await checkpoint(page);
     await page.goto(verification_uri);
     await heading(ready);
     if (mode === "delayed") {
-      // The login UI is available even when the separate approval component fails.
-      const approval = new Readiness();
-      delivery.unavailable = true;
-      await fillProof(code, user_code);
-      await code.press("Enter");
-      await page.getByRole("alert").waitFor();
-      assert.ok(!(await approval.refresh(() => approve.isVisible())));
-      // Exercise another signed-out page during the outage, independently of the approval view.
-      const probe = await workspace(page.context().browser(), "portal", 320);
-      try {
-        await probe.page.goto(`${portal}/account`);
-        await probe.heading("Sign in or register");
-        assert.ok(
-          await login.refresh(() => probe.page.getByRole("heading", { level: 1 }).isVisible()),
-        );
-      } finally {
-        await probe.close();
-      }
-      await readiness(login, true);
-      await readiness(approval, false);
-      delivery.unavailable = false;
+      await checkLoginDuringOutage(user_code);
     }
     // Review the final seconds without also expiring the browser request deadline.
     if (mode === "delayed") {
@@ -847,16 +897,7 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
         description?.includes(email) && description.includes(label) && description.includes("Free"),
       );
     }
-    if (mode === "lost") {
-      await button(tr ? "English" : "Türkçe").click();
-      await heading(tr ? "CLI devices" : "CLI cihazları");
-      await button(tr ? "Deny" : "Reddet").waitFor();
-      await button(tr ? "Türkçe" : "English").click();
-      await heading(ready);
-      assert.ok(
-        (await page.locator("#request-details").innerText()).includes(reference(challenge)),
-      );
-    }
+    if (mode === "lost") await switchDuringGrant(challenge);
     if (mode === "paused") {
       assert.ok(await approve.isDisabled());
       await deny.tap();
@@ -907,7 +948,7 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
     await fits();
     await confirm.click();
     await status(/Disconnected|Bağlantı kesildi/);
-    await page.getByText(tr ? "Bağlı cihaz yok." : "No connected devices.").waitFor();
+    await page.getByText(copy("No connected devices.", "Bağlı cihaz yok.")).waitFor();
   }
   for (const mode of ["expiry", "lost"]) {
     const refused = await grant(mode);
@@ -935,7 +976,7 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
     sessions.set(reference(device), token);
   }
   // A new connection changes the revision while the previous confirmation is open.
-  await button(tr ? "English" : "Türkçe").click();
+  await button(copy("Türkçe", "English")).click();
   await page.getByRole("alert").waitFor();
   assert.equal(await confirm.count(), 0);
   const rows = page.locator("li").filter({ hasText: label });
@@ -965,12 +1006,12 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
   const notices = messages.filter((m) => m.to === email && m.body.includes(label));
   assert.equal(notices.length, 4);
   for (const id of sessions.keys()) {
-    const pair = notices.filter((m) => m.body.includes(id) && m.language === (tr ? "tr" : "en"));
+    const pair = notices.filter((m) => m.body.includes(id) && m.language === copy("en", "tr"));
     assert.deepEqual(
       pair.map((m) => m.purpose),
       ["device-connected", "device-disconnected"],
     );
-    assert.ok(pair.every((m) => !m.code && m.locale === (tr ? "tr-TR" : "en-US")));
+    assert.ok(pair.every((m) => !m.code && m.locale === copy("en-US", "tr-TR")));
     assert.deepEqual(
       pair.map((m) => m.subject),
       tr
@@ -981,7 +1022,7 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
   await report();
   await refresh.tap();
   const warning = page.getByRole("region", {
-    name: tr ? "Cihazlarınızı kontrol edin" : "Review your devices",
+    name: copy("Review your devices", "Cihazlarınızı kontrol edin"),
   });
   await warning.waitFor();
   assert.ok(
@@ -991,25 +1032,25 @@ async function deviceBrowser(page, button, heading, fits, tr, email, delivery, l
         !document.querySelector('[role="alert"] button'),
     ),
   );
-  await button(tr ? "Anladım" : "I understand").tap();
+  await button(copy("I understand", "Anladım")).tap();
   await status(/Warning acknowledged|Uyarıyı gördüğünüz/);
   assert.equal(await warning.getByRole("button").count(), 0);
   await report();
   await refresh.tap();
-  await page.getByText(tr ? "Hesabınızı doğrulayın" : "Verify your account").waitFor();
+  await page.getByText(copy("Verify your account", "Hesabınızı doğrulayın")).waitFor();
   const paused = await grant("paused");
   assert.deepEqual(await (await paused()).json(), { error: "access_denied" });
-  await button(tr ? "Çıkış yap" : "Sign out").tap();
-  await button(tr ? "Hesabı kurtar" : "Recover account").tap();
-  await page.getByLabel(tr ? "E-posta" : "Email", { exact: true }).fill(email);
-  await button(tr ? "Kod gönder" : "Send code").tap();
-  const input = page.getByLabel(tr ? "Hesap kurtarma kodu" : "Account recovery code");
+  await button(copy("Sign out", "Çıkış yap")).tap();
+  await button(copy("Recover account", "Hesabı kurtar")).tap();
+  await page.getByLabel(copy("Email", "E-posta"), { exact: true }).fill(email);
+  await button(copy("Send code", "Kod gönder")).tap();
+  const input = page.getByLabel(copy("Account recovery code", "Hesap kurtarma kodu"));
   await input.waitFor();
   const recovery = messages.at(-1);
   assert.ok(recovery.code && recovery.to === email);
   assert.equal(recovery.purpose, "recovery");
-  assert.equal(recovery.locale, tr ? "tr-TR" : "en-US");
-  assert.match(recovery.subject, tr ? /kurtarma/ : /recovery/);
+  assert.equal(recovery.locale, copy("en-US", "tr-TR"));
+  assert.match(recovery.subject, copy(/recovery/, /kurtarma/));
   await fillProof(input, recovery.code);
   await input.press("Enter");
   await heading(ready);
@@ -1070,7 +1111,7 @@ async function adminBrowser(browser) {
   const approve = owner.button("Approve revision 16");
   await approve.press("Enter");
   await owner.page.getByText("Catalog decision recorded.").waitFor();
-  await owner.page.reload();
+  await reload(owner.page);
   await owner.page.getByText(/Source 16 · Approved/).waitFor();
   await reason.selectOption("access-review");
   owner.delivery.clockOffset = 3600000;
@@ -1131,7 +1172,9 @@ async function adminBrowser(browser) {
     const size = await permission.evaluate((el) => {
       const style = getComputedStyle(el);
       return [
-        el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        el.clientWidth -
+          Number.parseFloat(style.paddingLeft) -
+          Number.parseFloat(style.paddingRight),
         el.clientHeight,
         el.closest("label").offsetHeight,
       ];
@@ -1213,7 +1256,7 @@ async function adminBrowser(browser) {
   assert.equal((await worker.page.context().cookies(admin)).length, 0);
   await worker.button("English").click();
   await worker.heading("Staff sign-in");
-  await worker.page.reload();
+  await reload(worker.page);
   await worker.heading("Staff sign-in");
   await worker.close();
   await owner.close();
@@ -1316,7 +1359,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       );
     assert.equal(priorView.parse(await readAccount()).plan, "Free");
     services.checkout = (s) => (s === scope ? service : undefined);
-    await page.reload();
+    await reload(page);
     await heading(t("Get started", "Başlangıç"));
     assert.equal(priorView.safeParse(await readAccount()).success, false);
     await page.goto(`${portal}/account#billing`);
@@ -1393,7 +1436,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await link.waitFor();
       assert.equal(await link.getAttribute("href"), `https://checkout.invalid/${fixture.session}`);
       await fits();
-      await page.reload();
+      await reload(page);
       await link.waitFor();
       assert.equal(fixture.creates, 1);
       assert.equal(await service.routed.ingest(fixture.event(), Date.now()), "paid");
@@ -1479,14 +1522,14 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await peer.close();
     // Re-verification blocks new consent and purchases. Recovery preserves the billing view.
     await root`update identity.member set sharing='verify',revision=revision+1 where scope=${scope}`;
-    await page.reload();
+    await reload(page);
     await page
       .getByText(t(/Verify your account before changing/, /Ödeme ayarlarını değiştirmek/))
       .waitFor();
     const topUp = button(t("Review top-up", "Yüklemeyi incele"));
     assert((await button(enable).isDisabled()) && (await topUp.isDisabled()));
     await root`update identity.member set sharing='clear',revision=revision+1 where scope=${scope}`;
-    await page.reload();
+    await reload(page);
     await topUp.waitFor();
     delivery.checkoutOffline = true;
     await topUp.click();
@@ -1552,7 +1595,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       .getByRole("status")
       .filter({ hasText: t("Wait for confirmation", "Sonuç kesinleşene kadar") })
       .waitFor();
-    await page.reload();
+    await reload(page);
     await button(t("Check payment status", "Ödeme durumunu kontrol et")).waitFor();
     assert.equal(rail.sent.size, 1);
     const id = [...rail.sent.keys()][0];
@@ -1694,4 +1737,25 @@ async function checkoutBrowser(browser, width, routed, tr) {
     delete services.checkout;
     await Promise.all([root.end(), account.end(), receipts.end()]);
   }
+}
+
+// Chromium can discard a prior document before the final stop, even when
+// resetOnNavigation is disabled. Save its measured lines before reloading.
+async function checkpoint(page) {
+  if (!reports) return;
+  await collect(page);
+  await page.coverage.startJSCoverage({ resetOnNavigation: false });
+}
+async function reload(page) {
+  await checkpoint(page);
+  await page.reload();
+}
+async function collect(page) {
+  for (const entry of await page.coverage.stopJSCoverage()) {
+    const script = chunks.get(entry.url);
+    if (script) browserLines(covered, entry, script.item, script.root);
+  }
+}
+if (reports) {
+  writeReport(reports, "browser", covered);
 }

@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
+import { SourceMapConsumer } from "source-map-js";
+
+const workspace = /^(?:apps|packages)\/[\w-]+\/src\/(?:[\w-]+\/)*[\w-]+\.tsx?$/;
+export function record(files, path, line, runs) {
+  if (!workspace.test(path)) return;
+  if (!files.has(path)) files.set(path, new Map());
+  const lines = files.get(path);
+  assert.ok(Number.isSafeInteger(line) && line > 0 && Number.isSafeInteger(runs) && runs >= 0);
+  // LCOV consumers need the union of lines hit, not execution counts across runtimes.
+  lines.set(line, Number(runs > 0 || lines.get(line) === 1));
+}
+
+export function merge(files, lcov) {
+  let path;
+  for (const row of lcov.split("\n")) {
+    if (row.startsWith("SF:")) path = row.slice(3);
+    if (row === "end_of_record") path = undefined;
+    if (!row.startsWith("DA:")) continue;
+    assert.ok(path);
+    const match = /^DA:(\d+),(\d+)$/.exec(row);
+    assert.ok(match, "Malformed LCOV line");
+    const [, line, runs] = match;
+    record(files, path, Number(line), Number(runs));
+  }
+  assert.equal(path, undefined);
+}
+
+export function report(files) {
+  const rows = [];
+  let total = 0;
+  let hit = 0;
+  for (const file of [...files.keys()].sort()) {
+    const lines = files.get(file);
+    const length = readFileSync(file, "utf8").split("\n").length;
+    let covered = 0;
+    rows.push(`SF:${file}`);
+    for (const [line, runs] of [...lines].sort(([a], [b]) => a - b)) {
+      assert.ok(line <= length, `Unmapped line ${file}:${line}`);
+      rows.push(`DA:${line},${runs}`);
+      covered += runs;
+    }
+    rows.push(`LF:${lines.size}`, `LH:${covered}`, "end_of_record");
+    total += lines.size;
+    hit += covered;
+  }
+  assert.ok(total > 0 && hit > 0, "No lines covered");
+  return { lcov: `${rows.join("\n")}\n`, total, hit };
+}
+
+// V8 ranges are nested and end-exclusive. The innermost range controls a mapping,
+// including zero-count branches inside an executed function.
+export function counter(functions) {
+  const ranges = functions
+    .flatMap((f) => f.ranges)
+    .sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset);
+  const active = [];
+  let next = 0;
+  return (offset) => {
+    while (next < ranges.length && ranges[next].startOffset <= offset) active.push(ranges[next++]);
+    while (active.length && active.at(-1).endOffset <= offset) active.pop();
+    return active.at(-1)?.count ?? 0;
+  };
+}
+
+export function writeReport(directory, part, files) {
+  mkdirSync(resolve(directory, part));
+  writeFileSync(resolve(directory, part, "lcov.info"), report(files).lcov);
+}
+const mappings = new WeakMap();
+function positions(chunk, root) {
+  const rows = [];
+
+  const starts = [0];
+  for (const match of chunk.code.matchAll(/\n/g)) starts.push(match.index + 1);
+  const map = new SourceMapConsumer(chunk.map);
+  map.eachMapping(({ source, originalLine, generatedLine, generatedColumn }) => {
+    if (!source || !originalLine) return;
+    const file = relative(process.cwd(), resolve(root, "dist", chunk.fileName, "..", source));
+    if (workspace.test(file))
+      rows.push({ file, line: originalLine, offset: starts[generatedLine - 1] + generatedColumn });
+  });
+  return rows;
+}
+export function browserLines(files, entry, chunk, root) {
+  assert.ok(entry.source === chunk.code, "Unexpected private script");
+  if (!mappings.has(chunk)) mappings.set(chunk, positions(chunk, root));
+  const count = counter(entry.functions);
+  for (const { file, line, offset } of mappings.get(chunk))
+    record(files, file, line, count(offset));
+}

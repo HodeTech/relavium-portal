@@ -20,7 +20,7 @@
 
 ## Operational and client follow-up
 
-- **Quality checks.** Both [PR 6 and Master](p06-evidence.md#pr-6-merge-verification) passed SonarCloud. PR 6 went from 133 new issues to zero. Review the 275 pre-existing findings on the separate Master baseline and verify coverage reporting. Both reports show 0.0% new-code coverage despite the executed tests.
+- **Quality checks.** [PR 6 and Master](p06-evidence.md#pr-6-merge-verification) passed the gate with no new PR findings and 275 older Master findings. The [coverage workflow](../runbooks/development-environment.md#coverage-and-sonar) measures isolated tests. Verify the separate Sonar import and recount the baseline after the maintenance PR merges. Review remaining PL/SQL literal warnings against PostgreSQL scope before changing historical migrations.
 - **Relavium compatibility.** When the MVP ships, [qualify the released client](handoffs.md#resume-after-the-relavium-mvp) for R5-01 and P01-03. Repeat the P01-04 review and storage checks immediately after P01-03 acceptance. Reassess P01-06 when P01-04 and P01-05 are accepted.
 - **Helsinki test · P01-05.** Master `e37b0bf` produced the [same six static files](p06-evidence.md#pr-6-merge-verification) as PRs 2–5. The [last host check](p01-evidence.md#helsinki-receiver-and-owner-probe) recorded `1143552`. Keep readiness at `probe`. Check the served files and follow the [owner dispatch procedure](../runbooks/helsinki-preview.md#publish-to-helsinki-test) for any publication. The private account, publication, ledger, gateway and checkout workspaces remain local.
 
