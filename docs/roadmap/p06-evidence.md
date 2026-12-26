@@ -1,10 +1,28 @@
 # P06 isolated checkout evidence
 
-**2026-12-25 · Portal engineering · development · Individual pilot**
+**Updated 2026-12-27 · Portal engineering · [PR 6 merge verification](#pr-6-merge-verification) · Individual pilot**
 
-See the [26 December review and retest](#pr-6-review-and-retest) for the current scope, revisions and limits of these results.
+All seven private checkout tasks are complete. The [register](tracking.md#p06) lists the evidence and owners still required for connected acceptance. Earlier entries below refer to their recorded revisions.
 
 [Plan](p06-checkout.md) · [Register](tracking.md#p06) · [Decision](../decisions/0018-isolated-checkout.md) · [Capability matrix](../reference/commerce.md#isolated-checkout)
+
+## PR 6 merge verification
+
+**2026-12-27 · Codex · [P00-08 isolated development](entry-review.md#isolated-development).** [PR 6](https://github.com/HodeTech/relavium-portal/pull/6) merged at 00:11:57 Istanbul time (2026-12-26 21:11:57 UTC). [Master `e37b0bf`](https://github.com/HodeTech/relavium-portal/commit/e37b0bf4f738c2ce271d74660ed37cf43f210012) has parents `ca505b8` and `17e0eb6`. Its tree `30b19b1e65394802a3b491ec708ade463c71364d` matches the final PR head. All five review threads were resolved. See the [review and retest](#pr-6-review-and-retest) and [maintainability changes](#pr-6-maintainability-review).
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/52008461715) | Validation and packaging passed. CodeRabbit completed. The [final SonarCloud gate](https://github.com/HodeTech/relavium-portal/runs/160805329349) reported zero new issues after 133 on `a9bc014`, zero accepted issues and zero hotspots. | PASS |
+| Sourcery · PR | Exceeded the automated review size limit. | NOT RUN |
+| [Master validation](https://github.com/HodeTech/relavium-portal/actions/runs/52009336220) · Ubuntu | The isolated suites passed, including signed payment recovery, journal restore and protected documents at both viewport widths. The receiver suite reported 55 tests with one skip. The static package was built. | PASS |
+| [Master SonarCloud](https://github.com/HodeTech/relavium-portal/runs/160808437514) | Gate passed. All 275 open code smells on the separate Master baseline were created before the PR's first commit. None of their reported lines overlapped additions in `ca505b8..e37b0bf`. Both analyses showed 0.0% coverage on new code. Test execution alone cannot establish measured coverage. | PASS |
+| Clean merge · Darwin arm64 · Node 22.23.1 · pnpm 10.34.10 | `pnpm run ci` and `pnpm run check:preview` passed at `e37b0bf`. Disposable PostgreSQL, in-memory usage mirror, synthetic merchant, captured notices and EN/TR Chromium at 320 and 1180 px. | PASS |
+| Static previews | The six files match across PR, Master and local builds. The [local archive and file digests](p02-evidence.md#pr-2-preview-digests) are unchanged. The previews exclude private checkout. | PASS |
+| Roadmap verification | Checked local links and anchors, rendered tables in the edited guides, matched 116 task definitions and 34 cross-repository dependencies, and compared 136 product questions and 48 walkthroughs. Both the direct and conditional graphs remained acyclic. | PASS |
+| Helsinki publication and host readback | Neither performed during this verification. | NOT RUN |
+| [Connected checkout](p06-checkout.md#phase-exit) | P00-02, P00-06 and P00-07 remain open. Qualify the [merchant](../runbooks/merchant-qualification.md), actual client, issuer documents and [HodeConnect delivery](../reference/hodemail.md#checkout-notices) before claiming connected results. | BLOCKED |
+
+**[P07-01 handoff](p07-subscription-lifecycle.md#work-and-acceptance).** Reuse the [P06-04 terms](#terms-and-funds) and [P04-05 reservations](p04-evidence.md#pricing-and-funding) only for private previews. Independent arithmetic against [decision 25](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) gives monthly Plus to Pro credits of $10 and $4, leaving $40 and $46 due. In the annual example six full months plus 20% of month six give `(6 + 0.2) × $200 / 12` before rounding, leaving $396.67 due. Use these figures as P07 acceptance examples. No plan change was performed.
 
 ## Scope and inputs
 
@@ -87,7 +105,7 @@ Two independent review rounds covered the protocol, posting, failure recovery, s
 
 **Disposition of open questions.** Preserve the first verified occurrence on duplicate deliveries whose business fields agree. A new delivery timestamp alone is insufficient to change a capture. Never free a claimed payment solely because a checkout link expired. A pending payment requires proof from the original seller. A new merchant, catalog or vault configuration needs a reviewed transition. Approval of a backup after a verified decline belongs to P07. The P06 simulation does not verify merchant mandates. No external webhook router, real settlement statement or legal invoice was qualified here.
 
-**Workflow review.** The [money checklist](../../.agents/skills/portal-review-money/SKILL.md) now distinguishes a changed body under the same ID from a repeat under another ID. The old checks could miss a conflict that only becomes visible on the next valid success. Reproduce both with the routed fixture, including a database restore. Rerun the paired browser journey on Linux before merging. Local Chromium evidence cannot establish that remote result.
+**Workflow review.** The [money checklist](../../.agents/skills/portal-review-money/SKILL.md) now distinguishes a changed body under the same ID from a repeat under another ID. The old checks could miss a conflict that only becomes visible on the next valid success. Reproduce both with the routed fixture, including a database restore. The [merge verification](#pr-6-merge-verification) records the subsequent Linux browser run.
 
 ## PR 6 maintainability review
 

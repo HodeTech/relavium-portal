@@ -126,7 +126,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Checkout, payment events and purchases](p06-checkout.md)** · 7 tasks
 
-**Isolated implementation · 7 of 7 complete · pending PR review.** Codex started 2026-12-25 under [ADR-0018](../decisions/0018-isolated-checkout.md). See the [2026-12-26 review and retest](p06-evidence.md#pr-6-review-and-retest) for the corrected evidence and remaining qualification.
+**Isolated implementation complete · 7 of 7 · 2026-12-27.** [PR 6](https://github.com/HodeTech/relavium-portal/pull/6) merged into Master at `e37b0bf`. The [merge checks](p06-evidence.md#pr-6-merge-verification) cover P06-01 through P06-07 under [ADR-0018](../decisions/0018-isolated-checkout.md) and [ADR-0019](../decisions/0019-merchant-boundary.md). Full acceptance requires the direct inputs, [additional prerequisites](#additional-prerequisites) and [phase exit](p06-checkout.md#phase-exit). The final column tracks the outstanding checks.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
@@ -136,7 +136,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Portal · repeat all ten combinations on the approved rail with the supported client. |
 | [P06-05 Accept manual top-ups](p06-checkout.md#p06-05-accept-manual-top-ups) | P06-02, P06-03, P04-04 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Owner and Portal · qualify custom bounds, capture time, tax and receipts. |
 | [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · prove mandates, default and backup behavior with P07-03 and qualify outcome delivery. |
-| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents and HodeMail ownership. Compare lifecycle at P07-07. |
+| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents and [HodeConnect sender ownership](handoffs.md#hodemail-in-parallel). Compare lifecycle at P07-07. |
 
 ## P07
 
@@ -144,7 +144,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | Planned | — |
+| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | Planned | [Isolated inputs](p07-subscription-lifecycle.md#work-and-acceptance) available at `e37b0bf`. |
 | [P07-02 Commit or schedule a plan change](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change) | P07-01, P06-03 | Planned | — |
 | [P07-03 Renew and recover a paid term](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | P07-02, P06-06 | Planned | — |
 | [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | Planned | — |

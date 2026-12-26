@@ -12,7 +12,7 @@ Integrate the one approved payment rail. Use the provider selected by the projec
 
 ## Work and acceptance
 
-**2026-12-25 · [Isolated implementation](p06-evidence.md)** covers P06-01 through P06-07 under [ADR-0018](../decisions/0018-isolated-checkout.md), including the [ADR-0019](../decisions/0019-merchant-boundary.md) merchant boundary and Dodo rehearsal. See the [capability and retry matrix](../reference/commerce.md#isolated-checkout) before repeating any check. Real integration, written terms and live release have separate gates.
+**2026-12-27 · [PR 6 merge verification](p06-evidence.md#pr-6-merge-verification).** Master `e37b0bf` contains P06-01 through P06-07 in isolation under [ADR-0018](../decisions/0018-isolated-checkout.md) and [ADR-0019](../decisions/0019-merchant-boundary.md). Use the [capability and retry matrix](../reference/commerce.md#isolated-checkout) to repeat the private checks. The [P07 handoff](p07-subscription-lifecycle.md#work-and-acceptance) covers synthetic inputs only.
 
 For the first local checkout, recheck [P01-06 safeguards](p01-evidence.md#safeguards-and-local-receiver) and [P04-02 funding records](p04-evidence.md#pricing-and-funding) on the [merged baseline](p05-evidence.md#pr-5-merge-verification). Use a synthetic provider to identify which event can grant access and which service retries after an interruption. Verify a duplicate delivery creates only one posting. The installed inference client in P05-07 is independent of this rehearsal.
 
@@ -79,5 +79,7 @@ Show the original plan or purchase, payment state and amount with the appropriat
 **Acceptance.** A changed profile cannot rewrite a past invoice. Cross-account document access is denied. Use synthetic retry, refund and expiry histories for projection checks. P07-07 compares the resulting records from integrated lifecycle tests.
 
 ## Phase exit
+
+For connected acceptance, repeat the [qualification checklist](../runbooks/merchant-qualification.md) on the approved merchant and client revisions. Record [mail delivery evidence](verification.md#hodemail-acceptance) and compare the original orders and documents at [P07-07](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle). Live verification still requires P10-05.
 
 A paid entitlement and a funded lot can each be traced to a distinct confirmed payment. Saving a method, spending a balance and authorizing automatic funding are independent actions.
