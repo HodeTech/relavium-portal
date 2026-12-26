@@ -190,6 +190,7 @@ const returnView = o({
   amount,
   waiting: z.boolean(),
   filed: positive.optional(),
+  basis: basis.optional(),
   state: z.union([caseState, z.enum(["available", "consumed"])]),
 });
 export type ReturnView = z.infer<typeof returnView>;

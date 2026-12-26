@@ -13,6 +13,7 @@ type Snapshot = {
   expected: number;
   filed: number;
   blocked: boolean;
+  waiting: boolean;
 };
 type Row = StaffView["resources"][number];
 
@@ -97,7 +98,7 @@ function Desk({ user, tr, busy, refresh, row }: { row: Row } & Props) {
               <button
                 key={reason}
                 type="button"
-                disabled={review.blocked && reason === "eligible"}
+                disabled={review.waiting || (review.blocked && reason === "eligible")}
                 onClick={() =>
                   prepare({
                     kind: "refund",
@@ -226,11 +227,16 @@ function Desk({ user, tr, busy, refresh, row }: { row: Row } & Props) {
 }
 export function FinancialDesk(props: Props) {
   const { user, tr } = props;
-  if (!user.finance) return null;
+  const rows = user.resources.filter(
+    (r) =>
+      user.finance?.includes(r.id) &&
+      r.permissions.some((p) => ["refund", "goodwill", "correction"].includes(p)),
+  );
+  if (!rows.length) return null;
   return (
     <section>
       <h2>{tr ? "İadeler ve düzeltmeler" : "Refunds and adjustments"}</h2>
-      {user.resources.map((row) => (
+      {rows.map((row) => (
         <Desk {...props} row={row} key={`${user.actor}-${user.revision}-${row.id}`} />
       ))}
     </section>

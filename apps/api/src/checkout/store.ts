@@ -28,7 +28,7 @@ import {
   settings,
 } from "./policy.ts";
 
-import { offer } from "./refunds.ts";
+import { filing, offer } from "./refunds.ts";
 import { expire, renewalMatches } from "./subscriptions.ts";
 
 const owner = z.strictObject({
@@ -275,6 +275,7 @@ export async function exposure(ctx: Context) {
     if (!s.recharge) return "disabled";
     if (retryUntil) return "retry";
     if (
+      filing(s) ||
       book.paused ||
       ctx.member.verify ||
       ended ||
@@ -354,7 +355,8 @@ export async function view(
         ctx.now,
       );
   }
-  const active = s.contract?.order;
+  const active =
+    Object.keys(s.claims).find((id) => s.claims[id]?.state === "filed") ?? s.contract?.order;
   const request = active && s.claims[active];
   const pendingCase =
     active && request && (request.state === "filed" || request.state === "pending")
@@ -434,7 +436,8 @@ export function eligible(ctx: Context, r: Order) {
     current(book).id === q.term &&
     q.taxBps === ctx.prices.taxBps &&
     (q.item.kind !== "automatic" ||
-      (!!s.recharge &&
+      (!filing(s) &&
+        !!s.recharge &&
         !s.reapprove &&
         s.approvedTax === q.taxBps &&
         !Array.from(book.lots.values()).some((l) => l.claim && !l.refunded) &&

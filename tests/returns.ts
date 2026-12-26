@@ -67,11 +67,16 @@ async function payout(l: Lab, order: string) {
   const instruction = sends[0];
   assert(instruction);
   const reference = uuid();
-  record = { instruction: { ...instruction, method: uuid() }, reference, state: "posted" };
+  record = {
+    instruction: { ...instruction, method: uuid() },
+    reference,
+    posted: l.clock(),
+    state: "posted",
+  };
   await assert.rejects(run());
   record = { instruction, reference, state: "failed" };
   assert.equal(await run(), "failed");
-  record = { instruction, reference, state: "posted" };
+  record = { instruction, reference, posted: l.clock(), state: "posted" };
   assert.deepEqual(await Promise.all([run(), run()]), ["posted", "posted"]);
   assert.equal(sends.length, 1);
   assert.equal(instruction.method, l.rail.sent.get(order)?.method);
@@ -164,13 +169,14 @@ async function delayed(l: Lab, source: string) {
   const { usage, scope, clock } = l;
   const order = (await l.pay(plus)).id;
   l.advance(7 * day - 1000);
+  const before = await review(l, order);
   const r = request(source, "slow", 10, clock());
   await usage.repair(scope);
   await usage.record(scope, "reserve", r);
   await usage.record(scope, "send", dispatch(r));
   const v = await review(l, order);
   assert(v.waiting);
-  await l.submit(file(v));
+  await l.submit(file(before));
   l.advance(day);
   assert.equal((await usage.inspect(scope)).term?.plan, "Plus");
   await usage.record(scope, "done", settle(r));
@@ -192,6 +198,7 @@ async function lots(l: Lab, source: string) {
   assert(v.waiting);
   await l.submit(file(v));
   await assert.rejects(decide(l, v, "eligible"));
+  await assert.rejects(decide(l, v, "ineligible"));
   await assert.rejects(
     usage.record(scope, "again", request(source, "other", 1, clock(), "manual", 2)),
   );
@@ -214,10 +221,10 @@ export async function returnsSuite(setup: Setup) {
         await l.close();
       }
     }
-  for (const test of [delayed, lots, statement, race]) {
-    const l = await fixture(setup, test.name);
+  for (const test of [delayed, lots, statement, race, expiredFiling, automatic]) {
+    const l = await fixture(setup, test.name.toLowerCase());
     try {
-      await test(l, await device(setup, test.name));
+      await test(l, await device(setup, test.name.toLowerCase()));
     } finally {
       await l.close();
     }
@@ -293,6 +300,29 @@ async function officeTest(setup: Setup) {
     assert.equal((await send({ ...error, amountUSD: "2.000001" }, "owner")).status, 409);
     for (let n = 0; n < 2; n++) assert.equal((await send(error, "owner", id)).status, 200);
     assert.equal((await send(error, "owner")).status, 409);
+    const exercise = (operation: string) =>
+      office.request(
+        {
+          action: "exercise",
+          actor: "owner",
+          resource,
+          revision,
+          permission: "refund",
+          reason: "case-review",
+          operation,
+        },
+        a,
+      );
+    assert.equal((await exercise(id)).status, 409);
+    const used = uuid();
+    assert.equal((await exercise(used)).status, 200);
+    assert.equal((await send(gift, "owner", used)).status, 409);
+    const shared = uuid();
+    const pair = await Promise.all([
+      exercise(shared),
+      send({ ...gift, reference: uuid() }, "owner", shared),
+    ]);
+    assert.deepEqual(pair.map((x) => x.status).sort(), [200, 409]);
     assert.equal((await send(gift, "owner")).status, 200);
     l.advance(day);
     const next = uuid();
@@ -400,6 +430,7 @@ async function statement(l: Lab) {
       expires: null,
     },
   ];
+  advance(1000);
   const batch = {
     start,
     asOf: clock(),
@@ -415,7 +446,13 @@ async function statement(l: Lab) {
   const clean = await compare();
   assert.deepEqual(clean.exceptions, []);
   assert(clean.canClose);
+  advance(1000);
   assert.deepEqual(await compare(), clean);
+  assert.equal(
+    (await compare({ start: batch.asOf, asOf: clock(), bank: 0, lines: [], documents: [] }))
+      .canClose,
+    true,
+  );
   for (const change of [
     { bank: 7000 },
     { funds: [] },
@@ -437,7 +474,7 @@ async function statement(l: Lab) {
     };
     await service.external(scope, event);
     await service.external(scope, event);
-    await assert.rejects(service.external(scope, { ...event, amount: 499 }));
+    assert.equal(await service.external(scope, { ...event, amount: 499 }), "conflict");
   }
   assert.equal((await compare()).canClose, false);
   assert((await l.read()).dispute);
@@ -448,7 +485,7 @@ async function race(l: Lab, source: string) {
   const order = (await l.pay(plus)).id;
   const v = await review(l, order);
   const other = await l.order({ kind: "manual", cents: 500 });
-  await assert.rejects(l.submit(file(v)));
+  assert.equal((await l.submit(file(v))).pendingCase?.state, "filed");
   l.rail.event(other.id, "declined", l.clock());
   await l.service.poll(l.scope, other.id);
   await l.submit(file(v));
@@ -480,4 +517,42 @@ async function race(l: Lab, source: string) {
   l.rail.event(other.id, "paid", l.clock(), 2);
   assert.equal(await l.service.poll(l.scope, other.id), "review");
   assert.equal((await l.usage.inspect(l.scope)).lots.size, 1);
+}
+
+async function expiredFiling(l: Lab, source: string) {
+  const order = (await l.pay(plus)).id;
+  const r = request(source, "latehold", 1, l.clock());
+  await l.usage.repair(l.scope);
+  await l.usage.record(l.scope, "hold", r);
+  await l.usage.record(l.scope, "send", dispatch(r));
+  await l.submit(file(await review(l, order)));
+  l.advance(33 * day);
+  await l.usage.record(l.scope, "done", settle(r));
+  assert.equal((await l.read()).pendingCase?.order, order);
+  const v = await review(l, order);
+  assert.equal(v.amount, 0);
+  await assert.rejects(decide(l, v, "eligible"));
+  await decide(l, v, "ineligible");
+  assert.equal((await review(l, order)).state, "denied");
+  assert.equal((await l.usage.inspect(l.scope)).term?.plan, "Free");
+}
+async function automatic(l: Lab, source: string) {
+  const { plans, usage, scope, clock, submit, service } = l;
+  await l.pay({ kind: "manual", cents: 1000 });
+  await submit({ kind: "recharge", taxBps: 0, rule: { threshold: 900, cap: 500, cents: 500 } });
+  await plans.record(scope, "enable", enable);
+  const r = request(source, "cross", 500000, clock(), "manual", 2);
+  await usage.repair(scope);
+  await usage.record(scope, "hold", r);
+  await usage.record(scope, "send", dispatch(r));
+  await usage.record(scope, "done", settle(r));
+  const order = await service.trigger(scope);
+  assert(order);
+  l.rail.event(order, "paid", clock());
+  await service.poll(scope, order);
+  const v = await review(l, order);
+  await submit(file(v));
+  await decide(l, v, "eligible");
+  assert.equal((await l.read()).recharge, null);
+  await payout(l, order);
 }

@@ -16,6 +16,7 @@ export interface LocalServices {
   catalog?: (signal: AbortSignal) => Promise<unknown>;
   catalogDesk?: boolean;
   ledger?: boolean;
+  financialResource?: (resource: string) => boolean;
   finance?: (scope: string, input: import("@portal/contracts/staff").Finance) => Promise<unknown>;
   checkout?: (scope: string) => BrowserCheckout | undefined;
   // Private, in-process issuer. The browser cannot supply the assertion.

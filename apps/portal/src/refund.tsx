@@ -1,7 +1,51 @@
-import type { ReturnView } from "@portal/contracts/checkout";
+import {
+  charge,
+  immediate,
+  prices,
+  type ReturnView,
+  type Subscription,
+  transfer,
+} from "@portal/contracts/checkout";
 import { useState } from "react";
 import { type Actions, usd } from "./checkout-ui.tsx";
 import { itemName, Sheet, when } from "./payments.tsx";
+
+function Estimates({ v, tr, tax }: { v: ReturnView; tr: boolean; tax: number }) {
+  if (!v.basis || v.item.kind !== "subscription") return null;
+  const prior = v.item,
+    basis = v.basis;
+  const options = (Object.keys(prices) as Subscription["plan"][])
+    .flatMap((plan) =>
+      ([1, 12] as const).map((months) => ({ kind: "subscription" as const, plan, months })),
+    )
+    .filter((x) => immediate(prior, x));
+  return (
+    <>
+      <p>
+        {tr
+          ? `Geri çekerseniz ${prior.plan} planınız ve kalan haklarınız geri gelir. Yeni bir ödeme için güncel fiyatı ayrıca onaylamanız gerekir. Ödeme başarısız olursa ${prior.plan} devam eder.`
+          : `Withdrawal restores ${prior.plan} and your remaining allowances. Any new payment requires a fresh price and separate confirmation. If payment fails you keep ${prior.plan}.`}
+      </p>
+      {options.length > 0 && (
+        <details>
+          <summary>
+            {tr
+              ? "Geri çekme sonrası tahmini yükseltme fiyatları"
+              : "Estimated upgrades after withdrawal"}
+          </summary>
+          {options.map((x) => {
+            const due = transfer(basis, charge(x, 0).principal, tax).total;
+            return due > 0 ? (
+              <p key={`${x.plan}-${x.months}`}>
+                {itemName(x, tr)} · {usd(due, tr)}
+              </p>
+            ) : null;
+          })}
+        </details>
+      )}
+    </>
+  );
+}
 
 export function Refund({
   tr,
@@ -32,7 +76,7 @@ export function Refund({
       : "This top-up has been used and cannot be refunded.",
   };
   const blocked = restricted || busy;
-  const wait = plan && v.waiting;
+  const wait = plan && (v.waiting || !!data.inFlight || data.dispute);
   return (
     <Sheet title={copy[state]} close={close} busy={busy} tr={tr} returnId="billing-history">
       <b>
@@ -48,7 +92,7 @@ export function Refund({
           {tr ? "Son başvuru" : "File before"} · {when(v.deadline, tr)}
         </small>
       )}
-      {v.waiting && (pending || request) ? (
+      {(wait || v.waiting) && (pending || request) ? (
         <p>
           {plan
             ? tr
@@ -66,7 +110,15 @@ export function Refund({
             : "Approved refunds go to the original payment method."}
         </p>
       )}
-      {plan && !wait && (request || state === "pending") && (
+      {plan && state === "pending" && <Estimates v={v} tr={tr} tax={data.taxBps} />}
+      {state === "filed" && !wait && !amount && (
+        <p>
+          {tr
+            ? "Kalan iade tutarı bulunmuyor. Talebinizi geri çekebilir veya incelemeyi bekleyebilirsiniz."
+            : "No refundable amount remains. Withdraw or wait for review."}
+        </p>
+      )}
+      {plan && !wait && (request || state === "pending") && amount > 0 && (
         <p>
           {tr
             ? "İnceleme sırasında Free sınırları geçerlidir. Kalan süre, kullanım hakları, plan değişiklikleri, yenileme ve otomatik yükleme duraklatılır."
@@ -83,7 +135,7 @@ export function Refund({
       {request && !(wait && pending) && (
         <button
           type="button"
-          disabled={blocked || !!data.inFlight || data.dispute || (!wait && !amount)}
+          disabled={blocked || (!wait && !amount)}
           onClick={() =>
             void run(
               { kind: "file", order, sequence, amount, consent: "request-return" },
@@ -103,7 +155,7 @@ export function Refund({
       {pending && (
         <>
           <button type="button" onClick={close} disabled={busy}>
-            {tr ? "Talebi koru" : "Keep request"}
+            {tr ? "İade talebimi koru" : "Keep refund request"}
           </button>
           {confirm ? (
             <>
@@ -132,7 +184,7 @@ export function Refund({
             </>
           ) : (
             <button type="button" disabled={blocked} onClick={() => setConfirm(true)}>
-              {tr ? "Talebi geri çek" : "Withdraw request"}
+              {tr ? "İade talebimi geri çek" : "Withdraw refund request"}
             </button>
           )}
         </>

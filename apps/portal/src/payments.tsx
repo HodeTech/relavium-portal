@@ -196,9 +196,20 @@ export function Review({
         <p>
           {localize(
             tr,
-            "One-time top-up. Funds exclude tax, never expire and cannot be transferred. Spending permissions stay unchanged. Unused top-ups may qualify for a refund within 7 days. Refund requests are unavailable in this test.",
-            "Tek seferlik yükleme. Vergi bakiyeye eklenmez. Bakiye bu hesapta süresiz kalır ve devredilemez. Harcama izinleriniz değişmez. Kullanılmamış yüklemeler için ilk 7 günde iade istenebilir. Bu denemede iade başvurusu kapalıdır.",
-          )}
+            "One-time top-up. Funds exclude tax, never expire and cannot be transferred. Spending permissions stay unchanged. Unused top-ups may qualify for a refund within 7 days.",
+            "Tek seferlik yükleme. Vergi bakiyeye eklenmez. Bakiye bu hesapta süresiz kalır ve devredilemez. Harcama izinleriniz değişmez. Kullanılmamış yüklemeler için ilk 7 günde iade istenebilir.",
+          )}{" "}
+          {data.lifecycle
+            ? localize(
+                tr,
+                "Use payment history to request a refund.",
+                "Ödeme geçmişinden iade isteyebilirsiniz.",
+              )
+            : localize(
+                tr,
+                "Refund requests are unavailable in this test.",
+                "Bu denemede iade başvurusu kapalıdır.",
+              )}
         </p>
       )}
       <small>

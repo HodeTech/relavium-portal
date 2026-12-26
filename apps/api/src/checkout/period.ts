@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { held } from "../ledger/funds.ts";
+import { replay } from "../ledger/journal.ts";
 import { exact, open, requireThat, time, units } from "../ledger/model.ts";
 import { type Context, type Order, order as record } from "./store.ts";
 
@@ -105,10 +106,14 @@ function activation(ctx: Context, r: Order) {
 export async function compare(ctx: Context, raw: unknown) {
   const b = period.parse(raw);
   const { scope, now, db, s } = ctx;
-  requireThat(!ctx.merchant && b.scope === scope && b.asOf === now && b.start <= now, "cutoff");
+  requireThat(!ctx.merchant && b.scope === scope && b.asOf <= now && b.start < b.asOf, "cutoff");
   const exceptions: { owner: string; reason: string; source: string }[] = [];
   const flag: Queue = (owner, reason, source) => exceptions.push({ owner, reason, source });
-  balances(ctx, b, flag);
+  const entries = await db.execute<{ sequence: number; body: string; result: string }>(
+    sql`select sequence,body,result from metering.journal where scope=${scope} and (body::jsonb->>'at')::bigint<${b.asOf} order by sequence`,
+  );
+  const history = replay(Array.from(entries), scope);
+  balances({ ...ctx, history, now: b.asOf }, b, flag);
   const lines = index(b.lines, (v) => v.order),
     docs = index(b.documents, (v) => v.order);
   index(b.lines, (v) => v.payment);
@@ -120,13 +125,19 @@ export async function compare(ctx: Context, raw: unknown) {
     const r = record.parse(row),
       q = r.quote,
       c = s.claims[q.id];
+    if (r.authorized >= b.asOf) continue;
     const issue = (reason: string) => flag("billing", reason, q.id);
     if (r.disputed || r.state === "review" || r.state === "pending") issue("payment");
-    if (c && ["approved", "submitted", "failed", "pending", "filed"].includes(c.state))
+    if (
+      c &&
+      c.filed < b.asOf &&
+      ["approved", "submitted", "failed", "pending", "filed"].includes(c.state)
+    )
       issue("return");
+    if (!c && ctx.history.book.lots.get(`paid-${q.id}`)?.refunded) issue("unmatched-return");
     if (!r.captured) continue;
-    const sale = r.captured >= b.start;
-    const refunded = c?.posted !== undefined && c.posted >= b.start;
+    const sale = r.captured >= b.start && r.captured < b.asOf;
+    const refunded = c?.posted !== undefined && c.posted >= b.start && c.posted < b.asOf;
     if (!sale && !refunded) continue;
     if (!activation(ctx, r)) issue("activation");
     if (sale) {
@@ -162,9 +173,9 @@ export async function compare(ctx: Context, raw: unknown) {
   if (bank !== BigInt(b.bank)) flag("billing", "bank", "period");
   return {
     scope,
-    asOf: now,
+    asOf: b.asOf,
     start: b.start,
-    sequence: ctx.history.book.seq,
+    sequence: history.book.seq,
     revision: s.revision,
     exceptions,
     canClose: !exceptions.length,

@@ -90,7 +90,7 @@ const finance = z.strictObject({
     z.strictObject({
       kind: z.literal("refund"),
       order: uuid,
-      amount: amount.positive(),
+      amount,
       expected: amount.positive(),
       reason: z.enum(["eligible", "ineligible"]),
     }),
@@ -114,10 +114,11 @@ export const financeReply = z.union([
   z.strictObject({ recorded: z.literal(true) }),
   z.strictObject({
     order: uuid,
-    amount: amount.positive(),
+    amount,
     expected: amount.positive(),
     filed: amount.positive(),
     blocked: z.boolean(),
+    waiting: z.boolean(),
   }),
 ]);
 export const staffAction = z.discriminatedUnion("action", [
@@ -152,7 +153,7 @@ export const staffAction = z.discriminatedUnion("action", [
   }),
 ]);
 export const staffView = z.strictObject({
-  finance: z.boolean().optional(),
+  finance: z.array(uuid).optional(),
   budget: budget.optional(),
   catalog: desk.optional(),
   actor: principal,

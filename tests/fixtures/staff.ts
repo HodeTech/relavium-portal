@@ -7,12 +7,15 @@ export function directory(
   factory = privateStaff,
   catalogDesk = true,
   finance?: import("../../apps/api/src/access/common.ts").LocalServices["finance"],
+  active?: () => string | undefined,
 ) {
   let next: unknown;
   const api = factory(rehearsal, {
     database,
     catalogDesk,
-    ...(finance ? { finance } : {}),
+    ...(finance
+      ? { finance, financialResource: (resource: string) => !active || active() === resource }
+      : {}),
     ledger: true,
     capture() {
       throw new Error("unexpected delivery");

@@ -17,6 +17,7 @@ import {
   grant,
   purchase,
   request,
+  seedMember,
   settle,
   target,
   term,
@@ -68,24 +69,7 @@ async function requiresGatewayReader() {
   ) as required`;
   return row?.required;
 }
-async function seed(person: string) {
-  const email = `${person}@example.invalid`;
-  await root`insert into identity.principal values(${person},${email},'test',null,true,now(),now())`;
-  const [row] =
-    await root`insert into identity.member(principal,language) values(${person},'en') returning scope`;
-  assert.ok(row);
-  for (const id of [person, `${person}-other`]) {
-    await root`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values(${id},${person},${id},now()+interval '1 hour',now(),now())`;
-    await root`insert into identity.connection(principal,label,challenge,proof,session_id) values(${person},'sample',gen_random_uuid(),gen_random_uuid()::text::bytea,${id})`;
-  }
-  for (const purpose of ["gateway", "account", "receipts", "correct", "worker"]) {
-    const login = `${person}_${purpose}`,
-      role = `p_${purpose}`;
-    await root`create role ${root(login)} login in role ${root(role)}`;
-    await root`insert into pilot.authority(principal,scope,purpose) values(${login},${row.scope},${role})`;
-  }
-  return String(row.scope);
-}
+const seed = (person: string) => seedMember(root, person);
 async function devices(person: string) {
   const [first, next] =
     await root`select device from identity.connection where principal=${person} order by session_id`;

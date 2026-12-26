@@ -31,15 +31,19 @@ export function offer(ctx: Context, r: Order): ReturnView | undefined {
       state: prior.state === "pending" && lot?.spent ? "consumed" : prior.state,
       waiting: !!lot && !!held(book, lot.id),
       filed: prior.filed,
+      basis: prior.state === "pending" ? prior.basis : undefined,
     };
   }
-  if ((!prior && now >= deadline) || r.disputed) return;
+  if (!prior && (now >= deadline || r.disputed)) return;
   const state = prior ? "filed" : "available";
   if (item.kind === "subscription") {
     const t = current(book),
       c = s.contract;
-    if (!c?.eligible || c.order !== id || t.id !== c.term || !valid(t, now)) return;
-    const waiting = Array.from(book.attempts.values()).some(open);
+    const waiting = Array.from(book.attempts.values()).some(
+      (a) => open(a) && a.term === `paid-${id}` && !a.parts.length,
+    );
+    if (!c?.eligible || c.order !== id || t.id !== c.term || !valid(t, now))
+      return prior ? { ...info, state, waiting, amount: 0, filed: prior.filed } : undefined;
     const amount = waiting
       ? 0
       : transfer(remaining(book, now, c.value, c.item.months), 0, taxBps).refund;
@@ -59,23 +63,27 @@ async function post(ctx: Context, key: string, input: unknown) {
 export async function file(ctx: Context, op: FileCommand, r: Order, blocked: boolean) {
   const { s, now } = ctx;
   const v = offer(ctx, r);
-  requireThat(v && v.amount === op.amount, "stale");
+  requireThat(v, "stale");
   const id = v.order,
     prior = s.claims[id];
   const plan = v.item.kind === "subscription";
   if (op.kind === "withdraw") {
-    requireThat(prior && (prior.state === "pending" || prior.state === "filed"));
+    requireThat(
+      prior &&
+        ((prior.state === "pending" && prior.amount === op.amount) || prior.state === "filed"),
+    );
     return finish(ctx, r, false, "withdrawn");
   }
-  requireThat(
-    !blocked && v.sequence === op.sequence && (v.state === "available" || v.state === "filed"),
-    "stale",
-  );
-  const wait = plan && v.waiting;
+  requireThat(v.state === "available" || v.state === "filed", "stale");
+  // A timely request protects the deadline even if the quoted usage
+  // changed first. Only an unchanged amount and sequence may pause service.
+  const changed = v.sequence !== op.sequence || v.amount !== op.amount;
+  const wait = plan && (v.waiting || blocked || changed);
+  if (!plan) requireThat(v.amount === op.amount, "stale");
   requireThat(wait ? !prior : v.amount > 0);
   const claim: Claim = {
     state: wait ? "filed" : "pending",
-    amount: v.amount,
+    amount: wait ? 0 : v.amount,
     filed: prior?.filed ?? now,
     sequence: v.sequence,
   };

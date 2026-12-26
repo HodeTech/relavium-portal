@@ -1,3 +1,4 @@
+import type postgres from "postgres";
 import type { Input, Plan } from "../../apps/api/src/ledger/model.ts";
 import { syntheticRate } from "./rates.ts";
 export const epoch = Date.UTC(2024, 0, 31, 9);
@@ -95,3 +96,21 @@ export const enable = {
   expected: 1,
   change: { control: "extra", enabled: true },
 } as const;
+export async function seedMember(root: postgres.Sql, person: string) {
+  const email = `${person}@example.invalid`;
+  await root`insert into identity.principal values(${person},${email},'test',null,true,now(),now())`;
+  const [row] =
+    await root`insert into identity.member(principal,language) values(${person},'en') returning scope`;
+  if (!row) throw new Error("member");
+  for (const id of [person, `${person}-other`]) {
+    await root`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values(${id},${person},${id},now()+interval '1 hour',now(),now())`;
+    await root`insert into identity.connection(principal,label,challenge,proof,session_id) values(${person},'sample',gen_random_uuid(),gen_random_uuid()::text::bytea,${id})`;
+  }
+  for (const purpose of ["gateway", "account", "receipts", "correct", "worker"]) {
+    const login = `${person}_${purpose}`,
+      role = `p_${purpose}`;
+    await root`create role ${root(login)} login in role ${root(role)}`;
+    await root`insert into pilot.authority(principal,scope,purpose) values(${login},${row.scope},${role})`;
+  }
+  return String(row.scope);
+}

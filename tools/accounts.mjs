@@ -15,12 +15,21 @@ import {
 } from "../apps/api/src/publication/store.ts";
 import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
+import { fixture as billingLab } from "../tests/checkout.ts";
 import { environment } from "../tests/environment.ts";
 import { priorView } from "../tests/fixtures/account-ca505b8.ts";
 import { row } from "../tests/fixtures/catalog.ts";
 import { DodoFixture } from "../tests/fixtures/dodo.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
+import {
+  dispatch,
+  enable,
+  request as reserveUse,
+  seedMember,
+  settle,
+} from "../tests/fixtures/ledger.ts";
+import { mirror } from "../tests/fixtures/mirror.ts";
 import { reading } from "../tests/fixtures/observe.ts";
 import { fixturePrices, Rail } from "../tests/fixtures/rail.ts";
 import { directory } from "../tests/fixtures/staff.ts";
@@ -88,8 +97,13 @@ async function signalChange() {
       .map((p) => p.evaluate(() => window.dispatchEvent(new Event("private-models")))),
   );
 }
-const office = directory(staff, undefined, true, (scope, input) =>
-  services.checkout?.(scope)?.finance?.(scope, input),
+let decide, financeResource;
+const office = directory(
+  staff,
+  undefined,
+  true,
+  (scope, input) => decide?.(scope, input),
+  () => financeResource,
 );
 const { api, offer, messages, request, services } = lab(db);
 services.ledger = true;
@@ -1064,6 +1078,83 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
   assert.equal(await page.getByRole("alert").count(), 0);
   await fits();
 }
+async function verifyFinance(owner) {
+  const root = connect("pilot"),
+    cache = await mirror();
+  const lab = await billingLab(
+    { root, cache, connect, seed: (name) => seedMember(root, name) },
+    "browserlab",
+  );
+  const { scope, clock, plans, usage } = lab;
+  const correct = connect("browserlab_correct"),
+    worker = connect("browserlab_worker");
+  try {
+    const first = await lab.pay({ kind: "manual", cents: 2000 });
+    const q = await lab.pay({ kind: "manual", cents: 500 });
+    const [{ device }] =
+      await root`select device from identity.connection where principal='browserlab' limit 1`;
+    await plans.record(scope, "enable", enable);
+    await usage.repair(scope);
+    const r = reserveUse(device, "sample", 1000000, clock(), "manual", 2);
+    await usage.record(scope, "reserve", r);
+    await usage.record(scope, "dispatch", dispatch(r));
+    await usage.record(scope, "settle", settle(r));
+    const item = (await lab.submit({ kind: "return", order: q.id })).request;
+    await lab.submit({
+      kind: "file",
+      order: q.id,
+      amount: item.amount,
+      sequence: item.sequence,
+      consent: "request-return",
+    });
+    const reference = crypto.randomUUID(),
+      gift = crypto.randomUUID();
+    financeResource = crypto.randomUUID();
+    await root`insert into workforce.resource(id,scope,label) values(${financeResource},${scope},'Billing example')`;
+    decide = (target, c) =>
+      target === scope &&
+      lab.service.finance(scope, c, {
+        correct,
+        worker,
+        verified: (s, key) =>
+          s === scope && key === reference
+            ? { lot: `paid-${first.id}`, attempt: r.attempt, verifiedOvercharge: "2.000000" }
+            : undefined,
+      });
+    const { page, button } = owner;
+    await button("Refresh").click();
+    await page.locator("summary", { hasText: "Billing example" }).click();
+    const desk = page.locator("details").filter({ hasText: "Billing example" });
+    async function confirm() {
+      await button("Record decision").click();
+      await page.getByText("Decision recorded.", { exact: true }).waitFor();
+    }
+    await desk.getByLabel("Order ID", { exact: true }).fill(q.id);
+    await button("Inspect request").click();
+    await button("Approve eligible request").click();
+    await confirm();
+    assert.equal((await lab.read()).history[0].claim.state, "approved");
+    for (const [label, id, amount, action] of [
+      ["Verified error ID", reference, "2", "Review correction"],
+      ["Service recovery ID", gift, "5", "Review goodwill"],
+    ]) {
+      const form = desk.locator("form").filter({ hasText: label });
+      await form.getByLabel(label).fill(id);
+      await form.getByLabel("USD").fill(amount);
+      await button(action).click();
+      await confirm();
+    }
+    const book = await usage.inspect(scope);
+    assert.equal(book.lots.get(`paid-${first.id}`).restored, 20000000);
+    assert.equal(book.lots.get(`case-${gift}`).amount, 50000000);
+    await owner.fits();
+  } finally {
+    decide = undefined;
+    financeResource = undefined;
+    await Promise.all([root.end(), worker.end(), correct.end(), lab.close(), cache.close()]);
+  }
+}
+
 async function adminBrowser(browser) {
   const owner = await workspace(browser, "admin", 1180);
   const worker = await workspace(browser, "admin", 320);
@@ -1266,6 +1357,7 @@ async function adminBrowser(browser) {
   await reload(worker.page);
   await worker.heading("Staff sign-in");
   await worker.close();
+  await verifyFinance(owner);
   await owner.close();
 }
 try {
@@ -1737,7 +1829,15 @@ async function checkoutBrowser(browser, width, routed, tr) {
         .getByRole("button", { name: t("Confirm refund request", "İade talebini onayla") })
         .click();
       await button(t("Manage request", "Talebi yönet")).click();
-      await dialog.getByRole("button", { name: t("Keep request", "Talebi koru") }).click();
+      await dialog.locator("summary").click();
+      await dialog
+        .getByText(/Pro · .*USD|Pro · .*\$/)
+        .first()
+        .waitFor();
+      await fits();
+      await dialog
+        .getByRole("button", { name: t("Keep refund request", "İade talebimi koru") })
+        .click();
       await page
         .getByText(t(/Plan purchases and auto-recharge/, /Aboneliğiniz incelenirken/))
         .waitFor();
@@ -1750,7 +1850,9 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await button(t("Annual", "Yıllık")).tap();
       assert(await upgrade.isDisabled());
       await button(t("Manage request", "Talebi yönet")).click();
-      await dialog.getByRole("button", { name: t("Withdraw request", "Talebi geri çek") }).click();
+      await dialog
+        .getByRole("button", { name: t("Withdraw refund request", "İade talebimi geri çek") })
+        .click();
       await dialog
         .getByRole("button", { name: t("Confirm withdrawal", "Geri çekmeyi onayla") })
         .click();

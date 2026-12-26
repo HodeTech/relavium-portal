@@ -19,7 +19,7 @@ BEGIN
 
  CREATE TABLE checkout.exceptions(
   scope uuid NOT NULL, id uuid NOT NULL, reference uuid NOT NULL, observed bigint NOT NULL,
-  body jsonb NOT NULL, PRIMARY KEY(scope,reference), FOREIGN KEY(scope,id) REFERENCES checkout.orders
+  body jsonb NOT NULL, PRIMARY KEY(scope,reference,id,body), FOREIGN KEY(scope,id) REFERENCES checkout.orders
  );
  CREATE TRIGGER keep_exception BEFORE UPDATE OR DELETE OR TRUNCATE ON checkout.exceptions
   FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
@@ -28,5 +28,19 @@ BEGIN
  CREATE POLICY scoped ON checkout.exceptions USING(checkout.bound(scope));
  GRANT SELECT ON checkout.exceptions TO p_account,p_receipts;
  GRANT INSERT ON checkout.exceptions TO p_account;
+-- The staff writer can test uniqueness without reading any financial payload.
+ CREATE TABLE workforce.finance_refusals(
+  actor text NOT NULL REFERENCES workforce.principal, operation uuid NOT NULL, kind text NOT NULL,
+  resource uuid NOT NULL, revision integer NOT NULL, outcome text NOT NULL, PRIMARY KEY(actor,operation)
+ );
+ CREATE TRIGGER keep_finance_refusal BEFORE UPDATE OR DELETE OR TRUNCATE ON workforce.finance_refusals
+  FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
+ GRANT SELECT,INSERT ON workforce.finance_refusals TO p_staff;
+ CREATE FUNCTION workforce.finance_recorded(person text,op uuid) RETURNS boolean
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+  SELECT EXISTS(SELECT FROM metering.decisions WHERE actor=person AND decision=op)
+ $$;
+ REVOKE ALL ON FUNCTION workforce.finance_recorded(text,uuid) FROM PUBLIC;
+ GRANT EXECUTE ON FUNCTION workforce.finance_recorded(text,uuid) TO p_staff;
 END
 $migration$;

@@ -83,9 +83,14 @@ export function staffFinance(locked: Lock, clock?: () => number) {
         return { recorded: true };
       const r = await find(ctx, t.order),
         v = offer(ctx, r);
-      requireThat(v?.state === "pending" || v?.state === "consumed");
+      requireThat(
+        v?.state === "pending" ||
+          v?.state === "consumed" ||
+          (v?.state === "filed" && !v.amount && !v.waiting),
+      );
       const { inFlight, dispute } = await exposure(ctx);
-      const blocked = v.waiting || v.state === "consumed" || dispute || !!inFlight;
+      const waiting = v.waiting || dispute || !!inFlight;
+      const blocked = waiting || v.state === "consumed" || v.state === "filed";
       if (t.kind === "inspect")
         return {
           order: t.order,
@@ -93,9 +98,15 @@ export function staffFinance(locked: Lock, clock?: () => number) {
           expected: ctx.s.revision,
           filed: v.filed,
           blocked,
+          waiting,
         };
       const approve = t.reason === "eligible";
-      requireThat(t.amount === v.amount && t.expected === ctx.s.revision && (!approve || !blocked));
+      requireThat(
+        !waiting &&
+          t.amount === v.amount &&
+          t.expected === ctx.s.revision &&
+          (!approve || !blocked),
+      );
       await finish(ctx, r, approve, approve ? "approved" : "denied");
       await save(ctx);
       return { recorded: true };
@@ -112,11 +123,10 @@ const instruction = z.strictObject({
   currency: z.literal("USD"),
 });
 export type ReturnInstruction = z.infer<typeof instruction>;
-const result = z.strictObject({
-  instruction,
-  state: z.enum(["failed", "posted"]),
-  reference: z.uuid(),
-});
+const result = z.discriminatedUnion("state", [
+  z.strictObject({ instruction, state: z.literal("failed"), reference: z.uuid() }),
+  z.strictObject({ instruction, state: z.literal("posted"), reference: z.uuid(), posted: time }),
+]);
 export interface LocalReturns {
   send(value: ReturnInstruction): void;
   lookup(value: ReturnInstruction): unknown;
@@ -141,6 +151,7 @@ export function release(locked: Lock) {
       });
       if (send) {
         c.state = "submitted";
+        c.submitted = ctx.now;
         await save(ctx);
       }
       return { value, send };
@@ -155,8 +166,12 @@ export function release(locked: Lock) {
     return locked(scope, "term", null, async (ctx) => {
       const c = ctx.s.claims[order];
       requireThat(c && !(await find(ctx, order)).disputed);
+      if (out.state === "posted")
+        requireThat(c.submitted && out.posted >= c.submitted && out.posted <= ctx.now);
       if (c.state === "posted") {
-        requireThat(out.state === "posted" && c.reference === out.reference);
+        requireThat(
+          out.state === "posted" && c.reference === out.reference && c.posted === out.posted,
+        );
         return c.state;
       }
       requireThat(
@@ -168,7 +183,7 @@ export function release(locked: Lock) {
       if (c.state !== out.state) {
         c.state = out.state;
         c.reference = out.reference;
-        if (out.state === "posted") c.posted = ctx.now;
+        if (out.state === "posted") c.posted = out.posted;
         await save(ctx);
       }
       return out.state;
@@ -191,16 +206,14 @@ export async function exception(ctx: Context, raw: unknown) {
   requireThat(!ctx.merchant && r.payment === e.payment && e.amount <= r.quote.total);
   const body = JSON.stringify(e);
   const [prior] = await db.execute(
-    sql`select body=${body}::jsonb as same from checkout.exceptions where scope=${scope} and reference=${e.reference}`,
+    sql`select body=${body}::jsonb as same from checkout.exceptions where scope=${scope} and reference=${e.reference} order by same desc limit 1`,
   );
-  if (prior) {
-    requireThat(prior.same);
-    return;
-  }
+  if (prior?.same) return "duplicate";
   await db.execute(
     sql`insert into checkout.exceptions values(${scope},${e.order},${e.reference},${ctx.now},${body}::jsonb)`,
   );
   await db.execute(
     sql`update checkout.orders set disputed=true where scope=${scope} and id=${e.order}`,
   );
+  return prior ? "conflict" : "review";
 }

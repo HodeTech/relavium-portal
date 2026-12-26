@@ -530,6 +530,8 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     if (id === undefined) return; // The new billing mount owns the request.
     let command: Command = { kind: "read" };
     if (id !== null) command = id;
+    else if (!dismissed && data?.request && !failure)
+      command = { kind: "return", order: data.request.order };
     else if (poll.current && data?.inFlight) command = { kind: "status" };
     poll.current = false;
     void request(command, data?.revision ?? 1).then((next) => {
@@ -554,13 +556,23 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
               ...next,
               preview: data.preview,
               document: data.document,
-              request: next.sequence === data.sequence ? data.request : undefined,
+              request: next.request,
             }
           : next,
       );
       setLoaded(true);
     });
-  }, [invalidated, busy, state.checking, request, data, revision, clearLocator, failure]);
+  }, [
+    invalidated,
+    busy,
+    state.checking,
+    request,
+    data,
+    revision,
+    clearLocator,
+    failure,
+    dismissed,
+  ]);
   const origin = useRef<HTMLElement | null>(null);
 
   function close() {
@@ -608,6 +620,18 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         await refresh(undefined, "", true, true);
       }
     } else {
+      if (command.kind === "withdraw" || command.kind === "file") {
+        const current = await request(
+          { kind: "return", order: command.order },
+          data?.revision ?? 1,
+        );
+        if (current?.request) {
+          setData(current);
+          setChanged(true);
+          setDismissed(false);
+          return current;
+        }
+      }
       setFailure(command.kind === "document" ? "document" : "command");
       setDismissed(true);
       setLoaded(true);
@@ -767,7 +791,12 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           />
         )}
       {!dismissed && !verify && !stale && data.request && (
-        <Refund {...props} request={data.request} close={close} />
+        <Refund
+          key={`${data.revision}/${data.request.state}/${data.request.amount}`}
+          {...props}
+          request={data.request}
+          close={close}
+        />
       )}
       {!dismissed && data.document && (
         <Document

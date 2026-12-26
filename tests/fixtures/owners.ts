@@ -30,6 +30,7 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "workforce.principal",
     "workforce.session",
     "workforce.interventions",
+    "workforce.finance_refusals",
     "workforce.claims",
     "workforce.catalog_scope",
     "workforce.readback",

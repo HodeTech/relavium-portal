@@ -29,6 +29,7 @@ export const settings = z.strictObject({
         decided: time.optional(),
         reference: id.optional(),
         posted: time.optional(),
+        submitted: time.optional(),
       }),
     )
     .default({}),
