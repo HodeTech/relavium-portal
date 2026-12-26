@@ -126,7 +126,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Checkout, payment events and purchases](p06-checkout.md)** · 7 tasks
 
-**Isolated implementation · 7 of 7 complete · pending PR review.** Codex started 2026-12-25 under [ADR-0018](../decisions/0018-isolated-checkout.md).
+**Isolated implementation · 7 of 7 complete · pending PR review.** Codex started 2026-12-25 under [ADR-0018](../decisions/0018-isolated-checkout.md). See the [2026-12-26 review and retest](p06-evidence.md#pr-6-review-and-retest) for the corrected evidence and remaining qualification.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
