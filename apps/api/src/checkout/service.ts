@@ -27,6 +27,7 @@ import {
   transactions,
   view,
 } from "./store.ts";
+import { remind, renewal, reprice, scheduleChange, upgrade } from "./subscriptions.ts";
 
 // Private synchronous substitutes only. No vendor client or network I/O inside a transaction.
 export interface LocalRail {
@@ -64,6 +65,8 @@ async function preparePurchase(
 
   if (op.kind === "preview") {
     s.preview = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
+    if (!ctx.merchant && op.item.kind === "subscription")
+      s.preview.cycle = { kind: "start", version: "lifecycle-1" };
     return;
   }
   const q = s.preview;
@@ -74,9 +77,10 @@ async function preparePurchase(
       q.term === current(book).id &&
       q.taxBps === ctx.prices.taxBps &&
       q.method === s.primary &&
-      ready(book, now, q.item),
+      ready(book, now, q.item, q.cycle?.kind === "change"),
     "stale",
   );
+  reprice(ctx, q);
   return q;
 }
 
@@ -126,9 +130,23 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
   if (prior) return prior;
   try {
     requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
-    const revoke = (op.kind === "recharge" && !op.rule) || (op.kind === "backup" && !op.method);
+    const revoke =
+      op.kind === "cancel" ||
+      (op.kind === "recharge" && !op.rule) ||
+      (op.kind === "backup" && !op.method);
     requireThat(!member.verify || revoke, "owner");
-    if (op.kind === "preview" || op.kind === "confirm") {
+    if (
+      op.kind === "change" ||
+      op.kind === "schedule" ||
+      op.kind === "resume" ||
+      op.kind === "cancel"
+    ) {
+      const { inFlight, dispute } = await exposure(ctx);
+      requireThat(op.kind === "cancel" || (!inFlight && !dispute), "pending");
+      s.preview = null;
+      if (op.kind === "change") s.preview = upgrade(ctx, op.item);
+      else scheduleChange(ctx, op);
+    } else if (op.kind === "preview" || op.kind === "confirm") {
       const quote = await preparePurchase(ctx, op);
       if (quote) return reserve(ctx, quote, c);
     } else {
@@ -168,7 +186,7 @@ async function authorized(
     !prepared ||
     !authority?.valid ||
     !eligible(ctx, r) ||
-    !ready(ctx.history.book, ctx.now, r.quote.item) ||
+    !ready(ctx.history.book, ctx.now, r.quote.item, r.quote.cycle?.kind === "change") ||
     (await exposure(ctx)).dispute
   ) {
     await cancelUnsent(ctx, r);
@@ -309,7 +327,26 @@ export function checkout(
         },
         "compare",
       ),
-    // P07 supplies the verified lifecycle. There is no renewal transport in P06.
+    async renew(scope: string) {
+      const id = await locked(scope, "term", null, async (ctx) => {
+        const { dispute, inFlight } = await exposure(ctx);
+        if (dispute || inFlight) return;
+        const q = await renewal(ctx);
+        if (q) return reserve(ctx, q);
+      });
+      if (id) await send(scope, id, null);
+      return id;
+    },
+    reminder: (scope: string) =>
+      locked(scope, "term", null, async (ctx) => {
+        if ((await exposure(ctx)).dispute) return false;
+        const n = remind(ctx);
+        if (!n) return false;
+        rail.capture(n);
+        await save(ctx);
+        return true;
+      }),
+    // Preserve the P06 rehearsal entry points. They cannot dispatch a payment.
     cancellation: (scope: string, term: string) =>
       locked(scope, "term", null, async (ctx) => {
         const active = current(ctx.history.book);

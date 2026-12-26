@@ -28,6 +28,8 @@ import {
   settings,
 } from "./policy.ts";
 
+import { expire, renewalMatches } from "./subscriptions.ts";
+
 const owner = z.strictObject({
   language: z.enum(["tr", "en"]),
   currency,
@@ -109,12 +111,22 @@ async function maintain(ctx: Context) {
       refunded.add(e.input.lot);
   const refunds = refunded.size;
   const { ended } = lifecycle(book, s, now);
-  const retire = ended && current(book).plan === "Free" && s.paidTerm !== null;
+  const expired = ended && current(book).plan === "Free" && s.paidTerm !== null;
+  const [unresolved] =
+    expired && s.contract
+      ? await ctx.db.execute(sql`select 1 from checkout.orders
+    where scope=${ctx.scope} and state in ('pending','review') and quote#>>'{cycle,source}'=${s.contract.order}`)
+      : [];
+  const retire = expired && !unresolved;
   if (retire) s.paidTerm = null;
   const reset = s.epoch !== member.epoch;
   const taxChanged = !!s.recharge && s.approvedTax !== null && s.approvedTax !== ctx.prices.taxBps;
+  const invalidate =
+    s.contract && s.contract.tax !== null && (reset || s.contract.tax !== ctx.prices.taxBps);
+  if (invalidate && s.contract) s.contract.tax = null;
   const disable = reset || refunds > s.refunds || (s.recharge && ended);
-  if (retire || disable || taxChanged) {
+  if (retire || disable || taxChanged || invalidate) {
+    if (retire) s.contract = null;
     if (reset) {
       s.epoch = member.epoch;
       s.backup = null;
@@ -125,7 +137,7 @@ async function maintain(ctx: Context) {
       s.reservedCrossing = null;
       s.armed = false;
     }
-    s.approvedTax = null;
+    if (disable || taxChanged) s.approvedTax = null;
     s.preview = null;
     s.refunds = refunds;
     await save(ctx);
@@ -180,6 +192,7 @@ export function transactions(
       };
       await binding(ctx, merchant);
       if (mode !== "maintain") return work(ctx);
+      if (action === "term") await expire(ctx);
       await maintain(ctx);
       // Expiry is safe only before the durable dispatch claim. A later
       // claimant sees the cancellation under this same membership lock.
@@ -345,6 +358,19 @@ export async function view(
     profileEligible: profileEligible(ctx),
     armed: s.armed,
     termPaused: !!ctx.history.book.paused,
+    lifecycle: !ctx.merchant,
+    ...(s.contract && s.paidTerm
+      ? {
+          subscription: {
+            item: s.contract.item,
+            next: s.contract.next,
+            end: s.paidTerm.end,
+            cancelled: s.cancelled === s.contract.term,
+            active:
+              !!s.primary && s.contract.tax === ctx.prices.taxBps && s.contract.epoch === s.epoch,
+          },
+        }
+      : {}),
     sequence: ctx.history.book.seq,
     scope,
     revision,
@@ -387,8 +413,9 @@ export function eligible(ctx: Context, r: Order) {
     !ctx.member.verify &&
     ctx.member.revision === r.member_revision &&
     profileEligible(ctx) &&
-    s.revision === q.revision + (q.item.kind === "automatic" ? 0 : 1) &&
-    s.primary === q.method &&
+    s.revision ===
+      q.revision + (q.item.kind === "automatic" || q.cycle?.kind === "renewal" ? 0 : 1) &&
+    (q.cycle?.kind === "renewal" ? renewalMatches(ctx, q) : s.primary === q.method) &&
     q.expires > now &&
     current(book).id === q.term &&
     q.taxBps === ctx.prices.taxBps &&

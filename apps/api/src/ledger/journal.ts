@@ -71,7 +71,31 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
     b.cadence = c.months;
     return;
   }
+  if (c.renewalOf) return renewPayment(b, c, at);
   startTerm(b, c, at);
+}
+// The ledger append can follow Free activity. Activation uses the verified capture second.
+function renewPayment(b: Book, c: Input<"term">, at: number) {
+  const previous = b.lastPaid;
+  requireThat(
+    b.individual &&
+      previous &&
+      previous.id === c.renewalOf &&
+      current(b).plan === "Free" &&
+      c.plan !== "Free" &&
+      c.calendar === "utc-clamp-fixture" &&
+      c.anchor <= at,
+    "renewal",
+  );
+  const end = anniversary(previous.anchor, previous.months) + previous.paused;
+  const paid = clock(b, c.anchor);
+  requireThat(paid >= end && paid < end + 3 * 86400000, "renewal");
+  if (previous.plan === c.plan && paid === end) {
+    once(b.terms, c.term);
+    previous.months += c.months;
+    b.cadence = c.months;
+    b.term = previous;
+  } else installTerm(b, c, paid);
 }
 function canChangeTerm(b: Book, c: Input<"term">, at: number, active: boolean, end: number) {
   const old = current(b);

@@ -6,6 +6,7 @@ import {
   type Quote,
   quote,
   recharge,
+  subscription,
 } from "@portal/contracts/checkout";
 import { z } from "zod";
 import { type Book, current, day, exact, open, requireThat, time } from "../ledger/model.ts";
@@ -30,6 +31,20 @@ export const settings = z.strictObject({
   paidTerm: z.strictObject({ id: z.string(), end: time }).nullable(),
   cancelled: z.string().nullable(),
   refunds: z.int().nonnegative(),
+  contract: z
+    .strictObject({
+      order: id,
+      term: z.string(),
+      item: subscription,
+      next: subscription.nullable(),
+      tax: quote.shape.taxBps.nullable(),
+      epoch: z.int().nonnegative(),
+      value: z.int().positive(),
+      eligible: z.boolean(),
+      reminders: z.array(z.string()),
+    })
+    .nullable()
+    .default(null),
 });
 export type Settings = z.infer<typeof settings>;
 export function initial(now: number): Settings {
@@ -50,19 +65,20 @@ export function initial(now: number): Settings {
     paidTerm: null,
     cancelled: null,
     refunds: 0,
+    contract: null,
   };
 }
 export const schedule = z.strictObject({ rates: billing.shape.rates, taxBps: quote.shape.taxBps });
 export type Schedule = z.infer<typeof schedule>;
 
 export { charge };
-export function ready(book: Book, now: number, item: Quote["item"]) {
+export function ready(book: Book, now: number, item: Quote["item"], change = false) {
   const t = current(book);
   return (
     (!book.paused || item.kind === "manual") &&
     valid(t, now) &&
     !Array.from(book.attempts.values()).some(open) &&
-    (item.kind !== "subscription" || t.plan === "Free")
+    (item.kind !== "subscription" || (change ? t.plan !== "Free" : t.plan === "Free"))
   );
 }
 export function preview(
@@ -122,6 +138,8 @@ export function edit(
         s.armed = false;
         s.approvedTax = null;
       }
+      if (s.contract && JSON.stringify(s.profile) !== JSON.stringify(c.profile))
+        s.contract.tax = null;
       s.profile = c.profile;
       break;
     case "save": {

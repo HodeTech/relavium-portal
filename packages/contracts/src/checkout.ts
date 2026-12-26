@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { planName } from "./limits.ts";
+import { basis, transfer } from "./transfer.ts";
+
+export { transfer };
 
 const o = z.strictObject,
   tag = z.literal,
@@ -52,12 +55,35 @@ export const recharge = o({
   cents: purchase,
   cap: positive.max(1000000),
 }).refine((x) => x.cents <= x.cap);
+export const subscription = item.options[0];
+export type Subscription = z.infer<typeof subscription>;
+export function immediate(old: Subscription, next: Subscription) {
+  return (
+    prices[next.plan] >= prices[old.plan] &&
+    next.months >= old.months &&
+    (next.plan !== old.plan || next.months !== old.months)
+  );
+}
+const origin = { version: tag("lifecycle-1"), source: id, prior: subscription, end: positive };
+export const cycle = z.discriminatedUnion("kind", [
+  o({
+    kind: tag("change"),
+    ...origin,
+    basis,
+    credit: amount,
+    adjustment: z.string().max(64),
+    divisor: z.string().max(64),
+  }),
+  o({ kind: tag("renewal"), ...origin, backup: z.boolean() }),
+  o({ kind: tag("start"), version: tag("lifecycle-1") }),
+]);
 const orderItem = z.union([item, o({ kind: tag("automatic"), cents: purchase })]);
 export const quote = o({
   id,
   scope: id,
   revision: positive,
   policy: tag("individual-1"),
+  cycle: cycle.optional(),
   term: z.string().max(64),
   method: id,
   item: orderItem,
@@ -70,7 +96,25 @@ export const quote = o({
   rounding: z.int().min(-5000).max(5000),
   total: positive,
 }).refine((q) => {
+  if (q.cycle && q.item.kind !== "subscription") return false;
   const expected = charge(q.item, q.taxBps);
+  if (q.cycle?.kind === "change") {
+    const x = q.cycle,
+      net = transfer(x.basis, expected.principal, q.taxBps);
+    return (
+      q.item.kind === "subscription" &&
+      immediate(x.prior, q.item) &&
+      x.end > q.created &&
+      x.basis.months === x.prior.months &&
+      q.expires - q.created === 300000 &&
+      q.total === net.total &&
+      q.principal === net.principal &&
+      x.credit === net.credit &&
+      x.adjustment === net.adjustment &&
+      x.divisor === net.divisor &&
+      q.rounding === 0
+    );
+  }
   return (
     q.expires - q.created === 300000 &&
     q.principal === expected.principal &&
@@ -92,6 +136,16 @@ export function charge(item: z.infer<typeof orderItem>, taxBps: number) {
   return { principal, total, taxBps, rounding: total * 10000 - raw };
 }
 export const command = z.discriminatedUnion("kind", [
+  o({ kind: tag("change"), item: subscription }),
+  o({
+    kind: tag("schedule"),
+    item: subscription.nullable(),
+    end: positive,
+    total: positive,
+    consent: tag("renew-usd"),
+  }),
+  o({ kind: tag("cancel"), end: positive }),
+  o({ kind: tag("resume"), end: positive, total: positive, consent: tag("renew-usd") }),
   o({ kind: tag("status") }),
   o({ kind: tag("read"), before: positive.max(2147483647).optional() }),
   o({ kind: tag("document"), order: id }),
@@ -142,6 +196,14 @@ export const billing = o({
     .optional(),
   armed: z.boolean(),
   termPaused: z.boolean(),
+  lifecycle: z.boolean().optional(),
+  subscription: o({
+    item: subscription,
+    end: positive,
+    next: subscription.nullable(),
+    cancelled: z.boolean(),
+    active: z.boolean(),
+  }).optional(),
   profileEligible: z.boolean(),
   canAddMethod: z.boolean(),
   hosted: z.array(id).max(8).optional(),

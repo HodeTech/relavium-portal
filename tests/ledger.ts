@@ -28,6 +28,7 @@ import { gatewaySuite, paidCapacity, restoredGateway } from "./gateway.ts";
 import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
+import { subscriptions } from "./subscriptions.ts";
 
 const { socket } = environment();
 const redis = process.argv.slice(3).find((x) => x !== "--portfolio");
@@ -749,9 +750,13 @@ try {
       .unsafe(readFileSync("packages/database/migrations/016-checkout-guards.sql", "utf8"))
       .simple();
     await checkUpgrade();
+    await root
+      .unsafe(readFileSync("packages/database/migrations/017-subscriptions.sql", "utf8"))
+      .simple();
     await paidCapacity(gateway);
     await gateway.disconnect();
     await checkoutSuite({ root, seed, connect, cache });
+    await subscriptions({ root, seed, connect, cache });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {

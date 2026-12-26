@@ -22,6 +22,7 @@ import {
 import { money } from "./limits.tsx";
 import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
+import { Choices, Schedule, useSchedule } from "./subscription.tsx";
 import "./commerce.css";
 
 type Props = Readonly<{
@@ -35,6 +36,7 @@ type Props = Readonly<{
 function changeKey(current: Billing) {
   return [
     current.revision,
+    current.subscription?.end,
     current.taxBps,
     current.primary,
     current.profileEligible,
@@ -93,73 +95,74 @@ function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
     </nav>
   );
 }
-function Plans({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
+function Plans(props: Actions & { blocked: boolean; owner: string }) {
+  const { data, tr, blocked } = props;
+  const options = useSchedule();
   const [annual, setAnnual] = useState(false);
   return (
-    <section className="panel stack">
-      <div className="row between">
-        <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
-        <div className="row">
-          {[false, true].map((y) => (
-            <button
-              type="button"
-              key={String(y)}
-              aria-pressed={y === annual}
-              onClick={() => setAnnual(y)}
-            >
-              {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
-            </button>
-          ))}
+    <>
+      <Schedule {...props} {...options} />
+      <section className="panel stack">
+        <div className="row between">
+          <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
+          <div className="row">
+            {[false, true].map((y) => (
+              <button
+                type="button"
+                key={String(y)}
+                aria-pressed={y === annual}
+                onClick={() => setAnnual(y)}
+              >
+                {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-      <p>
-        {localize(
-          tr,
-          "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax.",
-          "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
-        )}
-      </p>
-      {annual && (
         <p>
           {localize(
             tr,
-            "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
-            "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir.",
+            "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax.",
+            "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
           )}
         </p>
-      )}
-      <div>
-        {(Object.keys(prices) as (keyof typeof prices)[]).map((plan) => {
-          const value = prices[plan] * (annual ? 10 : 1);
-          return (
-            <div className="checkout-row" key={plan}>
-              <div>
-                <h3>{plan}</h3>
-                <small>{planTerms(plan, tr)}</small>
+        {annual && (
+          <p>
+            {localize(
+              tr,
+              "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
+              "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir.",
+            )}
+          </p>
+        )}
+        <div>
+          {(Object.keys(prices) as (keyof typeof prices)[]).map((plan) => {
+            const value = prices[plan] * (annual ? 10 : 1);
+            return (
+              <div className="checkout-row" key={plan}>
+                <div>
+                  <h3>{plan}</h3>
+                  <small>{planTerms(plan, tr)}</small>
+                </div>
+                <div>
+                  <Price data={data} tr={tr} value={value} />
+                  <small>
+                    {annual
+                      ? localize(tr, "Per year", "Yıllık")
+                      : localize(tr, "Per month", "Aylık")}
+                  </small>
+                </div>
+                <Choices
+                  {...props}
+                  blocked={blocked}
+                  item={{ kind: "subscription", plan, months: annual ? 12 : 1 }}
+                  select={options.select}
+                />
               </div>
-              <div>
-                <Price data={data} tr={tr} value={value} />
-                <small>
-                  {annual ? localize(tr, "Per year", "Yıllık") : localize(tr, "Per month", "Aylık")}
-                </small>
-              </div>
-              <button
-                type="button"
-                disabled={blocked || busy}
-                onClick={() =>
-                  void run({
-                    kind: "preview",
-                    item: { kind: "subscription", plan, months: annual ? 12 : 1 },
-                  })
-                }
-              >
-                {tr ? `${plan} planını incele` : `Review ${plan}`}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </section>
+            );
+          })}
+        </div>
+      </section>
+    </>
   );
 }
 function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
@@ -567,7 +570,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     setChanged(false);
     setChecked(false);
     setFailure(undefined);
-    if (command.kind === "preview") {
+    if (command.kind === "preview" || command.kind === "change") {
       timerStart.current = viewTimer();
       reviewRevision.current = revision;
     }
@@ -575,7 +578,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     if (command.kind !== "status" && command.kind !== "read" && command.kind !== "confirm")
       setSubmitted(undefined);
     if (
-      (command.kind === "preview" || command.kind === "document") &&
+      (command.kind === "preview" || command.kind === "change" || command.kind === "document") &&
       document.activeElement instanceof HTMLElement &&
       !document.activeElement.closest("dialog")
     )
@@ -654,7 +657,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
               {localize(tr, "Manage billing", "Ödemeleri yönet")}
             </button>
           </div>
-          {user.plan !== "Free" && (
+          {user.plan !== "Free" && !data.subscription && (
             <p>
               {localize(
                 tr,
@@ -674,7 +677,13 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           )}
           <Plans
             {...props}
-            blocked={blocked || user.plan !== "Free" || data.termPaused || !!data.retryUntil}
+            owner={user.email}
+            blocked={
+              blocked ||
+              (user.plan !== "Free" && !data.subscription) ||
+              data.termPaused ||
+              !!data.retryUntil
+            }
           />
         </>
       ) : (

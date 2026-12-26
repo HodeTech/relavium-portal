@@ -11,7 +11,7 @@ import {
   usd,
 } from "./checkout-ui.tsx";
 
-function when(ms: number, tr: boolean) {
+export function when(ms: number, tr: boolean) {
   return new Date(ms).toLocaleString(tr ? "tr-TR" : "en-US", {
     dateStyle: "medium",
     timeStyle: "long",
@@ -48,7 +48,7 @@ function breakdown(q: Quote, tr: boolean) {
   ] as const;
 }
 type Dialog = Readonly<{ close: () => void }>;
-function Sheet({
+export function Sheet({
   title,
   children,
   close,
@@ -132,6 +132,7 @@ export function Review({
         <small>{method(q.method, tr, data.hosted)}</small>
       </div>
       <div>
+        <Credit q={q} tr={tr} />
         {breakdown(q, tr)
           .slice(0, 2)
           .map(([k, v]) => (
@@ -166,7 +167,7 @@ export function Review({
               "The plan starts on payment verification. Estimated renewal if activated now",
               "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
             )}{" "}
-            · {when(renewalTime(q, q.item.months), tr)} · {usd(q.total, tr)}{" "}
+            · {when(renewalTime(q, q.item.months), tr)} · {usd(charge(q.item, q.taxBps).total, tr)}{" "}
             {q.item.months === 12
               ? localize(tr, "annually", "yıllık")
               : localize(tr, "monthly", "aylık")}
@@ -174,8 +175,8 @@ export function Review({
           <small>
             {localize(
               tr,
-              "Cancellation takes effect at term end. The first purchase and renewals may qualify for a partial refund within 7 days. Automatic renewal charges, cancellation and refund requests are unavailable in this test.",
-              "İptal dönem sonunda geçerli olur. İlk ödeme ve yenilemelerden sonra 7 gün içinde kısmi iade istenebilir. Bu denemede otomatik yenileme tahsilatı, iptal ve iade başvurusu kapalıdır.",
+              "Cancellation takes effect at term end. The first purchase and renewals may qualify for a partial refund within 7 days. Test renewals use your default payment method.",
+              "İptal dönem sonunda geçerli olur. İlk ödeme ve yenilemelerden sonra 7 gün içinde kısmi iade istenebilir. Deneme yenilemelerinde varsayılan ödeme yönteminiz kullanılır.",
             )}
           </small>
         </>
@@ -224,6 +225,9 @@ function rows({ quote: q, captured }: Issued, tr: boolean) {
     [tr ? "Ödeme tarihi" : "Paid", when(captured, tr)],
     [tr ? "Alıcı" : "Recipient", profileLabel(q.profile, tr)],
     [tr ? "İşlem" : "Item", itemName(q.item, tr)],
+    ...(q.cycle?.kind === "change"
+      ? [[tr ? "Aktarılan değer" : "Transfer credit", usd(q.cycle.credit, tr)]]
+      : []),
     ...breakdown(q, tr),
   ] as const;
 }
@@ -962,5 +966,41 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
         </Sheet>
       )}
     </>
+  );
+}
+function Credit({ q, tr }: Readonly<{ q: Quote; tr: boolean }>) {
+  if (q.cycle?.kind !== "change") return null;
+  const x = q.cycle,
+    b = x.basis;
+  const percent = (v: number) =>
+    new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
+      style: "percent",
+      maximumFractionDigits: 2,
+    }).format(v);
+  return (
+    <div className="stack">
+      <small>
+        {itemName(x.prior, tr)} · {when(x.end, tr)}
+      </small>
+      <p>
+        {tr ? "Kalan süre" : "Time left"} {percent(b.seconds / b.duration)} ·{" "}
+        {tr ? "Kalan aylık hak" : "Monthly allowance left"} {percent(b.usage / 100000000)}
+      </p>
+      <small>
+        {tr
+          ? "Düşük olan oran ve başlamamış ayların tamamı aktarılır."
+          : "Credit uses the smaller share plus all unstarted months."}{" "}
+        ({b.future})
+      </small>
+      <div className="row between">
+        <strong>{tr ? "Aktarılan değer" : "Transfer credit"}</strong>
+        {usd(x.credit, tr)}
+      </div>
+      <small>
+        {tr
+          ? "Ödeme başarılı olursa kullanım dönemleri sıfırlanır. Yeni plan önceki yenileme veya iptal talimatının yerini alır. Bu yükseltme iade süresi başlatmaz."
+          : "On success allowances reset and this plan replaces any scheduled change or cancellation. Upgrades have no new refund window."}
+      </small>
+    </div>
   );
 }

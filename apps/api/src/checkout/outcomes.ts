@@ -1,10 +1,11 @@
 import { quote } from "@portal/contracts/checkout";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { current, requireThat, time } from "../ledger/model.ts";
+import { requireThat, time } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
-import { above, ready } from "./policy.ts";
+import { above } from "./policy.ts";
 import { type Context, type Order, save } from "./store.ts";
+import { activated, canPost } from "./subscriptions.ts";
 
 const intent = z.strictObject({
   environment: z.literal("private"),
@@ -50,7 +51,9 @@ async function post(ctx: Context, r: Order, captured: number) {
       ? {
           type: "term",
           term: key,
-          anchor: now,
+          ...(r.quote.cycle?.kind === "renewal"
+            ? { anchor: captured, renewalOf: ctx.s.contract?.term }
+            : { anchor: now }),
           plan: item.plan,
           months: item.months,
           calendar: "utc-clamp-fixture",
@@ -66,6 +69,7 @@ async function post(ctx: Context, r: Order, captured: number) {
           issued: captured,
         };
   requireThat(await append(db, scope, history, { actor }, key, input, now));
+  activated(ctx, r);
 }
 async function recordEvidence(ctx: Context, r: Order, e: Outcome) {
   const { scope, db, now } = ctx;
@@ -128,9 +132,7 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   } = ctx;
   const q = r.quote;
   const blocked =
-    e.state === "paid" &&
-    q.item.kind === "subscription" &&
-    (!ready(book, now, q.item) || current(book).id !== q.term);
+    e.state === "paid" && q.item.kind === "subscription" && !canPost(ctx, r, e.captured ?? now);
   const serial = Math.max(r.serial, e.serial);
   const observed = r.observed ?? e.captured;
   const captureSerial = r.capture_serial ?? (e.captured === null ? null : e.serial);
@@ -144,7 +146,7 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
  where scope=${scope} and id=${q.id}`);
   if (result !== "review") {
     if (s.reservedCrossing === q.id) s.reservedCrossing = null;
-    if (result === "paid" || q.item.kind === "automatic")
+    if (result === "paid" || q.item.kind === "automatic" || q.cycle?.kind === "renewal")
       await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${q.id})`);
     s.preview = null;
     await save(ctx);
@@ -156,7 +158,8 @@ export type Notice = {
   key: string;
   recipient: string;
   language: "en" | "tr";
-  purpose: "receipt" | "recharge-paid" | "recharge-failed";
+  purpose: "receipt" | "recharge-paid" | "recharge-failed" | "renewal-failed" | "renewal-reminder";
+  renewal?: { plan: string; date: number; totalUSD: number };
   link: string;
 };
 export async function deliver(ctx: Context, capture: (notice: Notice) => void) {
@@ -173,7 +176,7 @@ export async function deliver(ctx: Context, capture: (notice: Notice) => void) {
       key: `${scope}/${id}`,
       recipient: scope,
       language: member.language,
-      purpose: r.kind === "automatic" ? recharge : "receipt",
+      purpose: r.kind === "automatic" ? recharge : paid ? "receipt" : "renewal-failed",
       link: paid
         ? `https://portal.invalid/account#receipt=${id}`
         : "https://portal.invalid/account#billing",

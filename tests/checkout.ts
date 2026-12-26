@@ -23,7 +23,7 @@ import { DodoFixture } from "./fixtures/dodo.ts";
 import { dispatch, enable, request, settle, term } from "./fixtures/ledger.ts";
 import { billingImpact, fixturePrices, Rail } from "./fixtures/rail.ts";
 
-type Setup = {
+export type Setup = {
   root: postgres.Sql;
   connect: (name: string) => postgres.Sql;
   seed: (name: string) => Promise<string>;
@@ -35,7 +35,7 @@ const manual = { kind: "manual", cents: 1000 } as const;
 async function session(db: postgres.Sql, name: string, sid: string) {
   await db`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values(${sid},${name},${sid},now()+interval '1 hour',now(),now())`;
 }
-async function fixture(
+export async function fixture(
   { root, connect, seed, cache }: Setup,
   name: string,
   routed?: "saved" | "hosted" | ((scope: string) => Merchant),

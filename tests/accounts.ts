@@ -321,6 +321,7 @@ try {
       ["014-checkout", "identity.member", "checkout.orders"],
       ["015-merchant", "checkout.orders", "checkout.routes"],
       ["016-checkout-guards", "checkout.orders", "checkout.delivery_conflicts"],
+      ["017-subscriptions", "checkout.orders", "checkout.renewal_once"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;

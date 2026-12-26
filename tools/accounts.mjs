@@ -1699,6 +1699,16 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await service.poll(scope, order);
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await page.locator(".owner").getByText(/Plus/).waitFor();
+    const upgrade = button(t("Upgrade now", "Şimdi yükselt")).first();
+    await upgrade.press("Enter");
+    await dialog.getByText(t("Transfer credit", "Aktarılan değer")).waitFor();
+    await fits();
+    await page.keyboard.press("Escape");
+    await button(t("Cancel renewal", "Yenilemeyi kapat")).click();
+    await button(t("Confirm cancellation", "İptali onayla")).click();
+    await button(t("Resume renewal", "İptali geri al")).tap();
+    await button(t("Confirm renewal", "Yenilemeyi onayla")).click();
+    await button(t("Cancel renewal", "Yenilemeyi kapat")).waitFor();
     await button(t("Manage billing", "Ödemeleri yönet")).click();
     await button(t("Open invoice", "Faturayı aç")).waitFor();
     await verifyPaidInventory(readAccount);
@@ -1733,8 +1743,11 @@ async function checkoutBrowser(browser, width, routed, tr) {
       assert(await button(enable).isDisabled());
       assert(await button(t("Review top-up", "Yüklemeyi incele")).isEnabled());
       await button(t("Explore plans", "Planları incele")).click();
-      await review.waitFor();
-      assert(await review.isDisabled());
+      const scheduled = button(t("At renewal", "Dönem sonunda")).first();
+      await scheduled.waitFor();
+      assert(await scheduled.isDisabled());
+      await button(t("Annual", "Yıllık")).tap();
+      assert(await upgrade.isDisabled());
       await navigate(page, rail.notices.get(`${scope}/${order}`).link);
       await dialog.waitFor();
     }
