@@ -38,6 +38,7 @@ export const command = z.discriminatedUnion("type", [
     anchor: time,
     months: z.union([kind(1), kind(12)]),
     renewalOf: ref.optional(),
+    upgradeOf: ref.optional(),
     calendar: z.enum(["utc-clamp-fixture", "utc-activation-1"]),
   }),
   o({ type: kind("adopt") }),

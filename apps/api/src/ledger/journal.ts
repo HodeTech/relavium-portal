@@ -71,6 +71,24 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
     b.cadence = c.months;
     return;
   }
+  if (c.upgradeOf) {
+    const prior = b.lastPaid;
+    requireThat(
+      b.individual &&
+        prior &&
+        prior.id === c.upgradeOf &&
+        valid(prior, c.anchor) &&
+        c.anchor <= at &&
+        !c.renewalOf &&
+        c.calendar === "utc-clamp-fixture" &&
+        (b.cadence === 1 || c.months === 12) &&
+        (plans.options.indexOf(c.plan) > plans.options.indexOf(prior.plan) ||
+          (prior.plan === c.plan && b.cadence === 1 && c.months === 12)),
+      "upgrade",
+    );
+    installTerm(b, c, clock(b, c.anchor));
+    return;
+  }
   if (c.renewalOf) return renewPayment(b, c, at);
   startTerm(b, c, at);
 }

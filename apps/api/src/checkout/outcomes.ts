@@ -53,7 +53,9 @@ async function post(ctx: Context, r: Order, captured: number) {
           term: key,
           ...(r.quote.cycle?.kind === "renewal"
             ? { anchor: captured, renewalOf: ctx.s.contract?.term }
-            : { anchor: now }),
+            : r.quote.cycle?.kind === "change"
+              ? { anchor: captured, upgradeOf: r.quote.term }
+              : { anchor: now }),
           plan: item.plan,
           months: item.months,
           calendar: "utc-clamp-fixture",

@@ -121,11 +121,13 @@ async function maintain(ctx: Context) {
   if (retire) s.paidTerm = null;
   const reset = s.epoch !== member.epoch;
   const taxChanged = !!s.recharge && s.approvedTax !== null && s.approvedTax !== ctx.prices.taxBps;
+  const expiredMandate = s.mandate && (reset || s.mandate.tax !== ctx.prices.taxBps);
+  if (expiredMandate) s.mandate = null;
   const invalidate =
     s.contract && s.contract.tax !== null && (reset || s.contract.tax !== ctx.prices.taxBps);
   if (invalidate && s.contract) s.contract.tax = null;
-  const disable = reset || refunds > s.refunds || (s.recharge && ended);
-  if (retire || disable || taxChanged || invalidate) {
+  const disable = reset || refunds > s.refunds || (s.recharge && ended && !unresolved);
+  if (retire || disable || taxChanged || invalidate || expiredMandate) {
     if (retire) s.contract = null;
     if (reset) {
       s.epoch = member.epoch;
@@ -395,6 +397,7 @@ export async function reserve(ctx: Context, q: Order["quote"], c?: CheckoutActio
   const { scope, db, s } = ctx;
   const payment = crypto.randomUUID();
   s.preview = null;
+  if (q.cycle) s.mandate = { order: q.id, epoch: ctx.member.epoch, tax: q.taxBps };
   await save(ctx, c);
   await db.execute(
     sql`insert into checkout.orders(scope,id,sequence,payment,authorized,member_revision,quote) values(${scope},${q.id},${s.revision},${payment},${ctx.now},${ctx.member.revision},${JSON.stringify(q)}::jsonb)`,

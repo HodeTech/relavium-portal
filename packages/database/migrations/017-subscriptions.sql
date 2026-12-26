@@ -13,7 +13,8 @@ CREATE FUNCTION checkout.protect_transfer() RETURNS trigger LANGUAGE plpgsql SEC
  SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF EXISTS(SELECT FROM checkout.orders WHERE scope=NEW.scope AND state IN ('pending','review')
-     AND quote#>>'{cycle,kind}'='change') THEN
+     AND quote#>>'{cycle,kind}'='change' AND quote->>'term'=NEW.result::jsonb->>'term'
+     AND NEW.result::jsonb->'parts'='[]'::jsonb) THEN
    RAISE object_not_in_prerequisite_state USING MESSAGE='Plan change pending';
  END IF;
  RETURN NEW;

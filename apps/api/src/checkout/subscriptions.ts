@@ -113,12 +113,23 @@ export function scheduleChange(
     } = ctx,
     c = s.contract,
     t = book.paused?.term ?? current(book);
+  if (op.kind === "cancel" && c && t.plan === "Free" && !book.paused) {
+    requireThat(!ctx.merchant && lifecycle(book, s, now).retryUntil && op.end === s.paidTerm?.end);
+    s.cancelled = c.term;
+    s.mandate = null;
+    s.recharge = null;
+    s.armed = false;
+    s.reservedCrossing = null;
+    s.approvedTax = null;
+    return;
+  }
   requireThat(
     !ctx.merchant && c && c.term === t.id && op.end === anniversary(t.anchor, t.months) + t.paused,
   );
   if (op.kind === "cancel") {
     requireThat(s.cancelled !== t.id && (book.paused || valid(t, now)));
     s.cancelled = t.id;
+    s.mandate = null;
     return;
   }
   requireThat(!book.paused && valid(t, now) && s.profile && s.primary);
@@ -140,10 +151,7 @@ export function activated(ctx: Context, r: Order) {
   const q = r.quote;
   if (!q.cycle || q.item.kind !== "subscription") return;
   const { s } = ctx;
-  const revoked =
-    s.cancelled === s.contract?.term &&
-    q.cycle.kind === "change" &&
-    ctx.s.revision > q.revision + 1;
+  const revoked = s.cancelled === s.contract?.term && !s.mandate;
   s.cancelled = revoked ? current(ctx.history.book).id : null;
   s.contract = {
     order: q.id,
@@ -151,6 +159,8 @@ export function activated(ctx: Context, r: Order) {
     item: q.item,
     next: null,
     tax:
+      s.mandate?.order === q.id &&
+      s.mandate.epoch === ctx.member.epoch &&
       ctx.member.revision === r.member_revision &&
       ctx.prices.taxBps === q.taxBps &&
       JSON.stringify(s.profile) === JSON.stringify(q.profile)
@@ -161,6 +171,7 @@ export function activated(ctx: Context, r: Order) {
     eligible: q.cycle.kind !== "change",
     reminders: [],
   };
+  s.mandate = null;
 }
 export async function expire(ctx: Context) {
   const { s, history, db, scope, now, actor } = ctx,
@@ -293,6 +304,6 @@ export function remind(ctx: Context) {
     language: ctx.member.language,
     purpose: "renewal-reminder" as const,
     renewal: { plan: item.plan, date: end, totalUSD: charge(item, ctx.prices.taxBps).total },
-    link: "https://portal.invalid/account#billing",
+    link: "https://portal.invalid/account#subscription",
   };
 }

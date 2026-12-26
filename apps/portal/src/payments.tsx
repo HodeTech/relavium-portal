@@ -173,11 +173,17 @@ export function Review({
               : localize(tr, "monthly", "aylık")}
           </p>
           <small>
-            {localize(
-              tr,
-              "Cancellation takes effect at term end. The first purchase and renewals may qualify for a partial refund within 7 days. Test renewals use your default payment method.",
-              "İptal dönem sonunda geçerli olur. İlk ödeme ve yenilemelerden sonra 7 gün içinde kısmi iade istenebilir. Deneme yenilemelerinde varsayılan ödeme yönteminiz kullanılır.",
-            )}
+            {!q.cycle
+              ? localize(
+                  tr,
+                  "Automatic renewals are off for this test merchant.",
+                  "Bu test satıcısında otomatik yenileme kapalıdır.",
+                )
+              : localize(
+                  tr,
+                  "Cancellation takes effect at term end. The first purchase and renewals may qualify for a partial refund within 7 days. Test renewals use your default payment method.",
+                  "İptal dönem sonunda geçerli olur. İlk ödeme ve yenilemelerden sonra 7 gün içinde kısmi iade istenebilir. Deneme yenilemelerinde varsayılan ödeme yönteminiz kullanılır.",
+                )}
           </small>
         </>
       ) : (
@@ -457,6 +463,13 @@ function Changes({
               "Yeni alıcı sonraki ödemeler için geçerlidir. Eski belgeler ve hesap yetkileri değişmez.",
             )}
           </p>
+          {data.subscription && (
+            <p>
+              {tr
+                ? "Profil değişikliğinden sonra yenilemeyi Planlar sayfasında tekrar onaylayın."
+                : "After changing your profile, confirm renewal again in Plans."}
+            </p>
+          )}
           {data.recharge && (
             <p>
               {localize(
@@ -789,11 +802,17 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
         )}
       </p>
       <small>
-        {localize(
-          tr,
-          "Automatic renewal collection is off in this test. A backup cannot fund a top-up.",
-          "Bu denemede otomatik yenileme tahsilatı kapalıdır. Yedek yöntem bakiye yüklemez.",
-        )}
+        {data.subscription?.active && !data.subscription.cancelled && !data.termPaused
+          ? localize(
+              tr,
+              "Test renewals use your default method. A backup cannot fund a top-up.",
+              "Deneme yenilemeleri varsayılan yöntemi kullanır. Yedek yöntem bakiye yüklemez.",
+            )
+          : localize(
+              tr,
+              "Automatic renewal collection is off in this test. A backup cannot fund a top-up.",
+              "Bu denemede otomatik yenileme tahsilatı kapalıdır. Yedek yöntem bakiye yüklemez.",
+            )}
       </small>
       {!data.canAddMethod && (
         <small>
@@ -892,7 +911,14 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
   const hosted = !!data.primary && data.hosted?.includes(data.primary);
   return (
     <>
-      {data.renewal && (
+      {data.subscription && !data.subscription.active && !data.subscription.cancelled && (
+        <p role="alert">
+          {tr
+            ? "Yenileme duraklatıldı. Planlar sayfasında yeniden onaylayın."
+            : "Renewal paused. Confirm again in Plans."}
+        </p>
+      )}
+      {data.renewal && (!data.subscription || data.subscription.active) && (
         <section className="row between">
           <b>
             {data.retryUntil

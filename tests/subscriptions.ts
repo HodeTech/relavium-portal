@@ -158,11 +158,62 @@ async function recovery(l: Lab) {
   await service.poll(scope, ordinary);
   assert.equal((await read()).renewal, anniversary(paid, 2));
 }
+async function late(l: Lab) {
+  const { scope, service, clock, rail, submit, read } = l;
+  await l.pay(plus);
+  const rule = { threshold: 500, cap: 1000, cents: 500 };
+  await submit({ kind: "recharge", taxBps: 0, rule });
+  l.advance(28 * day);
+  const id = await service.renew(scope);
+  assert(id);
+  l.advance(2 * day);
+  rail.event(id, "paid", clock());
+  l.advance(2 * day);
+  assert.equal(await service.poll(scope, id), "paid");
+  assert.deepEqual((await read()).recharge, rule);
+  const end = (await read()).renewal;
+  assert(end);
+  l.advance(end - clock());
+  const second = await service.renew(scope);
+  assert(second);
+  rail.event(second, "declined", clock());
+  await service.poll(scope, second);
+  await submit({ kind: "cancel", end });
+  l.advance(day);
+  assert.equal(await service.renew(scope), undefined);
+  assert.equal((await read()).recharge, null);
+}
+async function authorization(l: Lab) {
+  const { clock, scope, service, rail, read, submit } = l;
+  await l.pay(plus);
+  const end = (await read()).renewal;
+  assert(end);
+  await submit({ kind: "cancel", end });
+  const q = await change(l, pro);
+  await pay(l, q.id);
+  await submit({ kind: "save" });
+  rail.event(q.id, "paid", clock());
+  l.advance(day);
+  assert.equal(await service.poll(scope, q.id), "paid");
+  assert.equal((await read()).renewal, end);
+  const annual = await change(l, { ...pro, months: 12 });
+  await pay(l, annual.id);
+  l.rates.taxBps = 300;
+  await read();
+  l.rates.taxBps = 0;
+  rail.event(annual.id, "paid", clock());
+  await service.poll(scope, annual.id);
+  assert.equal((await read()).subscription?.active, false);
+  l.advance(anniversary(clock(), 12) - clock());
+  assert.equal(await service.renew(scope), undefined);
+}
 export async function subscriptions(setup: Setup) {
   examples();
   for (const [name, test] of [
     ["switcher", transfers],
     ["retrying", recovery],
+    ["delayedlookup", late],
+    ["authoritycheck", authorization],
   ] as const) {
     const l = await fixture(setup, name);
     try {

@@ -36,7 +36,8 @@ function selectedArea(
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
   const home = user?.success ? "usage" : "setup";
   const linked = user?.checkoutEnabled && (link === "#billing" || link.startsWith("#receipt="));
-  const landing = linked ? "billing" : home;
+  const landing =
+    user?.checkoutEnabled && link === "#subscription" ? "plans" : linked ? "billing" : home;
   return currentPage ?? (location.pathname === "/device" ? "devices" : landing);
 }
 function displayChoice(code?: string) {

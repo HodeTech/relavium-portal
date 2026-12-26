@@ -24,6 +24,12 @@ export function Choices({
         {tr ? `${item.plan} planını incele` : `Review ${item.plan}`}
       </button>
     );
+  if (
+    (data.retryUntil || data.termPaused) &&
+    paid.item.plan === item.plan &&
+    paid.item.months === item.months
+  )
+    return null;
   if (paid.item.plan === item.plan && paid.item.months === item.months)
     return <strong>{tr ? "Mevcut plan" : "Current plan"}</strong>;
   return (
@@ -32,6 +38,7 @@ export function Choices({
         <button
           type="button"
           disabled={blocked || busy}
+          aria-describedby={`option-${item.plan}`}
           onClick={() => void run({ kind: "change", item })}
         >
           {tr ? "Şimdi yükselt" : "Upgrade now"}
@@ -40,6 +47,7 @@ export function Choices({
       <button
         type="button"
         disabled={blocked || busy || paid.cancelled}
+        aria-describedby={`option-${item.plan}`}
         onClick={() => select(item)}
       >
         {tr ? "Dönem sonunda" : "At renewal"}
@@ -47,15 +55,15 @@ export function Choices({
     </div>
   );
 }
-export function useSchedule() {
-  const [decision, set] = useState<Decision>();
+export function useSchedule(stamp: string) {
+  const [draft, set] = useState<{ choice: Decision; stamp: string }>();
   const trigger = useRef<HTMLElement | null>(null);
   return {
-    decision,
+    decision: draft?.stamp === stamp ? draft.choice : undefined,
     select: (choice: Decision) => {
       trigger.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      set(choice);
+      set({ choice, stamp });
     },
     close: () => {
       set(undefined);
@@ -78,7 +86,7 @@ export function Schedule({
   owner,
 }: Actions & ReturnType<typeof useSchedule> & { owner: string }) {
   const sub = data.subscription;
-  if (!sub || data.retryUntil) return null;
+  if (!sub) return null;
   const { item, next, end, cancelled } = sub;
   const target = typeof decision === "object" ? (decision ?? item) : (next ?? item);
   const total = charge(target, data.taxBps).total;
@@ -99,19 +107,34 @@ export function Schedule({
   return (
     <section className="panel stack">
       <h2>{itemName(item, tr)}</h2>
+      {data.retryUntil && (
+        <p>
+          {tr
+            ? "Free sınırları geçerli. Otomatik yükleme duraklatıldı."
+            : "Free limits apply. Auto-recharge is paused."}
+          {data.backup &&
+            (tr
+              ? " Ret sonrası yedek yöntem kullanılabilir."
+              : " Your backup may be used after a decline.")}
+        </p>
+      )}
       <p>
-        {pause
+        {data.retryUntil
           ? tr
-            ? "İnceleme sırasında dönem duraklatıldı"
-            : "Term paused for review"
-          : cancelled
+            ? "Yenileme için son tarih"
+            : "Retry until"
+          : pause
             ? tr
-              ? "Free planına geçiş"
-              : "Moves to Free"
-            : tr
-              ? "Sonraki yenileme"
-              : "Next renewal"}{" "}
-        {!pause && when(end, tr)}
+              ? "İnceleme sırasında dönem duraklatıldı"
+              : "Term paused for review"
+            : cancelled
+              ? tr
+                ? "Free planına geçiş"
+                : "Moves to Free"
+              : tr
+                ? "Sonraki yenileme"
+                : "Next renewal"}{" "}
+        {!pause && when(data.retryUntil ?? end, tr)}
       </p>
       {!cancelled && (
         <p>
@@ -139,7 +162,7 @@ export function Schedule({
             <button type="button" disabled={busy} onClick={() => select("cancel")}>
               {tr ? "Yenilemeyi kapat" : "Cancel renewal"}
             </button>
-            {(next || !sub.active) && (
+            {!data.retryUntil && (next || !sub.active) && (
               <button
                 type="button"
                 disabled={busy || restricted || pause}
@@ -169,7 +192,13 @@ export function Schedule({
           <p>
             {owner} · {itemName(item, tr)}
           </p>
-          {cancelling ? (
+          {cancelling && data.retryUntil ? (
+            <p>
+              {tr
+                ? "Yeni denemeler durur. Gönderilen ödemeler sonuçlanabilir."
+                : "Stops further retries. A submitted charge may still complete."}
+            </p>
+          ) : cancelling ? (
             <p>
               {tr
                 ? "Ücretli dönem bitince Free planına geçersiniz. Hatırlatmalar şimdi, otomatik yükleme dönem sonunda durur. Bakiyeniz korunur."
@@ -179,8 +208,8 @@ export function Schedule({
             <>
               <p>
                 {tr
-                  ? "Bugün ödeme yok. Dönem sonunda varsayılan yönteminizle yenilenecek plan"
-                  : "No charge today. At term end your default method will be charged for"}
+                  ? "Şimdi ödeme yok. Dönem sonunda varsayılan yönteminizle yenilenecek plan"
+                  : "No immediate charge. At term end your default method will be charged for"}
               </p>
               <strong>{itemName(target, tr)}</strong>
               <Price tr={tr} data={data} value={total} />

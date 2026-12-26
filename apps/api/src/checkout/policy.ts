@@ -31,6 +31,10 @@ export const settings = z.strictObject({
   paidTerm: z.strictObject({ id: z.string(), end: time }).nullable(),
   cancelled: z.string().nullable(),
   refunds: z.int().nonnegative(),
+  mandate: z
+    .strictObject({ order: id, epoch: z.int().nonnegative(), tax: quote.shape.taxBps })
+    .nullable()
+    .default(null),
   contract: z
     .strictObject({
       order: id,
@@ -66,6 +70,7 @@ export function initial(now: number): Settings {
     cancelled: null,
     refunds: 0,
     contract: null,
+    mandate: null,
   };
 }
 export const schedule = z.strictObject({ rates: billing.shape.rates, taxBps: quote.shape.taxBps });
@@ -132,6 +137,7 @@ export function edit(
   switch (c.kind) {
     case "profile":
       if (s.profile && JSON.stringify(s.profile) !== JSON.stringify(c.profile)) {
+        s.mandate = null;
         s.recharge = null;
         s.reapprove = false;
         s.reservedCrossing = null;

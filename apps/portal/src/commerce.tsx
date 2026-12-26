@@ -97,11 +97,11 @@ function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
 }
 function Plans(props: Actions & { blocked: boolean; owner: string }) {
   const { data, tr, blocked } = props;
-  const options = useSchedule();
+  const options = useSchedule(changeKey(data));
   const [annual, setAnnual] = useState(false);
   return (
     <>
-      <Schedule {...props} {...options} />
+      <Schedule {...props} restricted={blocked} {...options} />
       <section className="panel stack">
         <div className="row between">
           <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
@@ -140,7 +140,7 @@ function Plans(props: Actions & { blocked: boolean; owner: string }) {
             return (
               <div className="checkout-row" key={plan}>
                 <div>
-                  <h3>{plan}</h3>
+                  <h3 id={`option-${plan}`}>{plan}</h3>
                   <small>{planTerms(plan, tr)}</small>
                 </div>
                 <div>
@@ -676,6 +676,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
             </p>
           )}
           <Plans
+            key={`${revision}/${verify}`}
             {...props}
             owner={user.email}
             blocked={

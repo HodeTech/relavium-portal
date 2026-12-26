@@ -1041,6 +1041,7 @@ export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "
       command: { kind: "document", order: id },
     });
     assert.equal(doc.document?.quote.total, 20000);
+    assert.equal(doc.subscription?.active, false);
     assert.equal(doc.reason, "disabled");
     assert.equal(await paymentPosts(root, scope, id), 1);
     assert(rail.notices.has(`${scope}/${id}`));

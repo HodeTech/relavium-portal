@@ -1703,7 +1703,8 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await upgrade.press("Enter");
     await dialog.getByText(t("Transfer credit", "Aktarılan değer")).waitFor();
     await fits();
-    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
     await button(t("Cancel renewal", "Yenilemeyi kapat")).click();
     await button(t("Confirm cancellation", "İptali onayla")).click();
     await button(t("Resume renewal", "İptali geri al")).tap();
