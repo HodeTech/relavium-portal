@@ -8,7 +8,7 @@ import { build } from "vite";
 import { checkBrowser } from "./boundaries.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
 
-const reports = process.argv[2] === "--check" ? process.argv[3] : undefined;
+const reports = process.argv.includes("--measure");
 const root = resolve("apps/portal");
 const { output } = await build({
   root,
@@ -59,7 +59,7 @@ if (process.argv.includes("--check")) {
     const entry = entries.find((x) => x.source === js);
     assert.ok(entry, "Missing inline review script");
     browserLines(files, entry, chunk, root);
-    writeReport(reports, "review", files);
+    writeReport("review", files);
   }
 }
 console.log(file);

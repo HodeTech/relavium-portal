@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { restore, verifyRecoveryGuards } from "./restore.mjs";
@@ -119,6 +119,7 @@ async function withWriter(bin, dir, test, ...args) {
       await execute("tools/account-service.mjs");
       recoveryPending = false;
       await browser("tools/accounts.mjs");
+      if (reports) collectReports("browser");
     }
   } catch (error) {
     failure = error;
@@ -134,6 +135,13 @@ async function withWriter(bin, dir, test, ...args) {
     throw error;
   }
   if (failure) throw failure;
+}
+function collectReports(...names) {
+  for (const name of names) {
+    const dir = join(reports, name);
+    mkdirSync(dir);
+    copyFileSync(join(work, `${name}.lcov`), join(dir, "lcov.info"));
+  }
 }
 function browser(file, ...args) {
   // The account suite runs staff and four customer journeys sequentially on one restored writer.
@@ -152,7 +160,7 @@ function browser(file, ...args) {
   return run(
     process.execPath,
     accounts
-      ? ["--experimental-transform-types", file, ...(reports ? [reports] : [])]
+      ? ["--experimental-transform-types", file, ...(reports ? ["--measure"] : [])]
       : [file, ...args],
     {
       env: {
@@ -205,8 +213,11 @@ try {
       stdio: "inherit",
     });
     await execute("tools/rollback.mjs");
-    await browser("tools/browser.mjs", ...(reports ? ["measure", reports] : []));
-    if (reports) await browser("tools/customer-preview.mjs", "--check", reports);
+    await browser("tools/browser.mjs", ...(reports ? ["measure"] : []));
+    if (reports) {
+      await browser("tools/customer-preview.mjs", "--check", "--measure");
+      collectReports("portal", "admin", "review");
+    }
   } else throw new Error("Unknown isolated check");
 } finally {
   dispose();

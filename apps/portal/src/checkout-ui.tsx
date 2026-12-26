@@ -1,6 +1,4 @@
-import { localize } from "@portal/ui/localize";
-
-export { localize };
+export { localize } from "@portal/ui/localize";
 
 import type { Billing, CheckoutAction } from "@portal/contracts/checkout";
 import { concurrency, windowShares } from "@portal/contracts/checkout";

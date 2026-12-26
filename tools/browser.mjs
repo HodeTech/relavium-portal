@@ -445,7 +445,7 @@ async function previewCoverage(page, name) {
   assert.ok(script, "Preview script differs from measured source");
   const files = new Map();
   browserLines(files, script, chunk, root);
-  writeReport(process.argv[3], name, files);
+  writeReport(name, files);
 }
 async function checkWrongAsset(page, name, manifest) {
   // Supply the expected URLs with wrong bytes, independently of the manifest.

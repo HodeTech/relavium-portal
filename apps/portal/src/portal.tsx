@@ -183,12 +183,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   }
   const menu = localize(tr, "Menu", "Menü");
   const signout = localize(tr, "Sign out", "Çıkış yap");
-  const theme = themeLabel(dark, tr);
-  function themeLabel(dark: boolean, tr: boolean) {
-    return dark
-      ? localize(tr, "Light theme", "Açık tema")
-      : localize(tr, "Dark theme", "Koyu tema");
-  }
+  const theme = dark
+    ? { label: localize(tr, "Light theme", "Açık tema"), icon: "sun" as const }
+    : { label: localize(tr, "Dark theme", "Koyu tema"), icon: "moon" as const };
   const showHeader = !!user && !checking;
   const actions = (
     <div className="tools">
@@ -223,12 +220,12 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       </button>
       <button
         type="button"
-        aria-label={theme}
-        title={theme}
+        aria-label={theme.label}
+        title={theme.label}
         className="icon"
         onClick={() => setDark(!dark)}
       >
-        <Icon name={dark ? "sun" : "moon"} />
+        <Icon name={theme.icon} />
       </button>
       {showHeader && (
         <button

@@ -18,7 +18,7 @@ CREATE FUNCTION protect_policy() RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF TG_OP<>'UPDATE' OR NEW.revision<>OLD.revision+1 THEN
-   RAISE EXCEPTION 'Policy must advance once' USING ERRCODE='55000';
+   RAISE object_not_in_prerequisite_state USING MESSAGE='Policy must advance once';
  END IF;
  RETURN NEW;
 END
@@ -29,7 +29,7 @@ CREATE FUNCTION has_owner() RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF NOT EXISTS (SELECT FROM workforce.principal WHERE owner AND active) THEN
-   RAISE EXCEPTION 'Active owner required' USING ERRCODE='55000';
+   RAISE object_not_in_prerequisite_state USING MESSAGE='Active owner required';
  END IF;
  RETURN NULL;
 END
@@ -74,7 +74,7 @@ CREATE FUNCTION end_staff_access() RETURNS trigger LANGUAGE plpgsql
 SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF NOT OLD.active AND NEW.active AND EXISTS (SELECT FROM workforce.assignment WHERE staff=NEW.id) THEN
-   RAISE EXCEPTION 'Remove assignments before reactivating inactive staff' USING ERRCODE='55000';
+   RAISE object_not_in_prerequisite_state USING MESSAGE='Remove assignments before reactivating inactive staff';
  END IF;
  DELETE FROM workforce.session WHERE "userId"=NEW.id;
  WITH changed AS (UPDATE workforce.policy SET revision=revision+1 RETURNING revision)
@@ -95,8 +95,9 @@ CREATE TABLE audit (
  rehearsal boolean GENERATED ALWAYS AS (intent->>'action'='exercise') STORED NOT NULL,
  CHECK(reason IN ('access-review','case-review','training')),
  CHECK(outcome IN ('allowed','denied','conflict') AND prior_revision>0),
- CHECK(revision=prior_revision+CASE WHEN outcome='allowed' AND NOT rehearsal THEN 1 ELSE 0 END),
- CHECK((scope IS NOT NULL)=(outcome='allowed' AND action<>'save')),
+ CHECK(CASE WHEN outcome='allowed' THEN
+    revision=prior_revision+CASE WHEN rehearsal THEN 0 ELSE 1 END AND (scope IS NOT NULL)=(action<>'save')
+    ELSE revision=prior_revision AND scope IS NULL END),
  CHECK((CASE WHEN rehearsal THEN workforce.valid_permissions(jsonb_build_array(action)) AND intent->>'permission'=action
    ELSE action IN ('save','assign') AND intent->>'action'=action END) IS TRUE),
  UNIQUE(actor,operation)

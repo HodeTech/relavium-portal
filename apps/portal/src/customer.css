@@ -124,7 +124,8 @@ body:has(> .usage-preview) {
     margin: 0.5rem 0 0;
     text-wrap: pretty;
   }
-  & small {
+  & small,
+  & .copy-status {
     display: block;
     font-size: 0.81rem;
     color: var(--muted);
@@ -449,6 +450,9 @@ body:has(> .usage-preview) {
     font-size: 0.8rem;
     flex: none;
   }
+  & .message {
+    display: block;
+  }
   & .message:not(:empty),
   & .warning,
   & [role="alert"],
@@ -553,8 +557,6 @@ body:has(> .usage-preview) {
     font-size: 1.05rem;
   }
   & .copy-status {
-    display: block;
-    font-size: smaller;
     min-height: 1lh;
     margin-top: 0.25rem;
     color: var(--accent);

@@ -34,7 +34,7 @@ import { browserLines, writeReport } from "./lines.mjs";
 const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, ...isolated } = process.env;
 const { socket } = environment(isolated);
 // Build private workspaces only in memory. They never enter either release directory.
-const reports = process.argv[2];
+const reports = process.argv[2] === "--measure";
 const chunks = new Map();
 const covered = new Map();
 async function compile(name) {
@@ -669,7 +669,14 @@ async function customer(browser, tr, width) {
   const select = page.getByRole("combobox");
   await select.focus();
   await select.selectOption("EUR");
-  await page.getByText(copy("Preferences saved.", "Tercihler kaydedildi.")).waitFor();
+  const saved = page.getByText(copy("Preferences saved.", "Tercihler kaydedildi."));
+  await saved.waitFor();
+  assert.ok(
+    await saved.evaluate(
+      (el) =>
+        el.getBoundingClientRect().bottom <= el.nextElementSibling.getBoundingClientRect().top,
+    ),
+  );
   assert.ok(await focused(select));
   offer(email, key);
   await button(copy("Link GitHub", "GitHub bağla")).tap();
@@ -1761,5 +1768,5 @@ async function collect(page) {
   assert.ok(matched, "No private application script available for coverage");
 }
 if (reports) {
-  writeReport(reports, "browser", covered);
+  writeReport("browser", covered);
 }

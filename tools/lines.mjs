@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, relative, resolve } from "node:path";
 import { SourceMapConsumer } from "source-map-js";
 
 const workspace = /^(?:apps|packages)\/[\w-]+\/src\/(?:[\w-]+\/)*[\w-]+\.tsx?$/;
@@ -32,7 +33,7 @@ export function report(files) {
   const rows = [];
   let total = 0;
   let hit = 0;
-  for (const file of [...files.keys()].sort()) {
+  for (const file of [...files.keys()].sort((a, b) => a.localeCompare(b, "en"))) {
     const lines = files.get(file);
     const length = readFileSync(file, "utf8").split("\n").length;
     let covered = 0;
@@ -65,9 +66,14 @@ export function counter(functions) {
   };
 }
 
-export function writeReport(directory, part, files) {
-  mkdirSync(resolve(directory, part));
-  writeFileSync(resolve(directory, part, "lcov.info"), report(files).lcov);
+export function writeReport(part, files) {
+  const work = tmpdir();
+  assert.equal(work, process.env.HOME);
+  assert.match(basename(work), /^portal-[A-Za-z0-9]{6}$/);
+  const stat = lstatSync(work);
+  assert.ok(stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o7777) === 0o700);
+  assert.ok(["portal", "admin", "browser", "review"].includes(part));
+  writeFileSync(resolve(work, `${part}.lcov`), report(files).lcov, { flag: "wx", mode: 0o600 });
 }
 const mappings = new WeakMap();
 function positions(chunk, root) {
