@@ -146,12 +146,12 @@ class Setup(unittest.TestCase):
         self.addCleanup(os.chdir, previous)
         keys = Path("listener")
         prepare.check_shared_keys(keys)
-        keys.mkdir()
+        keys.mkdir(mode=0o700)
         for name in ("test-website.keys", "test-catalog.keys", "sshd.conf"):
-            (keys / name).touch()
+            (keys / name).touch(mode=0o600)
         prepare.check_shared_keys(keys)
         for name in ("test-portal.keys", "retired.keys", "sshd.conf.save"):
-            (keys / name).touch()
+            (keys / name).touch(mode=0o600)
             with self.assertRaises(ValueError):
                 prepare.check_shared_keys(keys)
             (keys / name).unlink()
@@ -162,10 +162,10 @@ class Setup(unittest.TestCase):
         self.addCleanup(os.chdir, previous)
         home = Path("empty")
         prepare.check_home(home)
-        home.mkdir()
+        home.mkdir(mode=0o700)
         prepare.check_home(home)
         file = home / "file"
-        file.touch()
+        file.touch(mode=0o600)
         prepare.check_destination(file)
         with self.assertRaises(ValueError):
             prepare.check_home(home)
