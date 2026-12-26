@@ -350,7 +350,7 @@ async function workspace(browser, name, width) {
     return route.abort();
   });
   const page = await context.newPage();
-  if (reports) await page.coverage.startJSCoverage({ resetOnNavigation: false });
+  if (reports) await page.coverage.startJSCoverage();
   if (name === "portal") {
     listeners.add(page);
     page.on("close", () => listeners.delete(page));
@@ -1739,22 +1739,26 @@ async function checkoutBrowser(browser, width, routed, tr) {
   }
 }
 
-// Chromium can discard a prior document before the final stop, even when
-// resetOnNavigation is disabled. Save its measured lines before reloading.
+// Save measured lines before reload. Let Chromium reset the script list for
+// each new document so an unloaded version cannot be mapped onto its successor.
 async function checkpoint(page) {
   if (!reports) return;
   await collect(page);
-  await page.coverage.startJSCoverage({ resetOnNavigation: false });
+  await page.coverage.startJSCoverage();
 }
 async function reload(page) {
   await checkpoint(page);
   await page.reload();
 }
 async function collect(page) {
+  let matched = false;
   for (const entry of await page.coverage.stopJSCoverage()) {
     const script = chunks.get(entry.url);
-    if (script) browserLines(covered, entry, script.item, script.root);
+    if (!script || entry.source === undefined) continue;
+    browserLines(covered, entry, script.item, script.root);
+    matched = true;
   }
+  assert.ok(matched, "No private application script available for coverage");
 }
 if (reports) {
   writeReport(reports, "browser", covered);
