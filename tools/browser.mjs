@@ -447,7 +447,7 @@ async function previewCoverage(page, name) {
   browserLines(files, script, chunk, root);
   writeReport(process.argv[3], name, files);
 }
-async function checkWrongAsset(page) {
+async function checkWrongAsset(page, name, manifest) {
   // Supply the expected URLs with wrong bytes, independently of the manifest.
   const admin = JSON.parse(readFileSync("apps/admin/dist/artifact.json", "utf8"));
   const script = Object.keys(admin.files).find((file) => file.endsWith(".js"));
@@ -538,7 +538,7 @@ async function exerciseApplication(browser, name) {
     await checkLocalTime(browser, origin, name, base, manifest);
   }
   if (name === "portal") {
-    await checkWrongAsset(page);
+    await checkWrongAsset(page, name, manifest);
   }
   assert.deepEqual(errors, []);
   await context.close();

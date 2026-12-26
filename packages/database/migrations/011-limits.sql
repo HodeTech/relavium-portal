@@ -5,20 +5,22 @@ SET LOCAL search_path=pg_catalog,pg_temp;
 CREATE OR REPLACE FUNCTION metering.authorize(target uuid, source_device uuid, action text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE person text; purpose name;
+ continuation CONSTANT boolean := action IN ('inspect','repair','settle','void','sent','cancel');
+ needs_device CONSTANT boolean := action IN ('reserve','dispatch');
 BEGIN
  purpose:=CASE
  WHEN action IN ('term','renew','pause','restore','policy') THEN 'p_account'
  WHEN action IN ('grant','isolate') THEN 'p_worker'
  WHEN action IN ('purchase','file','refund') THEN 'p_receipts'
  WHEN action='correct' THEN 'p_correct'
- WHEN action IN ('inspect','repair','reserve','dispatch','sent','void','cancel','settle') THEN 'p_gateway'
+ WHEN continuation OR needs_device THEN 'p_gateway'
  END;
  IF purpose IS NULL OR pilot.require_scope(purpose)<>target THEN RETURN false; END IF;
  SELECT principal INTO person FROM identity.member WHERE scope=target
-   AND (active OR action IN ('inspect','repair','settle','void','sent','cancel'))
+   AND (active OR continuation)
    AND (source_device IS NULL OR sharing<>'verify') FOR UPDATE;
  IF NOT FOUND THEN RETURN false; END IF;
- IF source_device IS NULL THEN RETURN action NOT IN ('reserve','dispatch'); END IF;
+ IF source_device IS NULL THEN RETURN NOT needs_device; END IF;
  RETURN EXISTS (
  SELECT FROM identity.connection c JOIN identity.session s ON c.session_id=s.id
  JOIN pilot.devices d ON d.device=c.device AND d.scope=target

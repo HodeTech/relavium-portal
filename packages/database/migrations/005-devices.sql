@@ -56,19 +56,20 @@ GRANT UPDATE(warned_at,checks,checked_at) ON member TO p_identity;
 CREATE FUNCTION record_connection() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp AS $$
 DECLARE customer uuid;
+ connecting CONSTANT boolean := TG_OP='INSERT';
 BEGIN
- IF (TG_OP='INSERT' AND NEW.session_id IS NULL) OR
-    (TG_OP='UPDATE' AND OLD.session_id IS NULL AND NEW.session_id IS NOT NULL) THEN
+ IF (connecting AND NEW.session_id IS NULL) OR
+    (NOT connecting AND OLD.session_id IS NULL AND NEW.session_id IS NOT NULL) THEN
    RAISE EXCEPTION 'Invalid device transition' USING ERRCODE='55000';
  END IF;
- IF TG_OP='UPDATE' AND (NEW.session_id IS NOT NULL OR OLD.session_id IS NULL) THEN RETURN NEW; END IF;
+ IF NOT connecting AND (NEW.session_id IS NOT NULL OR OLD.session_id IS NULL) THEN RETURN NEW; END IF;
  UPDATE identity.member SET revision=revision+1 WHERE principal=NEW.principal RETURNING scope INTO customer;
- IF TG_OP='INSERT' THEN
+ IF connecting THEN
   INSERT INTO pilot.devices(scope,device) VALUES(customer,NEW.device);
  ELSE
   UPDATE pilot.devices SET active=false WHERE scope=customer AND device=NEW.device;
  END IF;
- INSERT INTO identity.notice(device,connected) VALUES(NEW.device,TG_OP='INSERT');
+ INSERT INTO identity.notice(device,connected) VALUES(NEW.device,connecting);
  RETURN NEW;
 END
 $$;
