@@ -88,3 +88,14 @@ Two independent review rounds covered the protocol, posting, failure recovery, s
 **Disposition of open questions.** Preserve the first verified occurrence on duplicate deliveries whose business fields agree. A new delivery timestamp alone is insufficient to change a capture. Never free a claimed payment solely because a checkout link expired. A pending payment requires proof from the original seller. A new merchant, catalog or vault configuration needs a reviewed transition. Approval of a backup after a verified decline belongs to P07. The P06 simulation does not verify merchant mandates. No external webhook router, real settlement statement or legal invoice was qualified here.
 
 **Workflow review.** The [money checklist](../../.agents/skills/portal-review-money/SKILL.md) now distinguishes a changed body under the same ID from a repeat under another ID. The old checks could miss a conflict that only becomes visible on the next valid success. Reproduce both with the routed fixture, including a database restore. Rerun the paired browser journey on Linux before merging. Local Chromium evidence cannot establish that remote result.
+
+## PR 6 maintainability review
+
+**2026-12-27 · Portal engineering · development · private P06.** The [SonarCloud analysis](https://github.com/HodeTech/relavium-portal/runs/160798219109) on `a9bc014` passed its configured gate with 133 new code smells across 20 files. The review covered all 16 rules. No exclusions, issue dispositions or gate settings changed.
+
+| Check | Evidence | Verdict |
+| --- | --- | --- |
+| Disposable PostgreSQL · `pnpm test:ledger` | [Checkout replay](../../tests/checkout.ts) covered the split payment checks, lost responses, duplicate posting prevention, backup consent, plan prices and restore. The pre-016 writer rejects a second open order and an unknown state. A historical opaque fingerprint survives migration while both new deliveries and conflict rows require a valid digest. | PASS |
+| Local Chromium · `pnpm build` and `pnpm test:accounts` | [Checkout journeys](../../tools/accounts.mjs) verified method and receipt descriptions, pending status, repeated receipt links and keyboard return in English and Turkish at 320 and 1180 px. Hosted checkout used a synthetic issuer. | PASS |
+
+The SQL edits are for fresh disposable stores in this unmerged change. Do not rerun these migrations on an existing writer. The payment rules, evidence requirements and [merchant entry conditions](../runbooks/merchant-qualification.md) remain unchanged.

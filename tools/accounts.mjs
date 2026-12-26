@@ -1243,6 +1243,27 @@ try {
   await staff.end();
   await signals.end();
 }
+async function verifyPaidInventory(readAccount) {
+  const current = await readAccount();
+  const desk = services.checkout;
+  delete services.checkout;
+  try {
+    const legacy = priorView.parse(await readAccount());
+    assert.equal(legacy.usage.plan, "Plus");
+    for (const key of ["checkoutEnabled", "followCountry", "inventory", "catalogEnabled"])
+      assert.equal(key in legacy, false);
+  } finally {
+    services.checkout = desk;
+  }
+  assert.equal(priorView.safeParse(current).success, false);
+  assert.equal(current.usage.plan, "Plus");
+  assert.equal(current.inventory.plan, "plus");
+  assert(
+    current.inventory.offers.length &&
+      current.inventory.offers.every((o) => o.access === "included"),
+  );
+}
+
 async function checkoutBrowser(browser, width, routed, tr) {
   const t = (en, local) => (tr ? local : en);
   const { page, button, heading, fits, close, delivery } = await workspace(
@@ -1250,7 +1271,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     "portal",
     width,
   );
-  const name = `${routed ? "hosted" : "shop"}${width}${tr ? "tr" : "en"}`;
+  const name = `${routed ? "hosted" : "shop"}${width}${t("en", "tr")}`;
   const email = `checkout-${name}@example.invalid`;
   const root = connect("pilot");
   const account = connect(`${name}_account`),
@@ -1403,7 +1424,13 @@ async function checkoutBrowser(browser, width, routed, tr) {
       console.log("Hosted checkout continuation and scoped issuer PDF passed", width);
       return;
     }
-    await button(t("Authorize renewal backup", "Yenileme yedeği yap")).tap();
+    const backup = button(t("Authorize renewal backup", "Yenileme yedeği yap"));
+    await backup.waitFor();
+    const methodLabel = await backup.evaluate(
+      (el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent,
+    );
+    assert.match(methodLabel, /^(Test|Deneme) · [A-F0-9]{6}$/);
+    await backup.tap();
     await commitSettings();
     await button(t("Revoke backup", "Yedek iznini kaldır")).waitFor();
     const peer = await page.context().newPage();
@@ -1521,6 +1548,10 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page
       .getByRole("heading", { name: t("Payment pending", "Ödeme kontrol ediliyor") })
       .waitFor();
+    await page
+      .getByRole("status")
+      .filter({ hasText: t("Wait for confirmation", "Sonuç kesinleşene kadar") })
+      .waitFor();
     await page.reload();
     await button(t("Check payment status", "Ödeme durumunu kontrol et")).waitFor();
     assert.equal(rail.sent.size, 1);
@@ -1528,14 +1559,19 @@ async function checkoutBrowser(browser, width, routed, tr) {
     rail.event(id, "paid", Date.now());
 
     await button(t("Check payment status", "Ödeme durumunu kontrol et")).tap();
-    await button(t("Open receipt", "Makbuzu aç")).waitFor();
+    const receiptButton = button(t("Open receipt", "Makbuzu aç"));
+    await receiptButton.waitFor();
+    const description = await receiptButton.evaluate(
+      (el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent,
+    );
+    assert(description?.includes(id.slice(-6)) && description.includes("USD"));
     await service.deliver(scope);
     const notice = rail.notices.get(`${scope}/${id}`);
     assert.equal(rail.sent.get(id).total, 1000);
     await page.locator("input[name=recipient]").fill("New Example");
     await saveProfile();
     await page.getByText(t("Profile saved.", "Profil kaydedildi."), { exact: true }).waitFor();
-    assert.equal(notice.language, tr ? "tr" : "en");
+    assert.equal(notice.language, t("en", "tr"));
     await page.goto(`${portal}/account#receipt=invalid`);
     await page.getByText(t(/Could not open the document/, /Belge açılamadı/)).waitFor();
     assert.equal(new URL(page.url()).hash, "#billing");
@@ -1613,24 +1649,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.locator(".owner").getByText(/Plus/).waitFor();
     await button(t("Manage billing", "Ödemeleri yönet")).click();
     await button(t("Open invoice", "Faturayı aç")).waitFor();
-    const current = await readAccount();
-    const desk = services.checkout;
-    delete services.checkout;
-    try {
-      const legacy = priorView.parse(await readAccount());
-      assert.equal(legacy.usage.plan, "Plus");
-      for (const key of ["checkoutEnabled", "followCountry", "inventory", "catalogEnabled"])
-        assert.equal(key in legacy, false);
-    } finally {
-      services.checkout = desk;
-    }
-    assert.equal(priorView.safeParse(current).success, false);
-    assert.equal(current.usage.plan, "Plus");
-    assert.equal(current.inventory.plan, "plus");
-    assert(
-      current.inventory.offers.length &&
-        current.inventory.offers.every((o) => o.access === "included"),
-    );
+    await verifyPaidInventory(readAccount);
     await service.deliver(scope);
     await page.goto(rail.notices.get(`${scope}/${order}`).link);
     await dialog.getByText("New Example", { exact: false }).waitFor();
@@ -1670,7 +1689,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     // A document already displayed must still require a fresh download check.
     await verifyRevocation();
     await close();
-    console.log("Private checkout and authorized document passed", tr ? "tr" : "en", width);
+    console.log("Private checkout and authorized document passed", t("en", "tr"), width);
   } finally {
     delete services.checkout;
     await Promise.all([root.end(), account.end(), receipts.end()]);

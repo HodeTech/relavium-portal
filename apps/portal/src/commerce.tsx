@@ -14,6 +14,7 @@ import {
   type Command,
   cents,
   country,
+  localize,
   Price,
   planTerms,
   usd,
@@ -48,23 +49,20 @@ function paymentNote(result: Billing["history"][number], tr: boolean) {
   const status = result.status;
   if (status === "review") return tr ? "Ödeme incelemede." : "Payment under review.";
   if (result.refunded) return tr ? "Ödeme iade edildi." : "Payment refunded.";
-  const note =
-    status === "paid"
-      ? tr
-        ? "Ödeme onaylandı."
-        : "Payment confirmed."
-      : status === "declined"
-        ? tr
-          ? "Ödeme reddedildi. Tutar alınmadı. Ödeme yönteminizi kontrol edin."
-          : "Payment declined. No charge. Check your payment method."
-        : status === "cancelled"
-          ? tr
-            ? "Ödeme iptal edildi. Tutar alınmadı."
-            : "Payment cancelled. No charge."
-          : "";
+  const notes = {
+    paid: localize(tr, "Payment confirmed.", "Ödeme onaylandı."),
+    declined: localize(
+      tr,
+      "Payment declined. No charge. Check your payment method.",
+      "Ödeme reddedildi. Tutar alınmadı. Ödeme yönteminizi kontrol edin.",
+    ),
+    cancelled: localize(tr, "Payment cancelled. No charge.", "Ödeme iptal edildi. Tutar alınmadı."),
+    pending: "",
+  };
+  const note = notes[status];
   return note ? `${note} · ${usd(result.total, tr)}` : "";
 }
-function Shortcuts({ tr }: { tr: boolean }) {
+function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
   const labels = {
     fund: tr ? "Bakiye" : "Balance",
     profile: tr ? "Profil" : "Profile",
@@ -100,7 +98,7 @@ function Plans({ data, tr, busy, run, blocked }: Actions & { blocked: boolean })
   return (
     <section className="panel stack">
       <div className="row between">
-        <h2>{tr ? "Bireysel planlar" : "Individual plans"}</h2>
+        <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
         <div className="row">
           {[false, true].map((y) => (
             <button
@@ -109,21 +107,25 @@ function Plans({ data, tr, busy, run, blocked }: Actions & { blocked: boolean })
               aria-pressed={y === annual}
               onClick={() => setAnnual(y)}
             >
-              {y ? (tr ? "Yıllık" : "Annual") : tr ? "Aylık" : "Monthly"}
+              {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
             </button>
           ))}
         </div>
       </div>
       <p>
-        {tr
-          ? "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir."
-          : "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax."}
+        {localize(
+          tr,
+          "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax.",
+          "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
+        )}
       </p>
       {annual && (
         <p>
-          {tr
-            ? "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir."
-            : "Pay for 10 months upfront. Allowances refresh each month for 12 months."}
+          {localize(
+            tr,
+            "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
+            "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir.",
+          )}
         </p>
       )}
       <div>
@@ -137,7 +139,9 @@ function Plans({ data, tr, busy, run, blocked }: Actions & { blocked: boolean })
               </div>
               <div>
                 <Price data={data} tr={tr} value={value} />
-                <small>{annual ? (tr ? "Yıllık" : "Per year") : tr ? "Aylık" : "Per month"}</small>
+                <small>
+                  {annual ? localize(tr, "Per year", "Yıllık") : localize(tr, "Per month", "Aylık")}
+                </small>
               </div>
               <button
                 type="button"
@@ -159,7 +163,7 @@ function Plans({ data, tr, busy, run, blocked }: Actions & { blocked: boolean })
   );
 }
 function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
-  const [amount, set] = useState("10");
+  const [amount, setAmount] = useState("10");
   const value = cents(amount, tr);
   const valid = value >= 500 && value <= 20000;
   return (
@@ -178,7 +182,7 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
             key={n}
             type="button"
             aria-pressed={n === value}
-            onClick={() => set(String(n / 100))}
+            onClick={() => setAmount(String(n / 100))}
           >
             {usd(n, tr)}
             {n === 1000 && <small>{tr ? "Önerilen" : "Suggested"}</small>}
@@ -192,7 +196,7 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
             inputMode="decimal"
             maxLength={6}
             value={amount}
-            onChange={(e) => set(e.target.value)}
+            onChange={(e) => setAmount(e.target.value)}
             aria-invalid={!valid}
             aria-describedby={!valid ? "amount-error" : undefined}
           />
@@ -218,14 +222,231 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
     </section>
   );
 }
+type Failure = "document" | "refresh" | "command";
+function failureText(reason: Failure, tr: boolean) {
+  if (reason === "document")
+    return localize(
+      tr,
+      "Could not open the document. Check the link and account access.",
+      "Belge açılamadı. Bağlantıyı ve hesap erişiminizi kontrol edin.",
+    );
+  if (reason === "refresh")
+    return localize(
+      tr,
+      "Showing the last details. The latest status is unavailable.",
+      "Son bilgiler gösteriliyor. Güncel durum alınamadı.",
+    );
+  return localize(
+    tr,
+    "The result was not confirmed. Check the status before trying again.",
+    "İşlem sonucu doğrulanamadı. Tekrar denemeden önce durumu kontrol edin.",
+  );
+}
+
+function PendingPayment({
+  data,
+  tr,
+  checked,
+  busy,
+  restricted,
+  run,
+}: Actions & Readonly<{ checked: boolean }>) {
+  return (
+    <>
+      <output aria-atomic="true">
+        {data.inFlight && (
+          <span>
+            {checked
+              ? localize(tr, "Payment still pending.", "Ödeme hâlâ beklemede.")
+              : paymentNote(data.inFlight, tr) ||
+                localize(tr, "Awaiting confirmation.", "Ödeme bekleniyor.")}{" "}
+            {usd(data.inFlight.total, tr)} ·{" "}
+            {localize(
+              tr,
+              "Wait for confirmation before making another payment.",
+              "Sonuç kesinleşene kadar tekrar ödeme yapmayın.",
+            )}
+          </span>
+        )}
+      </output>
+      {data.inFlight && (
+        <section className="panel stack">
+          <h2>
+            {data.inFlight.status === "review"
+              ? localize(tr, "Payment under review", "Ödeme incelemede")
+              : localize(tr, "Payment pending", "Ödeme kontrol ediliyor")}
+          </h2>
+          <small>
+            {itemName(data.inFlight.item, tr)} ·{" "}
+            <time dateTime={new Date(data.inFlight.created).toISOString()}>
+              {new Date(data.inFlight.created).toLocaleString(tr ? "tr-TR" : "en-US", {
+                dateStyle: "medium",
+                timeStyle: "long",
+              })}
+            </time>
+          </small>
+          {data.continuation && !restricted && !busy && !data.dispute && (
+            <a href={data.continuation} rel="noreferrer noopener" referrerPolicy="no-referrer">
+              {localize(tr, "Continue to test checkout", "Deneme ödemesine devam et")}
+            </a>
+          )}
+          <button type="button" disabled={busy} onClick={() => void run({ kind: "status" })}>
+            {localize(tr, "Check payment status", "Ödeme durumunu kontrol et")}
+          </button>
+        </section>
+      )}
+    </>
+  );
+}
+function BillingMessages({
+  data,
+  tr,
+  busy,
+  run,
+  failure,
+  verify,
+  mismatch,
+  changed,
+  stale,
+  submitted,
+  plans,
+  navigate,
+  refresh,
+}: Actions &
+  Readonly<{
+    failure: Failure | undefined;
+    verify: boolean;
+    mismatch: boolean;
+    changed: boolean;
+    stale: boolean;
+    submitted: string | undefined;
+    plans: boolean;
+    navigate: Props["navigate"];
+    refresh: Workspace["refresh"];
+  }>) {
+  const result = data.history.find((r) => r.order === submitted);
+  const outcome = result && paymentNote(result, tr);
+  return (
+    <>
+      {failure && (
+        <div role="alert">
+          {failureText(failure, tr)}
+          <button type="button" disabled={busy} onClick={() => void run({ kind: "status" })}>
+            {localize(tr, "Refresh status", "Durumu yenile")}
+          </button>
+        </div>
+      )}
+      {verify && (
+        <output>
+          {localize(
+            tr,
+            "Verify your account before changing billing settings. You can still revoke existing permissions.",
+            "Ödeme ayarlarını değiştirmek için önce hesabınızı doğrulayın. Mevcut izinleri kaldırabilirsiniz.",
+          )}
+        </output>
+      )}
+      {mismatch && (
+        <p role="alert">
+          {localize(
+            tr,
+            "Recipient details differ from the payment provider. Restore your verified billing profile.",
+            "Alıcı bilgileri ödeme hizmetiyle eşleşmiyor. Doğrulanmış fatura profilini geri yükleyin.",
+          )}
+          {plans && (
+            <button type="button" onClick={() => navigate("billing")}>
+              {localize(tr, "Check profile", "Profili kontrol et")}
+            </button>
+          )}
+        </p>
+      )}
+      {changed && (
+        <output>
+          {localize(
+            tr,
+            "Billing details changed. Review them again before continuing.",
+            "Ödeme bilgileri değişti. Devam etmeden önce tekrar inceleyin.",
+          )}
+        </output>
+      )}
+      {stale && (
+        <div className="row">
+          <output>
+            {localize(tr, "Refreshing plan and balance.", "Plan ve bakiye güncelleniyor.")}
+          </output>
+          <button type="button" disabled={busy} onClick={() => void refresh()}>
+            {localize(tr, "Refresh account", "Hesabı yenile")}
+          </button>
+        </div>
+      )}
+      {outcome &&
+        (result.status === "declined" || result.status === "cancelled" ? (
+          <p role="alert">{outcome}</p>
+        ) : (
+          <output>{outcome}</output>
+        ))}
+      {data.dispute && (
+        <div role="alert">
+          {localize(
+            tr,
+            "Conflicting payment records are under review. New charges are paused.",
+            "Çelişen ödeme bilgileri inceleniyor. Yeni tahsilatlar durduruldu.",
+          )}
+        </div>
+      )}
+      {data.termPaused && (
+        <output>
+          {localize(
+            tr,
+            "Plan purchases and auto-recharge are paused during your subscription review. Manual top-ups remain available.",
+            "Aboneliğiniz incelenirken yeni planlar ve otomatik yükleme bekletilir. Manuel yükleme yapabilirsiniz.",
+          )}
+        </output>
+      )}
+    </>
+  );
+}
+function CurrencySelector({
+  user,
+  data,
+  lang,
+  disabled,
+  preferences,
+}: Pick<Props, "user" | "preferences"> &
+  Readonly<{ data: Billing; lang: Language; disabled: boolean }>) {
+  const tr = lang === "tr";
+  return (
+    <div className="row between">
+      <span className="simulation">
+        {tr ? "Deneme ödemesi · Gerçek tahsilat yapılmaz" : "Test checkout · No real charge"}
+      </span>
+      <label>
+        {tr ? "Gösterim para birimi" : "Display currency"}{" "}
+        <select
+          disabled={disabled}
+          value={user.followCountry ? "" : user.currency}
+          onChange={(e) => preferences(lang, e.target.value)}
+        >
+          <option value="">
+            {tr ? "Fatura ülkesine göre" : "By billing country"}
+            {data.profile && ` (${country(data.profile.country, tr)})`} ·{" "}
+            {data.profile ? countries[data.profile.country] : user.currency}
+          </option>
+          {currency.options.map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
 export function Commerce({ user, state, area, navigate, preferences, clearLocator }: Props) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
   const { scope, revision } = user;
-  const [data, set] = useState<Billing>();
+  const [data, setData] = useState<Billing>();
   const [loaded, setLoaded] = useState(false);
-  const [dismissed, dismiss] = useState(false);
-  const [failure, fail] = useState<"document" | "refresh" | "command">();
+  const [dismissed, setDismissed] = useState(false);
+  const [failure, setFailure] = useState<Failure>();
   const timerStart = useRef<() => number>(() => 0);
   const reviewRevision = useRef(revision);
   const poll = useRef(false);
@@ -251,15 +472,13 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     [scope, revision, refresh],
   );
   const sequence = user.usage?.sequence;
-  const [invalidated, invalidate] = useState(false);
-  const [submitted, observe] = useState<string>();
-  const [checked, markChecked] = useState(false);
+  const [invalidated, setInvalidated] = useState(false);
+  const [submitted, setSubmitted] = useState<string>();
+  const [checked, setChecked] = useState(false);
   const pendingOrder = data?.inFlight?.order;
   useEffect(() => {
-    if (pendingOrder) observe(pendingOrder);
+    if (pendingOrder) setSubmitted(pendingOrder);
   }, [pendingOrder]);
-  const result = data?.history.find((r) => r.order === submitted);
-  const outcome = result && paymentNote(result, tr);
   const stale = !!data && sequence !== data.sequence;
   useEffect(() => {
     if (!stale || busy || state.checking) return;
@@ -276,7 +495,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     };
   }, [stale, busy, state.checking, refresh]);
   useEffect(() => {
-    const update = () => invalidate(true);
+    const update = () => setInvalidated(true);
     window.addEventListener("private-checkout", update);
     document.addEventListener("visibilitychange", update);
     const now = Date.now();
@@ -295,29 +514,26 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     };
   }, [data]);
   useLayoutEffect(() => {
-    if (sequence && revision) invalidate(true);
+    if (sequence && revision) setInvalidated(true);
   }, [sequence, revision]);
   const [changed, setChanged] = useState(false);
   const verify = user.sharing === "verify";
 
   useEffect(() => {
     if (!invalidated || busy || state.checking || document.hidden) return;
-    invalidate(false);
+    setInvalidated(false);
     const id = clearLocator();
     if (id === undefined) return; // The new billing mount owns the request.
-    const command: Command =
-      id !== null
-        ? { kind: "document", order: id }
-        : poll.current && data?.inFlight
-          ? { kind: "status" }
-          : { kind: "read" };
+    let command: Command = { kind: "read" };
+    if (id !== null) command = { kind: "document", order: id };
+    else if (poll.current && data?.inFlight) command = { kind: "status" };
     poll.current = false;
     void request(command, data?.revision ?? 1).then((next) => {
       if (!next) {
-        fail(command.kind === "document" ? "document" : "refresh");
-        dismiss(true);
+        setFailure(command.kind === "document" ? "document" : "refresh");
+        setDismissed(true);
         setLoaded(true);
-        if (command.kind !== "read") invalidate(true);
+        if (command.kind !== "read") setInvalidated(true);
         return;
       }
       const same =
@@ -327,8 +543,10 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         reviewRevision.current === revision;
       if (data && !same) setChanged(true);
       reviewRevision.current = revision;
-      if (failure === "refresh") fail(undefined);
-      set(same && id === null ? { ...next, preview: data.preview, document: data.document } : next);
+      if (failure === "refresh") setFailure(undefined);
+      setData(
+        same && id === null ? { ...next, preview: data.preview, document: data.document } : next,
+      );
       setLoaded(true);
     });
   }, [invalidated, busy, state.checking, request, data, revision, clearLocator, failure]);
@@ -337,7 +555,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   function close() {
     const opener = origin.current;
     const order = data?.document?.quote.id;
-    dismiss(true);
+    setDismissed(true);
     requestAnimationFrame(() => {
       const target = opener?.isConnected
         ? opener
@@ -347,15 +565,15 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   }
   async function run(command: Command, message = "") {
     setChanged(false);
-    markChecked(false);
-    fail(undefined);
+    setChecked(false);
+    setFailure(undefined);
     if (command.kind === "preview") {
       timerStart.current = viewTimer();
       reviewRevision.current = revision;
     }
-    if (command.kind === "confirm") observe(command.order);
+    if (command.kind === "confirm") setSubmitted(command.order);
     if (command.kind !== "status" && command.kind !== "read" && command.kind !== "confirm")
-      observe(undefined);
+      setSubmitted(undefined);
     if (
       (command.kind === "preview" || command.kind === "document") &&
       document.activeElement instanceof HTMLElement &&
@@ -364,17 +582,17 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       origin.current = document.activeElement;
     const next = await request(command, data?.revision ?? 1, message);
     if (next) {
-      set(next);
-      markChecked(command.kind === "status" && next.inFlight?.status === "pending");
-      dismiss(false);
+      setData(next);
+      setChecked(command.kind === "status" && next.inFlight?.status === "pending");
+      setDismissed(false);
       if (command.kind === "status" || command.kind === "confirm") {
         await refresh(undefined, "", true, true);
       }
     } else {
-      fail(command.kind === "document" ? "document" : "command");
-      dismiss(true);
+      setFailure(command.kind === "document" ? "document" : "command");
+      setDismissed(true);
       setLoaded(true);
-      invalidate(true);
+      setInvalidated(true);
     }
     return next;
   }
@@ -392,155 +610,36 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   const plans = area === "plans";
   return (
     <div className="commerce stack">
-      <div className="row between">
-        <span className="simulation">
-          {tr ? "Deneme ödemesi · Gerçek tahsilat yapılmaz" : "Test checkout · No real charge"}
-        </span>
-        <label>
-          {tr ? "Gösterim para birimi" : "Display currency"}{" "}
-          <select
-            disabled={busy || invalidated}
-            value={user.followCountry ? "" : user.currency}
-            onChange={(e) => preferences(lang, e.target.value)}
-          >
-            <option value="">
-              {tr ? "Fatura ülkesine göre" : "By billing country"}
-              {data.profile && ` (${country(data.profile.country, tr)})`} ·{" "}
-              {data.profile ? countries[data.profile.country] : user.currency}
-            </option>
-            {currency.options.map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {failure && (
-        <div role="alert">
-          {failure === "document"
-            ? tr
-              ? "Belge açılamadı. Bağlantıyı ve hesap erişiminizi kontrol edin."
-              : "Could not open the document. Check the link and account access."
-            : failure === "refresh"
-              ? tr
-                ? "Son bilgiler gösteriliyor. Güncel durum alınamadı."
-                : "Showing the last details. The latest status is unavailable."
-              : tr
-                ? "İşlem sonucu doğrulanamadı. Tekrar denemeden önce durumu kontrol edin."
-                : "The result was not confirmed. Check the status before trying again."}
-          <button type="button" disabled={busy} onClick={() => void run({ kind: "status" })}>
-            {tr ? "Durumu yenile" : "Refresh status"}
-          </button>
-        </div>
-      )}
-      {verify && (
-        <p role="status">
-          {tr
-            ? "Ödeme ayarlarını değiştirmek için önce hesabınızı doğrulayın. Mevcut izinleri kaldırabilirsiniz."
-            : "Verify your account before changing billing settings. You can still revoke existing permissions."}
-        </p>
-      )}
-      {mismatch && (
-        <p role="alert">
-          {tr
-            ? "Alıcı bilgileri ödeme hizmetiyle eşleşmiyor. Doğrulanmış fatura profilini geri yükleyin."
-            : "Recipient details differ from the payment provider. Restore your verified billing profile."}
-          {plans && (
-            <button type="button" onClick={() => navigate("billing")}>
-              {tr ? "Profili kontrol et" : "Check profile"}
-            </button>
-          )}
-        </p>
-      )}
-      {changed && (
-        <p role="status">
-          {tr
-            ? "Ödeme bilgileri değişti. Devam etmeden önce tekrar inceleyin."
-            : "Billing details changed. Review them again before continuing."}
-        </p>
-      )}
-      {stale && (
-        <div className="row" role="status">
-          <p>{tr ? "Plan ve bakiye güncelleniyor." : "Refreshing plan and balance."}</p>
-          <button type="button" disabled={busy} onClick={() => void refresh()}>
-            {tr ? "Hesabı yenile" : "Refresh account"}
-          </button>
-        </div>
-      )}
-      {outcome && (
-        <p
-          role={result.status === "declined" || result.status === "cancelled" ? "alert" : "status"}
-        >
-          {outcome}
-        </p>
-      )}
-      {data.dispute && (
-        <div role="alert">
-          {tr
-            ? "Çelişen ödeme bilgileri inceleniyor. Yeni tahsilatlar durduruldu."
-            : "Conflicting payment records are under review. New charges are paused."}
-        </div>
-      )}
-      {data.termPaused && (
-        <p role="status">
-          {tr
-            ? "Aboneliğiniz incelenirken yeni planlar ve otomatik yükleme bekletilir. Manuel yükleme yapabilirsiniz."
-            : "Plan purchases and auto-recharge are paused during your subscription review. Manual top-ups remain available."}
-        </p>
-      )}
-      <div role="status" aria-atomic="true">
-        {data.inFlight && (
-          <p>
-            {checked
-              ? tr
-                ? "Ödeme hâlâ beklemede."
-                : "Payment still pending."
-              : paymentNote(data.inFlight, tr) ||
-                (tr ? "Ödeme bekleniyor." : "Awaiting confirmation.")}{" "}
-            {usd(data.inFlight.total, tr)} ·{" "}
-            {tr
-              ? "Sonuç kesinleşene kadar tekrar ödeme yapmayın."
-              : "Wait for confirmation before making another payment."}
-          </p>
-        )}
-      </div>
-      {data.inFlight && (
-        <section className="panel stack">
-          <h2>
-            {data.inFlight.status === "review"
-              ? tr
-                ? "Ödeme incelemede"
-                : "Payment under review"
-              : tr
-                ? "Ödeme kontrol ediliyor"
-                : "Payment pending"}
-          </h2>
-          <small>
-            {itemName(data.inFlight.item, tr)} ·{" "}
-            <time dateTime={new Date(data.inFlight.created).toISOString()}>
-              {new Date(data.inFlight.created).toLocaleString(tr ? "tr-TR" : "en-US", {
-                dateStyle: "medium",
-                timeStyle: "long",
-              })}
-            </time>
-          </small>
-          {data.continuation && !restricted && !busy && !data.dispute && (
-            <a href={data.continuation} rel="noreferrer noopener" referrerPolicy="no-referrer">
-              {tr ? "Deneme ödemesine devam et" : "Continue to test checkout"}
-            </a>
-          )}
-          <button type="button" disabled={busy} onClick={() => void run({ kind: "status" })}>
-            {tr ? "Ödeme durumunu kontrol et" : "Check payment status"}
-          </button>
-        </section>
-      )}
+      <CurrencySelector
+        user={user}
+        data={data}
+        lang={lang}
+        disabled={busy || invalidated}
+        preferences={preferences}
+      />
+      <BillingMessages
+        {...props}
+        failure={failure}
+        verify={verify}
+        mismatch={mismatch}
+        changed={changed}
+        stale={stale}
+        submitted={submitted}
+        plans={plans}
+        navigate={navigate}
+        refresh={refresh}
+      />
+      <PendingPayment {...props} checked={checked} />
       {missing && (
         <p>
-          {tr
-            ? "Önce fatura profilinizi kaydedin ve bir deneme ödeme yöntemi ekleyin."
-            : "Save your billing profile and add a test method to continue."}{" "}
+          {localize(
+            tr,
+            "Save your billing profile and add a test method to continue.",
+            "Önce fatura profilinizi kaydedin ve bir deneme ödeme yöntemi ekleyin.",
+          )}{" "}
           {plans && (
             <button type="button" onClick={() => navigate("billing")}>
-              {tr ? "Faturalandırmaya git" : "Set up billing"}
+              {localize(tr, "Set up billing", "Faturalandırmaya git")}
             </button>
           )}
         </p>
@@ -549,24 +648,28 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         <>
           <div className="row between">
             <b>
-              {tr ? "Mevcut plan" : "Current plan"} · {user.plan}
+              {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
             </b>
             <button type="button" onClick={() => navigate("billing")}>
-              {tr ? "Ödemeleri yönet" : "Manage billing"}
+              {localize(tr, "Manage billing", "Ödemeleri yönet")}
             </button>
           </div>
           {user.plan !== "Free" && (
             <p>
-              {tr
-                ? "Etkin aboneliğiniz var. Bu denemede plan değişikliği kapalı."
-                : "You have a subscription. Plan changes are unavailable in this rehearsal."}
+              {localize(
+                tr,
+                "You have a subscription. Plan changes are unavailable in this rehearsal.",
+                "Etkin aboneliğiniz var. Bu denemede plan değişikliği kapalı.",
+              )}
             </p>
           )}
           {data.retryUntil && (
             <p>
-              {tr
-                ? "Yenilemeniz beklerken yeni plan seçilemez."
-                : "Plan purchases are paused during a renewal retry."}
+              {localize(
+                tr,
+                "Plan purchases are paused during a renewal retry.",
+                "Yenilemeniz beklerken yeni plan seçilemez.",
+              )}
             </p>
           )}
           <Plans
@@ -579,18 +682,16 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           <div className="row between">
             <div>
               <small>
-                {tr ? "Kullanılabilir satın alınmış bakiye" : "Available purchased funds"}
+                {localize(tr, "Available purchased funds", "Kullanılabilir satın alınmış bakiye")}
               </small>
               <h2>
                 {stale || !user.usage
-                  ? tr
-                    ? "Güncelleniyor…"
-                    : "Refreshing…"
+                  ? localize(tr, "Refreshing…", "Güncelleniyor…")
                   : money(user.usage.balances.purchased, tr)}
               </h2>
             </div>
             <button type="button" onClick={() => navigate("plans")}>
-              {tr ? "Planları incele" : "Explore plans"}
+              {localize(tr, "Explore plans", "Planları incele")}
             </button>
           </div>
           <Shortcuts tr={tr} />
@@ -626,8 +727,8 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           {...props}
           recheck={() => {
             close();
-            fail("document");
-            void refresh().then(() => invalidate(true));
+            setFailure("document");
+            void refresh().then(() => setInvalidated(true));
           }}
           revision={revision}
           close={close}

@@ -27,6 +27,10 @@ const groups = [
   ["plans", "billing", "account", "privacy"],
   ["support"],
 ] as const;
+function displayChoice(code?: string) {
+  if (code === undefined) return "keep";
+  return code ? "manual" : "country";
+}
 function decode(data: unknown, prev?: AccountView) {
   const v = accountView.parse(data);
   if (
@@ -123,8 +127,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     return () => window.removeEventListener("hashchange", update);
   }, []);
   const linked = user?.checkoutEnabled && (link === "#billing" || link.startsWith("#receipt="));
-  const area =
-    currentPage ?? (location.pathname === "/device" ? "devices" : linked ? "billing" : home);
+  const landing = linked ? "billing" : home;
+  const area = currentPage ?? (location.pathname === "/device" ? "devices" : landing);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
     heading.current = title;
     if (title) {
@@ -155,9 +159,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
         revision: user.revision,
         language,
         currency: currency.parse(code || user.currency),
-        ...(user.followCountry !== undefined
-          ? { display: code === undefined ? "keep" : code ? "manual" : "country" }
-          : {}),
+        ...(user.followCountry !== undefined ? { display: displayChoice(code) } : {}),
       },
       language === "tr" ? "Tercihler kaydedildi." : "Preferences saved.",
     );
@@ -330,11 +332,11 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                     )}
                   </div>
                   <Warning {...controls} />
-                  {area === "devices" ? (
+                  {area === "devices" && (
                     <Devices offline={Boolean(sample)} key={user.scope} {...controls} />
-                  ) : area === "account" ? (
-                    <Account state={state} preferences={preferences} />
-                  ) : (area === "plans" || area === "billing") && user.checkoutEnabled ? (
+                  )}
+                  {area === "account" && <Account state={state} preferences={preferences} />}
+                  {(area === "plans" || area === "billing") && user.checkoutEnabled && (
                     <Commerce
                       key={`${user.scope}-${area}-${link}`}
                       area={area}
@@ -344,7 +346,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       navigate={navigate}
                       preferences={preferences}
                     />
-                  ) : area === "setup" ? (
+                  )}
+                  {area === "setup" && (
                     <Guide
                       plan={user.plan}
                       active={user.usage?.active ?? true}
@@ -352,7 +355,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       busy={busy}
                       navigate={navigate}
                     />
-                  ) : area === "models" ? (
+                  )}
+                  {area === "models" && (
                     <Models
                       key={user.scope}
                       tr={tr}
@@ -362,7 +366,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       busy={busy}
                       skip={() => navigate("usage")}
                     />
-                  ) : area === "usage" ? (
+                  )}
+                  {area === "usage" && (
                     <Usage
                       {...controls}
                       navigate={navigate}
@@ -385,7 +390,10 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                         ))
                       }
                     />
-                  ) : (
+                  )}
+                  {(area === "privacy" ||
+                    area === "support" ||
+                    ((area === "billing" || area === "plans") && !user.checkoutEnabled)) && (
                     <Info
                       plan={user.plan}
                       active={user.usage?.active ?? true}

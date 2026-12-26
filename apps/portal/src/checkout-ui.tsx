@@ -9,6 +9,9 @@ export type Actions = Readonly<{
   restricted: boolean;
   run: (command: Command, message?: string) => Promise<Billing | undefined>;
 }>;
+export function localize(tr: boolean, english: string, turkish: string) {
+  return tr ? turkish : english;
+}
 export function usd(cents: number, tr: boolean) {
   return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
     style: "currency",
@@ -39,22 +42,22 @@ export function planTerms(plan: keyof typeof windowShares, tr: boolean) {
     .filter(Boolean)
     .join(" · ");
 }
-function RateInfo({ tr }: { tr: boolean }) {
+function RateInfo({ tr }: Readonly<{ tr: boolean }>) {
   const id = useId();
   const ref = useRef<HTMLSpanElement>(null);
-  const [open, show] = useState(false);
+  const [open, setOpen] = useState(false);
   const tapped = useRef(false);
   useLayoutEffect(() => {
     const box = ref.current;
     const tip = box?.querySelector("small");
     if (!box || !open || !tip) return;
     function outside(e: Event) {
-      if (!box?.contains(e.target as Node)) show(false);
+      if (!box?.contains(e.target as Node)) setOpen(false);
     }
     function dismissTooltip(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
-        show(false);
+        setOpen(false);
       }
     }
     const position = () => {
@@ -80,11 +83,11 @@ function RateInfo({ tr }: { tr: boolean }) {
       className="rate-info"
       ref={ref}
       onPointerEnter={(e) => {
-        if (e.pointerType === "mouse") show(true);
+        if (e.pointerType === "mouse") setOpen(true);
       }}
       onPointerLeave={(e) => {
         if (e.pointerType === "mouse" && !e.currentTarget.contains(document.activeElement))
-          show(false);
+          setOpen(false);
       }}
     >
       <button
@@ -98,14 +101,14 @@ function RateInfo({ tr }: { tr: boolean }) {
           tapped.current = e.pointerType === "touch";
         }}
         onFocus={() => {
-          if (!tapped.current) show(true);
+          if (!tapped.current) setOpen(true);
         }}
         onBlur={() => {
           tapped.current = false;
-          show(false);
+          setOpen(false);
         }}
         onClick={() => {
-          show(!open);
+          setOpen(!open);
           tapped.current = false;
         }}
       >
