@@ -1135,6 +1135,10 @@ async function merchantSuite(setup: Setup) {
     const [discovered] =
       await setup.root`select reference from checkout.links where scope=${scope} and id=${q.id} and kind='payment'`;
     assert.equal(discovered?.reference, m.id);
+    assert.equal(m.result.status, "succeeded");
+    assert.equal((await usage.inspect(scope)).lots.size, 0);
+    assert.equal(await service.deliver(scope), 0);
+    await assert.rejects(l.preview(manual), /pending/);
     assert.equal(m.creates, 1);
     const alt = new DodoFixture(scope, clock);
     await assert.rejects(
@@ -1172,6 +1176,9 @@ async function merchantSuite(setup: Setup) {
     assert.equal((await usage.inspect(scope)).lots.size, 1);
     assert.equal((await usage.inspect(scope)).lots.get(`paid-${q.id}`)?.amount, 100000000);
     assert.equal(m.creates, 1);
+    assert.equal(await service.deliver(scope), 1);
+    assert.equal(l.rail.notices.get(`${scope}/${q.id}`)?.purpose, "receipt");
+    assert.equal(await service.deliver(scope), 0);
     const batch = {
       business: m.config.business,
       brand: m.config.brand,

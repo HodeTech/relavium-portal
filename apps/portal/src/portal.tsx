@@ -55,9 +55,25 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const index = tr ? 1 : 0;
   const scope = user?.scope;
   const [link, setLink] = useState(() => location.hash);
+  // A receipt hash changes the Commerce key. Hand it to the billing mount once.
+  const receipt = useRef<string | null>(null);
+  const clearReceipt = useCallback(() => {
+    if (link.startsWith("#receipt=")) {
+      if (location.hash === link) {
+        receipt.current = link.slice(9);
+        history.replaceState(null, "", `${location.pathname}${location.search}#billing`);
+        setLink("#billing");
+      }
+      return;
+    }
+    const order = receipt.current;
+    receipt.current = null;
+    return order;
+  }, [link]);
   const prior = useRef(scope);
   useLayoutEffect(() => {
     if (prior.current !== scope) {
+      receipt.current = null;
       setPage(undefined);
       if (prior.current && link.startsWith("#receipt=")) {
         setLink("");
@@ -99,6 +115,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
 
   useLayoutEffect(() => {
     function update() {
+      receipt.current = null;
       setLink(location.hash);
       setPage(undefined);
     }
@@ -119,6 +136,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     if (busy) return;
     drawer.current?.close();
     if (link) {
+      receipt.current = null;
       history.replaceState(null, "", location.pathname + location.search);
       setLink("");
     }
@@ -322,7 +340,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       area={area}
                       user={user}
                       state={state}
-                      link={link}
+                      clearLocator={clearReceipt}
                       navigate={navigate}
                       preferences={preferences}
                     />

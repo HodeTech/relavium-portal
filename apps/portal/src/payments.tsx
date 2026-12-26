@@ -360,6 +360,7 @@ export function History({ tr, data, busy, run }: Actions) {
                 <button
                   type="button"
                   disabled={busy}
+                  id={`receipt-${r.order}`}
                   aria-description={`${itemName(r.item, tr)} · ${when(r.captured, tr)} · ${usd(r.total, tr)} · ${r.order.slice(-6)}`}
                   onClick={() => void run({ kind: "document", order: r.order })}
                 >

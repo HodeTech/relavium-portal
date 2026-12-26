@@ -1553,6 +1553,25 @@ async function checkoutBrowser(browser, width, routed, tr) {
         downloaded.includes("USD"),
     );
     await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(new URL(page.url()).hash, "#billing");
+    // Same document, same locator. A navigation or reload would mask stale link state.
+    await page.evaluate((hash) => {
+      location.hash = hash;
+    }, new URL(notice.link).hash);
+    await dialog.getByText("Sample Company", { exact: false }).waitFor();
+    assert.equal(new URL(page.url()).hash, "#billing");
+    await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await heading(t("Billing", "Faturalandırma"));
+    const opener = button(t("Open receipt", "Makbuzu aç"));
+    await page.waitForFunction((order) => document.activeElement?.id === `receipt-${order}`, id);
+    assert(await focused(opener));
+    await opener.press("Enter");
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((order) => document.activeElement?.id === `receipt-${order}`, id);
+    assert(await focused(opener));
     await button(t("Explore plans", "Planları incele")).click();
     await button(t("Annual", "Yıllık")).tap();
     await fits();

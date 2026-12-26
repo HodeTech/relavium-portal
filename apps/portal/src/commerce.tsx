@@ -27,7 +27,7 @@ type Props = Readonly<{
   user: AccountView;
   state: Workspace;
   area: "plans" | "billing";
-  link: string;
+  clearLocator: () => string | null | undefined;
   navigate: (id: Area) => void;
   preferences: (lang: Language, code: string) => void;
 }>;
@@ -218,7 +218,7 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
     </section>
   );
 }
-export function Commerce({ user, state, area, navigate, preferences, link }: Props) {
+export function Commerce({ user, state, area, navigate, preferences, clearLocator }: Props) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
   const { scope, revision } = user;
@@ -275,7 +275,6 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
       window.clearTimeout(timer);
     };
   }, [stale, busy, state.checking, refresh]);
-  const initialLink = useRef(link);
   useEffect(() => {
     const update = () => invalidate(true);
     window.addEventListener("private-checkout", update);
@@ -301,15 +300,11 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
   const [changed, setChanged] = useState(false);
   const verify = user.sharing === "verify";
 
-  const clearLocator = useCallback(() => {
-    if (location.hash.startsWith("#receipt="))
-      history.replaceState(null, "", `${location.pathname}${location.search}#billing`);
-  }, []);
   useEffect(() => {
     if (!invalidated || busy || state.checking || document.hidden) return;
     invalidate(false);
-    const id = initialLink.current.startsWith("#receipt=") ? initialLink.current.slice(9) : null;
-    initialLink.current = "";
+    const id = clearLocator();
+    if (id === undefined) return; // The new billing mount owns the request.
     const command: Command =
       id !== null
         ? { kind: "document", order: id }
@@ -317,7 +312,6 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
           ? { kind: "status" }
           : { kind: "read" };
     poll.current = false;
-    if (id !== null) clearLocator();
     void request(command, data?.revision ?? 1).then((next) => {
       if (!next) {
         fail(command.kind === "document" ? "document" : "refresh");
@@ -341,13 +335,14 @@ export function Commerce({ user, state, area, navigate, preferences, link }: Pro
   const origin = useRef<HTMLElement | null>(null);
 
   function close() {
+    const opener = origin.current;
+    const order = data?.document?.quote.id;
     dismiss(true);
-    clearLocator();
     requestAnimationFrame(() => {
-      (origin.current?.isConnected
-        ? origin.current
-        : document.querySelector<HTMLElement>("main h1")
-      )?.focus();
+      const target = opener?.isConnected
+        ? opener
+        : order && document.getElementById(`receipt-${order}`);
+      (target || document.querySelector<HTMLElement>("main h1"))?.focus();
     });
   }
   async function run(command: Command, message = "") {

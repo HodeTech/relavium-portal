@@ -56,11 +56,20 @@ Collect restricted evidence references for each case after approval. The private
 - Verify an unmatched reversal without a payer before the original payment arrives. Inspect its subtype and independently confirm issuer and payer after restore. Preserve contradictory signals without releasing an invoice or applying an automatic refund.
 - Open two distinct invoices as their authorized owners and confirm each document's identity and amount. Reconcile a multi-page payout against independent business, brand, row count, fee attribution and bank totals. Confirm currency scale for both disputes and refunds.
 
+## Payment confirmed without a signed delivery
+
+Use the [private rehearsal](../../tests/checkout.ts) until the entry conditions above are met. Before enabling a merchant, qualify the redelivery procedure and the operator's access for that environment.
+
+1. The [billing reviewer](reconciliation.md#establish-the-comparison) opens a restricted case for the original order. Record the scope, issuer and configuration revision, immutable order and payment references, expected currency and total, lookup time, merchant response reference and status. Check the journal, existing deliveries, refunds and disputes. A successful lookup alone leaves the order pending.
+2. Only the operating owner with an explicit grant for that merchant account and environment may request **redelivery of the original final event** from the original merchant. Record the operator, time and request reference. If the signed event is already in the inbox, retry lookup on that order instead. Never create another checkout or submit a charge.
+3. The [settlement service](../../apps/api/src/checkout/settlement.ts) verifies the fresh signed delivery and independently looks up the payment again. Apply the [matching rules](../reference/dodo-payments.md#order-protocol). Link the delivery ID and digest to the case and verify one payment outcome, one journal entry for the original order and one notice intent. A duplicate delivery must leave those counts unchanged.
+4. If signed evidence is unavailable, keep the case open with the operating owner and escalate to the original merchant. If the records conflict, hold for review. Neither case permits a manual paid flag, a replacement collection or a grant based on a dashboard image. Any reversal requires separately authorized [P07 handling](../roadmap/p07-subscription-lifecycle.md).
+
 ## Incident handling and switching MoR
 
 | Situation | Operator response |
 | --- | --- |
-| Timeout after creating a session | Preserve the order and idempotency key. Look up the original merchant's session and payment. With no usable ID, correlate a verified notification or obtain independent merchant evidence by the original payment reference. Recover the missing signed delivery. Keep unresolved cases pending and escalate for reconciliation. Never resend |
+| Timeout after creating a session | Preserve the order and idempotency key. Look up the original merchant's session and payment. With no usable ID, correlate a verified notification or obtain independent merchant evidence by the original payment reference. Follow [missing delivery recovery](#payment-confirmed-without-a-signed-delivery). Keep unresolved cases pending and escalate for reconciliation. Never resend |
 | Merchant unavailable | Stop creating sessions and automatic charges. Preserve status, documents already issued, open claims and paid rights. Restore lookup first. Never route a retry to another seller |
 | Amount, currency, recipient or subscription mismatch | Hold new collection for the affected case. Compare immutable quote, payment, tax, service period and journal evidence. Record an authorized resolution with its own identity. Do not edit a prior posting |
 | Duplicate sender or recovery mail | Suppress optional messages, reconcile recipient authority and deduplication, then resume one sender per purpose |
