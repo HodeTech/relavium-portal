@@ -57,7 +57,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Accepted | Codex · 2026-12-19 · [2026-12-20 isolated acceptance](p01-evidence.md#isolated-foundation-acceptance) |
 | [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | In progress | Codex · 2026-12-19 · [Offline client comparison complete](p01-evidence.md#relavium-account-reader) · [Relavium · confirm the shipped pairing](handoffs.md#resume-after-the-relavium-mvp) · [P02 input](p02-evidence.md#inputs) |
 | [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | In progress | Codex · 2026-12-19 · [Cold restore and scoped payment replay](p01-evidence.md#isolated-foundation-follow-up) · [Portal · review and retest after P01-03](handoffs.md#resume-after-the-relavium-mvp) · [P02 input](p02-evidence.md#inputs) |
-| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [CX33 receiver and owner probe passed](p01-evidence.md#helsinki-receiver-and-owner-probe) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
+| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [Earlier CX33 probe](p01-evidence.md#helsinki-receiver-and-owner-probe) · [Current visibility blocks dispatch](p06-evidence.md#pr-7-quality-verification) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
 | [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | In progress | Codex · 2026-12-19 · [Isolated schedule, shutdown and traffic groups](p01-evidence.md#isolated-foundation-follow-up) · [Portal · qualify safeguards after P01-04 and P01-05](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
 
 ## P02
@@ -138,13 +138,15 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · prove mandates, default and backup behavior with P07-03 and qualify outcome delivery. |
 | [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents, protected downloads and [HodeConnect sender ownership](handoffs.md#hodemail-in-parallel). Retain the originals. |
 
+**[PR 7 quality follow-up](p06-evidence.md#pr-7-quality-verification) · 2026-12-27.** CI coverage and the Master issue recount are complete at `f313196`. The merged gate failed security and reliability. Portal engineering owns the five findings affecting those ratings. Connected acceptance remains open.
+
 ## P07
 
 **[Plan changes, renewals and refunds](p07-subscription-lifecycle.md)** · 7 tasks
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | Planned | [Isolated inputs](p07-subscription-lifecycle.md#work-and-acceptance) available at `e37b0bf`. |
+| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | Planned | [Isolated inputs](p07-subscription-lifecycle.md#work-and-acceptance) rechecked at `f313196`. |
 | [P07-02 Commit or schedule a plan change](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change) | P07-01, P06-03 | Planned | — |
 | [P07-03 Renew and recover a paid term](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | P07-02, P06-06 | Planned | — |
 | [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | Planned | — |

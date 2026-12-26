@@ -23,4 +23,6 @@ For billing or dispatch changes, run the relevant [F14 and F17 variants](../road
 
 ## Reporting
 
+For measured code coverage, follow the [coverage runbook](../runbooks/development-environment.md#coverage-and-sonar). Match the scanner revision to the PR head or merged commit, confirm LCOV import and report the Sonar new-code period separately from local line hits. A passing PR gate leaves the merged baseline to verify.
+
 Record fixture revision, command or procedure, environment, actual result, timestamp, reviewer and missing coverage in [evidence](../templates/evidence.md). Use one [verdict](../templates/evidence.md#verdicts) per check and environment. Record simulated and live results independently. Use [48 journeys and supplemental checks](../roadmap/verification.md) at the candidate milestone and the [review actions](../roadmap/review-actions.md) at their respective stages. Do not substitute documentation validation for runtime evidence.

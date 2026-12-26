@@ -14,7 +14,7 @@ Use [remaining value](../analysis/private/product-decisions.md#25-value-transfer
 
 ## Work and acceptance
 
-**Isolated starting point · 2026-12-27.** [PR 6 verification](p06-evidence.md#pr-6-merge-verification) at Master `e37b0bf` rechecked [paid terms](p06-evidence.md#terms-and-funds) and [usage reservations](p04-evidence.md#pricing-and-funding). Replay `pnpm test:ledger` with the [private environment](../runbooks/development-environment.md#reproduce-locally) before using those inputs. For P07-01, compare the preview to the [approved examples](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade). Assert that previewing leaves the term, reserved usage and purchased funds unchanged. The existing [Dodo rehearsal](p06-evidence.md#dodo-protocol-rehearsal) covers the initial purchase. Supply controlled events for later renewals and refunds.
+**Isolated starting point · 2026-12-27.** [PR 7 verification](p06-evidence.md#pr-7-quality-verification) at Master `f313196` rechecked [paid terms](p06-evidence.md#terms-and-funds) and [usage reservations](p04-evidence.md#pricing-and-funding). Replay `pnpm test:ledger` with the [private environment](../runbooks/development-environment.md#reproduce-locally) before using those inputs. For P07-01, compare the preview to the [approved examples](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade). Assert that previewing leaves the term, reserved usage and purchased funds unchanged. The existing [Dodo rehearsal](p06-evidence.md#dodo-protocol-rehearsal) covers the initial purchase. Supply controlled events for later renewals and refunds.
 
 ### P07-01 Preview a transfer of paid value
 

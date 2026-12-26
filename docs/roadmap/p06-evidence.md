@@ -1,6 +1,6 @@
 # P06 isolated checkout evidence
 
-**Updated 2026-12-27 · Portal engineering · [PR 6 merge verification](#pr-6-merge-verification) · Individual pilot**
+**Updated 2026-12-27 · Portal engineering · [PR 6 merge verification](#pr-6-merge-verification) · [PR 7 quality verification](#pr-7-quality-verification) · Individual pilot**
 
 All seven private checkout tasks are complete. The [register](tracking.md#p06) lists the evidence and owners still required for connected acceptance. Earlier entries below refer to their recorded revisions.
 
@@ -23,6 +23,30 @@ All seven private checkout tasks are complete. The [register](tracking.md#p06) l
 | [Connected checkout](p06-checkout.md#phase-exit) | P00-02, P00-06 and P00-07 remain open. Qualify the [merchant](../runbooks/merchant-qualification.md), actual client, issuer documents and [HodeConnect delivery](../reference/hodemail.md#checkout-notices) before claiming connected results. | BLOCKED |
 
 **[P07-01 handoff](p07-subscription-lifecycle.md#work-and-acceptance).** Reuse the [P06-04 terms](#terms-and-funds) and [P04-05 reservations](p04-evidence.md#pricing-and-funding) only for private previews. Independent arithmetic against [decision 25](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) gives monthly Plus to Pro credits of $10 and $4, leaving $40 and $46 due. In the annual example six full months plus 20% of month six give `(6 + 0.2) × $200 / 12` before rounding, leaving $396.67 due. Use these figures as P07 acceptance examples. No plan change was performed.
+
+## PR 7 quality verification
+
+**2026-12-27 · Codex · [P00-08 isolated work](entry-review.md#isolated-development).** [PR 7](https://github.com/HodeTech/relavium-portal/pull/7) merged at 01:52:19 Istanbul time. [Master `f313196`](https://github.com/HodeTech/relavium-portal/commit/f31319679be13d5789f438d3727c24ce1c64e60f) has parents `e37b0bf` and `f33d222`. Its tree `bc9143974e0c7ad6487f7b510b9ea27f0484cf49` matches the reviewed head. The [PR 6](#pr-6-merge-verification) coverage integration and issue recount are complete. The Master quality gate failed.
+
+The [CI workflow](../runbooks/development-environment.md#coverage-and-sonar) replaced automatic analysis. It imports measured lines from isolated Bun suites, Chromium journeys and Node tools. Capture each document before navigation. The [first CI scan](https://github.com/HodeTech/relavium-portal/actions/runs/52015033029) on `cada068` failed with 66.6% coverage on new code. Node tools accounted for 363 of the 510 uncovered lines. Measuring their execution separately and retaining browser hits across navigation kept the existing 80% gate and analysis scope intact.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| [PR head analysis](https://github.com/HodeTech/relavium-portal/actions/runs/52016544226) · `f33d222` | Sonar measured 88.5% new coverage (1,560 of 1,762 lines), zero new issues, zero new hotspots and 0.0% duplication. [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/52016544249) passed. | PASS |
+| Clean merge · Darwin arm64 | `pnpm run coverage` passed with 15,783 of 16,298 mapped workspace lines and 3,510 of 3,742 Node tool lines. `pnpm run check:preview` passed. Receiver tests ran 55 cases with two native checks skipped (Caddy and systemd). | PASS |
+| Local P07 inputs | Replayed [terms and funds](#terms-and-funds), [reservations and settlement](p04-evidence.md#pricing-and-funding) and restore with disposable PostgreSQL and synthetic payments. Checkout and protected documents passed in EN/TR at 320 and 1180 px. | PASS |
+| [Master validation](https://github.com/HodeTech/relavium-portal/actions/runs/52020884521) · Ubuntu | All five builds and the isolated suites passed. Receiver tests ran 55 cases with one skip. The six [preview file digests](p02-evidence.md#pr-2-preview-digests) match the PR, local merge and Master builds. | PASS |
+| [Master coverage import](https://github.com/HodeTech/relavium-portal/actions/runs/52020884562/job/160844731980) · Ubuntu | The isolated suites passed. Sonar imported LCOV for `f313196` without unresolved paths. Coverage was 85.8% (19,294 of 22,496 lines), above 80%. | PASS |
+| [Master quality gate](https://github.com/HodeTech/relavium-portal/runs/160846816098) | Security C and reliability D missed the required A ratings. Maintainability, duplication, coverage and hotspot review passed. | FAIL |
+| Roadmap verification | Checked links, anchors and changed tables. Matched 116 tasks, 34 cross-repository handoffs, 136 product questions and 48 scenarios. Both dependency graphs remained acyclic. | PASS |
+| Helsinki dispatch · P01-05 | GitHub reported public visibility. [ADR-0011](../decisions/0011-portal-test-delivery.md#decision) and the [workflow](../../.github/workflows/helsinki-test.yml) require a private repository for probe and publication. The owner must reconcile visibility and the delivery decision before dispatch. | BLOCKED |
+| Host readback, deployment and connected payments | Outside merge verification. [Merchant qualification](../runbooks/merchant-qualification.md) and [P00-07](entry-review.md#real-integration) still apply. | NOT RUN |
+
+**Master findings.** The PR compared changes against Master. The Master gate used the previous-version period starting 2026-12-19 15:15:36 UTC. Of 275 prior issue IDs, 251 were no longer open and 24 remained (PL/SQL repeated literals). All 145 newly reported IDs point to eight files unchanged by PR 7. The 169 open findings consist of 164 maintainability suggestions, four security findings and one reliability finding. The PL/SQL analyzer reported partial parsing of PostgreSQL migrations. Keep the PostgreSQL replay checks.
+
+**Next quality check.** Portal engineering should review the two `S2612` test setup reports in [installation tests](../../infra/hetzner/test-deploy/test_install.py) and [receiver tests](../../infra/hetzner/test-deploy/test_receive.py). Both `S5332` reports point to the same HTTP configuration assertion in the installation tests. For `S2871` verify deterministic [build input ordering](../../tools/source.mjs) across supported hosts before changing the comparator. Retest the receiver and compare both PR and merged gates. The remaining maintenance work spans 136 Python test findings, four TypeScript findings and the 24 SQL literals.
+
+**[P07-01 handoff](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value).** Independent arithmetic reproduced the five [decision 25](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) amounts due ($40, $46, $50, $30 and $396.67). These are expected values for the planned preview. P06 retains the original payment and document. [P07-07](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) owns the later lifecycle comparison.
 
 ## Scope and inputs
 
