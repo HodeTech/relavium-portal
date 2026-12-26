@@ -58,7 +58,8 @@ export function sourceState(cwd = root, copy = null) {
   for (const path of deleted) checkParents(cwd, path);
   const files = list("--cached", "--others", "--exclude-standard")
     .filter((path) => !deleted.has(path))
-    .sort();
+    // A reproducible digest needs ordinal paths, independent of the host locale.
+    .sort((a, b) => Number(a > b) - Number(a < b));
   const hash = createHash("sha256");
   const changes = createHash("sha256");
   // Compile in a separate workspace so even transient additions under app roots

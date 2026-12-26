@@ -141,3 +141,15 @@ Two independent review rounds covered the protocol, posting, failure recovery, s
 | Local Chromium · `pnpm build` and `pnpm test:accounts` | [Checkout journeys](../../tools/accounts.mjs) verified method and receipt descriptions, pending status, repeated receipt links and keyboard return in English and Turkish at 320 and 1180 px. Hosted checkout used a synthetic issuer. | PASS |
 
 The SQL edits are for fresh disposable stores in this unmerged change. Do not rerun these migrations on an existing writer. The payment rules, evidence requirements and [merchant entry conditions](../runbooks/merchant-qualification.md) remain unchanged.
+
+### Master maintenance after PR 7
+
+**2026-12-27 · Codex · development against Master `f313196`.** Recounted the 169 open findings by location and rule. The local changes cover 145 findings across eight files. The receiver tests specify only the disposable preview permissions, assert the exact private listeners and keep the public proxy checks. Their stub inputs use literals and bind each signal and archive case independently. Source fingerprints use ordinal path order across locales. The checkout conflict reader validates non-null order UUIDs. Three optional reads retain their existing rejection paths.
+
+| Check | Result | Verdict |
+| --- | --- | --- |
+| Darwin · receiver tests, default and restrictive 077 masks | Both runs completed 55 cases with two native platform skips. The unexpected extra file remains readable in the fixture so rejection tests its name. | PASS |
+| Darwin · lint and typecheck | Includes an independently ordered digest with tracked and untracked mixed-case inputs. | PASS |
+| [Master reanalysis](https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&branch=Master) | Repeat after merge. The local changes cannot establish the next gate result. | NOT RUN |
+
+**Retained SQL literals.** Reviewed all 24 PL/SQL S1192 suggestions in PostgreSQL history. Migration 005 (1) uses the same sharing state in DDL and device behavior. Migrations 010 (2), 011 (12) and 012 (4) match journal actions, session roles and receipt paths across grants, checks and separate functions. Migration 013 (5) matches JSON keys, types and settlement predicates across validation and indexes. A block-local constant cannot span those statements. Preserve the applied definitions and replay semantics. No Sonar issue status, scope, gate or rule was changed.

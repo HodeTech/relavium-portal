@@ -25,8 +25,8 @@ class Operator(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.env = dict(PATH=f"{self.root}:/usr/bin:/bin", HOME=temp.name, TMPDIR=temp.name,
-                        RELAVIUM_PREVIEW_CREDENTIALS=temp.name)
+        self.env = {"PATH": f"{self.root}:/usr/bin:/bin", "HOME": temp.name, "TMPDIR": temp.name,
+                    "RELAVIUM_PREVIEW_CREDENTIALS": temp.name}
         for app in ("portal", "admin", "api", "gateway"):
             path = self.root / f"{app}.netrc"
             path.write_text(f"machine test-{app}.relavium.ai login fixture password synthetic\n")
@@ -217,35 +217,35 @@ class Dispatch(unittest.TestCase):
         self.jobs = workflow_jobs()
         self.sha = "a" * 40
         self.repo = "HodeTech/relavium-portal"
-        self.env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=temp.name, READY="true",
-                        GITHUB_STEP_SUMMARY=str(self.root / "summary"),
-                        GITHUB_EVENT_PATH=str(self.root / "event"), OPERATION="probe",
-                        GITHUB_REPOSITORY=self.repo, GITHUB_REPOSITORY_ID="1501264610",
-                        GITHUB_ACTOR="cemililik", GITHUB_ACTOR_ID="10156320",
-                        GITHUB_TRIGGERING_ACTOR="cemililik", GITHUB_RUN_ATTEMPT="1",
-                        GITHUB_REF="refs/heads/Master", GITHUB_SHA=self.sha, APPROVED=self.sha,
-                        EXPECTED="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        self.env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": temp.name, "READY": "true",
+                    "GITHUB_STEP_SUMMARY": str(self.root / "summary"),
+                    "GITHUB_EVENT_PATH": str(self.root / "event"), "OPERATION": "probe",
+                    "GITHUB_REPOSITORY": self.repo, "GITHUB_REPOSITORY_ID": "1501264610",
+                    "GITHUB_ACTOR": "cemililik", "GITHUB_ACTOR_ID": "10156320",
+                    "GITHUB_TRIGGERING_ACTOR": "cemililik", "GITHUB_RUN_ATTEMPT": "1",
+                    "GITHUB_REF": "refs/heads/Master", "GITHUB_SHA": self.sha, "APPROVED": self.sha,
+                    "EXPECTED": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
         (self.root / "release").mkdir()
         (self.root / "release/test.tar").touch()
-        self.pr = dict(number=1, merged_at="2026-12-21", merge_commit_sha=self.sha,
-                       head=dict(repo=dict(full_name=self.repo), ref="development", sha="b" * 40),
-                       base=dict(repo=dict(full_name=self.repo), ref="Master"))
-        self.check = dict(app=dict(id=12526), name="SonarCloud Code Analysis", conclusion="success",
-                          details_url="https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&pullRequest=1")
-        self.pr_run = dict(id=100, run_number=12, run_attempt=1, event="pull_request",
-                           head_branch="development", head_repository=dict(full_name=self.repo),
-                           head_sha="b" * 40, pull_requests=[dict(number=1)],
-                           display_title="Portal PR 1 - " + "b" * 40,
-                           status="completed", conclusion="success")
-        self.push = dict(self.pr_run, head_sha=self.sha, head_branch="Master", event="push", pull_requests=[])
-        policy = dict(custom_branch_policies=True, protected_branches=False)
-        self.results = dict(event=dict(repository=dict(private=True)),
-                            repository=dict(id=1501264610, private=True),
-                            environment=dict(deployment_branch_policy=policy),
-                            targets=dict(total_count=1, branch_policies=[dict(name="Master", type="branch")]),
-                            validation=dict(workflow_runs=[self.pr_run]),
-                            pulls=[self.pr], checks=dict(check_runs=[self.check]),
-                            runs=dict(workflow_runs=[self.push]))
+        self.pr = {"number": 1, "merged_at": "2026-12-21", "merge_commit_sha": self.sha,
+                   "head": {"repo": {"full_name": self.repo}, "ref": "development", "sha": "b" * 40},
+                   "base": {"repo": {"full_name": self.repo}, "ref": "Master"}}
+        self.check = {"app": {"id": 12526}, "name": "SonarCloud Code Analysis", "conclusion": "success",
+                      "details_url": "https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&pullRequest=1"}
+        self.pr_run = {"id": 100, "run_number": 12, "run_attempt": 1, "event": "pull_request",
+                       "head_branch": "development", "head_repository": {"full_name": self.repo},
+                       "head_sha": "b" * 40, "pull_requests": [{"number": 1}],
+                       "display_title": "Portal PR 1 - " + "b" * 40,
+                       "status": "completed", "conclusion": "success"}
+        self.push = {**self.pr_run, "head_sha": self.sha, "head_branch": "Master", "event": "push", "pull_requests": []}
+        policy = {"custom_branch_policies": True, "protected_branches": False}
+        self.results = {"event": {"repository": {"private": True}},
+                        "repository": {"id": 1501264610, "private": True},
+                        "environment": {"deployment_branch_policy": policy},
+                        "targets": {"total_count": 1, "branch_policies": [{"name": "Master", "type": "branch"}]},
+                        "validation": {"workflow_runs": [self.pr_run]},
+                        "pulls": [self.pr], "checks": {"check_runs": [self.check]},
+                        "runs": {"workflow_runs": [self.push]}}
 
     def step(self, name):
         return next(step for job in self.jobs.values() for step in job["steps"]
@@ -257,8 +257,8 @@ class Dispatch(unittest.TestCase):
     def test_workflow_policy_and_secret_scope(self):
         deploy = self.jobs["deploy"]
         self.assertEqual(deploy["needs"], "build")
-        self.assertEqual(deploy["environment"], dict(name="helsinki-test",
-                         deployment="${{ inputs.operation == 'publish' }}"))
+        self.assertEqual(deploy["environment"], {"name": "helsinki-test",
+                         "deployment": "${{ inputs.operation == 'publish' }}"})
         self.assertEqual(deploy["concurrency"], {"group": "helsinki-test", "cancel-in-progress": False})
         self.assertEqual(deploy["permissions"], {"contents": "read", "actions": "read",
                                                 "pull-requests": "read", "checks": "read"})
@@ -320,11 +320,11 @@ gh() {
         step = "Require a new owner"
         self.assertTrue(self.permits(step))
         self.assertTrue(self.permits(step, OPERATION="publish"))
-        self.assertFalse(self.permits(step, dict(event=dict(repository=dict(private=False)))))
-        for key, value in dict(GITHUB_REPOSITORY="another", GITHUB_REPOSITORY_ID="0",
-                               GITHUB_ACTOR="another", GITHUB_ACTOR_ID="0",
-                               GITHUB_TRIGGERING_ACTOR="another", GITHUB_RUN_ATTEMPT="2",
-                               OPERATION="rollback", APPROVED="b" * 40).items():
+        self.assertFalse(self.permits(step, {"event": {"repository": {"private": False}}}))
+        for key, value in {"GITHUB_REPOSITORY": "another", "GITHUB_REPOSITORY_ID": "0",
+                               "GITHUB_ACTOR": "another", "GITHUB_ACTOR_ID": "0",
+                               "GITHUB_TRIGGERING_ACTOR": "another", "GITHUB_RUN_ATTEMPT": "2",
+                               "OPERATION": "rollback", "APPROVED": "b" * 40}.items():
             with self.subTest(key=key):
                 self.assertFalse(self.permits(step, **{key: value}))
         for ref in ("refs/heads/development", "refs/heads/master", "refs/tags/Master"):
@@ -332,15 +332,15 @@ gh() {
 
     def test_closed_pr_requires_its_own_run(self):
         step = "Require the merged PR"
-        failed = dict(self.pr_run, conclusion="failure")
+        failed = {**self.pr_run, "conclusion": "failure"}
         for title in (None, "Portal PR 2 - " + "b" * 40, "Portal PR 1 - " + "c" * 40):
-            unrelated = dict(self.pr_run, display_title=title, pull_requests=[], run_number=15)
+            unrelated = {**self.pr_run, "display_title": title, "pull_requests": [], "run_number": 15}
             for runs in ([unrelated], [failed, unrelated]):
-                self.assertFalse(self.permits(step, dict(validation=dict(workflow_runs=runs))))
-            latest = dict(failed, run_number=16, display_title=title)
-            self.assertFalse(self.permits(step, dict(validation=dict(workflow_runs=[self.pr_run, latest]))))
-            matching = dict(self.pr_run, pull_requests=[])
-            self.assertTrue(self.permits(step, dict(validation=dict(workflow_runs=[unrelated, matching]))))
+                self.assertFalse(self.permits(step, {"validation": {"workflow_runs": runs}}))
+            latest = {**failed, "run_number": 16, "display_title": title}
+            self.assertFalse(self.permits(step, {"validation": {"workflow_runs": [self.pr_run, latest]}}))
+            matching = {**self.pr_run, "pull_requests": []}
+            self.assertTrue(self.permits(step, {"validation": {"workflow_runs": [unrelated, matching]}}))
 
     def test_release_eligibility(self):
         step = "Require the merged PR"
@@ -348,42 +348,42 @@ gh() {
         self.assertTrue(self.permits(step, READY="probe"))
         self.assertFalse(self.permits(step, READY="probe", OPERATION="publish"))
         self.assertTrue(self.permits(step, OPERATION="publish"))
-        for links in (None, [], [dict(number=1)]):
-            run = dict(self.pr_run, pull_requests=links)
-            self.assertTrue(self.permits(step, dict(validation=dict(workflow_runs=[run]))))
+        for links in (None, [], [{"number": 1}]):
+            run = {**self.pr_run, "pull_requests": links}
+            self.assertTrue(self.permits(step, {"validation": {"workflow_runs": [run]}}))
         for key, run in (("validation", self.pr_run), ("runs", self.push)):
-            for field, value in (("head_branch", "other"), ("head_repository", dict(full_name="another")),
+            for field, value in (("head_branch", "other"), ("head_repository", {"full_name": "another"}),
                                  ("status", "in_progress"), ("event", "other")):
-                self.assertFalse(self.permits(step, {key:dict(workflow_runs=[dict(run, **{field:value})])}))
-            newer = dict(run, run_number=13, id=101)
+                self.assertFalse(self.permits(step, {key: {"workflow_runs": [{**run, field: value}]}}))
+            newer = {**run, "run_number": 13, "id": 101}
             for reverse in (True, False):
                 for status in ("success", "failure", None):
-                    pages = [dict(workflow_runs=[run]), dict(workflow_runs=[dict(newer, conclusion=status)])]
+                    pages = [{"workflow_runs": [run]}, {"workflow_runs": [{**newer, "conclusion": status}]}]
                     if reverse:
                         pages.reverse()
-                    self.assertEqual(self.permits(step, {key:pages}), status == "success")
-        for change in [dict(READY="false"), dict(GITHUB_RUN_ATTEMPT="2"),
-                       dict(HEAD_SHA="c" * 40), dict(EXPECTED="0" * 64)]:
+                    self.assertEqual(self.permits(step, {key: pages}), status == "success")
+        for change in [{"READY": "false"}, {"GITHUB_RUN_ATTEMPT": "2"},
+                       {"HEAD_SHA": "c" * 40}, {"EXPECTED": "0" * 64}]:
             self.assertFalse(self.permits(step, **change))
         for response in [
-            dict(repository=dict(id=1501264610, private=False)),
-            dict(repository=dict(id=1, private=True)),
-            dict(environment={}),
-            dict(targets=dict(self.results["targets"], total_count=2)),
-            dict(targets=dict(total_count=1, branch_policies=[dict(name="Master", type="tag")])),
-            dict(targets=dict(total_count=1, branch_policies=[dict(name="development", type="branch")])),
-            dict(pulls=[]), dict(pulls=[dict(self.pr, merged_at=None)]),
-            dict(pulls=[dict(self.pr, merge_commit_sha="b" * 40)]),
-            dict(pulls=[dict(self.pr, head=dict(self.pr["head"], repo=dict(full_name="fork")))]),
-            dict(pulls=[dict(self.pr, head=dict(self.pr["head"], ref="test"))]),
-            dict(validation=dict(workflow_runs=[])),
-            dict(validation=dict(workflow_runs=[dict(self.pr_run, pull_requests=[dict(number=11)])])),
-            dict(validation=dict(workflow_runs=[dict(self.pr_run, run_attempt=2, conclusion="failure"), self.pr_run])),
-            dict(checks=dict(check_runs=[dict(self.check, details_url=self.check["details_url"] + "1")])),
-            dict(checks=dict(check_runs=[dict(self.check, app=dict(id=1))])),
-            dict(checks=dict(check_runs=[dict(self.check, conclusion="failure")])),
-            dict(runs=dict(workflow_runs=[dict(head_sha=self.sha, conclusion="failure")])),
-            dict(runs=dict(workflow_runs=[dict(head_sha="b" * 40, conclusion="success")]))
+            {"repository": {"id": 1501264610, "private": False}},
+            {"repository": {"id": 1, "private": True}},
+            {"environment": {}},
+            {"targets": {**self.results["targets"], "total_count": 2}},
+            {"targets": {"total_count": 1, "branch_policies": [{"name": "Master", "type": "tag"}]}},
+            {"targets": {"total_count": 1, "branch_policies": [{"name": "development", "type": "branch"}]}},
+            {"pulls": []}, {"pulls": [{**self.pr, "merged_at": None}]},
+            {"pulls": [{**self.pr, "merge_commit_sha": "b" * 40}]},
+            {"pulls": [{**self.pr, "head": {**self.pr["head"], "repo": {"full_name": "fork"}}}]},
+            {"pulls": [{**self.pr, "head": {**self.pr["head"], "ref": "test"}}]},
+            {"validation": {"workflow_runs": []}},
+            {"validation": {"workflow_runs": [{**self.pr_run, "pull_requests": [{"number": 11}]}]}},
+            {"validation": {"workflow_runs": [{**self.pr_run, "run_attempt": 2, "conclusion": "failure"}, self.pr_run]}},
+            {"checks": {"check_runs": [{**self.check, "details_url": self.check["details_url"] + "1"}]}},
+            {"checks": {"check_runs": [{**self.check, "app": {"id": 1}}]}},
+            {"checks": {"check_runs": [{**self.check, "conclusion": "failure"}]}},
+            {"runs": {"workflow_runs": [{"head_sha": self.sha, "conclusion": "failure"}]}},
+            {"runs": {"workflow_runs": [{"head_sha": "b" * 40, "conclusion": "success"}]}}
         ]:
             with self.subTest(response=response):
                 self.assertFalse(self.permits(step, response))
@@ -427,19 +427,19 @@ ssh() {
   fi
 }
 """ + self.script("Use only the approved")
-        env = dict(self.env, DEPLOY_HOST="192.0.2.77", KNOWN_HOSTS="fixture", TEST_KEY="fixture",
-                   TUNNEL_KEY="fixture", SERVER_KEY="fixture", GH_TOKEN="fixture",
-                   DIGEST=hashlib.sha256(b"test data").hexdigest(), TMPDIR=str(self.root))
+        env = {**self.env, "DEPLOY_HOST": "192.0.2.77", "KNOWN_HOSTS": "fixture", "TEST_KEY": "fixture",
+                   "TUNNEL_KEY": "fixture", "SERVER_KEY": "fixture", "GH_TOKEN": "fixture",
+                   "DIGEST": hashlib.sha256(b"test data").hexdigest(), "TMPDIR": str(self.root)}
         legacy = "portal ready ../1143552"
         mismatch = f"portal active=release-{self.sha}-abcdef previous=../different"
-        unchanged = dict(OPERATION="publish", RESULT="portal unchanged active=../1143552 previous=none")
-        for change in [{}, dict(OPERATION="publish"), unchanged, dict(PROBE=legacy), dict(TUNNEL_KEY=""),
-                       dict(FAIL_PROBE="124"), dict(FAIL_PROBE="255", OPERATION="publish"),
-                       dict(FAIL_PUBLISH="124", OPERATION="publish"), dict(FAIL_PUBLISH="255", OPERATION="publish"),
-                       dict(BROKEN="yes"), dict(HEAD_SHA="c" * 40), dict(OPERATION="rollback"),
-                       dict(PRIVATE="false"), dict(DIGEST="d" * 64), dict(OPERATION="publish", PROBE=legacy),
-                       dict(OPERATION="publish", TAMPER="yes"), dict(PROBE="malformed"),
-                       dict(OPERATION="publish", RESULT=mismatch), dict(OPERATION="publish", RESULT="unknown")]:
+        unchanged = {"OPERATION": "publish", "RESULT": "portal unchanged active=../1143552 previous=none"}
+        for change in [{}, {"OPERATION": "publish"}, unchanged, {"PROBE": legacy}, {"TUNNEL_KEY": ""},
+                       {"FAIL_PROBE": "124"}, {"FAIL_PROBE": "255", "OPERATION": "publish"},
+                       {"FAIL_PUBLISH": "124", "OPERATION": "publish"}, {"FAIL_PUBLISH": "255", "OPERATION": "publish"},
+                       {"BROKEN": "yes"}, {"HEAD_SHA": "c" * 40}, {"OPERATION": "rollback"},
+                       {"PRIVATE": "false"}, {"DIGEST": "d" * 64}, {"OPERATION": "publish", "PROBE": legacy},
+                       {"OPERATION": "publish", "TAMPER": "yes"}, {"PROBE": "malformed"},
+                       {"OPERATION": "publish", "RESULT": mismatch}, {"OPERATION": "publish", "RESULT": "unknown"}]:
             with self.subTest(change=change):
                 (self.root / "release/test.tar").write_text("test data")
                 summary = self.root / "summary"
@@ -452,45 +452,48 @@ ssh() {
                 self.assertNotIn("2224", log)
                 if "link add" in log:
                     self.assertTrue(log.endswith("ip link del wg-portal\n"))
-                if "FAIL_PROBE" in change:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(log.count(" probe\n"), 1)
-                    self.assertNotIn(" publish ", log)
-                    self.assertIn("No upload attempted", summary.read_text())
-                    continue
-                if change.get("RESULT") in ("unknown", mismatch) or "FAIL_PUBLISH" in change:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(log.count(" publish "), 1)
-                    self.assertIn("outcome unknown", summary.read_text())
-                    continue
-                if change not in ({}, dict(OPERATION="publish"), unchanged):
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertNotIn(" publish ", log)
-                    if not ({"PROBE", "TAMPER"} & change.keys()):
-                        self.assertNotIn("test-portal@", log)
-                    continue
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("allowed-ips 10.203.77.1/32", log)
-                self.assertIn("ip route add 10.203.77.1/32 dev wg-portal", log)
-                self.assertIn("-p 2225", log)
-                self.assertIn("StrictHostKeyChecking=yes", log)
-                self.assertIn("ServerAliveInterval=15", log)
-                self.assertIn("--kill-after=5s 90s", log)
-                publish = change.get("OPERATION") == "publish"
-                command = f'publish {self.sha} {env["DIGEST"]}' if publish else "probe"
-                self.assertIn("test-portal@10.203.77.1 " + command, log)
-                self.assertEqual((self.root / "upload").read_text(), "test data" if publish else "")
-                self.assertIn("Receiver probe", summary.read_text())
-                if publish:
-                    self.assertIn("--kill-after=5s 310s", log)
-                    self.assertIn(change.get("RESULT", "previous=../1143552"), summary.read_text())
+                self.assert_transport(change, result, log, summary.read_text(), env["DIGEST"], unchanged, mismatch)
+
+    def assert_transport(self, change, result, log, summary, digest, unchanged, mismatch):
+        if "FAIL_PROBE" in change:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(log.count(" probe\n"), 1)
+            self.assertNotIn(" publish ", log)
+            self.assertIn("No upload attempted", summary)
+            return
+        if change.get("RESULT") in ("unknown", mismatch) or "FAIL_PUBLISH" in change:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(log.count(" publish "), 1)
+            self.assertIn("outcome unknown", summary)
+            return
+        if change not in ({}, {"OPERATION": "publish"}, unchanged):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(" publish ", log)
+            if not ({"PROBE", "TAMPER"} & change.keys()):
+                self.assertNotIn("test-portal@", log)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("allowed-ips 10.203.77.1/32", log)
+        self.assertIn("ip route add 10.203.77.1/32 dev wg-portal", log)
+        self.assertIn("-p 2225", log)
+        self.assertIn("StrictHostKeyChecking=yes", log)
+        self.assertIn("ServerAliveInterval=15", log)
+        self.assertIn("--kill-after=5s 90s", log)
+        publish = change.get("OPERATION") == "publish"
+        command = f'publish {self.sha} {digest}' if publish else "probe"
+        self.assertIn("test-portal@10.203.77.1 " + command, log)
+        self.assertEqual((self.root / "upload").read_text(), "test data" if publish else "")
+        self.assertIn("Receiver probe", summary)
+        if publish:
+            self.assertIn("--kill-after=5s 310s", log)
+            self.assertIn(change.get("RESULT", "previous=../1143552"), summary)
 
     def test_concurrent_update(self):
         script = 'gh() { echo "$HEAD_SHA"; }\n' + self.script("Flag a concurrent update")
         for operation in ("probe", "publish"):
             for sha in (self.sha, "c" * 40):
                 result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                                        env=dict(self.env, OPERATION=operation, HEAD_SHA=sha), timeout=5)
+                                        env={**self.env, "OPERATION": operation, "HEAD_SHA": sha}, timeout=5)
                 self.assertEqual(result.returncode, int(sha != self.sha), result.stderr)
                 self.assertEqual("access check" in result.stdout, sha != self.sha and operation == "probe")
                 self.assertEqual("previous releases" in result.stdout, sha != self.sha and operation == "publish")

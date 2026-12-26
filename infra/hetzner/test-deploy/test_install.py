@@ -13,7 +13,7 @@ from unittest.mock import patch
 import prepare
 import receive
 from test_operator import workflow_jobs
-from test_receive import archive, ui
+from test_receive import archive, set_preview_modes, ui
 
 HERE = Path(__file__).resolve().parent
 HETZNER = HERE.parent
@@ -22,7 +22,6 @@ PRIVATE = "/etc/relavium-portal-preview"
 
 class Setup(unittest.TestCase):
     def setUp(self):
-        self.addCleanup(os.umask, os.umask(0o022))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve() / "previews"
@@ -47,6 +46,7 @@ class Setup(unittest.TestCase):
                 index = original / ("index.html" if app == "website" else "catalog/index.html")
                 index.parent.mkdir(exist_ok=True)
                 index.write_text("preview")
+        set_preview_modes(self.base)
 
     def inspect(self, app):
         return prepare.inspect_root(self.base / app, self.account, vars(receive))
@@ -91,7 +91,7 @@ class Setup(unittest.TestCase):
 
     def test_existing_identity(self):
         name = "test-portal"
-        user = dict(pw_name=name, pw_uid=800, pw_gid=801, pw_dir=prepare.HOME, pw_shell="/bin/sh")
+        user = {"pw_name": name, "pw_uid": 800, "pw_gid": 801, "pw_dir": prepare.HOME, "pw_shell": "/bin/sh"}
         group = SimpleNamespace(gr_name=name, gr_mem=[])
         with patch.object(prepare.grp, "getgrgid", return_value=group), \
                 patch.object(prepare.pwd, "getpwall", return_value=[]) as accounts, \
@@ -190,7 +190,7 @@ class Service(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
-        self.env = dict(PATH=str(self.root), HOME=str(self.root))
+        self.env = {"PATH": str(self.root), "HOME": str(self.root)}
         self.logs = self.root / "actions"
 
     def stub(self, command, content=":"):
@@ -263,6 +263,8 @@ class Service(unittest.TestCase):
                      "respond @wrong 404", "root * /opt/relavium-previews/portal/current/{args[0]}",
                      "connect-src 'none'", "frame-ancestors 'none'"):
             self.assertIn(rule, private)
+        listeners = re.findall(r"^(\w+)://:(\d+) \{\n\timport preview (\w+)\n\}$", private, re.M)
+        self.assertCountEqual(listeners, [("http", "18788", "portal"), ("http", "18789", "admin")])
         edge = (HETZNER / "portal-test.caddy").read_text()
         self.assertEqual(edge.count("reverse_proxy "), 2)
         for app in ("portal", "admin", "api", "gateway"):
@@ -275,7 +277,6 @@ class Service(unittest.TestCase):
                 self.assertNotIn("reverse_proxy", block)
                 continue
             port = 18788 if app == "portal" else 18789
-            self.assertIn(f"http://:{port} {{\n\timport preview {app}\n}}", private)
             for rule in (f"reverse_proxy 127.0.0.1:{port}", f"header_up Host {app}.localhost:{port}",
                          "header_up -Authorization", "header_up -Cookie"):
                 self.assertIn(rule, block)
@@ -379,8 +380,8 @@ esac""")
         def invoke(state, enabled, mode="0:0:644", private="inactive", load="loaded", limit="3221225472"):
             self.logs.write_text("")
             return subprocess.run(["/bin/bash", str(script)], cwd=self.root, timeout=5,
-                                  capture_output=True, text=True, env=dict(self.env, ACTIVE=state,
-                                  ENABLED=enabled, PRIVATE_STATE=private, CONFIG_MODE=mode, LOAD=load, LIMIT=limit))
+                                  capture_output=True, text=True, env={**self.env, "ACTIVE": state,
+                                  "ENABLED": enabled, "PRIVATE_STATE": private, "CONFIG_MODE": mode, "LOAD": load, "LIMIT": limit})
         for state, enabled in [("active", "enabled"), ("inactive", "enabled"), ("activating", "disabled")]:
             self.assertNotEqual(invoke(state, enabled).returncode, 0)
             self.assertNotIn("install -", self.logs.read_text())

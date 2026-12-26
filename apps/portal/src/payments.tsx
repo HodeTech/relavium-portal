@@ -290,7 +290,7 @@ export function Document({
       return;
     }
     const current = (await run({ kind: "document", order: doc.quote.id }))?.document;
-    if (!current || current.quote.id !== doc.quote.id) {
+    if (current?.quote.id !== doc.quote.id) {
       close();
       return;
     }

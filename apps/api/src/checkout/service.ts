@@ -68,8 +68,7 @@ async function preparePurchase(
   }
   const q = s.preview;
   requireThat(
-    q &&
-      q.id === op.order &&
+    q?.id === op.order &&
       q.revision === s.revision &&
       q.expires > now &&
       q.term === current(book).id &&

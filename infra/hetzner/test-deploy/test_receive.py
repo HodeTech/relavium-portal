@@ -42,24 +42,30 @@ def ui(script=b"fixture"):
 def reader(generation=1, revision=1):
     page = "page-11111111-2222-3333-4444-555555555555"
     route = {"id": "review", "generation": generation}
-    binding = dict(route, envId="relavium-review", pageId=page,
-                   hostname="relavium-review.localhost", publicKey="example")
+    binding = {**route, "envId": "relavium-review", "pageId": page,
+                   "hostname": "relavium-review.localhost", "publicKey": "example"}
     path = f"fixture/snapshots/relavium-review/{page}"
-    snapshot = json.dumps(dict(revision=revision, pageKey="example", bindings=[route])).encode()
+    snapshot = json.dumps({"revision": revision, "pageKey": "example", "bindings": [route]}).encode()
     digest = hashlib.sha256(snapshot).hexdigest()
     return [
         ("reader.mjs", b"// synthetic reader"),
         ("fixture/clock", b"1796119200000"),
         ("fixture/public-bindings/relavium-review.localhost.json", json.dumps(binding).encode()),
         ("fixture/bulletins/relavium-bulletin.localhost.json", b'{"title":"Example"}'),
-        (f"{path}/current.json", json.dumps(dict(revision=1, digest=digest)).encode()),
+        (f"{path}/current.json", json.dumps({"revision": 1, "digest": digest}).encode()),
         (f"{path}/revision-1-{digest}.json", snapshot),
     ]
 
 
+def set_preview_modes(root):
+    # Mirror the baseline inside the private temporary parent, independent of the caller's umask.
+    for node in (root, *root.rglob("*")):
+        if not node.is_symlink():
+            node.chmod(0o755 if node.is_dir() else 0o644)
+
+
 class Receipt(unittest.TestCase):
     def setUp(self):
-        self.addCleanup(os.umask, os.umask(0o022))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "previews" / "product"
@@ -75,6 +81,7 @@ class Receipt(unittest.TestCase):
         lib.start()
         self.addCleanup(lib.stop)
         receive.unpack("portal", archive(ui(b"baseline")), self.root / "original")
+        set_preview_modes(self.root.parent)
 
     def publish(self, script=b"fixture"):
         data = archive(ui(script))
@@ -177,7 +184,7 @@ class Receipt(unittest.TestCase):
         external.chmod(0o600)
         digest = hashlib.sha256(b"static").hexdigest()
         for make in (lambda path: os.link(external, path), os.mkfifo, lambda path: path.symlink_to(external)):
-            def unsafe(data, dest):
+            def unsafe(data, dest, make=make):
                 make(dest / "index.html")
             with patch.object(receive.runpy, "run_path", return_value={"inspect_archive": unsafe}), \
                     patch.object(receive.os, "fchmod") as chmod, self.assertRaisesRegex(ValueError, "Invalid staged"):
@@ -459,6 +466,7 @@ class Receipt(unittest.TestCase):
         self.assertEqual(list(self.ci.glob("release-*")), [self.ci / active])
         extra = self.root / "original/admin/extra.txt"
         extra.write_text("synthetic")
+        extra.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "Unexpected UI entry"):
             receive.activate("portal", self.root, "../original", rollback=True)
         extra.unlink()
@@ -502,7 +510,7 @@ class Receipt(unittest.TestCase):
         previous = os.readlink(self.ci / "previous")
         for sig in (signal.SIGTERM, signal.SIGHUP):
             restored = []
-            def interrupt(link, target):
+            def interrupt(link, target, sig=sig, restored=restored):
                 if link.name == "active" and target == active:
                     signal.raise_signal(sig)
                 original(link, target)
@@ -560,9 +568,9 @@ class Receipt(unittest.TestCase):
                 return
             probe(app, root, release)
 
-        with patch.object(receive, "check", side_effect=check_new) as checks:
-            with self.assertRaises(receive.VerificationTimeout):
-                self.publish(b"changed")
+        with (patch.object(receive, "check", side_effect=check_new) as checks,
+              self.assertRaises(receive.VerificationTimeout)):
+            self.publish(b"changed")
         self.assertEqual(checks.call_count, 2)
         self.assertEqual(edge.call_count, 1)
         self.assertEqual(os.readlink(self.ci / "active"), active)
@@ -595,6 +603,8 @@ class Receipt(unittest.TestCase):
                 baseline = self.root / "original" / entry
                 baseline.parent.mkdir(exist_ok=True)
                 baseline.write_bytes(b"static")
+                baseline.parent.chmod(0o755)
+                baseline.chmod(0o644)
                 data = b"updated"
                 receive.publish(app, self.root, data, "e" * 40, hashlib.sha256(data).hexdigest())
                 active = os.readlink(self.ci / "active")
@@ -709,9 +719,9 @@ class Receipt(unittest.TestCase):
                 receive.main()
             receive.sys.argv.pop()
             os.environ["SSH_ORIGINAL_COMMAND"] = "publish " + "a" * 40 + " " + "0" * 64
-            with patch.object(receive.sys, "stdin", Mock(buffer=io.BytesIO(b"fixture"))):
-                with self.assertRaisesRegex(ValueError, "Transport digest"):
-                    receive.main()
+            with (patch.object(receive.sys, "stdin", Mock(buffer=io.BytesIO(b"fixture"))),
+                  self.assertRaisesRegex(ValueError, "Transport digest")):
+                receive.main()
             entry.pw_name = "test-uptimefinch"
             with self.assertRaisesRegex(ValueError, "Retired publishing"):
                 receive.main()
@@ -735,8 +745,8 @@ class Receipt(unittest.TestCase):
             restore(*args)
             signal.raise_signal(signal.SIGTERM)
 
-        with patch.object(receive, "restore_links", interrupted_restore):
-            with self.assertRaises(InterruptedError):
-                self.publish(b"different")
+        with (patch.object(receive, "restore_links", interrupted_restore),
+              self.assertRaises(InterruptedError)):
+            self.publish(b"different")
         self.assertEqual(os.readlink(self.ci / "previous"), "../original")
         self.assertEqual(os.readlink(self.ci / "active"), active)
