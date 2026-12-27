@@ -419,7 +419,18 @@ async function billingOutcomes(setup: Setup, outcome: "renewal" | "paid" | "decl
     const state = outcome === "paid" ? "paid" : "declined";
     l.rail.event(order, state, clock());
     assert.equal(await service.poll(scope, order), state);
+    f.incomplete = outcome === "paid";
     assert.equal(await deliverOne(s), true);
+    if (f.incomplete) {
+      const [job] =
+        await db`select problem,stop from mail.job where recipient=${scope} and not done`;
+      assert.equal(job?.problem, "unconfirmed");
+      assert.equal(job?.stop, false);
+      l.advance(6000);
+      assert.equal(await deliverOne(s), true);
+      assert.equal(f.history.filter((x) => x === "submissions/lookup").length, 1);
+      assert.equal(f.history.filter((x) => x === "messages").length, 1);
+    }
     const envelope = JSON.parse([...f.requests.values()].at(-1) ?? "{}");
     assert.deepEqual(envelope.sender, { profile: "billing", address: "billing@example.invalid" });
     assert.deepEqual(envelope.to, [{ address: `${name}@example.invalid` }]);

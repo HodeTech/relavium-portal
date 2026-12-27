@@ -18,6 +18,7 @@ export function sink(family: Family, clock: () => number) {
   const history: string[] = [];
   const fixture = {
     lost: false,
+    incomplete: false,
     throttle: 0,
     failCancel: false,
     expired: false,
@@ -150,6 +151,7 @@ export function sink(family: Family, clock: () => number) {
         messages.set(id, { id, ...times, state: "queued", revision: 1, updatedAt: now });
         await fixture.before?.();
         if (fixture.lost) throw new Error("lost");
+        if (fixture.incomplete) return response({}, 202);
         return response(r, 202);
       },
     };

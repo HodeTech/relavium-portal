@@ -154,6 +154,9 @@ function focusTarget(unavailable: boolean, completed: boolean) {
   if (unavailable) return "main [data-retry]";
   return completed ? "main .message" : "main h1";
 }
+function reportsFailure(action: Action | undefined) {
+  return action?.action === "checkout" || action?.action === "finance";
+}
 function failureReason(e: unknown) {
   if (e instanceof TypeError || e instanceof DOMException) return "unavailable";
   return e instanceof Error ? e.message : "unavailable";
@@ -270,7 +273,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         } catch (readError) {
           return failedReadback(action, reason, readError);
         }
-        if (current() && action.action !== "checkout") setError(reason);
+        if (current() && !reportsFailure(action)) setError(reason);
       }
       function handleFailure(reason: string) {
         if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
@@ -288,7 +291,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         } else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           return reconcile(body, reason);
         }
-        if (current() && (body?.action !== "checkout" || reason === "session")) setError(reason);
+        if (current() && (!reportsFailure(body) || reason === "session")) setError(reason);
       }
 
       function notifyPeers(result: unknown) {
@@ -309,8 +312,8 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (!current()) return;
         const reason = failureReason(e);
         const outcome = await handleFailure(reason);
-        // Only Commerce can distinguish an expired link from a failed payment.
-        if (current() && body?.action === "checkout") return { error: reason };
+        // The invoking screen knows which read or decision can safely be retried.
+        if (current() && reportsFailure(body)) return { error: reason };
         return outcome;
       } finally {
         if (current()) {

@@ -1159,6 +1159,16 @@ async function verifyFinance(owner) {
       ["Service recovery ID", gift, "5", "Review goodwill"],
     ]) {
       const form = desk.locator("form").filter({ hasText: label });
+      if (id === reference) {
+        // A recorded refusal consumes its ID. Only a fresh review can proceed.
+        await form.getByLabel(label).fill(crypto.randomUUID());
+        await form.getByLabel("USD").fill(amount);
+        await button(action).click();
+        await button("Record decision").click();
+        await desk.getByRole("alert").filter({ hasText: "Action refused." }).waitFor();
+        assert.equal(await button("Record decision").count(), 0);
+        assert.equal(await desk.getByText(/result is unconfirmed/).count(), 0);
+      }
       await form.getByLabel(label).fill(id);
       await form.getByLabel("USD").fill(amount);
       await button(action).click();

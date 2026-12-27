@@ -194,6 +194,7 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
       control.abort();
       limit.reject(new MailFault("unconfirmed"));
     }, timeout);
+    let accepted = false;
     try {
       const req = new Request(`https://hodeconnect.invalid/v2/${path}`, {
         method: body === undefined ? "GET" : "POST",
@@ -205,12 +206,15 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
       const response = await Promise.race([peer.exchange(req), limit.promise]);
       if (response.redirected || (response.status >= 300 && response.status < 400))
         throw new MailFault("configuration");
+      accepted = key !== undefined && response.status === 202;
       const id = requestId.parse(response.headers.get("x-request-id"));
       const data = await Promise.race([read(response), limit.promise]);
       if (response.status !== (key ? 202 : 200)) throw problem(response, data, id);
       return schema.parse(data);
     } catch (error) {
       control.abort();
+      // An incomplete 202 may already have produced a message. Recover by key.
+      if (accepted) throw new MailFault("unconfirmed");
       if (error instanceof z.ZodError || error instanceof SyntaxError)
         throw new MailFault("invalid");
       throw error instanceof MailFault ? error : new MailFault("unconfirmed");

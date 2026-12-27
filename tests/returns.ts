@@ -250,6 +250,7 @@ export async function returnsSuite(setup: Setup) {
     race,
     expiredFiling,
     automatic,
+    taxReview,
     continuous,
     missed,
     cutoff,
@@ -647,6 +648,29 @@ async function expiredFiling(l: Lab, source: string) {
   assert.equal((await review(l, order)).state, "denied");
   assert.equal((await l.usage.inspect(l.scope)).term?.plan, "Free");
 }
+async function taxReview(l: Lab) {
+  const order = (await l.pay({ kind: "manual", cents: 1000 })).id;
+  await l.submit({ kind: "recharge", taxBps: 0, rule: { threshold: 900, cap: 500, cents: 500 } });
+  await l.submit(file(await review(l, order)));
+  l.rates.taxBps = 2000;
+  const finance = l.service.finance;
+  assert(finance);
+  const snapshot = await finance(l.scope, await l.finance({ kind: "inspect", order }));
+  assert("expected" in snapshot);
+  const task = {
+    kind: "refund",
+    order,
+    amount: snapshot.amount,
+    reason: "ineligible",
+    expected: snapshot.expected,
+  } as const;
+  const stale = await l.finance({ ...task, expected: snapshot.expected - 1 });
+  await assert.rejects(finance(l.scope, stale), Denied);
+  const valid = await l.finance(task);
+  assert.deepEqual(await finance(l.scope, valid), { recorded: true });
+  assert.equal((await review(l, order)).state, "denied");
+}
+
 async function automatic(l: Lab, source: string) {
   const { plans, usage, scope, clock, submit, service } = l;
   await l.pay({ kind: "manual", cents: 1000 });

@@ -161,7 +161,9 @@ export function staffFinance(locked: Lock, clock?: () => number) {
         requireThat(
           !waiting &&
             t.amount === v.amount &&
-            t.expected === ctx.s.revision &&
+            // Compare the inspected revision before this transaction's own maintenance.
+            // Amount, exposure and eligibility above include all current changes.
+            t.expected === ctx.lockedRevision &&
             (!approve || !blocked),
         );
         await finish(ctx, r, approve, approve ? "approved" : "denied");

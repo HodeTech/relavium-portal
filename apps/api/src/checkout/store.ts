@@ -68,6 +68,7 @@ export type Context = {
   now: number;
   history: Awaited<ReturnType<typeof readBook>>;
   s: Settings;
+  readonly lockedRevision: number;
   prices: Schedule;
   merchant: Merchant | undefined;
 };
@@ -191,6 +192,7 @@ export function transactions(
         member,
         now,
         s,
+        lockedRevision: s.revision,
         actor: String(auth.actor),
         history,
         prices: prices(),

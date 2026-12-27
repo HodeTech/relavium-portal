@@ -1,3 +1,4 @@
+import { workspaceError } from "@portal/contracts/access";
 import { type Finance, financeReply, type StaffView, staffAction } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
 import { useState } from "react";
@@ -170,7 +171,7 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
   const [review, setReview] = useState<Snapshot>();
   const [pending, setPending] = useState<Finance>();
   const [invalid, setInvalid] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<"refused" | "unknown">();
   const allows = (k: "goodwill" | "refund" | "correction") => row.permissions.includes(k);
   if (!allows("goodwill") && !allows("refund") && !allows("correction")) return null;
   const price = (x: number) =>
@@ -181,13 +182,20 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
       maximumFractionDigits: 7,
     }).format(x);
   async function invoke(c: Finance) {
-    setFailed(false);
+    setFailure(undefined);
     const view = c.task.kind === "inspect";
-    const response = financeReply.safeParse(
-      await refresh(c, view ? "" : localize(tr, "Decision recorded.", "Karar kaydedildi."), false),
+    const raw = await refresh(
+      c,
+      view ? "" : localize(tr, "Decision recorded.", "Karar kaydedildi."),
+      false,
     );
+    const response = financeReply.safeParse(raw);
     if (!response.success) {
-      setFailed(true);
+      const reason = workspaceError.safeParse(raw).data?.error;
+      if (reason === "denied" || reason === "conflict" || reason === "invalid") {
+        reset();
+        setFailure("refused");
+      } else setFailure("unknown");
       return;
     }
     setPending(undefined);
@@ -195,7 +203,7 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
   }
   function prepare(task: Finance["task"]) {
     if (!why || busy) return;
-    setFailed(false);
+    setFailure(undefined);
     const c: Finance = {
       action: "finance",
       why,
@@ -215,7 +223,7 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
     setReview(undefined);
     setPending(undefined);
     setInvalid(false);
-    setFailed(false);
+    setFailure(undefined);
   }
   const t = pending?.task;
   return (
@@ -337,7 +345,16 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
             {localize(tr, "Check the ID and amount.", "Kimliği ve tutarı kontrol edin.")}
           </p>
         )}
-        {failed && (
+        {failure === "refused" && (
+          <p role="alert">
+            {localize(
+              tr,
+              "Action refused. Check your permissions and review the current details before trying again.",
+              "İşlem reddedildi. Tekrar denemeden önce yetkilerinizi ve güncel bilgileri kontrol edin.",
+            )}
+          </p>
+        )}
+        {failure === "unknown" && (
           <p role="alert">
             {localize(
               tr,

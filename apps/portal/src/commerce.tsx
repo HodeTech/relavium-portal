@@ -538,6 +538,29 @@ function PendingCase({ data, tr, busy, run, restricted }: Actions) {
     </div>
   );
 }
+function BillingRetry({
+  loaded,
+  busy,
+  tr,
+  failure,
+  retry,
+}: Readonly<{
+  loaded: boolean;
+  busy: boolean;
+  tr: boolean;
+  failure: Failure | undefined;
+  retry: () => void;
+}>) {
+  return loaded && !busy ? (
+    <>
+      {failure && <p role="alert">{failureText(failure, tr)}</p>}
+      <button type="button" onClick={retry}>
+        {localize(tr, "Check payment status", "Ödeme durumunu kontrol et")}
+      </button>
+    </>
+  ) : null;
+}
+
 export function Commerce({ user, state, area, navigate, preferences, clearLocator }: Props) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
@@ -707,7 +730,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       (target || document.querySelector<HTMLElement>("main h1"))?.focus();
     });
   }
-  async function run(command: Command, message = "") {
+  function beginCommand(command: Command) {
     setChanged(false);
     setDecision(undefined);
     setChecked(false);
@@ -728,6 +751,23 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       !document.activeElement.closest("dialog")
     )
       origin.current = document.activeElement;
+  }
+  async function recoverCommand(command: Command) {
+    if (command.kind === "withdraw" || command.kind === "file") {
+      const current = await request({ kind: "return", order: command.order }, data?.revision ?? 1);
+      if (current?.request) {
+        setData(current);
+        setChanged(true);
+        setDismissed(false);
+        return current;
+      }
+    }
+    setDismissed(true);
+    setLoaded(true);
+    setInvalidated(true);
+  }
+  async function run(command: Command, message = "") {
+    beginCommand(command);
     const next = await request(command, data?.revision ?? 1, message);
     if (next) {
       setData(next);
@@ -746,34 +786,19 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       ) {
         await refresh(undefined, "", true, true);
       }
-    } else {
-      if (command.kind === "withdraw" || command.kind === "file") {
-        const current = await request(
-          { kind: "return", order: command.order },
-          data?.revision ?? 1,
-        );
-        if (current?.request) {
-          setData(current);
-          setChanged(true);
-          setDismissed(false);
-          return current;
-        }
-      }
-      setDismissed(true);
-      setLoaded(true);
-      setInvalidated(true);
-    }
+    } else return recoverCommand(command);
     return next;
   }
   if (!data)
-    return loaded && !busy ? (
-      <>
-        {failure && <p role="alert">{failureText(failure, tr)}</p>}
-        <button type="button" onClick={() => void run({ kind: "status" })}>
-          {tr ? "Ödeme durumunu kontrol et" : "Check payment status"}
-        </button>
-      </>
-    ) : null;
+    return (
+      <BillingRetry
+        loaded={loaded}
+        busy={busy}
+        tr={tr}
+        failure={failure}
+        retry={() => void run({ kind: "status" })}
+      />
+    );
   const restricted = verify || stale || failure === "refresh" || invalidated;
   const props = { data, tr, busy, run, restricted, feedback: failure && failureText(failure, tr) };
   const mismatch = !!data.profile && !data.profileEligible;
