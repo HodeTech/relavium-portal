@@ -49,6 +49,10 @@ A second independent review found that an on-time renewal can retain the origina
 | Restore and mail | Exercise pre-019 access fencing, restricted roles, family separation, interrupted receipts, complaint joins, cursor progress and renewal authority. See the [delivery form](hodeconnect-delivery.md#verification) for the independent producer check. | PASS |
 | Real merchant, installed workers, delivery and support inbox | No operator registry, release barrier, production credentials or live evidence. See [connected acceptance](#connected-acceptance). | BLOCKED |
 
+The [Linux package check](https://github.com/HodeTech/relavium-portal/actions/runs/52070600695) and [quality gate](https://github.com/HodeTech/relavium-portal/actions/runs/52070600699) passed at `47a400e`. The local Redis 7.2.17 replay also passed at that revision with a disposable Unix socket, restore and 2,500 synthetic accounts. The portfolio read took 21 ms in one sample.
+
+`fe6db6c` separates usage and balance comparison, order finalization, staff decisions and status announcements. See [the repeated checks](hodeconnect-delivery.md#verification) and verify the current PR head separately. The migration and recovery scripts keep literal JSON paths, role names and status values in independent PostgreSQL definitions. There is no shared local constant across these constraints, indexes and functions. Avoid generating DDL or introducing a runtime dependency to hide the repetitions.
+
 The [workflow](../../.agents/skills/implement-task/SKILL.md) and its [alternate entry](../../.agents/skills/portal-implement-task/SKILL.md) still separate connected evidence from local checks. The [money](../../.agents/skills/portal-review-money/SKILL.md) and [access](../../.agents/skills/portal-review-access/SKILL.md) review checks now cover a filing during handoff and a cancellation refused before a retry. Use synthetic events under P00-08. A real mail route still stops at P00-07. For future lifecycle reviews, compare the first and last eligible instants, repeat a prior close after later evidence, and test both sides of a handoff interruption. A line coverage report does not measure branch coverage, SQL permissions or delivery.
 
 ## Connected acceptance
@@ -57,7 +61,7 @@ The [workflow](../../.agents/skills/implement-task/SKILL.md) and its [alternate 
 
 ## Local checks
 
-The original second review fixes are in `134ae11`. For [PR 8](#pr-8-review) repeat the local checks at `9af6551`. The Redis portfolio timing below belongs to the earlier exercise. Run in the [private environment](../runbooks/development-environment.md#reproduce-locally) on a clean, stable checkout. Stop on an unexplained difference. No test approves a live order.
+The original second review fixes are in `134ae11`. For [PR 8](#pr-8-review) repeat the local checks at `fe6db6c`. The Redis portfolio timing below belongs to the earlier exercise. Run in the [private environment](../runbooks/development-environment.md#reproduce-locally) on a clean, stable checkout. Stop on an unexplained difference. No test approves a live order.
 
 | Evidence | Local result |
 | --- | --- |
