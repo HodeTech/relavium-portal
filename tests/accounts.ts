@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { deliverNotices } from "../apps/api/src/main.ts";
 import { accountView } from "../packages/contracts/src/access.ts";
+import { campaignDeskSuite } from "./campaign-desk.ts";
 import { catalogSuite } from "./catalog.ts";
 import { deviceSuite } from "./devices.ts";
 import { environment } from "./environment.ts";
 import { priorPreferences } from "./fixtures/account-ca505b8.ts";
+import { browserCampaigns } from "./fixtures/campaigns.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { mailTransport } from "./mail-transport.ts";
@@ -272,7 +274,7 @@ async function identity() {
 }
 async function permissions() {
   const tables =
-    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk')`;
+    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk','campaigns')`;
   assert.ok(tables.some((t) => t.schema === "checkout" && t.name === "delivery_conflicts"));
   for (const [role, schema, fn] of [
     ["p_identity", "identity", null],
@@ -300,11 +302,18 @@ async function permissions() {
       }
       for (const table of tables) {
         if (table.schema === schema) continue;
+        if (
+          role === "p_staff" &&
+          table.schema === "campaigns" &&
+          ["revision", "expense", "decision"].includes(table.name)
+        )
+          continue;
         const relation = client(`${table.schema}.${table.name}`);
         await assert.rejects(client`select * from ${relation} limit 0`, { code: "42501" });
       }
       const extra =
-        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk')
+        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk','campaigns')
+      and not (${role}='p_staff' and n.nspname='campaigns' and c.relname in ('revision','expense','decision'))
       and n.nspname is distinct from ${schema} and c.relkind='r' and
       (has_table_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or
       has_any_column_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`;
@@ -353,6 +362,8 @@ try {
       ["023-support-mail", "helpdesk.ticket", "helpdesk.mailbox"],
       ["024-mail-evidence", "mail.job", "mail.review_completion"],
       ["025-mail-summary", "mail.job", "mail.mail_recent"],
+      ["026-campaigns", "checkout.orders", "campaigns.revision"],
+      ["027-campaign-report", "campaigns.redemption", "campaigns.paid_sales"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
@@ -390,7 +401,9 @@ try {
     await identity();
     await staffSuite(root, db, staff);
     await catalogSuite(root, staff);
+    await campaignDeskSuite(root, staff);
     await deviceSuite(db, root, signals);
+    await browserCampaigns(root);
     await verifyOwners(root, true);
     await send("pending@example.invalid");
     assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);

@@ -35,6 +35,8 @@ import { fixturePrices, Rail } from "../tests/fixtures/rail.ts";
 import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
+import { verifyCampaignDesk } from "./campaign-desk.mjs";
+import { campaignJourney } from "./campaign-journey.mjs";
 import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
 import { verifyManagement } from "./management-journey.mjs";
@@ -224,6 +226,24 @@ async function privateRequest(route, service, delivery) {
     headers: await req.allHeaders(),
     body,
   });
+  if (
+    delivery.dropCredit &&
+    action === "checkout" &&
+    req.postDataJSON().command.kind === "redeem" &&
+    res.ok
+  ) {
+    delivery.dropCredit = false;
+    return route.abort();
+  }
+  if (
+    delivery.dropOffer &&
+    action === "campaign" &&
+    req.postDataJSON().task.kind === "publish" &&
+    res.ok
+  ) {
+    delivery.dropOffer = false;
+    return route.abort();
+  }
   return replyToRequest(route, action, delivery, res);
 }
 async function replyToRequest(route, action, delivery, res) {
@@ -1339,6 +1359,7 @@ async function adminBrowser(browser) {
   await owner.page.getByText("16. sürümü onayla").waitFor();
   await owner.page.getByText("Geri çekilenler · flash").waitFor();
   await owner.page.getByText(/İşlem kapsamı · Model catalog/).waitFor();
+  await verifyCampaignDesk(owner);
   await owner.page.getByText(/Dağıtım incelemeleri/).click();
   await owner.fits();
   await owner.button("English").click();
@@ -1946,6 +1967,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.waitForFunction((order) => document.activeElement?.id === `receipt-${order}`, id);
     assert(await focused(opener));
     await button(t("Explore plans", "Planları incele")).click();
+    await campaignJourney(page, tr, delivery);
     await button(t("Annual", "Yıllık")).tap();
     await fits();
     const review = button(t("Review Plus", "Plus planını incele"));

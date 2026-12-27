@@ -12,14 +12,20 @@ export function Choices({
   blocked,
   item,
   select,
-}: Actions & { blocked: boolean; item: Subscription; select: (d: Decision) => void }) {
+  codes,
+}: Actions & {
+  blocked: boolean;
+  item: Subscription;
+  select: (d: Decision) => void;
+  codes: string[];
+}) {
   const paid = data.subscription;
   if (!paid)
     return (
       <button
         type="button"
         disabled={blocked || busy}
-        onClick={() => void run({ kind: "preview", item })}
+        onClick={() => void run({ kind: "preview", item, ...(codes.length ? { codes } : {}) })}
       >
         {tr ? `${item.plan} planını incele` : `Review ${item.plan}`}
       </button>

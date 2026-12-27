@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { campaignAction, campaignReply } from "./campaign-desk.ts";
+
+export * from "./campaign-desk.ts";
+
 import { decision, desk } from "./catalog.ts";
 import { operationsMail } from "./mail.ts";
 import { manage, manageReply } from "./management.ts";
@@ -23,6 +27,8 @@ export const capability = z.enum([
   "subscription.edit",
   "plan.edit",
   "suspension",
+  "campaign.edit",
+  "campaign.publish",
   "campaign.expense",
   "report",
 ]);
@@ -148,6 +154,7 @@ export const financeReply = z.union([
   }),
 ]);
 export const staffAction = z.discriminatedUnion("action", [
+  campaignAction,
   finance,
   manage,
   inboxAction,
@@ -201,6 +208,7 @@ export const staffView = z.strictObject({
     .optional(),
   accounts: z.array(uuid).optional(),
   planResource: uuid.optional(),
+  campaignResource: uuid.optional(),
   budget: budget.optional(),
   catalog: desk.optional(),
   actor: principal,
@@ -224,6 +232,7 @@ const recorded = z.union([
   z.strictObject({ outcome: z.literal("allowed"), revision: z.int().positive().max(2147483647) }),
 ]);
 export const staffReplies = {
+  campaign: campaignReply,
   finance: financeReply,
   manage: manageReply,
   timeline: timelineReply,

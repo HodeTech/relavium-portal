@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+
+export async function verifyCampaignDesk({ page, button, delivery, fits }) {
+  const area = page.locator(".campaign-desk");
+  const act = (name) => area.getByRole("button", { name, exact: true });
+  await act("Kampanya oluştur").press("Enter");
+  await area.getByLabel(/Kod \(4/).fill("SPRING50");
+  await area.getByLabel("Plus · İndirim (USD)").fill("4,00");
+  await area.getByLabel("Pro · İndirim (USD)").fill("25,00");
+  await area.getByLabel("Toplam kullanım sayısı").fill("10");
+  await area.getByLabel("Promosyon bütçesi (USD)").fill("100");
+  await act("Taslağı önizle").press("Enter");
+  await area.getByText(/Zarar bekleniyor/).waitFor();
+  await fits();
+  await act("Kampanya taslağını kaydet").tap();
+  await area.getByText(/Kampanya işlemi kaydedildi/).waitFor();
+  await button("English").tap();
+  const inspect = async () => {
+    await act("List campaigns").press("Enter");
+    await act("Review offer · SPRING50").click();
+  };
+  await inspect();
+  await area.getByText(/Loss expected/).waitFor();
+  await area.getByText(/Plus · First month discount .*4\.00/).waitFor();
+  await area.getByText(/Pro · First month discount .*25\.00/).waitFor();
+  const publish = act("Publish in simulation");
+  assert(await publish.isDisabled());
+  await area.getByLabel(/I acknowledge the estimated loss/).press("Space");
+  assert(await publish.isEnabled());
+  delivery.dropOffer = true;
+  await publish.press("Enter");
+  const check = act("Check campaign action");
+  await check.waitFor();
+  const reason = page.getByLabel("Reason for action");
+  await reason.selectOption("case-review");
+  await check.press("Enter");
+  await area.getByText(/Campaign action recorded/).waitFor();
+  await act("List campaigns").tap();
+  await act("Add expense · SPRING50").tap();
+  await area.getByLabel("Expense (USD)").fill("500");
+  await area.getByLabel("Expense reference (UUID)").fill(crypto.randomUUID());
+  await act("Review expense").tap();
+  await act("Confirm expense").tap();
+  await area.getByText(/Campaign action recorded/).waitFor();
+  await act("List campaigns").tap();
+  await area.getByLabel("Report · SPRING50").check();
+  await act("Run report · 1").tap();
+  await area.getByText("Acquisition report").waitFor();
+  await area.getByText("-$500.00", { exact: true }).waitFor();
+  await fits();
+  await inspect();
+  await act("Close campaign").tap();
+  await act("Confirm closure").tap();
+  await area.getByText(/Campaign action recorded/).waitFor();
+  await reason.selectOption("access-review");
+  await button("Türkçe").tap();
+}

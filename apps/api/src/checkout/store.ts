@@ -17,6 +17,7 @@ import type { DB } from "../access/common.ts";
 import { current, day, requireThat, time } from "../ledger/model.ts";
 import { instant, readBook } from "../ledger/store.ts";
 import { anniversary } from "../ledger/windows.ts";
+import { listed } from "./campaigns.ts";
 import { binding, type Merchant, pin } from "./merchant.ts";
 import {
   above,
@@ -62,6 +63,8 @@ export const order = z
 export type Order = z.infer<typeof order>;
 export type Context = {
   db: DB;
+  pool: "term" | "purchase";
+  clock?: () => number;
   scope: string;
   actor: string;
   member: z.infer<typeof owner>;
@@ -202,6 +205,8 @@ export function transactions(
       requireThat(book.individual && now >= book.at && now >= s.effective, "clock");
       const ctx = {
         db,
+        pool: action,
+        ...(fixture ? { clock: fixture } : {}),
         scope,
         member,
         now,
@@ -370,9 +375,24 @@ function subscriptionView(ctx: Context) {
       }
     : {};
 }
+function lastPromotion(ctx: Context) {
+  // Journal insertion order breaks ties between grants issued at the same instant.
+  let last: NonNullable<Billing["campaigns"]>["last"];
+  for (const lot of ctx.history.book.lots.values()) {
+    if (
+      lot.source === "promotion" &&
+      lot.id.startsWith("promo-") &&
+      lot.expires !== null &&
+      lot.amount % 100000 === 0 &&
+      z.uuid().safeParse(lot.id.slice(6)).success
+    )
+      last = { cents: lot.amount / 100000, issued: lot.issued, expires: lot.expires };
+  }
+  return last;
+}
 export async function view(
   ctx: Context,
-  opts: Pick<Billing, "request" | "preview" | "document" | "receipt"> = {},
+  opts: Pick<Billing, "request" | "preview" | "document" | "receipt" | "grantPreview"> = {},
   before?: number,
 ) {
   const {
@@ -416,6 +436,9 @@ export async function view(
   }
   const pendingCase = await pendingReturn(ctx);
   return billing.parse({
+    ...(!ctx.merchant && ctx.pool === "term"
+      ? { campaigns: { ...(await listed(ctx)), last: lastPromotion(ctx) } }
+      : {}),
     pendingCase,
     ...(hosted ? { hosted } : {}),
     ...(continuation ? { continuation } : {}),

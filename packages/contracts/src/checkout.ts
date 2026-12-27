@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { planName } from "./limits.ts";
+import { type Benefit, benefit, offer, promotionCode } from "./campaigns.ts";
+import { planName, prices } from "./limits.ts";
 import { basis, transfer } from "./transfer.ts";
 
 export { basis, transfer };
@@ -38,7 +39,7 @@ export const windowShares = {
   Ultra: [50, null],
   Max: [null, null],
 } as const;
-export const prices = { One: 1000, Plus: 2000, Pro: 5000, Ultra: 10000, Max: 20000 } as const;
+export { prices };
 export const shortcuts = [500, 1000, 2000, 5000, 10000, 20000] as const;
 const purchase = amount.min(500).max(20000);
 export const item = z.discriminatedUnion("kind", [
@@ -70,6 +71,7 @@ export const cycle = z.discriminatedUnion("kind", [
     kind: tag("change"),
     ...origin,
     basis,
+    priorDiscount: benefit.optional(),
     credit: amount,
     adjustment: z.string().max(64),
     divisor: z.string().max(64),
@@ -78,12 +80,31 @@ export const cycle = z.discriminatedUnion("kind", [
   o({ kind: tag("start"), version: tag("lifecycle-1") }),
 ]);
 const orderItem = z.union([item, o({ kind: tag("automatic"), cents: purchase })]);
+
+const benefits = z
+  .array(benefit)
+  .min(1)
+  .max(2)
+  .refine(
+    (items) =>
+      items.length === 1 || (items[0]?.id !== items[1]?.id && items[0]?.kind !== items[1]?.kind),
+  );
+function applies(discount: Benefit, selection: z.infer<typeof orderItem>) {
+  return (
+    discount.kind === "discount" &&
+    selection.kind === "subscription" &&
+    selection.plan === discount.plan &&
+    selection.months === 1 &&
+    prices[selection.plan] > discount.cents
+  );
+}
 export const quote = o({
   id,
   scope: id,
   revision: positive,
   policy: tag("individual-1"),
   cycle: cycle.optional(),
+  benefits: benefits.optional(),
   term: z.string().max(64),
   method: id,
   item: orderItem,
@@ -97,7 +118,10 @@ export const quote = o({
   total: positive,
 }).refine((q) => {
   if (q.cycle && q.item.kind !== "subscription") return false;
-  const expected = charge(q.item, q.taxBps);
+  if (q.benefits && q.cycle?.kind !== "start") return false;
+  const discount = q.benefits?.find((b) => b.kind === "discount");
+  if (discount && !applies(discount, q.item)) return false;
+  const expected = charge(q.item, q.taxBps, discount);
   if (q.cycle?.kind === "change") {
     const x = q.cycle,
       net = transfer(x.basis, expected.principal, q.taxBps);
@@ -106,7 +130,8 @@ export const quote = o({
       immediate(x.prior, q.item) &&
       x.end > q.created &&
       x.basis.months === x.prior.months &&
-      x.basis.value === charge(x.prior, 0).principal &&
+      (!x.priorDiscount || applies(x.priorDiscount, x.prior)) &&
+      x.basis.value === charge(x.prior, 0, x.priorDiscount).principal &&
       q.expires - q.created === 300000 &&
       q.total === net.total &&
       q.principal === net.principal &&
@@ -125,10 +150,14 @@ export const quote = o({
 });
 export type Quote = z.infer<typeof quote>;
 // Exact basis in 1/10000 cent. Round collection once, retaining the signed delta.
-export function charge(item: z.infer<typeof orderItem>, taxBps: number) {
+export function charge(item: z.infer<typeof orderItem>, taxBps: number, discount?: Benefit) {
   let principal: number;
   if (item.kind === "subscription") principal = prices[item.plan] * (item.months === 12 ? 10 : 1);
   else principal = item.cents;
+  if (discount) {
+    if (!applies(discount, item)) throw new Error("discount");
+    principal -= discount.cents;
+  }
   const raw = principal * (10000 + taxBps);
   if (!Number.isSafeInteger(raw) || raw < 0) throw new Error("precision");
   const floor = Math.floor(raw / 10000),
@@ -159,7 +188,10 @@ export const command = z.discriminatedUnion("kind", [
   o({ kind: tag("remove"), method: id }),
   o({ kind: tag("backup"), method: id.nullable() }),
   o({ kind: tag("recharge"), rule: recharge.nullable(), taxBps: quote.shape.taxBps.optional() }),
-  o({ kind: tag("preview"), item }),
+  o({ kind: tag("preview"), item, codes: z.array(promotionCode).min(1).max(2).optional() }),
+  o({ kind: tag("optIn"), enabled: z.boolean() }),
+  o({ kind: tag("checkGrant"), code: promotionCode }),
+  o({ kind: tag("redeem"), code: promotionCode, expected: benefit }),
   o({ kind: tag("confirm"), consent: tag("pay-usd"), order: id }),
 ]);
 export const checkoutAction = o({
@@ -210,6 +242,12 @@ export const historyLine = o({
     (!x.refunded || x.captured !== null),
 );
 export const billing = o({
+  campaigns: o({
+    offers: z.array(offer),
+    optedIn: z.boolean(),
+    last: o({ cents: positive, issued: positive, expires: positive }).optional(),
+  }).optional(),
+  grantPreview: benefit.refine((b) => b.kind === "grant").optional(),
   request: returnView.optional(),
   pendingCase: returnView.optional(),
   version: tag("checkout-1"),

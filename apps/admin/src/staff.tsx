@@ -1,4 +1,5 @@
 import {
+  type CampaignAction,
   capability,
   reason,
   role as roleSchema,
@@ -12,6 +13,7 @@ import { localize } from "@portal/ui/localize";
 import { MailSummary } from "@portal/ui/mail";
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
+import { CampaignDesk } from "./campaign-desk.tsx";
 import { Catalog } from "./catalog.tsx";
 import { FinancialDesk } from "./finance.tsx";
 import { Inbox } from "./inbox.tsx";
@@ -46,6 +48,8 @@ const labels = {
   "subscription.edit": ["Edit subscription", "Aboneliği düzenle"],
   "plan.edit": ["Edit plan", "Planı düzenle"],
   suspension: ["Suspend account", "Hesabı askıya al"],
+  "campaign.edit": ["Edit campaign", "Kampanyayı düzenle"],
+  "campaign.publish": ["Publish campaigns", "Kampanyaları yayınla"],
   "campaign.expense": ["Record campaign expense", "Kampanya gideri gir"],
   report: ["Read reports", "Raporları görüntüle"],
 };
@@ -265,12 +269,15 @@ type ConsoleProps = Readonly<{
   clearStatus: () => void;
 }>;
 type PendingInbox = Readonly<{
+  pendingCampaign: CampaignAction | undefined;
+  setCampaign: (value: CampaignAction | undefined) => void;
   retry: InboxAction | undefined;
   setRetry: (action: InboxAction | undefined) => void;
 }>;
 function StaffSession(props: ConsoleProps) {
   const decisions = useDecisions();
   const { user, tr } = props;
+  const [pendingCampaign, setCampaign] = useState<CampaignAction>();
   const [retry, setRetry] = useState<InboxAction>();
   const [acknowledged, setAcknowledged] = useState(user.revision);
   const permitted = retry && user.queue?.some((q) => q.resource === retry.resource);
@@ -296,6 +303,8 @@ function StaffSession(props: ConsoleProps) {
       <Console
         key={user.revision}
         {...props}
+        pendingCampaign={pendingCampaign}
+        setCampaign={setCampaign}
         decisions={decisions}
         retry={permitted ? retry : undefined}
         setRetry={setRetry}
@@ -313,6 +322,8 @@ function Console({
   decisions,
   retry,
   setRetry,
+  pendingCampaign,
+  setCampaign,
 }: ConsoleProps & PendingInbox & Readonly<{ decisions: ReturnType<typeof useDecisions> }>) {
   const [changes, setChanges] = useState(0);
   const [reviewVersion, setReviewVersion] = useState(0);
@@ -396,6 +407,16 @@ function Console({
         busy={busy}
         refresh={update}
         why={reason.safeParse(why).data}
+      />
+      <CampaignDesk
+        key={why}
+        user={user}
+        busy={busy}
+        tr={tr}
+        why={reason.safeParse(why).data}
+        refresh={refresh}
+        pending={pendingCampaign}
+        remember={setCampaign}
       />
       <Operations
         key={`reports-${why}-${changes}`}
@@ -607,7 +628,7 @@ export function Admin() {
   const tr = lang === "tr";
   // Revocation can come from a different operator on a different device.
   // Revalidate quietly while a delegated support grant is in use.
-  const delegated = user && !user.owner && !!user.queue?.length;
+  const delegated = user && !user.owner && (!!user.queue?.length || !!user.campaignResource);
   useEffect(() => {
     if (!delegated) return;
     const timer = window.setInterval(() => {

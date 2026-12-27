@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireThat, time } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
+import { issue } from "./campaigns.ts";
 import { above } from "./policy.ts";
 import { type Context, closeOrder, type Order, save } from "./store.ts";
 import { activated, canPost } from "./subscriptions.ts";
@@ -147,6 +148,7 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   }
   await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},capture_serial=${captureSerial},captured=${result === "paid" ? e.captured : null}
  where scope=${scope} and id=${q.id}`);
+  if (result === "paid" && q.benefits?.some((b) => b.kind === "grant")) await issue(ctx, q);
   if (result !== "review") {
     await finalizeOrder(ctx, r, result === "paid");
   }

@@ -85,6 +85,7 @@ export function channel(exchange: Exchange) {
 export type Channel = ReturnType<typeof channel>;
 export class RetryRead extends Denied {}
 export function product(c: Config, q: Quote) {
+  requireThat(!q.benefits, "merchant");
   const item = q.item;
   if (item.kind !== "subscription") return c.topup;
   return c.plans[item.plan][item.months === 1 ? "month" : "year"];

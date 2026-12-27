@@ -1,8 +1,15 @@
-import { type Billing, type CheckoutAction, checkoutAction } from "@portal/contracts/checkout";
+import {
+  type Billing,
+  type CheckoutAction,
+  charge,
+  checkoutAction,
+  quote,
+} from "@portal/contracts/checkout";
 import { sql } from "drizzle-orm";
 import type postgres from "postgres";
 import { z } from "zod";
 import { current, Denied, requireThat } from "../ledger/model.ts";
+import { captureCampaign, hold, optIn, redeem, select } from "./campaigns.ts";
 import { exception, release, staffFinance } from "./finance.ts";
 import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
 import {
@@ -68,9 +75,15 @@ async function preparePurchase(
     requireThat(!filing(s) && !lifecycle(book, s, now).retryUntil, "pending");
 
   if (op.kind === "preview") {
-    s.preview = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
+    const next = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
     if (!ctx.merchant && op.item.kind === "subscription")
-      s.preview.cycle = { kind: "start", version: "lifecycle-1" };
+      next.cycle = { kind: "start", version: "lifecycle-1" };
+    if (op.codes) {
+      requireThat(!ctx.merchant && op.item.kind === "subscription", "ineligible");
+      const benefits = await select(ctx, op.codes, op.item);
+      const discount = benefits.find((b) => b.kind === "discount");
+      s.preview = quote.parse({ ...next, benefits, ...charge(op.item, next.taxBps, discount) });
+    } else s.preview = next;
     return;
   }
   const q = s.preview;
@@ -85,6 +98,11 @@ async function preparePurchase(
     "stale",
   );
   reprice(ctx, q);
+  if (q.benefits) {
+    requireThat(!ctx.merchant, "ineligible");
+    // A recorded refusal must not commit a partial hold.
+    await ctx.db.transaction((db) => hold({ ...ctx, db }, q));
+  }
   return q;
 }
 
@@ -115,6 +133,13 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   }
   if (op.kind === "status") return view(ctx);
   if (op.kind === "read") return view(ctx, {}, op.before);
+  if (op.kind === "checkGrant") {
+    checkUpdate(ctx, c);
+    requireThat(!ctx.merchant, "ineligible");
+    const [grantPreview] = await select(ctx, [op.code]);
+    requireThat(grantPreview?.kind === "grant", "ineligible");
+    return view(ctx, { grantPreview });
+  }
   if (op.kind === "document") {
     const r = await find(ctx, op.order);
     requireThat(r.state === "paid" && r.captured && !r.disputed, "document");
@@ -146,6 +171,7 @@ function checkUpdate({ member, s }: Context, c: CheckoutAction) {
   requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
   const revoke =
     op.kind === "cancel" ||
+    (op.kind === "optIn" && !op.enabled) ||
     (op.kind === "recharge" && !op.rule) ||
     (op.kind === "backup" && !op.method);
   requireThat(!member.verify || revoke, "owner");
@@ -163,6 +189,7 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
   const op = c.command;
   const prior = await replay(ctx, c);
   if (prior) return prior;
+  let grant: (() => Promise<void>) | undefined;
   try {
     checkUpdate(ctx, c);
     if (op.kind === "file" || op.kind === "withdraw") {
@@ -178,6 +205,15 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
     } else if (op.kind === "preview" || op.kind === "confirm") {
       const quote = await preparePurchase(ctx, op);
       if (quote) return reserve(ctx, quote, c);
+    } else if (op.kind === "optIn" || op.kind === "redeem") {
+      requireThat(!ctx.merchant, "ineligible");
+      if (op.kind === "optIn") await optIn(ctx, op.enabled);
+      else {
+        const { inFlight, dispute } = await exposure(ctx);
+        requireThat(!inFlight && !dispute, "pending");
+        grant = await redeem(ctx, op.code, c.operation, op.expected);
+      }
+      s.preview = null;
     } else {
       s.preview = null;
       await checkMethod(ctx, op);
@@ -190,6 +226,7 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
     );
     return error;
   }
+  if (grant) await grant();
   if (ctx.merchant && op.kind === "save") {
     const method = s.methods.at(-1);
     requireThat(method);
@@ -301,6 +338,8 @@ export function checkout(
     });
   }
   return {
+    captureCampaign: (scope: string, id: string) =>
+      locked(scope, "term", null, (ctx) => captureCampaign(ctx, id)),
     comparePeriod: (scope: string, value: unknown) =>
       locked(scope, "term", null, (ctx) => compare(ctx, value), m ? "compare" : "inbox"),
     finance: m ? undefined : staffFinance(locked, clock),

@@ -48,6 +48,25 @@ function breakdown(q: Quote, tr: boolean) {
     [tr ? "Toplam" : "Total", usd(q.total, tr)],
   ] as const;
 }
+function promotions(q: Quote, tr: boolean) {
+  const discount = q.benefits?.find((x) => x.kind === "discount");
+  const grant = q.benefits?.find((x) => x.kind === "grant");
+  const lines: [string, string][] = [];
+  if (discount) {
+    lines.push([tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)]);
+    lines.push([tr ? "İlk ay indirimi" : "First-month discount", usd(-discount.cents, tr)]);
+  }
+  if (grant) {
+    const validity = tr
+      ? `Tanımlandığı andan itibaren ${grant.days} gün`
+      : `${grant.days} ${grant.days === 1 ? "day" : "days"} from issue`;
+    lines.push([
+      tr ? "Ödeme sonrası kullanım kredisi" : "Usage credit after payment",
+      `${usd(grant.cents, tr)} · ${validity}`,
+    ]);
+  }
+  return lines;
+}
 type Dialog = Readonly<{ close: () => void }>;
 export function Sheet({
   title,
@@ -134,14 +153,12 @@ export function Review({
       </div>
       <div>
         <Credit q={q} tr={tr} data={data} />
-        {breakdown(q, tr)
-          .slice(0, 2)
-          .map(([k, v]) => (
-            <div className="row between" key={k}>
-              <span>{k}</span>
-              {v}
-            </div>
-          ))}
+        {[...promotions(q, tr), ...breakdown(q, tr).slice(0, 2)].map(([k, v]) => (
+          <div className="row between" key={k}>
+            <span>{k}</span>
+            {v}
+          </div>
+        ))}
         <div className="row between sum">
           <b>{localize(tr, "Due today", "Bugün")}</b>
           <Price tr={tr} data={data} value={q.total} />
@@ -255,6 +272,7 @@ function rows({ quote: q, captured }: Issued, tr: boolean) {
           [tr ? "Aktarılan değer" : "Transfer credit", usd(-q.cycle.credit, tr)],
         ]
       : []),
+    ...promotions(q, tr),
     ...breakdown(q, tr),
   ] as const;
 }

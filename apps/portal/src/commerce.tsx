@@ -8,7 +8,15 @@ import {
   shortcuts,
 } from "@portal/contracts/checkout";
 import { notice, viewTimer } from "@portal/ui/private";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type Actions,
   type Command,
@@ -23,6 +31,7 @@ import {
 import { money } from "./limits.tsx";
 import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
+import { Promotions, type Redemption, useCodes } from "./promotions.tsx";
 import { Refund } from "./refund.tsx";
 import { Choices, Schedule, useSchedule } from "./subscription.tsx";
 import "./commerce.css";
@@ -34,6 +43,8 @@ type Props = Readonly<{
   clearLocator: () => { kind: "return" | "document"; order: string } | null | undefined;
   navigate: (id: Area) => void;
   preferences: (lang: Language, code: string) => void;
+  redemption: Redemption | undefined;
+  setRedemption: Dispatch<SetStateAction<Redemption | undefined>>;
 }>;
 function resolvedRequest(current: Billing | undefined, next: Billing) {
   const pending = current?.pendingCase;
@@ -111,13 +122,22 @@ function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
     </nav>
   );
 }
-function Plans(props: Actions & { blocked: boolean; owner: string }) {
+function Plans(
+  props: Actions & { blocked: boolean; owner: string; retry: Redemption | undefined },
+) {
   const { data, tr, blocked } = props;
   const options = useSchedule(changeKey(data));
+  const values = useCodes(data.campaigns);
+  const codesBlocked =
+    values.invalid ||
+    values.duplicate ||
+    values.incompatible ||
+    (values.codes.length > 0 && (!!props.retry || !!data.subscription));
   const [annual, setAnnual] = useState(false);
   return (
     <>
       <Schedule {...props} restricted={blocked} {...options} />
+      {data.campaigns && <Promotions {...props} values={values} campaigns={data.campaigns} />}
       <section className="panel stack">
         <div className="row between">
           <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
@@ -169,7 +189,12 @@ function Plans(props: Actions & { blocked: boolean; owner: string }) {
                 </div>
                 <Choices
                   {...props}
-                  blocked={blocked}
+                  codes={values.codes}
+                  blocked={
+                    blocked ||
+                    codesBlocked ||
+                    (values.plans.length > 0 && (annual || !values.plans.includes(plan)))
+                  }
                   item={{ kind: "subscription", plan, months: annual ? 12 : 1 }}
                   select={options.select}
                 />
@@ -241,9 +266,15 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
     </section>
   );
 }
-type Failure = "document" | "return" | "refresh" | "command" | { reason: string };
+type Failure = "document" | "return" | "refresh" | "command" | "offer" | { reason: string };
 function failureText(reason: Failure, tr: boolean) {
   if (typeof reason !== "string") return notice(reason.reason, tr ? "tr" : "en");
+  if (reason === "offer")
+    return localize(
+      tr,
+      "These codes are unavailable for this choice. Check the plan and offer terms or clear the codes to review the regular price.",
+      "Bu seçimde kodlar kullanılamıyor. Plan ve kampanya koşullarını kontrol edin veya normal fiyatı incelemek için kodları temizleyin.",
+    );
   if (reason === "return")
     return localize(
       tr,
@@ -470,7 +501,9 @@ function PlanOptions({
   navigate,
   blocked,
   ...props
-}: Actions & Pick<Props, "user" | "navigate"> & Readonly<{ blocked: boolean }>) {
+}: Actions &
+  Pick<Props, "user" | "navigate"> &
+  Readonly<{ blocked: boolean; retry: Redemption | undefined }>) {
   const { tr, data } = props;
   const unavailable = user.plan !== "Free" && !data.subscription;
   const { revision } = user;
@@ -561,7 +594,16 @@ function BillingRetry({
   ) : null;
 }
 
-export function Commerce({ user, state, area, navigate, preferences, clearLocator }: Props) {
+export function Commerce({
+  user,
+  state,
+  area,
+  navigate,
+  preferences,
+  clearLocator,
+  redemption,
+  setRedemption,
+}: Props) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
   const { scope, revision } = user;
@@ -575,31 +617,46 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   const poll = useRef(false);
   const request = useCallback(
     async (command: Command, expected: number, message = "") => {
-      const result = await refresh(
-        {
-          action: "checkout",
-          scope,
-          revision,
-          expected,
-          version: "checkout-1",
-          operation: crypto.randomUUID(),
-          command,
-        },
-        message,
-        false,
-      );
+      const base = {
+        action: "checkout",
+        scope,
+        revision,
+        expected,
+        version: "checkout-1",
+        operation: crypto.randomUUID(),
+      } as const;
+      // Preserve the operation and reviewed terms across a lost response, even after navigation.
+      const credit = command.kind === "redeem" ? (redemption ?? { ...base, command }) : undefined;
+      if (credit && !redemption) setRedemption(credit);
+      const result = await refresh(credit ?? { ...base, command }, credit ? "" : message, false);
       const parsed = billing.safeParse(result);
-      if (!parsed.success || parsed.data.scope !== scope) {
+      const creditClear = () =>
+        setRedemption((current) =>
+          current?.operation === credit?.operation ? undefined : current,
+        );
+      if (
+        !parsed.success ||
+        parsed.data.scope !== scope ||
+        (credit && parsed.data.receipt !== credit.expected + 1)
+      ) {
         const reason = workspaceError.safeParse(result).data?.error;
+        if (credit && reason && reason !== "unavailable") creditClear();
         if (command.kind === "document" || command.kind === "return") setFailure(command.kind);
         else if (command.kind === "read") setFailure("refresh");
+        else if (
+          reason &&
+          ["ineligible", "conflict", "cap"].includes(reason) &&
+          (command.kind === "checkGrant" || credit || (command.kind === "preview" && command.codes))
+        )
+          setFailure("offer");
         else if (reason && reason !== "unavailable") setFailure({ reason });
         else setFailure("command");
         return;
       }
+      if (credit) creditClear();
       return parsed.data;
     },
-    [scope, revision, refresh],
+    [scope, revision, refresh, redemption, setRedemption],
   );
   const sequence = user.usage?.sequence;
   const [invalidated, setInvalidated] = useState(false);
@@ -773,6 +830,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       setData(next);
       setChecked(command.kind === "status" && next.inFlight?.status === "pending");
       setDismissed(false);
+      if (command.kind === "redeem") state.setDone(message);
       if (command.kind === "file" && next.request?.state === "pending") {
         state.setDone(tr ? "İade talebiniz alındı." : "Refund requested.");
         close();
@@ -781,6 +839,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       if (
         command.kind === "status" ||
         command.kind === "confirm" ||
+        command.kind === "redeem" ||
         command.kind === "file" ||
         command.kind === "withdraw"
       ) {
@@ -848,7 +907,13 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       )}
       <PendingCase {...props} />
       {plans ? (
-        <PlanOptions {...props} user={user} navigate={navigate} blocked={blocked} />
+        <PlanOptions
+          {...props}
+          user={user}
+          navigate={navigate}
+          blocked={blocked}
+          retry={redemption}
+        />
       ) : (
         <>
           <div className="row between">

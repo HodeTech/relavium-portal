@@ -1,0 +1,24 @@
+.workspace .campaign-desk {
+  font-variant-numeric: tabular-nums;
+}
+.workspace .campaign-desk :is(fieldset, select, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+.campaign-desk .campaign-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  align-items: end;
+  gap: 0.8rem;
+  margin-block: 1rem;
+}
+.workspace .campaign-fields label {
+  margin: 0;
+}
+.campaign-desk .campaign-fields dd {
+  margin: 0;
+  font-weight: 650;
+}
+.campaign-desk .campaign-fields dt {
+  font-size: 0.92em;
+}

@@ -138,6 +138,7 @@ async function send(path: "account" | "staff", body: Action) {
   const input = command.data;
   if (input.action === "view") return data;
   const schema =
+    input.action === "campaign" ||
     input.action === "finance" ||
     input.action === "inbox" ||
     input.action === "manage" ||
@@ -154,6 +155,11 @@ async function send(path: "account" | "staff", body: Action) {
   const result = schema.safeParse(data);
   if (
     !result.success ||
+    (input.action === "campaign" &&
+      (!("decisionId" in result.data && "actor" in result.data && "resource" in result.data) ||
+        result.data.actor !== input.actor ||
+        result.data.resource !== input.resource ||
+        result.data.decisionId !== input.decisionId)) ||
     (input.action === "mail-summary" &&
       (!("actor" in result.data) || result.data.actor !== input.actor)) ||
     (input.action === "inbox" &&
@@ -185,6 +191,7 @@ function reportsFailure(action: Action | undefined) {
     [
       "checkout",
       "finance",
+      "campaign",
       "manage",
       "timeline",
       "activity",
@@ -346,6 +353,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
             body?.action === "mail-summary" ||
             body?.action === "inbox" ||
             body?.action === "support" ||
+            body?.action === "campaign" ||
             body?.action === "manage")
         )
           return;

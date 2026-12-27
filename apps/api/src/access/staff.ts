@@ -14,6 +14,7 @@ import { report, resolve } from "../ledger/desks.ts";
 import { Denied } from "../ledger/model.ts";
 import { catalogView, moderate } from "../publication/store.ts";
 import { admin } from "./auth.ts";
+import { campaignDesk, campaignScope, campaignUsed } from "./campaign-desk.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
 import { management } from "./management.ts";
 import { timelineView } from "./operations.ts";
@@ -219,6 +220,8 @@ export async function staff(
   if (input.action === "mail-summary") {
     return readMail(db, input, owner, actor, revision, login.session.id);
   }
+  if (input.action === "inbox" && (await campaignUsed(db, actor, input.messageId)))
+    return refuse("conflict", 409);
   if (input.action === "inbox" || input.action === "timeline")
     return staffInquiry(db, input, login.session.id, actor, revision);
   if (input.action === "view") {
@@ -246,6 +249,9 @@ export async function staff(
           accounts,
           queue: pending?.tasks,
           planResource: plans?.resource,
+          campaignResource: services.catalogDesk
+            ? await campaignScope(db, actor, owner)
+            : undefined,
           finance: services.finance
             ? list.map((x) => String(x.id)).filter((id) => services.financialResource?.(id) ?? true)
             : [],
@@ -285,7 +291,8 @@ export async function staff(
     { action: "signin" | "view" | "signout" | "timeline" | "inbox" | "mail-summary" }
   >;
   function operation(action: Mutation) {
-    if (action.action === "finance" || action.action === "manage") return action.decisionId;
+    if (action.action === "finance" || action.action === "manage" || action.action === "campaign")
+      return action.decisionId;
     if (action.action === "resolve") return action.decision;
     return action.operation;
   }
@@ -335,7 +342,9 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
       return reject("evidence");
     }
   };
-  const changeResource = async (request: Exclude<Mutation, Finance | { action: "manage" }>) => {
+  const changeResource = async (
+    request: Exclude<Mutation, Finance | { action: "manage" | "campaign" }>,
+  ) => {
     if (request.action === "resolve") {
       if (!services.ledger) return refuse();
       if (
@@ -380,6 +389,11 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
       : await db.execute(sql`select workforce.finance_recorded(${actor},${op}) as recorded,
  exists(select from workforce.finance_refusals where actor=${actor} and operation=${op}) as denied`);
     if (used?.denied || (!finance && used?.recorded)) return refuse("conflict", 409);
+    if (input.action === "campaign")
+      return services.catalogDesk
+        ? campaignDesk(db, input, actor, revision, owner, login.session.id)
+        : refuse();
+    if (await campaignUsed(db, actor, op)) return refuse("conflict", 409);
     if (input.action === "manage") {
       if (!schema?.operations) return refuse("conflict", 409);
       return management(db, input, login.session.id);

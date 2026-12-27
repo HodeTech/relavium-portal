@@ -8,6 +8,8 @@ import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
+import { campaignReportChecks } from "./campaign-report.ts";
+import { campaignSuite } from "./campaigns.ts";
 import { beforeCheckoutGuards, checkoutSuite, restoredCheckout } from "./checkout.ts";
 import { environment } from "./environment.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
@@ -798,10 +800,19 @@ try {
       "023-support-mail",
       "024-mail-evidence",
       "025-mail-summary",
+      "026-campaigns",
+      "027-campaign-report",
     ]) {
       const migration = readFileSync(`packages/database/migrations/${file}.sql`, "utf8");
       if (
-        ["020-operations", "021-management", "024-mail-evidence", "025-mail-summary"].includes(file)
+        [
+          "020-operations",
+          "021-management",
+          "024-mail-evidence",
+          "025-mail-summary",
+          "026-campaigns",
+          "027-campaign-report",
+        ].includes(file)
       ) {
         // Simulate a custodian with table privileges but without BYPASSRLS.
         await assert.rejects(
@@ -826,6 +837,8 @@ try {
     await subscriptions({ root, seed, connect, cache });
     await returnsSuite({ root, seed, connect, cache });
     await managementSuite({ root, seed, connect, cache });
+    await campaignSuite({ root, seed, connect, cache });
+    await campaignReportChecks({ root, seed, connect, cache });
     await supportSuite({ root, seed, connect, cache });
     await mailSuite({ root, seed, connect, cache });
     await summaryChecks({ root, connect });

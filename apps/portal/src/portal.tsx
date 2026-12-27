@@ -11,6 +11,7 @@ import { Devices, Warning } from "./devices.tsx";
 import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
 import { Guide, Info, Usage } from "./pages.tsx";
+import type { Redemption } from "./promotions.tsx";
 import { Support } from "./support.tsx";
 import "./customer.css";
 
@@ -81,6 +82,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const areaTitle = (id: Area) => titles[id][tr ? 1 : 0];
   const scope = user?.scope;
   const [support, setSupport] = useState<SupportAction>();
+  const [redemption, setRedemption] = useState<Redemption>();
   const [link, setLink] = useState(() => location.hash);
   // A receipt hash changes the Commerce key. Hand it to the billing mount once.
   const receipt = useRef<{ kind: "return" | "document"; order: string } | null>(null);
@@ -101,11 +103,12 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     return order;
   }, [link]);
   const prior = useRef(scope);
-  const retainSupport = state.recovering && user === undefined && !!support;
+  const retainRequest = state.recovering && user === undefined && !!(support || redemption);
   useLayoutEffect(() => {
-    if (retainSupport) return;
+    if (retainRequest) return;
     if (prior.current !== scope) {
       setSupport(undefined);
+      setRedemption(undefined);
       receipt.current = null;
       setPage(undefined);
       if (prior.current && link) {
@@ -114,7 +117,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       }
     }
     prior.current = scope;
-  }, [scope, link, retainSupport]);
+  }, [scope, link, retainRequest]);
   useLayoutEffect(() => {
     const button = menuButton.current;
     if (!button || !scope || checking) return;
@@ -339,7 +342,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   <button
                     data-retry
                     type="button"
-                    onClick={() => (retainSupport ? void refresh() : location.reload())}
+                    onClick={() => (retainRequest ? void refresh() : location.reload())}
                   >
                     {localize(tr, "Check status", "Durumu kontrol et")}
                   </button>
@@ -382,6 +385,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       clearLocator={clearReceipt}
                       navigate={navigate}
                       preferences={preferences}
+                      redemption={redemption?.scope === user.scope ? redemption : undefined}
+                      setRedemption={setRedemption}
                     />
                   )}
                   {area === "setup" && (

@@ -66,6 +66,7 @@ export function upgrade(ctx: Context, item: Subscription): Quote {
       version: "lifecycle-1",
       source: c.order,
       prior: c.item,
+      ...(c.discount ? { priorDiscount: c.discount } : {}),
       end,
       basis,
       credit,
@@ -97,6 +98,7 @@ export function reprice(ctx: Context, q: Quote) {
       fresh.cycle.source === q.cycle.source &&
       fresh.cycle.end === q.cycle.end &&
       fresh.cycle.credit === q.cycle.credit &&
+      fresh.cycle.basis.value === q.cycle.basis.value &&
       fresh.cycle.basis.usage === q.cycle.basis.usage &&
       fresh.cycle.basis.future === q.cycle.basis.future,
     "stale",
@@ -175,7 +177,9 @@ export function activated(ctx: Context, r: Order) {
         ? q.taxBps
         : null,
     epoch: ctx.member.epoch,
-    value: charge(q.item, 0).principal,
+    // Only the first paid service period carries the actual acquisition discount.
+    value: q.cycle.kind === "change" ? charge(q.item, 0).principal : q.principal,
+    discount: q.benefits?.find((b) => b.kind === "discount"),
     eligible: q.cycle.kind !== "change",
     reminders: [],
   };

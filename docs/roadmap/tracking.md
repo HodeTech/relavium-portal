@@ -177,11 +177,11 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P09-01 Define campaign terms](p09-campaigns.md#p09-01-define-campaign-terms) | P02-05, P06-04, P04-02 | Planned | — |
-| [P09-02 Target and distribute codes](p09-campaigns.md#p09-02-target-and-distribute-codes) | P09-01 | Planned | — |
-| [P09-03 Redeem atomically](p09-campaigns.md#p09-03-redeem-atomically) | P09-02, P06-03 | Planned | — |
-| [P09-04 Apply credits at the correct rate](p09-campaigns.md#p09-04-apply-credits-at-the-correct-rate) | P09-03, P07-06, P04-05 | Planned | — |
-| [P09-05 Warn and report contribution](p09-campaigns.md#p09-05-warn-and-report-contribution) | P09-04, P08-03 | Planned | — |
+| [P09-01 Define campaign terms](p09-campaigns.md#p09-01-define-campaign-terms) | P02-05, P06-04, P04-02 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
+| [P09-02 Target and distribute codes](p09-campaigns.md#p09-02-target-and-distribute-codes) | P09-01 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
+| [P09-03 Redeem atomically](p09-campaigns.md#p09-03-redeem-atomically) | P09-02, P06-03 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
+| [P09-04 Apply credits at the correct rate](p09-campaigns.md#p09-04-apply-credits-at-the-correct-rate) | P09-03, P07-06, P04-05 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
+| [P09-05 Warn and report contribution](p09-campaigns.md#p09-05-warn-and-report-contribution) | P09-04, P08-03 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
 
 ## P10
 

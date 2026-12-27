@@ -14,6 +14,7 @@ export const preference = z.discriminatedUnion("control", [
     (x) => !x.enabled || !!x.monthlyUSD,
   ),
 ]);
+export const prices = { One: 1000, Plus: 2000, Pro: 5000, Ultra: 10000, Max: 20000 } as const;
 export const planName = z.enum(["Free", "One", "Plus", "Pro", "Ultra", "Max"]);
 const threshold = z.union([z.literal(80), z.literal(100)]);
 function notice(used: number) {

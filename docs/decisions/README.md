@@ -27,6 +27,7 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0019 | [Start with Dodo Payments and retain the original merchant](0019-merchant-boundary.md) | Accepted · direction and isolated P06 only |
 | Portal ADR-0020 | [Preserve paid value across the private subscription lifecycle](0020-isolated-lifecycle.md) | Accepted · isolated P07 only |
 | Portal ADR-0021 | [Read personal history and operate the isolated pilot](0021-isolated-operations.md) | Accepted · isolated P08 only |
+| Portal ADR-0022 | [Keep campaign promises with the private purchase](0022-isolated-campaigns.md) | Accepted · isolated P09 only |
 
 ## Approved product amendments
 
@@ -45,7 +46,7 @@ On 2026-12-25 the product owner directed Portal to start with Dodo Payments and 
 | P01 | Deployment runtime, durable storage, identity, real environment isolation, retention and supported client versions beyond the private pins | [Technology evaluation](../tech-stack.md) and consumer examples |
 | P03 and P10 | Delivery protocol, safe refresh timing, actual Free models, recommended offers, access and recovery targets | Joint revisions, measurement and rollout record |
 | P01 and P10 with UptimeFinch | Readiness criteria, signal contract, public labels, coverage, thresholds, outage fallback and cost allocation | [Integration checks](../roadmap/verification.md#uptimefinch-acceptance) |
-| P08 and P09 | Grandfathering, price notification dates and first-renewal denominator | Reviewed policy and before/after customer examples |
+| P08 and P09 | Grandfathering, price notification dates and commercial confirmation of the [private first-renewal denominator](0022-isolated-campaigns.md) | Reviewed policy and before/after customer examples |
 | P11–P13 | Seat changes below minimum, contract specifics, SLA credit basis and optional integrations | Commercial decisions in the appropriate later scope |
 
 Use [the ADR template](../templates/decision.md). Pick the next unused number from the current tree. Record a scoped amendment, replacement or rejection with the decision maker and date. Keep earlier outcomes traceable.
