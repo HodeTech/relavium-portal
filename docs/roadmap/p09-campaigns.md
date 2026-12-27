@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p09) · [Verification](verification.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p09) · [Scenarios 36–48](verification.md#campaigns-and-credit) · [Isolated input review](p08-evidence.md#p09-input-review)
 
 Both monthly acquisition discounts and promotional usage credits are pilot features. Their cost, grant lifetime and eligibility must stay independent from ordinary purchases.
 

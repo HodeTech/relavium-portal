@@ -17,6 +17,8 @@ inference with local execution.
 | [P04 checks](roadmap/p04-evidence.md#pr-4-merge-verification) | Verify the merged [usage ledger](roadmap/p04-usage-ledger.md), replay [personal usage and funding](reference/usage-ledger.md) and review [remaining financial and safety evidence](roadmap/tracking.md#p04). |
 | [P05 checks](roadmap/p05-evidence.md#pr-5-merge-verification) | Reproduce the merged [private gateway](reference/inference.md#private-gateway-profile), review cost comparisons and check the [installed client dependency](roadmap/p05-evidence.md#client-handoff). |
 | [P06 checks](roadmap/p06-evidence.md#pr-6-merge-verification) | Verify merged [private checkout](roadmap/p06-checkout.md), the [Dodo rehearsal](reference/dodo-payments.md) and [remaining merchant checks](runbooks/merchant-qualification.md). |
+| [P07 checks](roadmap/p07-evidence.md#pr-8-merge-verification) | Trace subscription changes, refunds, adjustments and [connected acceptance](roadmap/p07-evidence.md#connected-acceptance). |
+| [P08 checks](roadmap/p08-evidence.md#pr-9-merge-verification) | Review customer and staff operations, support, [HodeConnect M4f](roadmap/hodeconnect-delivery.md#m4f-delivery-matrix) and the [inputs for campaigns](roadmap/p08-evidence.md#p09-input-review). |
 | [Technology evaluation](tech-stack.md) | Compare candidates and required evidence before adoption. |
 | [Decision records](decisions/README.md) | Separate accepted boundaries, pending choices and product amendments. |
 | [Reference contracts](reference/README.md) | Locate authority, rules, state transitions, units and errors. |

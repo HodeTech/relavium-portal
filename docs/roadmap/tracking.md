@@ -57,7 +57,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Accepted | Codex · 2026-12-19 · [2026-12-20 isolated acceptance](p01-evidence.md#isolated-foundation-acceptance) |
 | [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | In progress | Codex · 2026-12-19 · [Offline client comparison complete](p01-evidence.md#relavium-account-reader) · [Relavium · confirm the shipped pairing](handoffs.md#resume-after-the-relavium-mvp) · [P02 input](p02-evidence.md#inputs) |
 | [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | In progress | Codex · 2026-12-19 · [Cold restore and scoped payment replay](p01-evidence.md#isolated-foundation-follow-up) · [Portal · review and retest after P01-03](handoffs.md#resume-after-the-relavium-mvp) · [P02 input](p02-evidence.md#inputs) |
-| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [Earlier CX33 probe](p01-evidence.md#helsinki-receiver-and-owner-probe) · [Current visibility blocks dispatch](p07-evidence.md#pr-8-merge-verification) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
+| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [Earlier CX33 probe](p01-evidence.md#helsinki-receiver-and-owner-probe) · [Current visibility blocks dispatch](p08-evidence.md#pr-9-merge-verification) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
 | [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | In progress | Codex · 2026-12-19 · [Isolated schedule, shutdown and traffic groups](p01-evidence.md#isolated-foundation-follow-up) · [Portal · qualify safeguards after P01-04 and P01-05](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
 
 ## P02
@@ -160,20 +160,20 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Customer experience, operations and support](p08-operations.md)** · 6 tasks
 
-**Codex · 2026-12-27 · [isolated P08](../decisions/0021-isolated-operations.md).** [Implementation and two review rounds](p08-evidence.md) on development. Full acceptance remains open.
+**Isolated implementation complete · 6 of 6 · 2026-12-28.** Codex started the [isolated work](../decisions/0021-isolated-operations.md) on 2026-12-27. [PR 9](https://github.com/HodeTech/relavium-portal/pull/9) merged P08-01 through P08-06 and the HodeConnect M4f changes into Master at `53ff9e2`. See the [merge verification](p08-evidence.md#pr-9-merge-verification). Full acceptance requires the direct inputs, the checks below and the [phase exit](p08-operations.md#phase-exit).
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P08-01 Complete the customer dashboard](p08-operations.md#p08-01-complete-the-customer-dashboard) | P02-02, P04-06, P06-04, P06-06, R5-11 | In progress | [Portal checks](p08-evidence.md#customer-history) · Relavium to supply R5-11 output. |
-| [P08-02 Explain historical usage](p08-operations.md#p08-02-explain-historical-usage) | P08-01, P05-06, P05-07 | In progress | [Portal checks](p08-evidence.md#customer-history) · Compare with P05-07 and R5-11. |
-| [P08-03 Build operational views](p08-operations.md#p08-03-build-operational-views) | P02-05, P03-06, P07-07 | In progress | [Portal checks](p08-evidence.md#staff-operations) · Portal operations must verify reports with the accepted staff, model and financial readers. |
-| [P08-04 Unify customer support](p08-operations.md#p08-04-unify-customer-support) | P02-05, P06-07, P07-04, P08-02 | In progress | [Portal checks](p08-evidence.md#support-and-language) · HodeConnect inbound contract and P08-02 pending. |
-| [P08-05 Validate language, accessibility and privacy](p08-operations.md#p08-05-validate-language-accessibility-and-privacy) | P08-03, P08-04, P08-06 | In progress | [Portal checks](p08-evidence.md#support-and-language) · Repeat integrated P08 journeys at P10-04. |
-| [P08-06 Manage plans and customer changes](p08-operations.md#p08-06-manage-plans-and-customer-changes) | P08-03, P07-02 | In progress | [Portal checks](p08-evidence.md#staff-operations) · Billing must verify effective terms, notice delivery and consent with the integrated checkout and limits readers. |
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P08-01 Complete the customer dashboard](p08-operations.md#p08-01-complete-the-customer-dashboard) | P02-02, P04-06, P06-04, P06-06, R5-11 | In progress | [Complete](p08-evidence.md#customer-history) | Relavium and Portal · compare the same account, term, limits, warnings and reset times with R5-11. |
+| [P08-02 Explain historical usage](p08-operations.md#p08-02-explain-historical-usage) | P08-01, P05-06, P05-07 | In progress | [Complete](p08-evidence.md#customer-history) | Portal and Relavium · reconcile request details and corrections with the P05-07 first run and P05-06 costs. |
+| [P08-03 Build operational views](p08-operations.md#p08-03-build-operational-views) | P02-05, P03-06, P07-07 | In progress | [Complete](p08-evidence.md#staff-operations) | Portal operations · verify historical amounts, grants and diagnostics with the accepted staff, model and financial readers. |
+| [P08-04 Unify customer support](p08-operations.md#p08-04-unify-customer-support) | P02-05, P06-07, P07-04, P08-02 | In progress | [Complete](p08-evidence.md#support-and-language) | HodeConnect and Portal · qualify inbound threads and scoped replies, then verify the same refund case from both entry points. |
+| [P08-05 Validate language, accessibility and privacy](p08-operations.md#p08-05-validate-language-accessibility-and-privacy) | P08-03, P08-04, P08-06 | In progress | [Complete](p08-evidence.md#support-and-language) | Portal QA · complete the bilingual staff, checkout and accessibility checks and repeat with integrated status at P10-04. |
+| [P08-06 Manage plans and customer changes](p08-operations.md#p08-06-manage-plans-and-customer-changes) | P08-03, P07-02 | In progress | [Complete](p08-evidence.md#staff-operations) | Billing and Portal · verify approved terms, notices, paid rights and renewal consent against checkout and usage limits. |
 
 ## P09
 
-**[Promotions and contribution reporting](p09-campaigns.md)** · 5 tasks
+**[Promotions and contribution reporting](p09-campaigns.md)** · 5 tasks · [Isolated input review](p08-evidence.md#p09-input-review)
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
