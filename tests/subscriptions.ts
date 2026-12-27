@@ -326,11 +326,16 @@ async function cancelledRenewal(l: Lab, { root }: Setup) {
     await root`drop function checkout.stop_renewal() cascade`;
   }
   assert.equal(rail.sent.size, 1);
+  const [unsent] =
+    await root`select id from checkout.orders where scope=${scope} and state='pending'`;
+  assert(unsent);
   l.advance(300000);
   const sent = await service.renew(scope);
   assert(sent);
   rail.event(sent, "cancelled", l.clock());
   assert.equal(await service.poll(scope, sent), "cancelled");
+  assert.equal(await service.notice(scope, `${scope}/${unsent.id}`), undefined);
+  assert.equal((await service.notice(scope, `${scope}/${sent}`))?.purpose, "renewal-failed");
   assert.equal(await service.renew(scope), undefined);
   l.advance(day - 1000);
   assert.equal(await service.renew(scope), undefined);

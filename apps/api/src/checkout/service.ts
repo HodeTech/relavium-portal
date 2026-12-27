@@ -430,7 +430,9 @@ export function checkout(
           const r = await find(ctx, id);
           const failure =
             (r.quote.item.kind === "automatic" && ["declined", "cancelled"].includes(r.state)) ||
-            (r.quote.cycle?.kind === "renewal" && r.state === "declined");
+            (r.quote.cycle?.kind === "renewal" &&
+              r.serial > 0 &&
+              ["declined", "cancelled"].includes(r.state));
           if (!r.disputed && (r.state === "paid" || failure))
             return orderNotice(ctx, id, r.state, r.quote.item.kind);
         },
