@@ -307,6 +307,16 @@ async function devices(setup: Setup) {
   }
 }
 export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" | "root">) {
+  const streams = await root`select family from mail.stream where phase='scan' and generation>1
+    and fault='restore' and cursor_token is null and last_page is null and retry=0 order by family`;
+  assert.deepEqual(
+    streams.map((row) => row.family),
+    ["billing", "device", "identity"],
+  );
+  const stale = await root`select from mail.job where lease is not null or until_ms<>0
+    or current_view is not null or scan<>(message is not null or attempts>0)
+    or (family='identity' and (not stop or sealed is not null))`;
+  assert.equal(stale.length, 0);
   const db = connect("p_mail_identity");
   const now = Date.now() + 1000;
   const clock = () => now;

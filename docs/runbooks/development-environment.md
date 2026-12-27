@@ -51,7 +51,7 @@ Use `sh tools/client-baseline.sh ../Relavium prior-hosts` and then `sh tools/cli
 
 ## HodeConnect paired rehearsal
 
-Use a clean sibling checkout at the exact [producer revision](../roadmap/hodeconnect-delivery.md#identity-and-ownership), its cached dependencies and local Docker with the producer's pinned PostgreSQL image. Use an OpenSSL-backed Python 3 first on PATH. The client requires a functioning local TLS stack. Preserve certificate verification. After checking isolation, run from Portal.
+Use a clean sibling checkout at the exact [producer revision](../roadmap/hodeconnect-delivery.md#identity-and-ownership), its cached dependencies and local Docker with the producer's pinned PostgreSQL image. The launcher requires the literal argument `../HodeConnect` and verifies that the sibling is a physical Git root using `/usr/bin/git`. Use an OpenSSL-backed Python 3 first on PATH. The client requires a functioning local TLS stack. Preserve certificate verification. After checking isolation, run from Portal.
 
 ```sh
 (cd ../HodeConnect && pnpm test:integration)

@@ -18,7 +18,7 @@ const inputs = [
   "pnpm-workspace.yaml",
   ":!docs/analysis/private",
 ];
-function git(cwd, ...args) {
+export function git(cwd, ...args) {
   return execFileSync("/usr/bin/git", ["--no-optional-locks", "--no-replace-objects", ...args], {
     cwd,
     encoding: "utf8",
