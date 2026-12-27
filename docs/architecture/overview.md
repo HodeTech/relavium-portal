@@ -11,7 +11,7 @@ flowchart LR
     GW -->|Permitted call| Upstream["Approved deployment"]
     API --> MoR["Merchant"]
     Records --> Worker["Internal delivery and reconciliation"]
-    Worker -.->|Approved email intents| Mail["HodeMail"]
+    Worker -.->|Approved email intents| Mail["HodeConnect"]
     Mail -.->|Delivery records and future inbound handoff| Worker
     Catalog["Official Catalog input"] --> API
     API --> Public["Public projection"]
@@ -21,7 +21,7 @@ flowchart LR
 
 The customer application and the staff application use different privileges. They meet at the account service. The gateway authenticates the selected owner, waits for capacity and obtains spend authority for a single call. Only that service uses upstream credentials. The [domain map](../analysis/private/product-decisions.md#deployment-and-architecture-context) and [service decision](../decisions/0001-service-boundaries.md) keep local execution independent.
 
-Dashed [HodeMail](../reference/hodemail.md) paths show planned integration. Workers submit scoped intents and pull delivery events. Inbound support requires a separate contract. The private build captures local examples only.
+Dashed [HodeConnect](../reference/hodeconnect.md) paths show planned integration. Workers submit scoped intents and pull delivery events. Inbound support requires a separate contract. The private build supports local capture and a [synthetic REST v2 rehearsal](../roadmap/hodeconnect-delivery.md).
 
 ## Failure boundaries
 

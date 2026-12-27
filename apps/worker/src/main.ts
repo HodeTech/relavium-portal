@@ -157,3 +157,6 @@ export function scheduleObservations(
 ) {
   return schedule(worker(input).observations(clock, sink), options);
 }
+
+export { scheduleMail } from "./mail.ts";
+export { scheduleSubscriptions } from "./subscriptions.ts";

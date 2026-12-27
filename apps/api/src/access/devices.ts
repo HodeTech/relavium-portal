@@ -261,9 +261,8 @@ export async function deliverNotices(services: LocalServices) {
       const events =
         await db`select n.id,n.connected,c.device,c.label,m.language,p.email from identity.notice n
  join identity.connection c on n.device=c.device join identity.member m using(principal) join identity.principal p on p.id=m.principal
- where m.active and not n.delivered and not n.suppressed
- and (n.connected or not exists (select from identity.notice first_notice
-  where first_notice.device=n.device and first_notice.connected and not first_notice.delivered and not first_notice.suppressed))
+ where m.active and not n.via_v2 and not n.delivered and not n.suppressed
+ and (n.connected or mail.in_order(n.id::text))
  order by n.connected desc,n.id limit 100 for update of m,n skip locked`;
       if (!events.length) break;
       for (const row of events) {

@@ -135,6 +135,13 @@ export const workspaceError = z.strictObject({
     "recent",
     "throttled",
     "pending-work",
+    "stale",
+    "pending",
+    "recipient",
+    "ineligible",
+    "cap",
+    "method",
+    "operation",
   ]),
 });
 const signedIn = z.strictObject({ signedIn: z.literal(true) });

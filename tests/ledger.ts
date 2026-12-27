@@ -17,6 +17,7 @@ import {
   grant,
   purchase,
   request,
+  seedMember,
   settle,
   target,
   term,
@@ -25,9 +26,12 @@ import { mirror } from "./fixtures/mirror.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { directory } from "./fixtures/staff.ts";
 import { gatewaySuite, paidCapacity, restoredGateway } from "./gateway.ts";
+import { afterMailRestore, mailSuite } from "./hodeconnect.ts";
 import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
+import { returnsSuite } from "./returns.ts";
+import { subscriptions } from "./subscriptions.ts";
 
 const { socket } = environment();
 const redis = process.argv.slice(3).find((x) => x !== "--portfolio");
@@ -66,24 +70,7 @@ async function requiresGatewayReader() {
   ) as required`;
   return row?.required;
 }
-async function seed(person: string) {
-  const email = `${person}@example.invalid`;
-  await root`insert into identity.principal values(${person},${email},'test',null,true,now(),now())`;
-  const [row] =
-    await root`insert into identity.member(principal,language) values(${person},'en') returning scope`;
-  assert.ok(row);
-  for (const id of [person, `${person}-other`]) {
-    await root`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values(${id},${person},${id},now()+interval '1 hour',now(),now())`;
-    await root`insert into identity.connection(principal,label,challenge,proof,session_id) values(${person},'sample',gen_random_uuid(),gen_random_uuid()::text::bytea,${id})`;
-  }
-  for (const purpose of ["gateway", "account", "receipts", "correct", "worker"]) {
-    const login = `${person}_${purpose}`,
-      role = `p_${purpose}`;
-    await root`create role ${root(login)} login in role ${root(role)}`;
-    await root`insert into pilot.authority(principal,scope,purpose) values(${login},${row.scope},${role})`;
-  }
-  return String(row.scope);
-}
+const seed = (person: string) => seedMember(root, person);
 async function devices(person: string) {
   const [first, next] =
     await root`select device from identity.connection where principal=${person} order by session_id`;
@@ -748,10 +735,23 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/016-checkout-guards.sql", "utf8"))
       .simple();
+    await root
+      .unsafe(readFileSync("packages/database/migrations/017-subscriptions.sql", "utf8"))
+      .simple();
+    await root
+      .unsafe(readFileSync("packages/database/migrations/018-finance.sql", "utf8"))
+      .simple();
+    await root
+      .unsafe(readFileSync("packages/database/migrations/019-hodeconnect.sql", "utf8"))
+      .simple();
+    // Read the old fixture only after expanding all dependencies of the new reader.
     await checkUpgrade();
     await paidCapacity(gateway);
     await gateway.disconnect();
     await checkoutSuite({ root, seed, connect, cache });
+    await subscriptions({ root, seed, connect, cache });
+    await returnsSuite({ root, seed, connect, cache });
+    await mailSuite({ root, seed, connect, cache });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {
@@ -762,6 +762,7 @@ try {
     now = previousTime;
     await staffReview();
     await restoredCheckout({ root, connect });
+    await afterMailRestore({ root, connect });
   }
   console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");
 } finally {

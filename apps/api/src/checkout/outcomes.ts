@@ -1,10 +1,11 @@
 import { quote } from "@portal/contracts/checkout";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { current, requireThat, time } from "../ledger/model.ts";
+import { requireThat, time } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
-import { above, ready } from "./policy.ts";
-import { type Context, type Order, save } from "./store.ts";
+import { above } from "./policy.ts";
+import { type Context, closeOrder, type Order, save } from "./store.ts";
+import { activated, canPost } from "./subscriptions.ts";
 
 const intent = z.strictObject({
   environment: z.literal("private"),
@@ -41,6 +42,11 @@ export const outcome = z
   .refine((x) => (x.state === "paid") === (x.captured !== null));
 export type Outcome = z.infer<typeof outcome>;
 
+function termStart(ctx: Context, { quote }: Order, captured: number) {
+  if (quote.cycle?.kind === "renewal") return { anchor: captured, renewalOf: ctx.s.contract?.term };
+  if (quote.cycle?.kind === "change") return { anchor: captured, upgradeOf: quote.term };
+  return { anchor: ctx.now };
+}
 async function post(ctx: Context, r: Order, captured: number) {
   const { scope, db, history, actor, now } = ctx;
   const { item, principal, id } = r.quote;
@@ -50,7 +56,7 @@ async function post(ctx: Context, r: Order, captured: number) {
       ? {
           type: "term",
           term: key,
-          anchor: now,
+          ...termStart(ctx, r, captured),
           plan: item.plan,
           months: item.months,
           calendar: "utc-clamp-fixture",
@@ -66,6 +72,7 @@ async function post(ctx: Context, r: Order, captured: number) {
           issued: captured,
         };
   requireThat(await append(db, scope, history, { actor }, key, input, now));
+  activated(ctx, r);
 }
 async function recordEvidence(ctx: Context, r: Order, e: Outcome) {
   const { scope, db, now } = ctx;
@@ -105,9 +112,9 @@ export async function applyOutcome(ctx: Context, r: Order, raw: unknown) {
       ? r.state !== e.state || r.captured !== e.captured
       : r.capture_serial !== null && e.serial >= r.capture_serial && r.observed !== e.captured);
   if (r.disputed || collision || conflictingFinal) {
-    if (!r.disputed)
+    if (collision || conflictingFinal)
       await db.execute(
-        sql`update checkout.orders set disputed=true where scope=${scope} and id=${q.id}`,
+        sql`update checkout.orders set disputed=true where scope=${scope} and id=${q.id} and not disputed`,
       );
     return "review";
   }
@@ -128,9 +135,7 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   } = ctx;
   const q = r.quote;
   const blocked =
-    e.state === "paid" &&
-    q.item.kind === "subscription" &&
-    (!ready(book, now, q.item) || current(book).id !== q.term);
+    e.state === "paid" && q.item.kind === "subscription" && !canPost(ctx, r, e.captured ?? now);
   const serial = Math.max(r.serial, e.serial);
   const observed = r.observed ?? e.captured;
   const captureSerial = r.capture_serial ?? (e.captured === null ? null : e.serial);
@@ -143,41 +148,60 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},capture_serial=${captureSerial},captured=${result === "paid" ? e.captured : null}
  where scope=${scope} and id=${q.id}`);
   if (result !== "review") {
-    if (s.reservedCrossing === q.id) s.reservedCrossing = null;
-    if (result === "paid" || q.item.kind === "automatic")
-      await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${q.id})`);
-    s.preview = null;
-    await save(ctx);
+    await finalizeOrder(ctx, r, result === "paid");
   }
   return result;
+}
+
+async function finalizeOrder(ctx: Context, { quote: q }: Order, paid: boolean) {
+  const { scope, db, s, now } = ctx;
+  await closeOrder(ctx, q.id);
+  if (s.mandate?.order === q.id) s.mandate = null;
+  if (s.reservedCrossing === q.id) s.reservedCrossing = null;
+  if (paid || q.item.kind === "automatic" || q.cycle?.kind === "renewal")
+    await db.execute(
+      sql`insert into checkout.notices(scope,id,created_ms) values(${scope},${q.id},${now})`,
+    );
+  s.preview = null;
+  await save(ctx);
 }
 
 export type Notice = {
   key: string;
   recipient: string;
   language: "en" | "tr";
-  purpose: "receipt" | "recharge-paid" | "recharge-failed";
+  purpose: "receipt" | "recharge-paid" | "recharge-failed" | "renewal-failed" | "renewal-reminder";
+  renewal?: { plan: string; date: number; totalUSD: number };
   link: string;
 };
+export function orderNotice(
+  { scope, member }: Context,
+  id: string,
+  state: unknown,
+  kind: unknown,
+): Notice {
+  const paid = state === "paid";
+  const regular = paid ? "receipt" : "renewal-failed";
+  const recharge = paid ? "recharge-paid" : "recharge-failed";
+  return {
+    key: `${scope}/${id}`,
+    recipient: scope,
+    language: member.language,
+    purpose: kind === "automatic" ? recharge : regular,
+    link: paid
+      ? `https://portal.invalid/account#receipt=${id}`
+      : "https://portal.invalid/account#billing",
+  };
+}
 export async function deliver(ctx: Context, capture: (notice: Notice) => void) {
   const { db, scope, member } = ctx;
   if (member.verify) return 0;
   const rows =
     await db.execute(sql`select n.id,o.state,o.quote#>>'{item,kind}' as kind from checkout.notices n join checkout.orders o using(scope,id)
- where n.scope=${scope} and not n.delivered and not o.disputed order by o.sequence limit 12`);
+ where n.scope=${scope} and not n.via_v2 and not n.delivered and not o.disputed and not checkout.contested(o.scope,o.id) order by o.sequence limit 12`);
   for (const r of rows) {
     const id = z.uuid().parse(r.id);
-    const paid = r.state === "paid";
-    const recharge = paid ? "recharge-paid" : "recharge-failed";
-    capture({
-      key: `${scope}/${id}`,
-      recipient: scope,
-      language: member.language,
-      purpose: r.kind === "automatic" ? recharge : "receipt",
-      link: paid
-        ? `https://portal.invalid/account#receipt=${id}`
-        : "https://portal.invalid/account#billing",
-    });
+    capture(orderNotice(ctx, id, r.state, r.kind));
     await db.execute(
       sql`update checkout.notices set delivered=true where scope=${scope} and id=${id}`,
     );
@@ -198,15 +222,19 @@ const statement = z.strictObject({
 });
 export function reconcile(ctx: Context, r: Order, raw: unknown) {
   const x = statement.parse(raw);
-  const refunded = !!ctx.history.book.lots.get(`paid-${r.quote.id}`)?.refunded;
+  const c = ctx.s.claims[r.quote.id];
+  if (c && ["submitted", "approved", "failed", "pending", "filed"].includes(c.state)) return false;
+  let refund = 0;
+  if (c?.state === "posted") refund = c.amount;
+  else if (!c && ctx.history.book.lots.get(`paid-${r.quote.id}`)?.refunded) refund = x.gross;
   return (
     !r.disputed &&
     r.state === "paid" &&
     x.payment === r.payment &&
     x.gross === r.quote.total &&
-    x.refunds === (refunded ? x.gross : 0) &&
+    x.refunds === refund &&
     x.chargebacks === 0 &&
-    x.transfers === 0 &&
+    x.transfers === (r.quote.cycle?.kind === "change" ? r.quote.cycle.credit : 0) &&
     x.gross - x.fees - x.refunds === x.payout
   );
 }

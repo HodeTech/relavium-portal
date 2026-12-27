@@ -100,6 +100,28 @@ await scratch("portal-inputs-", async (fixture, run) => {
       "--allow-empty",
     );
   commit();
+  // Compare the digest to an independent ordinal list, mixing tracked and new paths.
+  const capital = join(app, "Z.ts");
+  writeFileSync(capital, "Z");
+  const ordinal = createHash("sha256");
+  for (const name of [
+    ".gitignore",
+    "apps/portal/Z.ts",
+    "apps/portal/input.ts",
+    "package-lock.json",
+    "packages/contracts/src/revision.ts",
+    "pnpm-lock.yaml",
+    "tests/prior/main.ts",
+  ]) {
+    const file = join(fixture, name);
+    ordinal
+      .update(String(lstatSync(file).mode & 0o111 ? 0o755 : 0o644))
+      .update(name)
+      .update("\0")
+      .update(createHash("sha256").update(readFileSync(file)).digest());
+  }
+  assert.equal(sourceState(fixture).metadata.inputs, ordinal.digest("hex"));
+  unlinkSync(capital);
   const before = sourceState(fixture);
   assert.equal(before.metadata.contract, "pilot-42");
   const prior = process.env.GIT_DIR;

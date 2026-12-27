@@ -43,6 +43,11 @@ function openFree(b: Book, id: string, anchor: number, months: number) {
 function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, at: number) {
   if (c.type === "restore") {
     requireThat(b.paused?.term.id === c.term);
+    if (c.retire) {
+      b.paused = undefined;
+      b.lastPaid = undefined;
+      return;
+    }
     b.term = b.paused.term;
     b.term.paused += clock(b, at, b.term) - b.paused.since;
     b.paused = undefined;
@@ -60,18 +65,60 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
   if (c.type === "renew") {
     const t = current(b);
     const end = anniversary(t.anchor, t.months) + t.paused;
+    const guarded = b.guards ? t : undefined;
     requireThat(
       t.plan !== "Free" &&
         t.id === c.term &&
         at >= end &&
-        clock(b, at, b.guards ? t : undefined) === clock(b, end, b.guards ? t : undefined),
+        clock(b, at, guarded) === clock(b, end, guarded),
       "renewal",
     );
     t.months += c.months;
     b.cadence = c.months;
     return;
   }
+  if (c.upgradeOf) {
+    const prior = b.lastPaid;
+    requireThat(
+      b.individual &&
+        prior?.id === c.upgradeOf &&
+        valid(prior, c.anchor) &&
+        c.anchor <= at &&
+        !c.renewalOf &&
+        c.calendar === "utc-clamp-fixture" &&
+        (b.cadence === 1 || c.months === 12) &&
+        (plans.options.indexOf(c.plan) > plans.options.indexOf(prior.plan) ||
+          (prior.plan === c.plan && b.cadence === 1 && c.months === 12)),
+      "upgrade",
+    );
+    installTerm(b, c, clock(b, c.anchor));
+    return;
+  }
+  if (c.renewalOf) return renewPayment(b, c, at);
   startTerm(b, c, at);
+}
+// The ledger append can follow Free activity. Activation uses the verified capture second.
+function renewPayment(b: Book, c: Input<"term">, at: number) {
+  const previous = b.lastPaid;
+  requireThat(
+    b.individual &&
+      previous &&
+      previous.id === c.renewalOf &&
+      current(b).plan === "Free" &&
+      c.plan !== "Free" &&
+      c.calendar === "utc-clamp-fixture" &&
+      c.anchor <= at,
+    "renewal",
+  );
+  const end = anniversary(previous.anchor, previous.months) + previous.paused;
+  const paid = clock(b, c.anchor);
+  requireThat(paid >= end && paid < end + 3 * 86400000, "renewal");
+  if (previous.plan === c.plan && paid === end) {
+    once(b.terms, c.term);
+    previous.months += c.months;
+    b.cadence = c.months;
+    b.term = previous;
+  } else installTerm(b, c, paid);
 }
 function canChangeTerm(b: Book, c: Input<"term">, at: number, active: boolean, end: number) {
   const old = current(b);

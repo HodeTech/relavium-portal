@@ -27,6 +27,34 @@ export function renderWorkspace(view: ReactNode, surface: "workspace" | "custome
   }).render(view);
 }
 const errors = {
+  stale: [
+    "Billing details changed. Review the latest amount and terms before confirming.",
+    "Ödeme bilgileri değişti. Onaylamadan önce güncel tutarı ve koşulları inceleyin.",
+  ],
+  pending: [
+    "A payment or refund is under review. Check the status before continuing.",
+    "Bir ödeme veya iade inceleniyor. Devam etmeden önce durumunu kontrol edin.",
+  ],
+  recipient: [
+    "Review the recipient and country in your billing profile.",
+    "Fatura profilinizdeki alıcıyı ve ülkeyi kontrol edin.",
+  ],
+  ineligible: [
+    "This request is unavailable. Check your account and payment history.",
+    "Bu talep kullanılamıyor. Hesabınızı ve ödeme geçmişinizi kontrol edin.",
+  ],
+  cap: [
+    "Check the monthly cap and remaining amount under Auto-recharge.",
+    "Otomatik yükleme bölümünden aylık limiti ve kalan tutarı kontrol edin.",
+  ],
+  method: [
+    "Check your default payment method in Billing.",
+    "Faturalandırma bölümünden varsayılan ödeme yönteminizi kontrol edin.",
+  ],
+  operation: [
+    "This request conflicts with an earlier one. Check payment history before retrying.",
+    "Bu istek önceki bir işlemle çakışıyor. Tekrar denemeden önce ödeme geçmişinizi kontrol edin.",
+  ],
   device: [
     "This request is unavailable. Check the account or start again in the CLI.",
     "İstek kullanılamıyor. Hesabı kontrol edin veya CLI üzerinden yeniden başlatın.",
@@ -96,6 +124,7 @@ async function send(path: "account" | "staff", body: Action) {
   const input = command.data;
   if (input.action === "view") return data;
   const schema =
+    input.action === "finance" ||
     input.action === "resolve" ||
     input.action === "save" ||
     input.action === "assign" ||
@@ -125,6 +154,9 @@ function focusTarget(unavailable: boolean, completed: boolean) {
   if (unavailable) return "main [data-retry]";
   return completed ? "main .message" : "main h1";
 }
+function reportsFailure(action: Action | undefined) {
+  return action?.action === "checkout" || action?.action === "finance";
+}
 function failureReason(e: unknown) {
   if (e instanceof TypeError || e instanceof DOMException) return "unavailable";
   return e instanceof Error ? e.message : "unavailable";
@@ -138,7 +170,7 @@ function updatesUsage(body: Action | undefined, value: unknown) {
       "checkoutEnabled" in value &&
       value.checkoutEnabled === true
     );
-  return body?.action === "checkout" && !["read", "document"].includes(body.command.kind);
+  return body?.action === "checkout" && !["read", "document", "return"].includes(body.command.kind);
 }
 function isSignIn(result: unknown) {
   return !!result && typeof result === "object" && "signedIn" in result && result.signedIn === true;
@@ -219,7 +251,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       function failedReadback(action: Action, reason: string, readError: unknown) {
         if (!current()) return;
         if (pendingCheckout(action, reason, readError)) {
-          setError(reason);
+          // Commerce keeps the last details and offers a status check.
           return;
         }
         const signedOut = readError instanceof Error && readError.message === "session";
@@ -241,7 +273,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         } catch (readError) {
           return failedReadback(action, reason, readError);
         }
-        if (current()) setError(reason);
+        if (current() && !reportsFailure(action)) setError(reason);
       }
       function handleFailure(reason: string) {
         if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
@@ -259,16 +291,19 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         } else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           return reconcile(body, reason);
         }
-        if (current()) setError(reason);
+        if (current() && (!reportsFailure(body) || reason === "session")) setError(reason);
       }
 
-      try {
-        const result = body ? await send(path, body) : undefined;
-        if (!current()) return;
+      function notifyPeers(result: unknown) {
         // The shared cookie already changed, even if this tab's view cannot load.
         signedIn = isSignIn(result);
         if (signedIn) peers.current?.postMessage("reset");
         if (updatesUsage(body, last.current)) peers.current?.postMessage("usage");
+      }
+      try {
+        const result = body ? await send(path, body) : undefined;
+        if (!current()) return;
+        notifyPeers(result);
         if (read) await apply();
         if (!current()) return;
         if (!background) setDone(success);
@@ -276,7 +311,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       } catch (e) {
         if (!current()) return;
         const reason = failureReason(e);
-        return await handleFailure(reason);
+        const outcome = await handleFailure(reason);
+        // The invoking screen knows which read or decision can safely be retried.
+        if (current() && reportsFailure(body)) return { error: reason };
+        return outcome;
       } finally {
         if (current()) {
           activeAction.current = false;

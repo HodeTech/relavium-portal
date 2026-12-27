@@ -69,6 +69,7 @@ function tables(name: string) {
 const accounts = tables("identity"),
   workforce = tables("workforce");
 
+export const codeAttempts = 3;
 export const codeMinutes = 5;
 export const portal = "https://portal.invalid";
 export const admin = "https://admin.invalid";
@@ -113,7 +114,7 @@ export function authority(
         storeOTP: { hash: (otp) => Promise.resolve(digest("otp", otp)) },
         otpLength: 6,
         expiresIn: codeMinutes * 60,
-        allowedAttempts: 3,
+        allowedAttempts: codeAttempts,
         sendVerificationOTP: ({ email, otp }) => Promise.resolve(capture(email, otp)),
       }),
       {

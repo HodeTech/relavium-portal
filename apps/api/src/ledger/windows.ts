@@ -36,7 +36,7 @@ export function valid(t: Term, now: number) {
   const at = now - t.paused;
   return at >= t.anchor && (t.plan === "Free" || at < anniversary(t.anchor, t.months));
 }
-function monthStart(t: Term, at: number) {
+export function monthStart(t: Term, at: number) {
   const d = new Date(at),
     start = new Date(t.anchor);
   const n =

@@ -198,7 +198,7 @@ export async function receive(ctx: Context, m: Merchant, id: string | null, n: N
       union select id from checkout.links where scope=${scope} and issuer=${m.issuer} and kind='payment'
       and reference in (${n.signal.payment},(select signal->>'payment' from checkout.deliveries
         where scope=${scope} and issuer=${m.issuer} and delivery=${n.delivery}))`);
-    for (const row of affected) if (row.id) await dispute(ctx, String(row.id));
+    for (const row of affected) if (row.id !== null) await dispute(ctx, z.uuid().parse(row.id));
     if (id) await dispute(ctx, id);
     return false;
   }

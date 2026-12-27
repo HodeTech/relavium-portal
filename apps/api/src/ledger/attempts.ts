@@ -255,7 +255,7 @@ export function transition(
 ) {
   if (c.type === "reserve") return reserve(b, c, now);
   const a = b.attempts.get(c.attempt);
-  requireThat(a && a.request.operation === c.operation);
+  requireThat(a?.request.operation === c.operation);
   switch (c.type) {
     case "dispatch":
       submit(b, a, c, now);

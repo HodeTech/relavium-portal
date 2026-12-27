@@ -7,6 +7,7 @@ const proofFile = () => join(environment().socket, "merchant-fixture");
 
 import type postgres from "postgres";
 import type { Merchant } from "../apps/api/src/checkout/merchant.ts";
+import { billingImpact } from "../apps/api/src/checkout/period.ts";
 import { charge } from "../apps/api/src/checkout/policy.ts";
 import { checkout } from "../apps/api/src/checkout/service.ts";
 import { day } from "../apps/api/src/ledger/model.ts";
@@ -21,9 +22,9 @@ import {
 } from "../packages/contracts/src/checkout.ts";
 import { DodoFixture } from "./fixtures/dodo.ts";
 import { dispatch, enable, request, settle, term } from "./fixtures/ledger.ts";
-import { billingImpact, fixturePrices, Rail } from "./fixtures/rail.ts";
+import { fixturePrices, Rail } from "./fixtures/rail.ts";
 
-type Setup = {
+export type Setup = {
   root: postgres.Sql;
   connect: (name: string) => postgres.Sql;
   seed: (name: string) => Promise<string>;
@@ -35,7 +36,7 @@ const manual = { kind: "manual", cents: 1000 } as const;
 async function session(db: postgres.Sql, name: string, sid: string) {
   await db`insert into identity.session(id,"userId",token,"expiresAt","createdAt","updatedAt") values(${sid},${name},${sid},now()+interval '1 hour',now(),now())`;
 }
-async function fixture(
+export async function fixture(
   { root, connect, seed, cache }: Setup,
   name: string,
   routed?: "saved" | "hosted" | ((scope: string) => Merchant),
@@ -1041,6 +1042,7 @@ export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "
       command: { kind: "document", order: id },
     });
     assert.equal(doc.document?.quote.total, 20000);
+    assert.equal(doc.subscription, undefined);
     assert.equal(doc.reason, "disabled");
     assert.equal(await paymentPosts(root, scope, id), 1);
     assert(rail.notices.has(`${scope}/${id}`));

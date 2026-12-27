@@ -24,7 +24,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Consuming work | Required before the stated effect | What may proceed in isolation |
 | --- | --- | --- |
 | Any real integration in Portal, Relavium or Catalog | P00-07 with current scope, including every intended deployment and test environment | Local service substitutes and private builds |
-| Product email · [HodeMail](handoffs.md#hodemail-in-parallel) | P00-07 before any real binding. [Per-purpose qualification](verification.md#hodemail-acceptance) before relying on delivery. | Synthetic local capture and offline contract review |
+| Product email · [HodeConnect](handoffs.md#hodeconnect-in-parallel) | P00-07 before any real binding. [Per-purpose qualification](verification.md#hodeconnect-acceptance) before relying on delivery. | Local capture and [paired synthetic REST v2 checks](hodeconnect-delivery.md) |
 | P03-03 and P05-01 · actual deployment and provider access | P00-03 for each primary and fallback route, P00-07 for real integration | Private offers, denial cases and local upstreams |
 | P04-01 · binding financial rules | P00-06 with reviewed examples and resolution of affected product decisions | Fixed synthetic rates, versioning and arithmetic |
 | P06-01 · merchant integration | P00-02 and P00-07 before any external sandbox | Local checkout and event replay |
@@ -57,7 +57,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Accepted | Codex · 2026-12-19 · [2026-12-20 isolated acceptance](p01-evidence.md#isolated-foundation-acceptance) |
 | [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | In progress | Codex · 2026-12-19 · [Offline client comparison complete](p01-evidence.md#relavium-account-reader) · [Relavium · confirm the shipped pairing](handoffs.md#resume-after-the-relavium-mvp) · [P02 input](p02-evidence.md#inputs) |
 | [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | In progress | Codex · 2026-12-19 · [Cold restore and scoped payment replay](p01-evidence.md#isolated-foundation-follow-up) · [Portal · review and retest after P01-03](handoffs.md#resume-after-the-relavium-mvp) · [P02 input](p02-evidence.md#inputs) |
-| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [CX33 receiver and owner probe passed](p01-evidence.md#helsinki-receiver-and-owner-probe) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
+| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [Earlier CX33 probe](p01-evidence.md#helsinki-receiver-and-owner-probe) · [Current visibility blocks dispatch](p06-evidence.md#pr-7-quality-verification) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
 | [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | In progress | Codex · 2026-12-19 · [Isolated schedule, shutdown and traffic groups](p01-evidence.md#isolated-foundation-follow-up) · [Portal · qualify safeguards after P01-04 and P01-05](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
 
 ## P02
@@ -68,10 +68,10 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
-| [P02-01 Create and recover an account](p02-accounts.md#p02-01-create-and-recover-an-account) | P01-04, P01-05 | In progress | [Complete](p02-evidence.md#account-and-onboarding) | Portal · qualify GitHub and Google. Verify email sign-in and recovery with HodeMail. |
+| [P02-01 Create and recover an account](p02-accounts.md#p02-01-create-and-recover-an-account) | P01-04, P01-05 | In progress | [Complete](p02-evidence.md#account-and-onboarding) | Portal · qualify GitHub and Google. Verify email sign-in and recovery with HodeConnect. |
 | [P02-02 Build localized onboarding](p02-accounts.md#p02-02-build-localized-onboarding) | P02-01 | In progress | [Complete](p02-evidence.md#account-and-onboarding) | Portal and Relavium · check the shipped CLI guide and the switch to usage after the first successful Managed request. |
 | [P02-03 Provide device approval](p02-accounts.md#p02-03-provide-device-approval) | P02-01, P01-03 | In progress | [Complete](p02-evidence.md#device-and-staff-inputs) | Relavium and Portal · verify second-device approval, refusal, expiry, replay and host credential custody. |
-| [P02-04 Manage sessions and sharing signals](p02-accounts.md#p02-04-manage-sessions-and-sharing-signals) | P02-03, P02-02 | In progress | [Complete](p02-evidence.md#device-and-staff-inputs) | Portal and Relavium · verify shared limits and revocation on real calls, BYOK continuity and [HodeMail notices](handoffs.md#hodemail-in-parallel). |
+| [P02-04 Manage sessions and sharing signals](p02-accounts.md#p02-04-manage-sessions-and-sharing-signals) | P02-03, P02-02 | In progress | [Complete](p02-evidence.md#device-and-staff-inputs) | Portal and Relavium · verify shared limits and revocation on real calls, BYOK continuity and [HodeConnect notices](handoffs.md#hodeconnect-in-parallel). |
 | [P02-05 Separate staff privileges](p02-accounts.md#p02-05-separate-staff-privileges) | P02-01, P01-06 | In progress | [Complete](p02-evidence.md#device-and-staff-inputs) | Portal · qualify staff sign-in, passkey recovery, grant withdrawal and audit against connected services. |
 
 ## P03
@@ -136,21 +136,25 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Portal · repeat all ten combinations on the approved rail with the supported client. |
 | [P06-05 Accept manual top-ups](p06-checkout.md#p06-05-accept-manual-top-ups) | P06-02, P06-03, P04-04 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Owner and Portal · qualify custom bounds, capture time, tax and receipts. |
 | [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · prove mandates, default and backup behavior with P07-03 and qualify outcome delivery. |
-| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents, protected downloads and [HodeConnect sender ownership](handoffs.md#hodemail-in-parallel). Retain the originals. |
+| [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents, protected downloads and [HodeConnect sender ownership](handoffs.md#hodeconnect-in-parallel). Retain the originals. |
+
+**[PR 7 quality follow-up](p06-evidence.md#pr-7-quality-verification) · 2026-12-27.** CI coverage and the Master issue recount are complete at `f313196`. The merged gate failed security and reliability. The [maintenance review](p06-evidence.md#master-maintenance-after-pr-7) covers all 169 findings and addresses all five affecting the ratings locally. Repeat the analysis after merge. Connected acceptance remains open.
 
 ## P07
 
 **[Plan changes, renewals and refunds](p07-subscription-lifecycle.md)** · 7 tasks
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | Planned | [Isolated inputs](p07-subscription-lifecycle.md#work-and-acceptance) available at `e37b0bf`. |
-| [P07-02 Commit or schedule a plan change](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change) | P07-01, P06-03 | Planned | — |
-| [P07-03 Renew and recover a paid term](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | P07-02, P06-06 | Planned | — |
-| [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | Planned | — |
-| [P07-05 Settle approved and external refunds](p07-subscription-lifecycle.md#p07-05-settle-approved-and-external-refunds) | P07-04, P07-03 | Planned | — |
-| [P07-06 Correct usage and issue goodwill](p07-subscription-lifecycle.md#p07-06-correct-usage-and-issue-goodwill) | P04-04, P02-05 | Planned | — |
-| [P07-07 Reconcile the customer lifecycle](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) | P07-05, P07-06, P05-06 | Planned | Compare integrated lifecycle records with the [P06-07 originals](p06-checkout.md#p06-07-deliver-documents-and-payment-history) after P07-04 and P07-05. Synthetic rehearsal remains available in isolation. |
+**Isolated implementation complete · 7 of 7 · 2026-12-27.** [Local evidence](p07-evidence.md) on `development` through `33b215e`. [PR 8 review and reproduction](p07-evidence.md#pr-8-review) include REST v2 and late evidence. The [connected checks](p07-evidence.md#connected-acceptance) still apply.
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P07-01 Preview a transfer of paid value](p07-subscription-lifecycle.md#p07-01-preview-a-transfer-of-paid-value) | P06-04, P04-05 | In progress | [Complete](p07-evidence.md#paid-value-and-changes) | Portal and merchant · verify written tax, discount and rounding examples against receipts. |
+| [P07-02 Commit or schedule a plan change](p07-subscription-lifecycle.md#p07-02-commit-or-schedule-a-plan-change) | P07-01, P06-03 | In progress | [Complete](p07-evidence.md#paid-value-and-changes) | Portal · qualify successful and declined plan changes and prevent processor proration. |
+| [P07-03 Renew and recover a paid term](p07-subscription-lifecycle.md#p07-03-renew-and-recover-a-paid-term) | P07-02, P06-06 | In progress | [Complete](p07-evidence.md#renewals) | Portal and HodeConnect · verify mandates, backup outcomes, REST v2 reminder delivery and revocation. |
+| [P07-04 Open a voluntary refund request](p07-subscription-lifecycle.md#p07-04-open-a-voluntary-refund-request) | P07-02, P06-07, P02-05 | In progress | [Complete](p07-evidence.md#refunds-and-restoration) | Portal · repeat with live grants, P06 receipts and the P08-04 support inbox. |
+| [P07-05 Settle approved and external refunds](p07-subscription-lifecycle.md#p07-05-settle-approved-and-external-refunds) | P07-04, P07-03 | In progress | [Complete](p07-evidence.md#refunds-and-restoration) | Merchant and Portal · verify original-method return, remedies and chargeback evidence. |
+| [P07-06 Correct usage and issue goodwill](p07-subscription-lifecycle.md#p07-06-correct-usage-and-issue-goodwill) | P04-04, P02-05 | In progress | [Complete](p07-evidence.md#adjustments) | Portal · qualify trusted evidence, staff revocation and recovery on the connected ledger. |
+| [P07-07 Reconcile the customer lifecycle](p07-subscription-lifecycle.md#p07-07-reconcile-the-customer-lifecycle) | P07-05, P07-06, P05-06 | In progress | [Complete](p07-evidence.md#period-comparison) | Operating owner · reconcile authentic processor, supplier, bank and document exports. |
 
 ## P08
 

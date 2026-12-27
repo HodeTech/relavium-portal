@@ -17,6 +17,8 @@ For [F14](../../../docs/reference/commerce.md#subscription-refund-review), exerc
 
 Where multiple journals record staff changes, reuse one operation across action types in both orders and concurrently. Verify one durable decision per actor and operation.
 
+For [queued email](../../../docs/reference/hodeconnect.md#failure-and-recovery), revoke recipient authority after acceptance, restore access before the next worker tick and interrupt cancellation. Verify that old work stays stopped, status reads remain available during writer backoff and restore reconciles pending keys before reopening. Return a late cancellation refusal to a retryable message state. Check cancellation again under the original key. Join a complaint across a restore and reject a nonempty page that repeats its cursor.
+
 Trace credentials, model payloads, media and payment details through [data handling](../../../docs/standards/security-and-privacy.md), including logs and recovery. Repeat local identifiers across owners. Verify that private metrics count each scoped attempt once and that exported aggregates contain no owner identifiers. Verify the decision remains attributable without storing sensitive input.
 
 Report evidence, uncertainty and required containment privately under [security reporting](../../../SECURITY.md). Limit review to the requested material and authorized environment.

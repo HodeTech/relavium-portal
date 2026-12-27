@@ -28,6 +28,9 @@ import {
   settings,
 } from "./policy.ts";
 
+import { filing, offer } from "./refunds.ts";
+import { expire, renewalMatches } from "./subscriptions.ts";
+
 const owner = z.strictObject({
   language: z.enum(["tr", "en"]),
   currency,
@@ -38,21 +41,24 @@ const owner = z.strictObject({
   revision: z.int().positive(),
   verify: z.boolean(),
 });
-const order = z.object({
-  sequence: z.int(),
-  quote,
-  payment: z.uuid(),
-  state: status,
-  authorized: z.coerce.number().int().positive(),
-  observed: z.coerce.number().int().positive().nullable(),
-  captured: z.coerce.number().int().positive().nullable(),
-  serial: z.int(),
-  capture_serial: z.int().positive().nullable(),
-  disputed: z.boolean(),
-  deferred: z.boolean(),
-  claimed: z.boolean(),
-  member_revision: z.int().positive().nullable(),
-});
+export const order = z
+  .object({
+    sequence: z.int(),
+    quote,
+    payment: z.uuid(),
+    state: status,
+    authorized: z.coerce.number().int().positive(),
+    observed: z.coerce.number().int().positive().nullable(),
+    captured: z.coerce.number().int().positive().nullable(),
+    serial: z.int(),
+    capture_serial: z.int().positive().nullable(),
+    disputed: z.boolean(),
+    contested: z.boolean().optional(),
+    deferred: z.boolean(),
+    claimed: z.boolean(),
+    member_revision: z.int().positive().nullable(),
+  })
+  .transform((r) => ({ ...r, disputed: r.disputed || !!r.contested }));
 export type Order = z.infer<typeof order>;
 export type Context = {
   db: DB;
@@ -62,6 +68,7 @@ export type Context = {
   now: number;
   history: Awaited<ReturnType<typeof readBook>>;
   s: Settings;
+  readonly lockedRevision: number;
   prices: Schedule;
   merchant: Merchant | undefined;
 };
@@ -95,10 +102,8 @@ function rebuildTerm({ history: { book }, s, now }: Context) {
       s.paidTerm = { id: t.id, end };
   }
 }
-async function maintain(ctx: Context) {
-  const { s, now, member, history } = ctx;
+function refundedRecharges(history: Context["history"]) {
   const { book } = history;
-  rebuildTerm(ctx);
   const refunded = new Set<string>();
   for (const e of history.prior.values())
     if (
@@ -107,29 +112,53 @@ async function maintain(ctx: Context) {
       book.lots.get(e.input.lot)?.refunded
     )
       refunded.add(e.input.lot);
-  const refunds = refunded.size;
+  return refunded.size;
+}
+
+function retireConsent(ctx: Context, reset: boolean) {
+  const { s } = ctx;
+  const expiredMandate = s.mandate && (reset || s.mandate.tax !== ctx.prices.taxBps);
+  if (expiredMandate) s.mandate = null;
+  const invalidate =
+    s.contract && s.contract.tax !== null && (reset || s.contract.tax !== ctx.prices.taxBps);
+  if (invalidate && s.contract) s.contract.tax = null;
+  return !!(expiredMandate || invalidate);
+}
+
+async function maintain(ctx: Context) {
+  const { s, now, member, history } = ctx;
+  const { book } = history;
+  rebuildTerm(ctx);
+  const refunds = refundedRecharges(history);
   const { ended } = lifecycle(book, s, now);
-  const retire = ended && current(book).plan === "Free" && s.paidTerm !== null;
+  const expired = ended && current(book).plan === "Free" && s.paidTerm !== null;
+  const [unresolved] =
+    expired && s.contract
+      ? await ctx.db.execute(sql`select 1 from checkout.orders
+    where scope=${ctx.scope} and state in ('pending','review') and quote#>>'{cycle,source}'=${s.contract.order}`)
+      : [];
+  const retire = expired && !unresolved;
   if (retire) s.paidTerm = null;
   const reset = s.epoch !== member.epoch;
   const taxChanged = !!s.recharge && s.approvedTax !== null && s.approvedTax !== ctx.prices.taxBps;
-  const disable = reset || refunds > s.refunds || (s.recharge && ended);
-  if (retire || disable || taxChanged) {
-    if (reset) {
-      s.epoch = member.epoch;
-      s.backup = null;
-    }
-    if (disable) {
-      s.recharge = null;
-      s.reapprove = false;
-      s.reservedCrossing = null;
-      s.armed = false;
-    }
-    s.approvedTax = null;
-    s.preview = null;
-    s.refunds = refunds;
-    await save(ctx);
+  const revoked = retireConsent(ctx, reset);
+  const disable = reset || refunds > s.refunds || (s.recharge && ended && !unresolved);
+  if (!retire && !disable && !taxChanged && !revoked) return;
+  if (retire) s.contract = null;
+  if (reset) {
+    s.epoch = member.epoch;
+    s.backup = null;
   }
+  if (disable) {
+    s.recharge = null;
+    s.reapprove = false;
+    s.reservedCrossing = null;
+    s.armed = false;
+  }
+  if (disable || taxChanged) s.approvedTax = null;
+  s.preview = null;
+  s.refunds = refunds;
+  await save(ctx);
 }
 export function transactions(
   account: postgres.Sql,
@@ -173,6 +202,7 @@ export function transactions(
         member,
         now,
         s,
+        lockedRevision: s.revision,
         actor: String(auth.actor),
         history,
         prices: prices(),
@@ -180,6 +210,7 @@ export function transactions(
       };
       await binding(ctx, merchant);
       if (mode !== "maintain") return work(ctx);
+      if (action === "term") await expire(ctx);
       await maintain(ctx);
       // Expiry is safe only before the durable dispatch claim. A later
       // claimant sees the cancellation under this same membership lock.
@@ -190,25 +221,38 @@ export function transactions(
     });
   };
 }
+export async function closeOrder({ db, scope, now, merchant }: Context, id: string) {
+  if (!merchant)
+    await db.execute(
+      sql`insert into checkout.closures(scope,id,observed) values(${scope},${id},${now})`,
+    );
+}
 export async function cancelUnsent(ctx: Context, r: Order) {
   const { db, scope } = ctx;
   const id = r.quote.id;
   await db.execute(
     sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
   );
-  if (r.quote.item.kind !== "automatic") return;
+  await closeOrder(ctx, id);
   const { s } = ctx;
+  if (s.mandate?.order === id) {
+    s.mandate = null;
+    await save(ctx);
+  }
+  if (r.quote.item.kind !== "automatic") return;
   if (s.recharge && s.reservedCrossing === id) {
     s.reservedCrossing = null;
     s.armed = true;
     s.reapprove = true;
     await save(ctx);
   }
-  await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${id})`);
+  await db.execute(
+    sql`insert into checkout.notices(scope,id,created_ms) values(${scope},${id},${ctx.now})`,
+  );
 }
 export async function find({ db, scope }: Context, id: string) {
   const [row] = await db.execute(
-    sql`select * from checkout.orders where scope=${scope} and id=${id}`,
+    sql`select *,checkout.contested(scope,id) as contested from checkout.orders where scope=${scope} and id=${id}`,
   );
   requireThat(row, "order");
   return order.parse(row);
@@ -222,7 +266,10 @@ function line(ctx: Context, r: Order) {
     created,
     status: r.disputed ? "review" : r.state,
     captured: r.captured,
-    refunded: !!ctx.history.book.lots.get(`paid-${id}`)?.refunded,
+    claim: offer(ctx, r),
+    refunded:
+      ctx.s.claims[id]?.state === "posted" ||
+      (!ctx.s.claims[id] && !!ctx.history.book.lots.get(`paid-${id}`)?.refunded),
   });
 }
 export async function exposure(ctx: Context) {
@@ -241,11 +288,12 @@ export async function exposure(ctx: Context) {
   const [row] =
     await db.execute(sql`select coalesce(sum((quote->>'total')::int),0)::bigint as amount from checkout.orders
  where scope=${scope} and state='paid' and captured>=${period} and captured<${reset} and quote#>>'{item,kind}'='automatic'`);
-  const [pendingRow] = await db.execute(
+  const [pendingRow, duplicate] = await db.execute(
     sql`select * from checkout.orders where scope=${scope} and state in ('pending','review')`,
   );
+  requireThat(!duplicate, "pending");
   const [dispute] = await db.execute(
-    sql`select 1 from checkout.orders where scope=${scope} and disputed limit 1`,
+    sql`select 1 from checkout.orders where scope=${scope} and (disputed or checkout.contested(scope,id)) limit 1`,
   );
   const inFlight = pendingRow ? line(ctx, order.parse(pendingRow)) : null;
   const committed = z.coerce.number().int().nonnegative().parse(row?.amount);
@@ -256,6 +304,7 @@ export async function exposure(ctx: Context) {
     if (!s.recharge) return "disabled";
     if (retryUntil) return "retry";
     if (
+      filing(s) ||
       book.paused ||
       ctx.member.verify ||
       ended ||
@@ -291,9 +340,19 @@ export async function exposure(ctx: Context) {
 export function profileEligible(ctx: Context) {
   return !!ctx.s.profile && (ctx.merchant?.accepts?.(ctx.s.profile) ?? true);
 }
+async function pendingReturn(ctx: Context) {
+  const { s } = ctx;
+  const ids = Object.keys(s.claims);
+  const filed = ids.find((id) => s.claims[id]?.state === "filed");
+  const current = s.contract?.order;
+  const subscription = current && s.claims[current]?.state === "pending" ? current : undefined;
+  const selected = filed ?? subscription ?? ids.find((id) => s.claims[id]?.state === "pending");
+  if (selected) return offer(ctx, await find(ctx, selected));
+}
+
 export async function view(
   ctx: Context,
-  opts: Pick<Billing, "preview" | "document" | "receipt"> = {},
+  opts: Pick<Billing, "request" | "preview" | "document" | "receipt"> = {},
   before?: number,
 ) {
   const {
@@ -304,7 +363,7 @@ export async function view(
     prices: { rates },
   } = ctx;
   const rows = await db.execute(
-    sql`select * from checkout.orders where scope=${scope} and sequence<${before ?? 2147483647} order by sequence desc limit 9`,
+    sql`select *,checkout.contested(scope,id) as contested from checkout.orders where scope=${scope} and sequence<${before ?? 2147483647} order by sequence desc limit 9`,
   );
   const records = rows.map((x) => order.parse(x));
   const { dispute, ...limits } = await exposure(ctx);
@@ -335,7 +394,9 @@ export async function view(
         ctx.now,
       );
   }
+  const pendingCase = await pendingReturn(ctx);
   return billing.parse({
+    pendingCase,
     ...(hosted ? { hosted } : {}),
     ...(continuation ? { continuation } : {}),
     version: "checkout-1",
@@ -345,6 +406,19 @@ export async function view(
     profileEligible: profileEligible(ctx),
     armed: s.armed,
     termPaused: !!ctx.history.book.paused,
+    lifecycle: !ctx.merchant,
+    ...(s.contract && s.paidTerm
+      ? {
+          subscription: {
+            item: s.contract.item,
+            next: s.contract.next,
+            end: s.paidTerm.end,
+            cancelled: s.cancelled === s.contract.term,
+            active:
+              !!s.primary && s.contract.tax === ctx.prices.taxBps && s.contract.epoch === s.epoch,
+          },
+        }
+      : {}),
     sequence: ctx.history.book.seq,
     scope,
     revision,
@@ -369,6 +443,7 @@ export async function reserve(ctx: Context, q: Order["quote"], c?: CheckoutActio
   const { scope, db, s } = ctx;
   const payment = crypto.randomUUID();
   s.preview = null;
+  if (q.cycle) s.mandate = { order: q.id, epoch: ctx.member.epoch, tax: q.taxBps };
   await save(ctx, c);
   await db.execute(
     sql`insert into checkout.orders(scope,id,sequence,payment,authorized,member_revision,quote) values(${scope},${q.id},${s.revision},${payment},${ctx.now},${ctx.member.revision},${JSON.stringify(q)}::jsonb)`,
@@ -387,11 +462,13 @@ export function eligible(ctx: Context, r: Order) {
     !ctx.member.verify &&
     ctx.member.revision === r.member_revision &&
     profileEligible(ctx) &&
-    s.revision === q.revision + (q.item.kind === "automatic" ? 0 : 1) &&
-    s.primary === q.method &&
+    s.revision ===
+      q.revision + (q.item.kind === "automatic" || q.cycle?.kind === "renewal" ? 0 : 1) &&
+    (q.cycle?.kind === "renewal" ? renewalMatches(ctx, q) : s.primary === q.method) &&
     q.expires > now &&
     current(book).id === q.term &&
     q.taxBps === ctx.prices.taxBps &&
+    (q.item.kind === "manual" || !filing(s)) &&
     (q.item.kind !== "automatic" ||
       (!!s.recharge &&
         !s.reapprove &&

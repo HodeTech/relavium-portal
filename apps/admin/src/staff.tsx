@@ -10,8 +10,8 @@ import {
 import { localize } from "@portal/ui/localize";
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
-
 import { Catalog } from "./catalog.tsx";
+import { FinancialDesk } from "./finance.tsx";
 
 const alerts = {
   normal: ["Below target.", "Hedefin altında."],
@@ -262,7 +262,7 @@ function Console({
   user: StaffView;
   tr: boolean;
   busy: boolean;
-  refresh: (body?: StaffAction, message?: string) => Promise<unknown>;
+  refresh: (body?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
   elapsed: () => number;
   clearStatus: () => void;
 }>) {
@@ -453,12 +453,19 @@ function Console({
         />
       )}
       {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}
+      <FinancialDesk
+        user={user}
+        tr={tr}
+        busy={busy}
+        refresh={refresh}
+        why={reason.safeParse(why).data}
+      />
       <h2>{localize(tr, "Check a permission", "İzin kontrolü")}</h2>
       <p>
         {localize(
           tr,
-          "This rehearsal records an access decision only. It cannot issue payments or publish changes.",
-          "Bu deneme yalnızca izin kararını kaydeder. Ödeme veya yayın yapılmaz.",
+          "These checks record permission decisions. They do not trigger financial actions or publish changes.",
+          "Bu kontroller yetki kararını kaydeder. Finansal işlem veya yayın başlatmaz.",
         )}
       </p>
       {!user.resources.length && (

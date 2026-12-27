@@ -1,4 +1,4 @@
-import type { AccountView, Language } from "@portal/contracts/access";
+import { type AccountView, type Language, workspaceError } from "@portal/contracts/access";
 import {
   type Billing,
   billing,
@@ -7,7 +7,7 @@ import {
   prices,
   shortcuts,
 } from "@portal/contracts/checkout";
-import { viewTimer } from "@portal/ui/private";
+import { notice, viewTimer } from "@portal/ui/private";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type Actions,
@@ -17,33 +17,51 @@ import {
   localize,
   Price,
   planTerms,
+  refundStatus,
   usd,
 } from "./checkout-ui.tsx";
 import { money } from "./limits.tsx";
 import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
+import { Refund } from "./refund.tsx";
+import { Choices, Schedule, useSchedule } from "./subscription.tsx";
 import "./commerce.css";
 
 type Props = Readonly<{
   user: AccountView;
   state: Workspace;
   area: "plans" | "billing";
-  clearLocator: () => string | null | undefined;
+  clearLocator: () => { kind: "return" | "document"; order: string } | null | undefined;
   navigate: (id: Area) => void;
   preferences: (lang: Language, code: string) => void;
 }>;
+function resolvedRequest(current: Billing | undefined, next: Billing) {
+  const pending = current?.pendingCase;
+  if (!pending || pending.order === next.pendingCase?.order) return;
+  if (next.request?.order === pending.order) return next.request;
+  return next.history.find((r) => r.order === pending.order)?.claim;
+}
 function changeKey(current: Billing) {
-  return [
+  // Stamp the terms shown to the payer, excluding transient notice and cursor fields.
+  return JSON.stringify([
     current.revision,
+    current.subscription,
+    current.profile,
     current.taxBps,
     current.primary,
+    current.backup,
+    current.methods,
+    current.recharge,
+    current.armed,
+    current.pendingCase?.order,
+    current.pendingCase?.state,
     current.profileEligible,
     current.termPaused,
     current.reason === "tax" || current.reason === "reapprove" ? current.reason : "",
     current.committed,
     current.pending,
     current.period,
-  ].join("/");
+  ]);
 }
 function paymentNote(result: Billing["history"][number], tr: boolean) {
   const status = result.status;
@@ -93,73 +111,74 @@ function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
     </nav>
   );
 }
-function Plans({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
+function Plans(props: Actions & { blocked: boolean; owner: string }) {
+  const { data, tr, blocked } = props;
+  const options = useSchedule(changeKey(data));
   const [annual, setAnnual] = useState(false);
   return (
-    <section className="panel stack">
-      <div className="row between">
-        <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
-        <div className="row">
-          {[false, true].map((y) => (
-            <button
-              type="button"
-              key={String(y)}
-              aria-pressed={y === annual}
-              onClick={() => setAnnual(y)}
-            >
-              {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
-            </button>
-          ))}
+    <>
+      <Schedule {...props} restricted={blocked} {...options} />
+      <section className="panel stack">
+        <div className="row between">
+          <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
+          <div className="row">
+            {[false, true].map((y) => (
+              <button
+                type="button"
+                key={String(y)}
+                aria-pressed={y === annual}
+                onClick={() => setAnnual(y)}
+              >
+                {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-      <p>
-        {localize(
-          tr,
-          "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax.",
-          "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
-        )}
-      </p>
-      {annual && (
         <p>
           {localize(
             tr,
-            "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
-            "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir.",
+            "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax.",
+            "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
           )}
         </p>
-      )}
-      <div>
-        {(Object.keys(prices) as (keyof typeof prices)[]).map((plan) => {
-          const value = prices[plan] * (annual ? 10 : 1);
-          return (
-            <div className="checkout-row" key={plan}>
-              <div>
-                <h3>{plan}</h3>
-                <small>{planTerms(plan, tr)}</small>
+        {annual && (
+          <p>
+            {localize(
+              tr,
+              "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
+              "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir.",
+            )}
+          </p>
+        )}
+        <div>
+          {(Object.keys(prices) as (keyof typeof prices)[]).map((plan) => {
+            const value = prices[plan] * (annual ? 10 : 1);
+            return (
+              <div className="checkout-row" key={plan}>
+                <div>
+                  <h3 id={`option-${plan}`}>{plan}</h3>
+                  <small>{planTerms(plan, tr)}</small>
+                </div>
+                <div>
+                  <Price data={data} tr={tr} value={value} />
+                  <small>
+                    {annual
+                      ? localize(tr, "Per year", "Yıllık")
+                      : localize(tr, "Per month", "Aylık")}
+                  </small>
+                </div>
+                <Choices
+                  {...props}
+                  blocked={blocked}
+                  item={{ kind: "subscription", plan, months: annual ? 12 : 1 }}
+                  select={options.select}
+                />
               </div>
-              <div>
-                <Price data={data} tr={tr} value={value} />
-                <small>
-                  {annual ? localize(tr, "Per year", "Yıllık") : localize(tr, "Per month", "Aylık")}
-                </small>
-              </div>
-              <button
-                type="button"
-                disabled={blocked || busy}
-                onClick={() =>
-                  void run({
-                    kind: "preview",
-                    item: { kind: "subscription", plan, months: annual ? 12 : 1 },
-                  })
-                }
-              >
-                {tr ? `${plan} planını incele` : `Review ${plan}`}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </section>
+            );
+          })}
+        </div>
+      </section>
+    </>
   );
 }
 function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
@@ -222,8 +241,15 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
     </section>
   );
 }
-type Failure = "document" | "refresh" | "command";
+type Failure = "document" | "return" | "refresh" | "command" | { reason: string };
 function failureText(reason: Failure, tr: boolean) {
+  if (typeof reason !== "string") return notice(reason.reason, tr ? "tr" : "en");
+  if (reason === "return")
+    return localize(
+      tr,
+      "Could not open this refund request. Check your account, filing deadline and payment history.",
+      "Bu iade talebi açılamadı. Hesabınızı, başvuru süresini ve ödeme geçmişinizi kontrol edin.",
+    );
   if (reason === "document")
     return localize(
       tr,
@@ -274,7 +300,7 @@ function PendingPayment({
           <h2>
             {data.inFlight.status === "review"
               ? localize(tr, "Payment under review", "Ödeme incelemede")
-              : localize(tr, "Payment pending", "Ödeme kontrol ediliyor")}
+              : localize(tr, "Payment pending", "Ödeme beklemede")}
           </h2>
           <small>
             {itemName(data.inFlight.item, tr)} ·{" "}
@@ -359,14 +385,14 @@ function BillingMessages({
           )}
         </p>
       )}
-      {changed && (
-        <output>
+      {changed && !failure && (
+        <div role="alert">
           {localize(
             tr,
             "Billing details changed. Review them again before continuing.",
             "Ödeme bilgileri değişti. Devam etmeden önce tekrar inceleyin.",
           )}
-        </output>
+        </div>
       )}
       {stale && (
         <div className="row">
@@ -439,6 +465,102 @@ function CurrencySelector({
     </div>
   );
 }
+function PlanOptions({
+  user,
+  navigate,
+  blocked,
+  ...props
+}: Actions & Pick<Props, "user" | "navigate"> & Readonly<{ blocked: boolean }>) {
+  const { tr, data } = props;
+  const unavailable = user.plan !== "Free" && !data.subscription;
+  const { revision } = user;
+  const verify = user.sharing === "verify";
+  return (
+    <>
+      <div className="row between">
+        <b>
+          {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
+        </b>
+        <button type="button" onClick={() => navigate("billing")}>
+          {localize(tr, "Manage billing", "Ödemeleri yönet")}
+        </button>
+      </div>
+      {unavailable && (
+        <p>
+          {localize(
+            tr,
+            "You have a subscription. Plan changes are unavailable in this rehearsal.",
+            "Etkin aboneliğiniz var. Bu denemede plan değişikliği kapalı.",
+          )}
+        </p>
+      )}
+      {data.retryUntil && (
+        <p>
+          {localize(
+            tr,
+            "Plan purchases are paused during a renewal retry.",
+            "Yenilemeniz beklerken yeni plan seçilemez.",
+          )}
+        </p>
+      )}
+      <Plans
+        key={`${revision}/${verify}`}
+        {...props}
+        owner={user.email}
+        blocked={
+          blocked ||
+          unavailable ||
+          data.pendingCase?.item.kind === "subscription" ||
+          data.termPaused ||
+          !!data.retryUntil
+        }
+      />
+    </>
+  );
+}
+
+function PendingCase({ data, tr, busy, run, restricted }: Actions) {
+  const pending = data.pendingCase;
+  if (!pending) return null;
+  return (
+    <div className="panel row between">
+      <b>
+        {itemName(pending.item, tr)} · {refundStatus(pending.state, tr)}{" "}
+        {pending.amount > 0 && usd(pending.amount, tr)}
+      </b>
+      <button
+        type="button"
+        disabled={busy || restricted}
+        onClick={() => void run({ kind: "return", order: pending.order })}
+      >
+        {tr ? "Talebi yönet" : "Manage request"}
+      </button>
+    </div>
+  );
+}
+function BillingRetry({
+  loaded,
+  busy,
+  tr,
+  failure,
+  retry,
+}: Readonly<{
+  loaded: boolean;
+  busy: boolean;
+  tr: boolean;
+  failure: Failure | undefined;
+  retry: () => void;
+}>) {
+  return loaded && !busy ? (
+    <>
+      {failure && <p role="alert">{failureText(failure, tr)}</p>}
+      <button type="button" onClick={retry}>
+        {localize(tr, "Check payment status", "Ödeme durumunu kontrol et")}
+      </button>
+    </>
+  ) : null;
+}
+
 export function Commerce({ user, state, area, navigate, preferences, clearLocator }: Props) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
@@ -447,6 +569,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   const [loaded, setLoaded] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [failure, setFailure] = useState<Failure>();
+  const [decision, setDecision] = useState<Billing["request"]>();
   const timerStart = useRef<() => number>(() => 0);
   const reviewRevision = useRef(revision);
   const poll = useRef(false);
@@ -466,7 +589,14 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         false,
       );
       const parsed = billing.safeParse(result);
-      if (!parsed.success || parsed.data.scope !== scope) return;
+      if (!parsed.success || parsed.data.scope !== scope) {
+        const reason = workspaceError.safeParse(result).data?.error;
+        if (command.kind === "document" || command.kind === "return") setFailure(command.kind);
+        else if (command.kind === "read") setFailure("refresh");
+        else if (reason && reason !== "unavailable") setFailure({ reason });
+        else setFailure("command");
+        return;
+      }
       return parsed.data;
     },
     [scope, revision, refresh],
@@ -480,33 +610,47 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     if (pendingOrder) setSubmitted(pendingOrder);
   }, [pendingOrder]);
   const stale = !!data && sequence !== data.sequence;
+  const retryAt = useRef(0);
   useEffect(() => {
-    if (!stale || busy || state.checking) return;
+    if (!stale) retryAt.current = 0;
+    if (!stale || busy || state.checking || invalidated || document.hidden) return;
     let timer: number | undefined;
     let cancelled = false;
     async function update() {
+      if (document.hidden) return;
+      retryAt.current = performance.now() + 15000;
       const ok = await refresh(undefined, "", true, true);
-      if (!cancelled && ok === false) timer = window.setTimeout(update, 15000);
+      if (!cancelled && ok === false) {
+        setFailure("refresh");
+        timer = window.setTimeout(update, 15000);
+      } else if (!cancelled && ok === true) setInvalidated(true);
     }
-    void update();
+    timer = window.setTimeout(update, Math.max(0, retryAt.current - performance.now()));
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [stale, busy, state.checking, refresh]);
+  }, [stale, busy, state.checking, invalidated, refresh]);
   useEffect(() => {
-    const update = () => setInvalidated(true);
+    const update = () => setInvalidated(!document.hidden);
     window.addEventListener("private-checkout", update);
     document.addEventListener("visibilitychange", update);
     const now = Date.now();
     const bounds = [data?.reset, data?.retryUntil, data?.renewal].filter(
       (at): at is number => !!at && at > now,
     );
-    const delay = Math.min(...bounds.map((at) => at - now + 100), data?.inFlight ? 15000 : 300000);
-    const timer = window.setTimeout(() => {
+    const tracking =
+      data?.pendingCase ||
+      data?.inFlight ||
+      data?.history.some((r) => r.claim && ["submitted", "approved"].includes(r.claim.state));
+    const interval = tracking ? 15000 : 300000;
+    const delay = Math.min(...bounds.map((at) => at - now + 100), interval);
+    function check() {
       poll.current = !!data?.inFlight;
       update();
-    }, delay);
+      timer = window.setTimeout(check, interval);
+    }
+    let timer = window.setTimeout(check, delay);
     return () => {
       window.removeEventListener("private-checkout", update);
       document.removeEventListener("visibilitychange", update);
@@ -514,7 +658,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     };
   }, [data]);
   useLayoutEffect(() => {
-    if (sequence && revision) setInvalidated(true);
+    if (sequence && revision && !document.hidden) setInvalidated(true);
   }, [sequence, revision]);
   const [changed, setChanged] = useState(false);
   const verify = user.sharing === "verify";
@@ -525,12 +669,13 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     const id = clearLocator();
     if (id === undefined) return; // The new billing mount owns the request.
     let command: Command = { kind: "read" };
-    if (id !== null) command = { kind: "document", order: id };
+    if (id !== null) command = id;
+    else if (!dismissed && data?.request && !failure)
+      command = { kind: "return", order: data.request.order };
     else if (poll.current && data?.inFlight) command = { kind: "status" };
     poll.current = false;
     void request(command, data?.revision ?? 1).then((next) => {
       if (!next) {
-        setFailure(command.kind === "document" ? "document" : "refresh");
         setDismissed(true);
         setLoaded(true);
         if (command.kind !== "read") setInvalidated(true);
@@ -539,35 +684,58 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       const same =
         data &&
         changeKey(next) === changeKey(data) &&
+        (data.preview?.cycle?.kind !== "change" || data.sequence === next.sequence) &&
         !next.dispute &&
         reviewRevision.current === revision;
       if (data && !same) setChanged(true);
+      const resolved = resolvedRequest(data, next);
+      if (resolved) setDecision(resolved);
       reviewRevision.current = revision;
-      if (failure === "refresh") setFailure(undefined);
+      if (failure === "refresh" || failure === "command") setFailure(undefined);
       setData(
-        same && id === null ? { ...next, preview: data.preview, document: data.document } : next,
+        same && id === null
+          ? {
+              ...next,
+              preview: data.preview,
+              document: data.document,
+              request: next.request,
+            }
+          : next,
       );
       setLoaded(true);
     });
-  }, [invalidated, busy, state.checking, request, data, revision, clearLocator, failure]);
+  }, [
+    invalidated,
+    busy,
+    state.checking,
+    request,
+    data,
+    revision,
+    clearLocator,
+    failure,
+    dismissed,
+  ]);
   const origin = useRef<HTMLElement | null>(null);
 
   function close() {
     const opener = origin.current;
-    const order = data?.document?.quote.id;
+    origin.current = null;
+    const order = data?.document?.quote.id ?? data?.request?.order;
     setDismissed(true);
+    const prefix = data?.document ? "receipt" : "return";
     requestAnimationFrame(() => {
       const target = opener?.isConnected
         ? opener
-        : order && document.getElementById(`receipt-${order}`);
+        : order && document.getElementById(`${prefix}-${order}`);
       (target || document.querySelector<HTMLElement>("main h1"))?.focus();
     });
   }
-  async function run(command: Command, message = "") {
+  function beginCommand(command: Command) {
     setChanged(false);
+    setDecision(undefined);
     setChecked(false);
     setFailure(undefined);
-    if (command.kind === "preview") {
+    if (command.kind === "preview" || command.kind === "change") {
       timerStart.current = viewTimer();
       reviewRevision.current = revision;
     }
@@ -575,35 +743,64 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     if (command.kind !== "status" && command.kind !== "read" && command.kind !== "confirm")
       setSubmitted(undefined);
     if (
-      (command.kind === "preview" || command.kind === "document") &&
+      (command.kind === "preview" ||
+        command.kind === "change" ||
+        command.kind === "document" ||
+        command.kind === "return") &&
       document.activeElement instanceof HTMLElement &&
       !document.activeElement.closest("dialog")
     )
       origin.current = document.activeElement;
+  }
+  async function recoverCommand(command: Command) {
+    if (command.kind === "withdraw" || command.kind === "file") {
+      const current = await request({ kind: "return", order: command.order }, data?.revision ?? 1);
+      if (current?.request) {
+        setData(current);
+        setChanged(true);
+        setDismissed(false);
+        return current;
+      }
+    }
+    setDismissed(true);
+    setLoaded(true);
+    setInvalidated(true);
+  }
+  async function run(command: Command, message = "") {
+    beginCommand(command);
     const next = await request(command, data?.revision ?? 1, message);
     if (next) {
       setData(next);
       setChecked(command.kind === "status" && next.inFlight?.status === "pending");
       setDismissed(false);
-      if (command.kind === "status" || command.kind === "confirm") {
+      if (command.kind === "file" && next.request?.state === "pending") {
+        state.setDone(tr ? "İade talebiniz alındı." : "Refund requested.");
+        close();
+      }
+      if (command.kind === "withdraw") close();
+      if (
+        command.kind === "status" ||
+        command.kind === "confirm" ||
+        command.kind === "file" ||
+        command.kind === "withdraw"
+      ) {
         await refresh(undefined, "", true, true);
       }
-    } else {
-      setFailure(command.kind === "document" ? "document" : "command");
-      setDismissed(true);
-      setLoaded(true);
-      setInvalidated(true);
-    }
+    } else return recoverCommand(command);
     return next;
   }
   if (!data)
-    return loaded && !busy ? (
-      <button type="button" onClick={() => void run({ kind: "status" })}>
-        {tr ? "Ödeme durumunu kontrol et" : "Check payment status"}
-      </button>
-    ) : null;
+    return (
+      <BillingRetry
+        loaded={loaded}
+        busy={busy}
+        tr={tr}
+        failure={failure}
+        retry={() => void run({ kind: "status" })}
+      />
+    );
   const restricted = verify || stale || failure === "refresh" || invalidated;
-  const props = { data, tr, busy, run, restricted };
+  const props = { data, tr, busy, run, restricted, feedback: failure && failureText(failure, tr) };
   const mismatch = !!data.profile && !data.profileEligible;
   const missing = !data.primary || !data.profile;
   const blocked = restricted || mismatch || missing || !!data.inFlight || data.dispute;
@@ -621,8 +818,8 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         {...props}
         failure={failure}
         verify={verify}
-        mismatch={mismatch}
-        changed={changed}
+        mismatch={mismatch && !failure}
+        changed={changed && !decision && (!data.request || dismissed)}
         stale={stale}
         submitted={submitted}
         plans={plans}
@@ -630,6 +827,11 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         refresh={refresh}
       />
       <PendingPayment {...props} checked={checked} />
+      {decision && (dismissed || !data.request) && (
+        <div role="alert">
+          {itemName(decision.item, tr)} · {refundStatus(decision.state, tr)}
+        </div>
+      )}
       {missing && (
         <p>
           {localize(
@@ -644,39 +846,9 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           )}
         </p>
       )}
+      <PendingCase {...props} />
       {plans ? (
-        <>
-          <div className="row between">
-            <b>
-              {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
-            </b>
-            <button type="button" onClick={() => navigate("billing")}>
-              {localize(tr, "Manage billing", "Ödemeleri yönet")}
-            </button>
-          </div>
-          {user.plan !== "Free" && (
-            <p>
-              {localize(
-                tr,
-                "You have a subscription. Plan changes are unavailable in this rehearsal.",
-                "Etkin aboneliğiniz var. Bu denemede plan değişikliği kapalı.",
-              )}
-            </p>
-          )}
-          {data.retryUntil && (
-            <p>
-              {localize(
-                tr,
-                "Plan purchases are paused during a renewal retry.",
-                "Yenilemeniz beklerken yeni plan seçilemez.",
-              )}
-            </p>
-          )}
-          <Plans
-            {...props}
-            blocked={blocked || user.plan !== "Free" || data.termPaused || !!data.retryUntil}
-          />
-        </>
+        <PlanOptions {...props} user={user} navigate={navigate} blocked={blocked} />
       ) : (
         <>
           <div className="row between">
@@ -708,7 +880,6 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       )}
       {!dismissed &&
         !verify &&
-        !stale &&
         !data.dispute &&
         data.preview &&
         reviewRevision.current === revision && (
@@ -722,6 +893,18 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
             elapsed={timerStart.current}
           />
         )}
+      {!dismissed && !verify && data.request && (
+        <Refund
+          key={data.request.order}
+          {...props}
+          owner={user.email}
+          planName={user.plan}
+          changed={changed}
+          error={failure && failureText(failure, tr)}
+          request={data.request}
+          close={close}
+        />
+      )}
       {!dismissed && data.document && (
         <Document
           {...props}

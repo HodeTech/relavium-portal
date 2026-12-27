@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import type postgres from "postgres";
 import { z } from "zod";
 import { current, Denied, requireThat } from "../ledger/model.ts";
+import { exception, release, staffFinance } from "./finance.ts";
 import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
 import {
   applyOutcome,
@@ -10,9 +11,12 @@ import {
   type Intent,
   instruction,
   type Notice,
+  orderNotice,
   reconcile,
 } from "./outcomes.ts";
+import { compare } from "./period.ts";
 import { above, edit, lifecycle, preview, ready, type Schedule, schedule } from "./policy.ts";
+import { file, filing, offer } from "./refunds.ts";
 import { merchantOperations } from "./settlement.ts";
 import {
   auditIntent,
@@ -27,6 +31,7 @@ import {
   transactions,
   view,
 } from "./store.ts";
+import { remind, renewal, reprice, scheduleChange, upgrade } from "./subscriptions.ts";
 
 // Private synchronous substitutes only. No vendor client or network I/O inside a transaction.
 export interface LocalRail {
@@ -60,24 +65,26 @@ async function preparePurchase(
   const { inFlight, dispute } = await exposure(ctx);
   requireThat(!inFlight && !dispute, "pending");
   if ((op.kind === "preview" ? op.item : s.preview?.item)?.kind === "subscription")
-    requireThat(!lifecycle(book, s, now).retryUntil, "pending");
+    requireThat(!filing(s) && !lifecycle(book, s, now).retryUntil, "pending");
 
   if (op.kind === "preview") {
     s.preview = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
+    if (!ctx.merchant && op.item.kind === "subscription")
+      s.preview.cycle = { kind: "start", version: "lifecycle-1" };
     return;
   }
   const q = s.preview;
   requireThat(
-    q &&
-      q.id === op.order &&
+    q?.id === op.order &&
       q.revision === s.revision &&
       q.expires > now &&
       q.term === current(book).id &&
       q.taxBps === ctx.prices.taxBps &&
       q.method === s.primary &&
-      ready(book, now, q.item),
+      ready(book, now, q.item, q.cycle?.kind === "change"),
     "stale",
   );
+  reprice(ctx, q);
   return q;
 }
 
@@ -88,7 +95,10 @@ async function replay(ctx: Context, c: CheckoutAction) {
   );
   if (previous) {
     requireThat(previous.same, "operation");
-    return view(ctx, { receipt: z.int().parse(previous.revision) });
+    const reply = { receipt: z.int().parse(previous.revision) };
+    if (c.command.kind === "file" || c.command.kind === "withdraw")
+      return view(ctx, { ...reply, request: offer(ctx, await find(ctx, c.command.order)) });
+    return view(ctx, reply);
   }
   const [refused] = await db.execute(
     sql`select reason,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.refusals where scope=${scope} and operation=${c.operation}`,
@@ -97,6 +107,12 @@ async function replay(ctx: Context, c: CheckoutAction) {
 }
 async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string | Denied> {
   const op = c.command;
+  if (op.kind === "return") {
+    requireThat(!ctx.member.verify);
+    const request = offer(ctx, await find(ctx, op.order));
+    requireThat(request, "ineligible");
+    return view(ctx, { request });
+  }
   if (op.kind === "status") return view(ctx);
   if (op.kind === "read") return view(ctx, {}, op.before);
   if (op.kind === "document") {
@@ -113,6 +129,28 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   return updateCheckout(ctx, c);
 }
 
+async function changePlan(
+  ctx: Context,
+  op: Extract<CheckoutAction["command"], { kind: "cancel" | "change" | "schedule" | "resume" }>,
+) {
+  const { s } = ctx;
+  const { inFlight, dispute } = await exposure(ctx);
+  requireThat(op.kind === "cancel" || (!filing(s) && !inFlight && !dispute), "pending");
+  s.preview = null;
+  if (op.kind === "change") s.preview = upgrade(ctx, op.item);
+  else scheduleChange(ctx, op);
+}
+
+function checkUpdate({ member, s }: Context, c: CheckoutAction) {
+  const op = c.command;
+  requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
+  const revoke =
+    op.kind === "cancel" ||
+    (op.kind === "recharge" && !op.rule) ||
+    (op.kind === "backup" && !op.method);
+  requireThat(!member.verify || revoke, "owner");
+}
+
 async function updateCheckout(ctx: Context, c: CheckoutAction) {
   const {
     scope,
@@ -126,10 +164,18 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
   const prior = await replay(ctx, c);
   if (prior) return prior;
   try {
-    requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
-    const revoke = (op.kind === "recharge" && !op.rule) || (op.kind === "backup" && !op.method);
-    requireThat(!member.verify || revoke, "owner");
-    if (op.kind === "preview" || op.kind === "confirm") {
+    checkUpdate(ctx, c);
+    if (op.kind === "file" || op.kind === "withdraw") {
+      const { inFlight, dispute } = await exposure(ctx);
+      await file(ctx, op, await find(ctx, op.order), !!inFlight || dispute);
+    } else if (
+      op.kind === "change" ||
+      op.kind === "schedule" ||
+      op.kind === "resume" ||
+      op.kind === "cancel"
+    ) {
+      await changePlan(ctx, op);
+    } else if (op.kind === "preview" || op.kind === "confirm") {
       const quote = await preparePurchase(ctx, op);
       if (quote) return reserve(ctx, quote, c);
     } else {
@@ -150,6 +196,8 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
     await associate(ctx, ctx.merchant, method);
   }
   await save(ctx, c);
+  if (op.kind === "file" || op.kind === "withdraw")
+    return view(ctx, { receipt: s.revision, request: offer(ctx, await find(ctx, op.order)) });
   return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
 }
 
@@ -169,7 +217,7 @@ async function authorized(
     !prepared ||
     !authority?.valid ||
     !eligible(ctx, r) ||
-    !ready(ctx.history.book, ctx.now, r.quote.item) ||
+    !ready(ctx.history.book, ctx.now, r.quote.item, r.quote.cycle?.kind === "change") ||
     (await exposure(ctx)).dispute
   ) {
     await cancelUnsent(ctx, r);
@@ -225,6 +273,15 @@ export function checkout(
       if (refs) await locked(scope, "term", null, (ctx) => remember(ctx, m, id, refs), "inbox");
     }
   }
+  async function pending(scope: string) {
+    return locked(scope, "term", null, async (ctx) => {
+      if (ctx.merchant) return;
+      const { inFlight, dispute } = await exposure(ctx);
+      if (!inFlight || dispute) return;
+      const r = await find(ctx, inFlight.order);
+      return r.claimed ? inFlight.order : undefined;
+    });
+  }
   async function poll(scope: string, id: string) {
     id = z.uuid().toLowerCase().parse(id);
     if (routed) return routed.poll(scope, id);
@@ -244,6 +301,12 @@ export function checkout(
     });
   }
   return {
+    comparePeriod: (scope: string, value: unknown) =>
+      locked(scope, "term", null, (ctx) => compare(ctx, value), m ? "compare" : "inbox"),
+    finance: m ? undefined : staffFinance(locked, clock),
+    releaseRefund: m ? undefined : release(locked),
+    external: (scope: string, input: unknown) =>
+      locked(scope, "term", null, (ctx) => exception(ctx, input)),
     async recordDocument(
       scope: string,
       actor: string,
@@ -256,7 +319,16 @@ export function checkout(
     async customer(sid: string, input: unknown) {
       z.string().min(1).parse(sid);
       const c = checkoutAction.parse(input);
-      const result = await locked(c.scope, "term", sid, (ctx) => customer(ctx, c));
+      const op = c.command;
+      const pool =
+        op.kind === "file" || op.kind === "withdraw"
+          ? await locked(c.scope, "term", sid, async (ctx) =>
+              (await find(ctx, op.order)).quote.item.kind === "subscription"
+                ? ("term" as const)
+                : ("purchase" as const),
+            )
+          : "term";
+      const result = await locked(c.scope, pool, sid, (ctx) => customer(ctx, c));
       if (result instanceof Denied) throw result;
       if (c.command.kind === "status" && typeof result !== "string" && result.inFlight) {
         // A browser can ask for a lookup of its own pending intent. Neither
@@ -269,6 +341,40 @@ export function checkout(
       return locked(c.scope, "term", sid, (ctx) => view(ctx, { receipt: c.expected + 1 }));
     },
     poll,
+    claimTick: (scope: string) =>
+      locked(
+        scope,
+        "term",
+        null,
+        async (ctx) => {
+          requireThat(!ctx.merchant, "merchant");
+          const token = crypto.randomUUID();
+          const [lease] = await ctx.db.execute(sql`insert into checkout.ticks(scope,lease,due)
+        values(${ctx.scope},${token},${ctx.now + 60000})
+        on conflict(scope) do update set lease=excluded.lease,due=excluded.due
+        where checkout.ticks.due<=${ctx.now} returning lease`);
+          return lease ? token : undefined;
+        },
+        "compare",
+      ),
+    finishTick: (scope: string, token: string, failed: boolean) =>
+      locked(
+        scope,
+        "term",
+        null,
+        async (ctx) => {
+          requireThat(!ctx.merchant, "merchant");
+          await ctx.db.execute(sql`update checkout.ticks
+        set lease=null, failures=case when ${failed} then least(failures+1,5) else 0 end,
+        due=${ctx.now}::bigint + case when ${failed} then 30000*(1<<failures) else 15000 end
+        where scope=${ctx.scope} and lease=${token}`);
+        },
+        "compare",
+      ),
+    async reconcilePending(scope: string) {
+      const id = await pending(scope);
+      return id ? poll(scope, id) : undefined;
+    },
     routed,
     async trigger(scope: string) {
       const id = await locked(scope, "term", null, async (ctx) => {
@@ -310,12 +416,62 @@ export function checkout(
         },
         "compare",
       ),
-    // P07 supplies the verified lifecycle. There is no renewal transport in P06.
+    async renew(scope: string) {
+      const id = await locked(scope, "term", null, async (ctx) => {
+        const { dispute, inFlight } = await exposure(ctx);
+        if (dispute || inFlight) return;
+        const q = await renewal(ctx);
+        if (q) return reserve(ctx, q);
+      });
+      if (id) await send(scope, id, null);
+      return id;
+    },
+    notice: (scope: string, key: string) =>
+      locked(
+        scope,
+        "term",
+        null,
+        async (ctx) => {
+          if (!ctx.member.active || ctx.member.verify) return;
+          const [owner, id, offset] = key.split("/");
+          if (owner !== ctx.scope || !id) return;
+          if (offset) {
+            if ((await exposure(ctx)).dispute) return;
+            const n = remind(ctx, true);
+            return n?.key === key ? n : undefined;
+          }
+          const r = await find(ctx, id);
+          const failure =
+            (r.quote.item.kind === "automatic" && ["declined", "cancelled"].includes(r.state)) ||
+            (r.quote.cycle?.kind === "renewal" &&
+              r.serial > 0 &&
+              ["declined", "cancelled"].includes(r.state));
+          if (!r.disputed && (r.state === "paid" || failure))
+            return orderNotice(ctx, id, r.state, r.quote.item.kind);
+        },
+        "maintain",
+      ),
+    reminder: (scope: string) =>
+      locked(scope, "term", null, async (ctx) => {
+        if ((await exposure(ctx)).dispute) return false;
+        const n = remind(ctx);
+        if (!n) return false;
+        await save(ctx);
+        const expiry = n.expires;
+        const [route] = await ctx.db.execute(
+          sql`select mail.reminder(${ctx.scope},${n.key},${ctx.now},${expiry}) as queued`,
+        );
+        if (!route?.queued) rail.capture(n);
+        return true;
+      }),
+    // Preserve the P06 rehearsal entry points. They cannot dispatch a payment.
     cancellation: (scope: string, term: string) =>
       locked(scope, "term", null, async (ctx) => {
         const active = current(ctx.history.book);
         requireThat(!ctx.history.book.paused && active.id === term && active.plan !== "Free");
         ctx.s.cancelled = term;
+        ctx.s.mandate = null;
+        if (ctx.s.contract) ctx.s.contract.reminders = [];
         ctx.s.preview = null;
         await save(ctx);
       }),

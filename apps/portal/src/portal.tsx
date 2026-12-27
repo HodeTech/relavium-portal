@@ -34,10 +34,13 @@ function selectedArea(
   link: string,
 ): Area {
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
-  const home = user?.success ? "usage" : "setup";
-  const linked = user?.checkoutEnabled && (link === "#billing" || link.startsWith("#receipt="));
-  const landing = linked ? "billing" : home;
-  return currentPage ?? (location.pathname === "/device" ? "devices" : landing);
+  if (currentPage) return currentPage;
+  if (location.pathname === "/device") return "devices";
+  if (user?.checkoutEnabled) {
+    if (link === "#subscription") return "plans";
+    if (link === "#billing" || /^#(?:receipt|refund)=/.test(link)) return "billing";
+  }
+  return user?.success ? "usage" : "setup";
 }
 function displayChoice(code?: string) {
   if (code === undefined) return "keep";
@@ -73,11 +76,14 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const scope = user?.scope;
   const [link, setLink] = useState(() => location.hash);
   // A receipt hash changes the Commerce key. Hand it to the billing mount once.
-  const receipt = useRef<string | null>(null);
+  const receipt = useRef<{ kind: "return" | "document"; order: string } | null>(null);
   const clearReceipt = useCallback(() => {
-    if (link.startsWith("#receipt=")) {
+    if (/^#(?:receipt|refund)=/.test(link)) {
       if (location.hash === link) {
-        receipt.current = link.slice(9);
+        receipt.current = {
+          kind: link.startsWith("#refund=") ? "return" : "document",
+          order: link.slice(link.indexOf("=") + 1),
+        };
         history.replaceState(null, "", `${location.pathname}${location.search}#billing`);
         setLink("#billing");
       }
@@ -92,7 +98,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     if (prior.current !== scope) {
       receipt.current = null;
       setPage(undefined);
-      if (prior.current && link.startsWith("#receipt=")) {
+      if (prior.current && /^#(?:receipt|refund)=/.test(link)) {
         setLink("");
         history.replaceState(null, "", location.pathname + location.search);
       }
@@ -214,9 +220,6 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       >
         <Icon name="language" />
         <span>{localize(tr, "Türkçe", "English")}</span>
-        <span id="language-description" hidden>
-          {localize(tr, "Dili Türkçe yap", "Switch language to English")}
-        </span>
       </button>
       <button
         type="button"
@@ -279,6 +282,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const controls = user && { user, busy, refresh };
   return (
     <div className={dark ? "surface dark" : "surface"}>
+      <span id="language-description" hidden>
+        {localize(tr, "Dili Türkçe yap", "Switch language to English")}
+      </span>
       <header className={showHeader ? "compact-head" : undefined}>
         <div className="mast">
           {showHeader && (

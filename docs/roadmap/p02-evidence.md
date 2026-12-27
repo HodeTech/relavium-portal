@@ -215,7 +215,9 @@ See the [review and follow-up checks](p02-review.md) for the later local work.
 
 ## HodeMail preparation
 
-**2026-12-22 · Darwin arm64 · Codex self-review · development on 4d72c00 · Portal input fingerprint 6a86c98223cf.** [ADR-0013](../decisions/0013-hodemail.md) · [Consumer profile](../reference/hodemail.md) · [Handoffs](handoffs.md#hodemail-in-parallel). The [pinned producer](https://github.com/HodeTech/HodeMail/blob/4e8769e141cc0029605d08d69b1ac1204ecb4c3f/contracts/openapi.yaml) is a local API contract. No service connection was attempted.
+**Historical evidence.** Use the [HodeConnect REST v2 form](hodeconnect-delivery.md) for current implementation and verification.
+
+**2026-12-22 · Darwin arm64 · Codex self-review · development on 4d72c00 · Portal input fingerprint 6a86c98223cf.** [ADR-0013](../decisions/0013-hodemail.md) · [Consumer profile](../reference/hodeconnect.md) · [Handoffs](handoffs.md#hodeconnect-in-parallel). The [pinned producer](https://github.com/HodeTech/HodeMail/blob/4e8769e141cc0029605d08d69b1ac1204ecb4c3f/contracts/openapi.yaml) is a local API contract. No service connection was attempted.
 
 | Check | Observation | Verdict |
 | --- | --- | --- |
@@ -228,4 +230,4 @@ See the [review and follow-up checks](p02-review.md) for the later local work.
 
 To repeat the producer checks offline, use the pinned HodeMail checkout and its prepared environment. Run `.venv/bin/python -B checks/contract.py` there. For the consumer comparison, validate fresh copies of `contracts/examples/sign-in.json` and `renewal.json` against `components.schemas.Submission` with JSON Schema 2020-12 and format checks. Repeat for `en-US` and `tr-TR`. Change one field at a time from a passing example, including `template.variables.expectedUsd` as a decimal string for renewal. Recheck the renderer before revising the blocked verdict.
 
-**Workflow review.** The existing isolation workflow remains applicable. Keep rendering in the test fixture and inspect [mail acceptance](verification.md#hodemail-acceptance) before relying on delivery. Review the same code challenge and device notice through a lost response and a restore when a real outbox is authorized. Current capture is in memory and cannot prove that handoff.
+**Workflow review.** The existing isolation workflow remains applicable. Keep rendering in the test fixture and inspect [mail acceptance](verification.md#hodeconnect-acceptance) before relying on delivery. Review the same code challenge and device notice through a lost response and a restore when a real outbox is authorized. Current capture is in memory and cannot prove that handoff.

@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import postgres from "postgres";
 import { build } from "vite";
 import { checkout } from "../apps/api/src/checkout/service.ts";
-import { meter } from "../apps/api/src/ledger/store.ts";
 import { deliverNotices, api as healthService } from "../apps/api/src/main.ts";
 import {
   ingest,
@@ -16,12 +15,20 @@ import {
 } from "../apps/api/src/publication/store.ts";
 import { reference } from "../packages/contracts/src/access.ts";
 import { Readiness } from "../packages/operations/src/health.ts";
+import { fixture as billingLab } from "../tests/checkout.ts";
 import { environment } from "../tests/environment.ts";
 import { priorView } from "../tests/fixtures/account-ca505b8.ts";
 import { row } from "../tests/fixtures/catalog.ts";
 import { DodoFixture } from "../tests/fixtures/dodo.ts";
 import { admin, lab, portal } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
+import {
+  dispatch,
+  enable,
+  request as reserveUse,
+  seedMember,
+  settle,
+} from "../tests/fixtures/ledger.ts";
 import { mirror } from "../tests/fixtures/mirror.ts";
 import { reading } from "../tests/fixtures/observe.ts";
 import { fixturePrices, Rail } from "../tests/fixtures/rail.ts";
@@ -90,7 +97,14 @@ async function signalChange() {
       .map((p) => p.evaluate(() => window.dispatchEvent(new Event("private-models")))),
   );
 }
-const office = directory(staff);
+let decide, financeResource;
+const office = directory(
+  staff,
+  undefined,
+  true,
+  (scope, input) => decide?.(scope, input),
+  () => financeResource,
+);
 const { api, offer, messages, request, services } = lab(db);
 services.ledger = true;
 services.catalog = (signal) => personalPlans(staff, signal);
@@ -192,10 +206,19 @@ async function privateRequest(route, service, delivery) {
   }
   if (action === "send") await delivery.readyToSend;
   if (action === "signout" && delivery.signout === "before") return route.abort();
+  let body = req.postDataBuffer();
+  // A filing can arrive with an earlier usage sequence than the locked ledger.
+  if (delivery.priorUsage && action === "checkout" && req.postDataJSON().command.kind === "file") {
+    const input = req.postDataJSON();
+    assert(input.command.sequence > 1);
+    input.command.sequence--;
+    body = JSON.stringify(input);
+    delivery.priorUsage = false;
+  }
   const res = await service.request(req.url(), {
     method: req.method(),
     headers: await req.allHeaders(),
-    body: req.postDataBuffer(),
+    body,
   });
   return replyToRequest(route, action, delivery, res);
 }
@@ -1064,6 +1087,104 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
   assert.equal(await page.getByRole("alert").count(), 0);
   await fits();
 }
+async function verifyFinance(owner) {
+  const root = connect("pilot"),
+    cache = await mirror();
+  const lab = await billingLab(
+    { root, cache, connect, seed: (name) => seedMember(root, name) },
+    "browserlab",
+  );
+  const { scope, clock, plans, usage } = lab;
+  const correct = connect("browserlab_correct"),
+    worker = connect("browserlab_worker");
+  try {
+    const first = await lab.pay({ kind: "manual", cents: 2000 });
+    const q = await lab.pay({ kind: "manual", cents: 500 });
+    const [{ device }] =
+      await root`select device from identity.connection where principal='browserlab' limit 1`;
+    await plans.record(scope, "enable", enable);
+    await usage.repair(scope);
+    const r = reserveUse(device, "sample", 1000000, clock(), "manual", 2);
+    await usage.record(scope, "reserve", r);
+    await usage.record(scope, "dispatch", dispatch(r));
+    await usage.record(scope, "settle", settle(r));
+    const item = (await lab.submit({ kind: "return", order: q.id })).request;
+    await lab.submit({
+      kind: "file",
+      order: q.id,
+      amount: item.amount,
+      sequence: item.sequence,
+      consent: "request-return",
+    });
+    const reference = crypto.randomUUID(),
+      gift = crypto.randomUUID();
+    financeResource = crypto.randomUUID();
+    await root`insert into workforce.resource(id,scope,label) values(${financeResource},${scope},'Billing example')`;
+    decide = (target, c) =>
+      target === scope &&
+      lab.service.finance(scope, c, {
+        correct,
+        worker,
+        verified: (s, key) =>
+          s === scope && key === reference
+            ? { lot: `paid-${first.id}`, attempt: r.attempt, verifiedOvercharge: "2.000000" }
+            : undefined,
+      });
+    const { page, button } = owner;
+    await button("Refresh").click();
+    const why = page.getByLabel("Reason for action");
+    await why.selectOption("");
+    await page.locator("summary", { hasText: "Billing example" }).click();
+    assert(await button("Inspect request").isDisabled());
+    await why.selectOption("case-review");
+    await page.locator("summary", { hasText: "Billing example" }).click();
+    const desk = page.locator("details").filter({ hasText: "Billing example" });
+    async function confirm() {
+      await button("Record decision").click();
+      await page.getByText("Decision recorded.", { exact: true }).waitFor();
+    }
+    await desk.getByLabel("Order ID", { exact: true }).fill(q.id);
+    await button("Inspect request").click();
+    await desk
+      .getByRole("status")
+      .getByText(/Current plan · Free/)
+      .waitFor();
+    await desk.getByText(q.id, { exact: true }).waitFor();
+    await button("Approve eligible request").click();
+    await desk.getByText(/original payment method/).waitFor();
+    await confirm();
+    assert.equal((await lab.read()).history[0].claim.state, "approved");
+    for (const [label, id, amount, action] of [
+      ["Verified error ID", reference, "2", "Review correction"],
+      ["Service recovery ID", gift, "5", "Review goodwill"],
+    ]) {
+      const form = desk.locator("form").filter({ hasText: label });
+      if (id === reference) {
+        // A recorded refusal consumes its ID. Only a fresh review can proceed.
+        await form.getByLabel(label).fill(crypto.randomUUID());
+        await form.getByLabel("USD").fill(amount);
+        await button(action).click();
+        await button("Record decision").click();
+        await desk.getByRole("alert").filter({ hasText: "Action refused." }).waitFor();
+        assert.equal(await button("Record decision").count(), 0);
+        assert.equal(await desk.getByText(/result is unconfirmed/).count(), 0);
+      }
+      await form.getByLabel(label).fill(id);
+      await form.getByLabel("USD").fill(amount);
+      await button(action).click();
+      await confirm();
+    }
+    const book = await usage.inspect(scope);
+    assert.equal(book.lots.get(`paid-${first.id}`).restored, 20000000);
+    assert.equal(book.lots.get(`case-${gift}`).amount, 50000000);
+    await owner.fits();
+  } finally {
+    decide = undefined;
+    financeResource = undefined;
+    await Promise.all([root.end(), worker.end(), correct.end(), lab.close(), cache.close()]);
+  }
+}
+
 async function adminBrowser(browser) {
   const owner = await workspace(browser, "admin", 1180);
   const worker = await workspace(browser, "admin", 320);
@@ -1266,6 +1387,7 @@ async function adminBrowser(browser) {
   await reload(worker.page);
   await worker.heading("Staff sign-in");
   await worker.close();
+  await verifyFinance(owner);
   await owner.close();
 }
 try {
@@ -1381,6 +1503,20 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await button(t("Save profile", "Profili kaydet")).click();
       await commitSettings();
     };
+    const waitForBillingRead = async (trigger) => {
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            r.url().endsWith("/private/v1/account") &&
+            r.request().postDataJSON()?.command?.kind === "read",
+        ),
+        trigger(),
+      ]);
+      assert.equal(response.status(), 200);
+      await page.locator(".commerce > .row select:enabled").first().waitFor();
+    };
+    const refreshBilling = () =>
+      page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     const verifyRevocation = async () => {
       let secondDownload = false;
       page.on("download", () => {
@@ -1447,13 +1583,17 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await link.waitFor();
       assert.equal(fixture.creates, 1);
       assert.equal(await service.routed.ingest(fixture.event(), Date.now()), "paid");
-      await button(t("Check payment status", "Ödeme durumunu kontrol et")).click();
+      // The paid usage sequence triggers a billing read that can disable the receipt button.
+      await waitForBillingRead(() =>
+        button(t("Check payment status", "Ödeme durumunu kontrol et")).click(),
+      );
       await button(t("Open receipt", "Makbuzu aç")).click();
-      await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+      await waitForBillingRead(refreshBilling);
       await dialog.waitFor();
-      const transfer = page.waitForEvent("download");
-      await button(t("Download document", "Belgeyi indir")).click();
-      const pdf = await transfer;
+      const [pdf] = await Promise.all([
+        page.waitForEvent("download"),
+        button(t("Download document", "Belgeyi indir")).click(),
+      ]);
       assert(pdf.suggestedFilename().endsWith(".pdf"));
       const contents = readFileSync(await pdf.path(), "utf8");
       assert(
@@ -1508,16 +1648,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await discarded();
     rates.taxBps = 0;
-    const nextRead = () =>
-      page.waitForResponse(
-        (r) =>
-          r.url().endsWith("/private/v1/account") &&
-          r.request().postDataJSON()?.command?.kind === "read",
-      );
-    const read = nextRead();
-    await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
-    await read;
-    await page.locator(".commerce select:enabled").first().waitFor();
+    await waitForBillingRead(refreshBilling);
     await draft();
     await commitSettings();
     await peer
@@ -1549,9 +1680,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       .waitFor({ state: "hidden" });
     const display = page.locator(".commerce > .row select").first();
     const choose = async (code) => {
-      const updated = nextRead();
-      await display.selectOption(code);
-      await updated;
+      await waitForBillingRead(() => display.selectOption(code));
       await page.waitForFunction(
         (wanted) => document.querySelector(".commerce > .row select:enabled")?.value === wanted,
         code,
@@ -1565,9 +1694,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await button(t("English", "Türkçe")).waitFor();
     assert.equal(await display.inputValue(), "USD");
     assert.equal(await page.locator(".estimate").count(), 0);
-    const localized = nextRead();
-    await button(t("English", "Türkçe")).click();
-    await localized;
+    await waitForBillingRead(() => button(t("English", "Türkçe")).click());
     await choose("");
     await page
       .locator(".estimate")
@@ -1595,9 +1722,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await dialog.waitFor();
     assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await dialog.locator("button.primary").click();
-    await page
-      .getByRole("heading", { name: t("Payment pending", "Ödeme kontrol ediliyor") })
-      .waitFor();
+    await page.getByRole("heading", { name: t("Payment pending", "Ödeme beklemede") }).waitFor();
     await page
       .getByRole("status")
       .filter({ hasText: t("Wait for confirmation", "Sonuç kesinleşene kadar") })
@@ -1699,6 +1824,22 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await service.poll(scope, order);
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await page.locator(".owner").getByText(/Plus/).waitFor();
+    const upgrade = button(t("Upgrade now · Pro · Annual", "Şimdi yükselt · Pro · Yıllık"));
+    await button(t("Annual", "Yıllık")).tap();
+    await upgrade.click();
+    await dialog.getByText(t("Transfer credit", "Aktarılan değer")).waitFor();
+    await dialog.getByText(t("List price", "Liste fiyatı")).waitFor();
+    await dialog
+      .getByText(t(/Next monthly reset if paid now/, /Şimdi ödenirse sonraki aylık/))
+      .waitFor();
+    await fits();
+    await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await button(t("Cancel renewal", "Yenilemeyi kapat")).click();
+    await button(t("Confirm cancellation", "İptali onayla")).click();
+    await button(t("Resume renewal", "İptali geri al")).tap();
+    await button(t("Confirm renewal", "Yenilemeyi onayla")).click();
+    await button(t("Cancel renewal", "Yenilemeyi kapat")).waitFor();
     await button(t("Manage billing", "Ödemeleri yönet")).click();
     await button(t("Open invoice", "Faturayı aç")).waitFor();
     await verifyPaidInventory(readAccount);
@@ -1715,26 +1856,69 @@ async function checkoutBrowser(browser, width, routed, tr) {
         invoice.includes("USD"),
     );
     await fits();
-    if (width === 320) {
-      const cache = await mirror();
-      try {
-        await meter(account, cache).record(scope, "hold-term", {
-          type: "pause",
-          term: `paid-${order}`,
-          free: "under-review",
-        });
-      } finally {
-        await cache.close();
+    {
+      await navigate(page, `${portal}/account#refund=invalid`);
+      await page.getByText(t(/Could not open this refund/, /Bu iade talebi açılamadı/)).waitFor();
+      await navigate(page, `${portal}/account#refund=${order}`);
+      await dialog.getByText(t("Refund preview", "İade önizlemesi")).waitFor();
+      await dialog.getByText(email, { exact: false }).waitFor();
+      await dialog.getByText(t(/Current plan · Plus/, /Mevcut plan · Plus/)).waitFor();
+      assert.equal(await page.locator("#language-description").count(), 1);
+      await fits();
+      await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
+      await page.waitForFunction((id) => document.activeElement?.id === `return-${id}`, order);
+      await page.locator(`#return-${order}`).click();
+      if (width === 1180) {
+        delivery.priorUsage = true;
+        await button(t("Confirm refund request", "İade talebini onayla")).click();
+        await dialog
+          .getByRole("heading", { name: t("Filing date protected", "Başvuru tarihi korundu") })
+          .waitFor();
+        assert.equal(
+          await page.getByText(t("Refund requested.", "İade talebiniz alındı.")).count(),
+          0,
+        );
       }
-      await navigate(page, `${portal}/account#billing`);
+      await dialog
+        .getByRole("button", { name: t("Confirm refund request", "İade talebini onayla") })
+        .click();
+      await button(t("Manage request", "Talebi yönet")).click();
+      await dialog
+        .locator("details[open] .row")
+        .filter({ hasText: /Pro · .*USD/ })
+        .first()
+        .waitFor();
+      await fits();
+      await dialog
+        .getByRole("button", { name: t("Keep refund request", "İade talebimi koru") })
+        .click();
       await page
         .getByText(t(/Plan purchases and auto-recharge/, /Aboneliğiniz incelenirken/))
         .waitFor();
       assert(await button(enable).isDisabled());
       assert(await button(t("Review top-up", "Yüklemeyi incele")).isEnabled());
       await button(t("Explore plans", "Planları incele")).click();
-      await review.waitFor();
-      assert(await review.isDisabled());
+      const scheduled = button(t("At renewal · Pro · Monthly", "Dönem sonunda · Pro · Aylık"));
+      await scheduled.waitFor();
+      assert(await scheduled.isDisabled());
+      await button(t("Annual", "Yıllık")).tap();
+      assert(await upgrade.isDisabled());
+      const sent = rail.sent.size;
+      await button(
+        t("Compare upgrades · Pro · Annual", "Yükseltmeleri karşılaştır · Pro · Yıllık"),
+      ).click();
+      await dialog
+        .getByRole("heading", { name: t("Refund under review", "İade talebi inceleniyor") })
+        .waitFor();
+      assert.equal(rail.sent.size, sent);
+      await dialog
+        .getByRole("button", { name: t("Withdraw refund request", "İade talebimi geri çek") })
+        .click();
+      const withdraw = button(t("Confirm withdrawal", "Geri çekmeyi onayla"));
+      await withdraw.waitFor();
+      assert(await focused(withdraw));
+      await withdraw.press("Enter");
+      await page.locator(".owner").getByText(/Plus/).waitFor();
       await navigate(page, rail.notices.get(`${scope}/${order}`).link);
       await dialog.waitFor();
     }

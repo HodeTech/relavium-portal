@@ -1,0 +1,7 @@
+.finance-review {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}

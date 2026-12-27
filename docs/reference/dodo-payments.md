@@ -16,7 +16,7 @@ The 2026-12-25 design recorded OpenAPI revision `1.128.19`. This checkout has no
 | Settlement | Store the order first. Authorize one send. Post a term or purchased lot with one immutable outcome | Authenticate notifications, map external references, read payment and subscription state |
 | Administration | Require separately authorized decisions for a change, reversal or payout | Read refund and dispute facts. Quarantine conflicts. Never convert a case into a new purchase |
 | Documents | Reauthorize the payer on open and download. Keep the original quote | Return issuer PDF bytes for the matched payment. Never store an invoice URL in a message |
-| Communication | HodeMail owns Portal messages. Retain one local notice per purpose | Resolve mandatory issuer mail, reminder, recovery and duplicate suppression before delivery |
+| Communication | HodeConnect owns Portal messages. Retain one local notice per purpose | Resolve mandatory issuer mail, reminder, recovery and duplicate suppression before delivery |
 
 Portal keeps P04 as its only balance ledger. Leave external wallets, credit issuance, automatic credit refills, usage meters, add-ons, discounts, license keys and independent retry workers disabled in this profile. No Portal account, credential, prompt, card or personal billing address appears in a correlation key.
 

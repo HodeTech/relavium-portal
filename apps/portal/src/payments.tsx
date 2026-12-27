@@ -8,10 +8,11 @@ import {
   localize,
   Price,
   planTerms,
+  refundStatus,
   usd,
 } from "./checkout-ui.tsx";
 
-function when(ms: number, tr: boolean) {
+export function when(ms: number, tr: boolean) {
   return new Date(ms).toLocaleString(tr ? "tr-TR" : "en-US", {
     dateStyle: "medium",
     timeStyle: "long",
@@ -48,7 +49,7 @@ function breakdown(q: Quote, tr: boolean) {
   ] as const;
 }
 type Dialog = Readonly<{ close: () => void }>;
-function Sheet({
+export function Sheet({
   title,
   children,
   close,
@@ -132,6 +133,7 @@ export function Review({
         <small>{method(q.method, tr, data.hosted)}</small>
       </div>
       <div>
+        <Credit q={q} tr={tr} data={data} />
         {breakdown(q, tr)
           .slice(0, 2)
           .map(([k, v]) => (
@@ -161,31 +163,54 @@ export function Review({
               : localize(tr, "Allowances refresh monthly.", "Kullanım hakkı aylıktır.")}
           </p>
           <p>
-            {localize(
-              tr,
-              "The plan starts on payment verification. Estimated renewal if activated now",
-              "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
-            )}{" "}
-            · {when(renewalTime(q, q.item.months), tr)} · {usd(q.total, tr)}{" "}
+            {q.cycle?.kind === "change"
+              ? localize(
+                  tr,
+                  "After verification, the term starts from the payment date. Estimated renewal if paid now",
+                  "Doğrulama sonrası dönem ödeme tarihinden başlar. Şimdi ödenirse tahmini yenileme",
+                )
+              : localize(
+                  tr,
+                  "The plan starts on payment verification. Estimated renewal if activated now",
+                  "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
+                )}{" "}
+            · {when(renewalTime(q, q.item.months), tr)} · {usd(charge(q.item, q.taxBps).total, tr)}{" "}
             {q.item.months === 12
               ? localize(tr, "annually", "yıllık")
               : localize(tr, "monthly", "aylık")}
           </p>
           <small>
-            {localize(
-              tr,
-              "Cancellation takes effect at term end. The first purchase and renewals may qualify for a partial refund within 7 days. Automatic renewal charges, cancellation and refund requests are unavailable in this test.",
-              "İptal dönem sonunda geçerli olur. İlk ödeme ve yenilemelerden sonra 7 gün içinde kısmi iade istenebilir. Bu denemede otomatik yenileme tahsilatı, iptal ve iade başvurusu kapalıdır.",
-            )}
+            {!q.cycle
+              ? localize(
+                  tr,
+                  "Automatic renewals are off for this test merchant.",
+                  "Bu test satıcısında otomatik yenileme kapalıdır.",
+                )
+              : localize(
+                  tr,
+                  "Cancellation takes effect at term end. The first purchase and renewals may qualify for a partial refund within 7 days. Test renewals use your default payment method.",
+                  "İptal dönem sonunda geçerli olur. İlk ödeme ve yenilemelerden sonra 7 gün içinde kısmi iade istenebilir. Deneme yenilemelerinde varsayılan ödeme yönteminiz kullanılır.",
+                )}
           </small>
         </>
       ) : (
         <p>
           {localize(
             tr,
-            "One-time top-up. Funds exclude tax, never expire and cannot be transferred. Spending permissions stay unchanged. Unused top-ups may qualify for a refund within 7 days. Refund requests are unavailable in this test.",
-            "Tek seferlik yükleme. Vergi bakiyeye eklenmez. Bakiye bu hesapta süresiz kalır ve devredilemez. Harcama izinleriniz değişmez. Kullanılmamış yüklemeler için ilk 7 günde iade istenebilir. Bu denemede iade başvurusu kapalıdır.",
-          )}
+            "One-time top-up. Funds exclude tax, never expire and cannot be transferred. Spending permissions stay unchanged. Unused top-ups may qualify for a refund within 7 days.",
+            "Tek seferlik yükleme. Vergi bakiyeye eklenmez. Bakiye bu hesapta süresiz kalır ve devredilemez. Harcama izinleriniz değişmez. Kullanılmamış yüklemeler için ilk 7 günde iade istenebilir.",
+          )}{" "}
+          {data.lifecycle
+            ? localize(
+                tr,
+                "Use payment history to request a refund.",
+                "Ödeme geçmişinden iade isteyebilirsiniz.",
+              )
+            : localize(
+                tr,
+                "Refund requests are unavailable in this test.",
+                "Bu denemede iade başvurusu kapalıdır.",
+              )}
         </p>
       )}
       <small>
@@ -224,6 +249,12 @@ function rows({ quote: q, captured }: Issued, tr: boolean) {
     [tr ? "Ödeme tarihi" : "Paid", when(captured, tr)],
     [tr ? "Alıcı" : "Recipient", profileLabel(q.profile, tr)],
     [tr ? "İşlem" : "Item", itemName(q.item, tr)],
+    ...(q.cycle?.kind === "change"
+      ? [
+          [tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)],
+          [tr ? "Aktarılan değer" : "Transfer credit", usd(-q.cycle.credit, tr)],
+        ]
+      : []),
     ...breakdown(q, tr),
   ] as const;
 }
@@ -290,7 +321,7 @@ export function Document({
       return;
     }
     const current = (await run({ kind: "document", order: doc.quote.id }))?.document;
-    if (!current || current.quote.id !== doc.quote.id) {
+    if (current?.quote.id !== doc.quote.id) {
       close();
       return;
     }
@@ -336,7 +367,7 @@ export function Document({
     </Sheet>
   );
 }
-export function History({ tr, data, busy, run }: Actions) {
+export function History({ tr, data, busy, run, restricted }: Actions) {
   const states = {
     pending: tr ? "Bekliyor" : "Pending",
     paid: tr ? "Ödendi" : "Paid",
@@ -362,9 +393,9 @@ export function History({ tr, data, busy, run }: Actions) {
             <li className="checkout-row" key={r.order}>
               <div>
                 <b>{itemName(r.item, tr)}</b>
-                {r.captured && r.status !== "review" && (
+                {(r.claim || (r.captured && r.status !== "review")) && (
                   <span hidden id={`receipt-info-${r.order}`}>
-                    {`${itemName(r.item, tr)} · ${when(r.captured, tr)} · ${usd(r.total, tr)} · ${r.order.slice(-6)}`}
+                    {`${itemName(r.item, tr)} · ${when(r.captured ?? r.created, tr)} · ${usd(r.total, tr)} · ${tr ? "Sipariş" : "Order"} ${r.order.slice(-6)}`}
                   </span>
                 )}
                 <small>
@@ -381,7 +412,20 @@ export function History({ tr, data, busy, run }: Actions) {
                 {usd(r.total, tr)}
                 <small>
                   {states[r.status]}
-                  {r.refunded && (tr ? " · İade edildi" : " · Refunded")}
+                  {r.claim &&
+                    r.claim.state !== "available" &&
+                    !r.refunded &&
+                    ` · ${refundStatus(r.claim.state, tr)}`}
+                  {r.refunded && (
+                    <span>
+                      {" "}
+                      ·{" "}
+                      {r.claim && r.claim.amount < r.total
+                        ? localize(tr, "Partial refund", "Kısmi iade")
+                        : localize(tr, "Refunded", "İade edildi")}{" "}
+                      {usd(r.claim?.amount ?? r.total, tr)}
+                    </span>
+                  )}
                 </small>
               </div>
               {r.captured && r.status !== "review" && (
@@ -395,6 +439,19 @@ export function History({ tr, data, busy, run }: Actions) {
                   {r.item.kind === "subscription"
                     ? localize(tr, "Open invoice", "Faturayı aç")
                     : localize(tr, "Open receipt", "Makbuzu aç")}
+                </button>
+              )}
+              {r.claim && (
+                <button
+                  type="button"
+                  id={`return-${r.order}`}
+                  aria-describedby={`receipt-info-${r.order}`}
+                  disabled={busy || restricted}
+                  onClick={() => void run({ kind: "return", order: r.order })}
+                >
+                  {r.claim.state === "available"
+                    ? localize(tr, "Review refund", "İadeyi incele")
+                    : localize(tr, "Refund details", "İade ayrıntıları")}
                 </button>
               )}
             </li>
@@ -453,6 +510,13 @@ function Changes({
               "Yeni alıcı sonraki ödemeler için geçerlidir. Eski belgeler ve hesap yetkileri değişmez.",
             )}
           </p>
+          {data.subscription && (
+            <p>
+              {tr
+                ? "Profil değişikliğinden sonra yenilemeyi Planlar sayfasında tekrar onaylayın."
+                : "After changing your profile, confirm renewal again in Plans."}
+            </p>
+          )}
           {data.recharge && (
             <p>
               {localize(
@@ -504,6 +568,8 @@ function Changes({
       if (!r) return null;
       const gross = charge({ kind: "automatic", cents: r.cents }, data.taxBps).total;
       const left = Math.max(0, r.cap - data.committed - data.pending);
+      const count = Math.floor(left / gross);
+      const unit = count === 1 ? "top-up" : "top-ups";
       const terms = (v: Billing["recharge"]) => {
         if (!v) return localize(tr, "Off", "Kapalı");
         return tr
@@ -530,10 +596,7 @@ function Changes({
             {localize(tr, "Pending", "Bekleyen")} · {usd(data.pending, tr)}
             <br />
             {localize(tr, "Available under the new cap", "Yeni tavandan kalan")} · {usd(left, tr)} (
-            {tr
-              ? `en fazla ${Math.floor(left / gross)} yükleme`
-              : `up to ${Math.floor(left / gross)} top-ups`}
-            )
+            {tr ? `en fazla ${count} yükleme` : `up to ${count} ${unit}`})
           </p>
           <small>
             {localize(
@@ -785,11 +848,17 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
         )}
       </p>
       <small>
-        {localize(
-          tr,
-          "Automatic renewal collection is off in this test. A backup cannot fund a top-up.",
-          "Bu denemede otomatik yenileme tahsilatı kapalıdır. Yedek yöntem bakiye yüklemez.",
-        )}
+        {data.subscription?.active && !data.subscription.cancelled && !data.termPaused
+          ? localize(
+              tr,
+              "Test renewals use your default method. A backup cannot fund a top-up.",
+              "Deneme yenilemeleri varsayılan yöntemi kullanır. Yedek yöntem bakiye yüklemez.",
+            )
+          : localize(
+              tr,
+              "Automatic renewal collection is off in this test. A backup cannot fund a top-up.",
+              "Bu denemede otomatik yenileme tahsilatı kapalıdır. Yedek yöntem bakiye yüklemez.",
+            )}
       </small>
       {!data.canAddMethod && (
         <small>
@@ -876,19 +945,21 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
     </section>
   );
 }
-export function BillingControls(props: Actions & { owner: string; plan: string }) {
-  const { tr, data, busy, run, restricted } = props;
-  const [pending, setPending] = useState<{ command: ConsentCommand; message: string }>();
-  const ask: Ask = (command, message) => setPending({ command, message });
-  const confirm = async () => {
-    if (!pending || restricted || busy) return;
-    await run(pending.command, pending.message);
-    setPending(undefined);
-  };
-  const hosted = !!data.primary && data.hosted?.includes(data.primary);
+function RenewalSummary({ data, tr }: Pick<Actions, "data" | "tr">) {
   return (
     <>
-      {data.renewal && (
+      {" "}
+      {data.subscription &&
+        !data.retryUntil &&
+        !data.subscription.active &&
+        !data.subscription.cancelled && (
+          <p role="alert">
+            {tr
+              ? "Yenileme duraklatıldı. Planlar sayfasında yeniden onaylayın."
+              : "Renewal paused. Confirm again in Plans."}
+          </p>
+        )}
+      {data.renewal && (!data.subscription || data.subscription.active) && (
         <section className="row between">
           <b>
             {data.retryUntil
@@ -898,6 +969,22 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
           {when(data.retryUntil ?? data.renewal, tr)}
         </section>
       )}
+    </>
+  );
+}
+
+export function BillingControls(props: Actions & { owner: string; plan: string }) {
+  const { tr, data, busy, run, restricted } = props;
+  const [pending, setPending] = useState<{ command: ConsentCommand; message: string }>();
+  const ask: Ask = (command, message) => setPending({ command, message });
+  const confirm = async () => {
+    if (!pending || restricted || busy) return;
+    if (await run(pending.command, pending.message)) setPending(undefined);
+  };
+  const hosted = !!data.primary && data.hosted?.includes(data.primary);
+  return (
+    <>
+      <RenewalSummary tr={tr} data={data} />
       <Profile {...props} ask={ask} />
       <PaymentMethods {...props} ask={ask} />
       {hosted && !data.recharge ? (
@@ -921,6 +1008,7 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
             {props.owner} · {props.plan}
           </p>
           <Changes data={data} tr={tr} command={pending.command} />
+          {props.feedback && <p role="alert">{props.feedback}</p>}
           <small>
             {tr ? "Değişiklik kaydedildiğinde geçerli olur." : "Changes take effect when saved."}
           </small>
@@ -962,5 +1050,48 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
         </Sheet>
       )}
     </>
+  );
+}
+function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing }>) {
+  if (q.cycle?.kind !== "change") return null;
+  const x = q.cycle,
+    b = x.basis;
+  const unit = b.future === 1 ? "month" : "months";
+  const percent = (v: number) =>
+    new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
+      style: "percent",
+      maximumFractionDigits: 2,
+    }).format(v);
+  return (
+    <div className="stack">
+      <small>
+        {itemName(x.prior, tr)} · {tr ? "Önceki dönem sonu" : "Previous term ends"} ·{" "}
+        {when(x.end, tr)}
+      </small>
+      <p>
+        {tr ? "Kalan süre" : "Time left"} {percent(b.seconds / b.duration)} ·{" "}
+        {tr ? "Kalan aylık hak" : "Monthly allowance left"} {percent(b.usage / 100000000)}
+      </p>
+      <small>
+        {tr
+          ? `Düşük olan oran ve başlamamış ${b.future} tam ay aktarılır.`
+          : `Credit uses the smaller share plus ${b.future} full unused ${unit}.`}
+      </small>
+      <div className="row between">
+        <span>{tr ? "Liste fiyatı" : "List price"}</span>
+        {usd(charge(q.item, 0).principal, tr)}
+      </div>
+      <div className="row between">
+        <strong>{tr ? "Aktarılan değer" : "Transfer credit"}</strong>
+        <Price data={data} tr={tr} value={-x.credit} />
+      </div>
+      <small>
+        {tr
+          ? "Ödeme başarısız olursa eski planınız devam eder. Başarılı ödeme anında haklar sıfırlanır. Yeni plan önceki yenileme veya iptal talimatının yerini alır. Bu yükseltme iade süresi başlatmaz."
+          : "If payment fails you keep your current plan. At payment, allowances reset and this plan replaces any scheduled change or cancellation. Upgrades have no new refund window."}{" "}
+        {tr ? "Şimdi ödenirse sonraki aylık yenileme" : "Next monthly reset if paid now"} ·{" "}
+        {when(renewalTime(q, 1), tr)}
+      </small>
+    </div>
   );
 }

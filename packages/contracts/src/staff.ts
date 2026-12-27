@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { decision, desk } from "./catalog.ts";
+import { planName } from "./limits.ts";
 export const capability = z.enum([
   "catalog.review",
   "catalog.publish",
@@ -74,7 +75,69 @@ const budget = z.strictObject({
   incidents: cases,
   previous: pastAlerts,
 });
+const uuid = z.uuid().toLowerCase();
+const amountUSD = z
+  .string()
+  .regex(/^(0|[1-9]\d{0,6})\.\d{6}$/)
+  .refine((x) => Number(x) > 0);
+const finance = z.strictObject({
+  action: z.literal("finance"),
+  why: reason,
+  actor: principal,
+  revision: z.int().positive(),
+  resource: uuid,
+  decisionId: uuid,
+  task: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("inspect"), order: uuid }),
+    z.strictObject({
+      kind: z.literal("dismiss"),
+      order: uuid,
+      reference: uuid,
+      evidence: uuid,
+      reason: z.literal("not-effective"),
+    }),
+    z.strictObject({
+      kind: z.literal("refund"),
+      order: uuid,
+      amount,
+      expected: amount.positive(),
+      reason: z.enum(["eligible", "ineligible"]),
+    }),
+    z.strictObject({
+      kind: z.literal("goodwill"),
+      amountUSD,
+      validDays: amount.positive().max(3650).optional(),
+      reference: uuid,
+      reason: z.literal("service-recovery"),
+    }),
+    z.strictObject({
+      kind: z.literal("correction"),
+      amountUSD: z
+        .string()
+        .regex(/^(0|[1-9]\d{0,6})\.\d{6,7}$/)
+        .refine((x) => Number(x) > 0),
+      reference: uuid,
+      reason: z.literal("meter-error"),
+    }),
+  ]),
+});
+export type Finance = z.infer<typeof finance>;
+export const financeReply = z.union([
+  z.strictObject({ recorded: z.literal(true) }),
+  z.strictObject({
+    order: uuid,
+    amount,
+    expected: amount.positive(),
+    filed: amount.positive(),
+    blocked: z.boolean(),
+    waiting: z.boolean(),
+    plan: planName,
+    restoredPlan: planName,
+    subscription: z.boolean(),
+  }),
+]);
 export const staffAction = z.discriminatedUnion("action", [
+  finance,
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({
     action: z.literal("resolve"),
@@ -105,6 +168,7 @@ export const staffAction = z.discriminatedUnion("action", [
   }),
 ]);
 export const staffView = z.strictObject({
+  finance: z.array(uuid).optional(),
   budget: budget.optional(),
   catalog: desk.optional(),
   actor: principal,
@@ -128,6 +192,7 @@ const recorded = z.union([
   z.strictObject({ outcome: z.literal("allowed"), revision: z.int().positive().max(2147483647) }),
 ]);
 export const staffReplies = {
+  finance: financeReply,
   view: staffView,
   resolve: z.strictObject({ resolved: z.literal(true) }),
   signin: z.strictObject({ signedIn: z.literal(true) }),
