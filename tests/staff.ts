@@ -44,6 +44,22 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   assert.equal((await request(view, `${owner}x`)).status, 401);
   assert.equal((await request(view, owner)).headers.has("set-cookie"), false);
   const initial = await read();
+  const summary = { action: "mail-summary", actor: "owner", revision: initial.revision };
+  assert.deepEqual(await (await request(summary, owner)).json(), { actor: "owner", rows: [] });
+  for (const [actor, key] of [
+    ["owner", worker],
+    ["staff", worker],
+    ["staff", owner],
+  ] as const)
+    assert.equal((await request({ ...summary, actor }, key)).status, 403);
+  assert.equal((await request({ ...summary, revision: initial.revision + 1 }, owner)).status, 403);
+  const { scope, revision } = await (await account.request(view, browser)).json();
+  const personal = { action: "notices", scope, revision };
+  assert.deepEqual(await (await account.request(personal, browser)).json(), { scope, rows: [] });
+  assert.equal(
+    (await account.request({ ...personal, scope: crypto.randomUUID() }, browser)).status,
+    409,
+  );
   assert.ok(initial.budget);
   assert.equal((await read(worker)).budget, undefined);
   const [one, two] = initial.resources;

@@ -9,6 +9,7 @@ import { environment } from "./environment.ts";
 import { priorPreferences } from "./fixtures/account-ca505b8.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
+import { mailTransport } from "./mail-transport.ts";
 import { staffSuite } from "./staff.ts";
 
 const config = environment();
@@ -344,6 +345,8 @@ try {
       ["021-management", "workforce.resource", "workforce.management"],
       ["022-support", "workforce.resource", "helpdesk.ticket"],
       ["023-support-mail", "helpdesk.ticket", "helpdesk.mailbox"],
+      ["024-mail-evidence", "mail.job", "mail.review_completion"],
+      ["025-mail-summary", "mail.job", "mail.mail_recent"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
@@ -356,6 +359,7 @@ try {
         await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
       }
     }
+    await mailTransport();
     await permissions();
     for (const [role, allowed] of [
       ["p_staff", ["close_case", "report"]],

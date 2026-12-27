@@ -5,6 +5,7 @@ import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type postgres from "postgres";
+import { mailRoute, type Route } from "../mail/config.ts";
 import { queueCode, type Vault } from "../mail/content.ts";
 import { authority, codeMinutes, portal } from "./auth.ts";
 
@@ -25,7 +26,7 @@ export interface LocalServices {
   checkout?: (scope: string) => BrowserCheckout | undefined;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
-  codeProtection?: { vault: Pick<Vault, "seal">; authoritySecret: string };
+  codeProtection?: { route: Route; vault: Pick<Vault, "seal">; authoritySecret: string };
   // Synchronous test capture only. Never substitute network I/O here.
   capture: (mail: LocalMail) => void;
 }
@@ -104,10 +105,13 @@ export function endpoint(
   const app = new Hono();
   const store = drizzle(services.database);
   const protection = origin === portal ? services.codeProtection : undefined;
+  const route = protection && mailRoute.safeParse(protection.route).data;
   const secret = protection?.authoritySecret ?? crypto.randomUUID() + crypto.randomUUID();
   if (
     protection &&
-    (!/^[\w-]{43}$/.test(secret) ||
+    (route?.family !== "identity" ||
+      route.environment !== "development" ||
+      !/^[\w-]{43}$/.test(secret) ||
       Buffer.from(secret, "base64url").toString("base64url") !== secret)
   )
     throw new Error("Invalid identity configuration");
@@ -179,7 +183,7 @@ export function endpoint(
         challenge,
       );
       const result = await handle(db, auth, headers, body, services, inventory);
-      if (result.ok && mail[0] && (await queueCode(db, mail[0], protection?.vault)))
+      if (result.ok && mail[0] && (await queueCode(db, mail[0], protection?.vault, route)))
         mail.length = 0;
       // Commit a consumed failed attempt even when the caller stops waiting.
       if (req.signal.aborted && result.ok) throw new Error("cancelled");

@@ -3,6 +3,8 @@
 type MailJobs = {
   family: "identity" | "billing" | "device";
   deliver(): Promise<boolean>;
+  cancel(): Promise<boolean>;
+  evidence(): Promise<boolean>;
   poll(): Promise<boolean>;
   health(): Promise<{ validUntil: number; stream: unknown }>;
 };
@@ -32,11 +34,13 @@ export function scheduleMail(jobs: MailJobs, signal: AbortSignal) {
     return () => current;
   }
   const delivery = loop(() => jobs.deliver());
+  const cancellation = loop(() => jobs.cancel());
+  const evidence = loop(() => jobs.evidence());
   const events = loop(() => jobs.poll());
   return {
     family: jobs.family,
     failures: () => failures,
     health: () => jobs.health(),
-    drained: () => Promise.all([delivery(), events()]),
+    drained: () => Promise.all([delivery(), cancellation(), evidence(), events()]),
   };
 }

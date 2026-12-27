@@ -1,5 +1,7 @@
+import { language, mailbox } from "@portal/contracts";
 import { z } from "zod";
-import { type Family, profiles, stamp } from "./content.ts";
+import { classification, mailRoute, purposes, type Route, slug } from "./config.ts";
+import { stamp } from "./content.ts";
 
 const rights = ["messages.write", "messages.read", "messages.cancel", "events.read"] as const;
 export type Right = (typeof rights)[number];
@@ -7,6 +9,20 @@ const time = z.iso.datetime({ precision: 0 });
 const messageId = z.string().regex(/^msg_[\w-]{16,64}$/);
 const sub = z.string().regex(/^sub_[\w-]{24}$/);
 const cursor = z.string().regex(/^[\w-]{16,512}$/);
+const direct = z.strictObject({
+  sender: z.strictObject({ profile: slug, address: z.email() }),
+  to: z.tuple([z.strictObject({ address: mailbox })]),
+  content: z.strictObject({
+    locale: language,
+    subject: z
+      .string()
+      .min(1)
+      .regex(/^[^\r\n]+$/),
+    text: z.string().min(1),
+  }),
+  expiresAt: time,
+  classification: classification.optional(),
+});
 const selection = z.strictObject({
   mode: z.literal("direct"),
   senderProfile: z.string(),
@@ -52,6 +68,17 @@ const message = z.strictObject({
   updatedAt: time,
   expiresAt: time,
 });
+// Delivery evidence can arrive independently of revisioned messages and out of order.
+const evidenceTime = z.union([time, z.iso.datetime({ precision: 3 })]);
+const delivery = z
+  .strictObject({
+    id: messageId,
+    state: message.shape.state,
+    cancellationRequested: z.boolean(),
+    providerAcceptedAt: evidenceTime.optional(),
+    deliveredAt: evidenceTime.optional(),
+  })
+  .refine((d) => d.state !== "cancelled" || d.cancellationRequested);
 const page = z.strictObject({
   nextCursor: cursor,
   items: z
@@ -78,7 +105,7 @@ const capabilities = z.object({
   scope: z.string(),
   rights: z.tuple([z.enum(rights)]),
   policyRevision: z.int().positive(),
-  credentialExpiresAt: z.iso.datetime(),
+  credentialExpiresAt: z.iso.datetime().regex(/:\d{2}:\d{2}(?:\.\d+)?Z$/),
   retentionDays: z.int().positive(),
   content: z.array(z.enum(["direct", "template"])),
   copies: z.boolean(),
@@ -86,18 +113,52 @@ const capabilities = z.object({
   assets: z.boolean(),
   senders: z.array(
     z.object({
-      profile: z.string(),
-      address: z.string(),
+      profile: slug,
+      address: z.string().regex(/^[^\s@]+@[^\s@]+$/),
       class: z.enum(["identity", "notification", "transactional"]),
-      replyProfiles: z.array(z.string()),
+      replyProfiles: z.array(slug),
+      name: z.string().optional(),
     }),
   ),
+  defaultProfile: slug.optional(),
+  defaultAddress: z.string().optional(),
+  validitySeconds: z.int().min(1).max(7776000).optional(),
+  classifications: z.array(classification).min(1).max(256).optional(),
+  oneClickOrigins: z
+    .array(
+      z
+        .string()
+        .max(260)
+        .regex(
+          /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+        ),
+    )
+    .min(1)
+    .max(16)
+    .optional(),
   quota: z.object({ revision: z.int().nonnegative(), mode: z.enum(["off", "warn", "enforce"]) }),
 });
 export type Message = z.infer<typeof message>;
+export type Delivery = z.infer<typeof delivery>;
 export type Receipt = z.infer<typeof receipt>;
 export type Page = z.infer<typeof page>;
-type Expected = { deadline: number; language: string };
+type Expected = { deadline: number; language: string; purpose?: string };
+type Operation =
+  | "discover"
+  | "validate"
+  | "submit"
+  | "lookup"
+  | "status"
+  | "delivery"
+  | "cancel"
+  | "cancelMessage"
+  | "events";
+type Grant = {
+  retention: number;
+  quota: z.infer<typeof capabilities>["quota"];
+  expires: number;
+  classifications: readonly z.infer<typeof classification>[];
+};
 export const timeout = 5000;
 export class MailFault extends Error {
   readonly kind:
@@ -140,14 +201,17 @@ function retryFault(response: Response) {
   return new MailFault("retry", Number(delay) * 1000);
 }
 
-function problem(response: Response, value: unknown, id: string) {
+function problem(operation: Operation, response: Response, value: unknown, id: string) {
   const { code } = z.object({ code: z.string(), requestId: z.literal(id) }).parse(value);
   const status = response.status;
   if (status === 404 && code === "missing") return new MailFault("missing");
-  if (status === 410 && code === "cursor_expired") return new MailFault("expired");
+  if (status === 410 && code === "cursor_expired" && operation === "events")
+    return new MailFault("expired");
   if (status === 409) {
-    if (code === "cancelled") return new MailFault("blocked");
-    return new MailFault(code === "too_late" ? "late" : "conflict");
+    if (operation === "submit" && code === "cancelled") return new MailFault("blocked");
+    if ((operation === "cancel" || operation === "cancelMessage") && code === "too_late")
+      return new MailFault("late");
+    return new MailFault("conflict");
   }
   if (status === 401 || status === 403 || code === "sender_unavailable")
     return new MailFault("configuration");
@@ -172,7 +236,10 @@ function prepareHeaders(peer: Peer, scope: string, now: number, body?: string, k
     "X-HodeConnect-Expected-Scope": scope,
     authorization: `Bearer ${peer.token}`,
   });
-  if (key) headers.set("Idempotency-Key", z.uuid().parse(key));
+  if (key !== undefined) {
+    if (!z.uuid().safeParse(key).success) throw new MailFault("invalid");
+    headers.set("Idempotency-Key", key);
+  }
   if (body !== undefined) {
     if (Buffer.byteLength(body) > 32768) throw new MailFault("invalid");
     headers.set("Content-Type", "application/json");
@@ -180,20 +247,107 @@ function prepareHeaders(peer: Peer, scope: string, now: number, body?: string, k
   return headers;
 }
 
-export function rest(family: Family, peers: Record<Right, Peer>, clock: () => number) {
-  const scope = `hodetech/relavium/portal-${family}/development`;
-  const sender = profiles[family];
-  const policy = 1;
-  if (new Set(rights.map((r) => peers[r].token)).size !== rights.length)
+function verifyCatalog(c: z.infer<typeof capabilities>, route: Route) {
+  const { sender } = route;
+  const matches = c.senders.filter(
+    (s) => s.profile === sender.profile && s.address === sender.address,
+  );
+  if (
+    matches.length !== 1 ||
+    matches[0]?.class !== sender.class ||
+    !c.content.includes("direct") ||
+    new Set(c.content).size !== c.content.length
+  )
     throw new MailFault("configuration");
+  if (c.defaultProfile !== undefined || c.defaultAddress !== undefined) {
+    const defaults = c.senders.filter(
+      (s) =>
+        (c.defaultProfile === undefined || s.profile === c.defaultProfile) &&
+        (c.defaultAddress === undefined || s.address === c.defaultAddress),
+    );
+    if (defaults.length !== 1) throw new MailFault("configuration");
+  }
+}
+
+function verifyBody(raw: string, expected: Expected, route: Route, grant: Grant, now: number) {
+  if (Buffer.byteLength(raw) > 32768) throw new MailFault("invalid");
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new MailFault("invalid");
+  }
+  const result = direct.safeParse(data);
+  if (!result.success) throw new MailFault("invalid");
+  const { sender, content, expiresAt, classification: pair } = result.data;
+  if (Date.parse(expiresAt) <= now + timeout) throw new MailFault("invalid");
+  if (
+    sender.profile !== route.sender.profile ||
+    sender.address !== route.sender.address ||
+    content.locale !== expected.language ||
+    expiresAt !== stamp(expected.deadline)
+  )
+    throw new MailFault("conflict");
+  // A retry may carry an older approved version or omit the field entirely.
+  if (
+    pair &&
+    (!Object.entries(purposes).some(
+      ([key, family]) => pair.key === key && family === route.family,
+    ) ||
+      (expected.purpose !== undefined && pair.key !== expected.purpose) ||
+      !grant.classifications.some((c) => c.key === pair.key && c.version === pair.version))
+  )
+    throw new MailFault("configuration");
+}
+
+function exchangeFault(error: unknown, accepted: boolean) {
+  // An incomplete 202 may already have produced a message. Recover by key.
+  if (accepted) return new MailFault("unconfirmed");
+  if (error instanceof MailFault) return error;
+  if (error instanceof z.ZodError || error instanceof SyntaxError) return new MailFault("invalid");
+  return new MailFault("unconfirmed");
+}
+
+function bindPeers(input: Record<Right, Peer>) {
+  // Rotation creates a fresh client. Never reuse discovery across credential bundles.
+  const peers = new Map<Right, Peer>();
+  const tokens = new Set<string>();
+  for (const right of rights) {
+    const peer = input[right];
+    if (!peer || tokens.has(peer.token) || typeof peer.exchange !== "function")
+      throw new MailFault("configuration");
+    tokens.add(peer.token);
+    peers.set(right, { token: peer.token, validUntil: peer.validUntil, exchange: peer.exchange });
+  }
+  return (right: Right) => {
+    const peer = peers.get(right);
+    if (!peer) throw new MailFault("configuration");
+    return peer;
+  };
+}
+
+export function rest(config: Route, peers: Record<Right, Peer>, clock: () => number) {
+  const parsed = mailRoute.safeParse(config);
+  if (!parsed.success) throw new MailFault("configuration");
+  const peerFor = bindPeers(peers);
+  const route = parsed.data;
+  const { family, scope, sender, policyRevision } = route;
+  const cached = new Map<Right, { until: number; grant: Grant }>();
+  const totals = new Map<string, { attempts: number; durationMs: number }>();
   async function request<T>(
     right: Right,
+    operation: Operation,
     path: string,
     schema: z.ZodType<T>,
     body?: string,
-    key?: string,
-  ) {
-    const peer = peers[right];
+    write?: { expected: Expected; key?: string },
+  ): Promise<T> {
+    const key = write?.key;
+    if (operation !== "discover") {
+      const grant = await authorize(right);
+      if (write) verifyBody(body ?? "", write.expected, route, grant, clock());
+    }
+    const peer = peerFor(right);
     const headers = prepareHeaders(peer, scope, clock(), body, key);
     const control = new AbortController();
     const limit = Promise.withResolvers<never>();
@@ -202,9 +356,11 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
       limit.reject(new MailFault("unconfirmed"));
     }, timeout);
     let accepted = false;
+    const start = performance.now();
+    let outcome = "ok";
     try {
       const req = new Request(`https://hodeconnect.invalid/v2/${path}`, {
-        method: body === undefined ? "GET" : "POST",
+        method: body === undefined && operation !== "cancelMessage" ? "GET" : "POST",
         body: body ?? null,
         redirect: "error",
         headers,
@@ -213,58 +369,73 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
       const response = await Promise.race([peer.exchange(req), limit.promise]);
       if (response.redirected || (response.status >= 300 && response.status < 400))
         throw new MailFault("configuration");
+      if (response.status === 429 || response.status === 503) outcome = String(response.status);
       accepted = key !== undefined && response.status === 202;
       const id = requestId.parse(response.headers.get("x-request-id"));
       const data = await Promise.race([read(response), limit.promise]);
-      if (response.status !== (key ? 202 : 200)) throw problem(response, data, id);
+      if (response.status !== (key !== undefined ? 202 : 200))
+        throw problem(operation, response, data, id);
       return schema.parse(data);
     } catch (error) {
       control.abort();
-      // An incomplete 202 may already have produced a message. Recover by key.
-      if (accepted) throw new MailFault("unconfirmed");
-      if (error instanceof z.ZodError || error instanceof SyntaxError)
-        throw new MailFault("invalid");
-      throw error instanceof MailFault ? error : new MailFault("unconfirmed");
+      cached.delete(right);
+      const fault = exchangeFault(error, accepted);
+      if (outcome === "ok") outcome = fault.kind;
+      throw fault;
     } finally {
       clearTimeout(timer);
+      const label = `${operation}.${outcome}`;
+      const metric = totals.get(label) ?? { attempts: 0, durationMs: 0 };
+      metric.attempts++;
+      metric.durationMs += performance.now() - start;
+      totals.set(label, metric);
     }
   }
-  async function discover(right: Right) {
-    const c = await request(right, "capabilities", capabilities);
-    const match = c.senders.some(
-      (s) =>
-        s.profile === sender.profile &&
-        s.address === sender.address &&
-        s.class === sender.class &&
-        s.replyProfiles.length === 0,
-    );
-    const writer = right === "messages.write";
+  async function discover(right: Right): Promise<Grant> {
+    cached.delete(right);
+    const c = await request(right, "discover", "capabilities", capabilities);
+    const expires = Math.min(Date.parse(c.credentialExpiresAt), peerFor(right).validUntil);
+    const now = clock();
     if (
       c.scope !== scope ||
       c.rights[0] !== right ||
-      c.policyRevision !== policy ||
-      Date.parse(c.credentialExpiresAt) <= clock() + timeout ||
+      c.policyRevision !== policyRevision ||
+      !Number.isFinite(expires) ||
+      expires <= now + timeout ||
       c.retentionDays < 32 ||
       c.copies ||
       c.schedule ||
-      c.assets ||
-      c.quota.mode !== "off" ||
-      c.quota.revision !== 0 ||
-      (writer
-        ? !match || c.senders.length !== 1 || c.content.length !== 1 || c.content[0] !== "direct"
-        : c.content.length || c.senders.length)
+      c.assets
     )
       throw new MailFault("configuration");
-    return {
+    if (right === "messages.write") verifyCatalog(c, route);
+    else if (c.content.length || c.senders.length || c.defaultProfile || c.defaultAddress)
+      throw new MailFault("configuration");
+    const grant = Object.freeze({
       retention: c.retentionDays,
       quota: c.quota,
-      expires: Math.min(Date.parse(c.credentialExpiresAt), peers[right].validUntil),
-    };
+      expires,
+      classifications: Object.freeze(c.classifications ?? []),
+    });
+    cached.set(right, { until: Math.min(now + 30000, expires - timeout), grant });
+    return grant;
+  }
+  async function authorize(right: Right): Promise<Grant> {
+    const hit = cached.get(right);
+    if (hit && hit.until > clock()) return hit.grant;
+    return discover(right);
+  }
+  async function preflight() {
+    const grants = await Promise.all(rights.map(discover));
+    const writer = grants[0];
+    const expires = Math.min(...grants.map((g) => g.expires));
+    if (!writer || expires <= clock() + timeout) throw new MailFault("configuration");
+    return { ...writer, expires };
   }
   function check(s: z.infer<typeof selection>, expected: Expected) {
     if (
       s.senderProfile !== sender.profile ||
-      s.policyRevision !== policy ||
+      s.policyRevision !== policyRevision ||
       s.resolvedLocale !== expected.language
     )
       throw new MailFault("conflict");
@@ -277,25 +448,34 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
   }
   return {
     family,
+    route,
     discover,
+    preflight,
+    metrics: () => structuredClone(Object.fromEntries(totals)),
     async validUntil() {
-      return Math.min(...(await Promise.all(rights.map(discover))).map((c) => c.expires));
+      return (await preflight()).expires;
     },
     async validate(body: string, e: Expected) {
       const result = await request(
         "messages.write",
+        "validate",
         "messages/validate",
         z.strictObject({ valid: z.literal(true), recipientCount: z.literal(1), selection }),
         body,
+        { expected: e },
       );
       check(result.selection, e);
     },
     async submit(key: string, body: string, e: Expected) {
-      return match(await request("messages.write", "messages", receipt, body, key), e);
+      return match(
+        await request("messages.write", "submit", "messages", receipt, body, { expected: e, key }),
+        e,
+      );
     },
     async lookup(key: string, e: Expected) {
       const result = await request(
         "messages.read",
+        "lookup",
         "submissions/lookup",
         z.union([receipt, cancelled]),
         JSON.stringify({ key: z.uuid().parse(key) }),
@@ -303,13 +483,39 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
       return "cancelled" in result ? result : match(result, e);
     },
     async status(id: string) {
-      const result = await request("messages.read", `messages/${messageId.parse(id)}`, message);
+      const result = await request(
+        "messages.read",
+        "status",
+        `messages/${messageId.parse(id)}`,
+        message,
+      );
       if (result.id !== id) throw new MailFault("conflict");
+      return result;
+    },
+    async delivery(id: string) {
+      const result = await request(
+        "messages.read",
+        "delivery",
+        `messages/${messageId.parse(id)}/delivery`,
+        delivery,
+      );
+      if (result.id !== id) throw new MailFault("conflict");
+      return result;
+    },
+    async cancelMessage(id: string) {
+      const result = await request(
+        "messages.cancel",
+        "cancelMessage",
+        `messages/${messageId.parse(id)}/cancel`,
+        message,
+      );
+      if (result.id !== id || result.state !== "cancelled") throw new MailFault("conflict");
       return result;
     },
     cancel(key: string) {
       return request(
         "messages.cancel",
+        "cancel",
         "submissions/cancel",
         z.union([
           cancelled,
@@ -322,7 +528,7 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
       const query = new URLSearchParams();
       if (after !== undefined) query.set("after", cursor.parse(after));
       query.set("limit", "50");
-      return request("events.read", `events?${query}`, page);
+      return request("events.read", "events", `events?${query}`, page);
     },
   };
 }

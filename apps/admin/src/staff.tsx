@@ -8,6 +8,7 @@ import {
   staffView,
 } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
+import { MailSummary } from "@portal/ui/mail";
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import { Catalog } from "./catalog.tsx";
@@ -474,6 +475,21 @@ function Console({
               localize(tr, "Catalog decision recorded.", "Katalog kararı kaydedildi."),
             );
           }}
+        />
+      )}
+      {user.owner && (
+        <MailSummary
+          key={`${user.actor}/${user.revision}`}
+          owner
+          busy={busy}
+          tr={tr}
+          read={() =>
+            refresh(
+              { action: "mail-summary", actor: user.actor, revision: user.revision },
+              "",
+              false,
+            )
+          }
         />
       )}
       {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}

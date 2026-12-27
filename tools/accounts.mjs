@@ -251,6 +251,9 @@ async function replyToRequest(route, action, delivery, res) {
   if (action === "signout" && delivery.signout === "after") return route.abort();
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
+  return finishReply(route, action, delivery, res);
+}
+function finishReply(route, action, delivery, res) {
   if (action === "support" && delivery.dropSupport && res.ok) {
     delivery.dropSupport = false;
     return route.fulfill({ status: 503, body: "<html></html>" });
@@ -429,6 +432,12 @@ async function readiness(probe, expected) {
   assert.deepEqual(await response.json(), { ready: expected });
 }
 const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+async function checkAccountMessages(name, page, button, copy) {
+  if (name === copy("Account", "Hesap")) {
+    await button(copy("Check email status", "E-posta durumunu kontrol et")).click();
+    await page.getByText(copy("No messages to show.", "Gösterilecek ileti yok.")).waitFor();
+  }
+}
 async function customer(browser, tr, width) {
   const { page, button, heading, fits, close, delivery } = await workspace(
     browser,
@@ -691,6 +700,7 @@ async function customer(browser, tr, width) {
     await button(name).focus();
     await page.keyboard.press("Enter");
     await heading(name);
+    await checkAccountMessages(name, page, button, copy);
     await fits();
   }
   await openMenu(page);
@@ -1213,6 +1223,8 @@ async function verifyFinance(owner) {
       messageId: crypto.randomUUID(),
       task: { kind: "open", topic: "billing", body: "Example billing question" },
     })}::jsonb)`;
+    await owner.button("Check email status").click();
+    await owner.page.getByText("No messages to show.").waitFor();
     await inboxJourney(owner);
   } finally {
     decide = undefined;

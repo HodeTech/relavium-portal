@@ -6,6 +6,7 @@ import {
   type Language,
   mailbox,
 } from "@portal/contracts";
+import { personalMail } from "@portal/contracts/access";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { activity } from "../ledger/activity.ts";
@@ -283,6 +284,9 @@ export async function customer(
         ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
         : refuse();
     if (input.revision !== member.revision) return refuse("conflict", 409);
+    if (input.action === "notices") {
+      return readMail(db, login.session.id, input.scope);
+    }
     if (input.action === "support") return conversation(db, input, login.session.id);
     if (input.action === "activity") return readActivity(db, input, login.session.id, services);
     if (input.action === "devices") return reply(await connected(db, id, input.after));
@@ -319,6 +323,10 @@ async function readActivity(
   }
 }
 
+async function readMail(db: DB, session: string, scope: string) {
+  const [row] = await db.execute(sql`select mail.summary(${session},${scope}) as items`);
+  return row?.items ? reply(personalMail.parse({ scope, rows: row.items })) : refuse();
+}
 async function checkoutRequest(
   db: DB,
   headers: Headers,

@@ -1,9 +1,13 @@
 import type postgres from "postgres";
 import { z } from "zod";
 import type { Notice } from "../checkout/outcomes.ts";
+import { classification, type Route } from "./config.ts";
 import { billingText, destination, deviceText, type Vault } from "./content.ts";
+import { evidenceOne } from "./evidence.ts";
 import { poll, project, record, review, wait } from "./inbox.ts";
 import { type Client, MailFault, type Message, type Receipt, timeout } from "./rest.ts";
+
+export { evidenceOne };
 
 interface Services {
   db: postgres.Sql;
@@ -23,6 +27,10 @@ const job = z.object({
   copy_version: z.literal(1),
   attempts: z.int(),
   checks: z.int(),
+  started: z.coerce.number().int().nullable(),
+  retention_days: z.int(),
+  classification: classification.nullable(),
+  restored: z.boolean(),
   deadline: z.coerce.number().int(),
   binding: z.instanceof(Buffer).nullable(),
   late: z.boolean(),
@@ -42,25 +50,42 @@ type Change = {
 };
 const maxAttempts = 4;
 
-async function claim({ db, clock, client }: Services) {
+async function claim({ db, clock, client }: Services, cancellationOnly: boolean) {
   const now = clock();
   return db.begin(async (tx) => {
-    // One in-flight request chain per application. Expired leases may be taken over.
+    // A status timeout must not hold up a separate stop in this application.
     const [s] =
-      await tx`select phase,enabled,dispatch_after from mail.stream where family=${client.family} for update skip locked`;
+      await tx`select phase,enabled,dispatch_after,generation,fault from mail.stream where family=${client.family}
+        and scope=${client.route.scope} for update skip locked`;
     if (!s) return;
-    await tx`update mail.job set sealed=null where deadline<=${now} and sealed is not null`;
-    const writing = s.phase === "open" && s.enabled && Number(s.dispatch_after) <= now;
-    const [claim] = await tx`select * from mail.reserve(${now})`;
+    await tx`update mail.job set stop=true,sealed=null,due=0 where family=${client.family}
+        and deadline<=${now} and not stop and not done`;
+    const writing = s.phase === "open" && !s.fault && s.enabled && Number(s.dispatch_after) <= now;
+    const [claim] = cancellationOnly
+      ? await tx`select * from mail.reserve_cancel(${now})`
+      : await tx`select * from mail.reserve(${now})`;
     if (!claim) return;
     const [row] =
-      await tx`select event,recipient,key,lease,purpose,language,copy_version,attempts,checks,deadline,binding,late,sealed,message,submission,stop
+      await tx`select event,recipient,key,lease,purpose,language,copy_version,attempts,checks,deadline,binding,late,sealed,message,submission,stop,
+       started,retention_days,classification
       from mail.job where lease=${claim.token}`;
-    return job.parse({ ...row, proof: claim.proof, writing });
+    return job.parse({
+      ...row,
+      proof: claim.proof,
+      writing,
+      restored: s.generation > 1 && s.phase !== "open",
+    });
   });
 }
 
 const defer = Symbol("defer");
+function routeFor(s: Services, j: Job): Route {
+  const route = s.client.route;
+  if (!j.attempts) return route;
+  // Unclassified envelopes and bindings created before migration 024 continue
+  // to use their original bytes after the route begins advertising a catalogue.
+  return { ...route, classifications: j.classification ? { [j.purpose]: j.classification } : {} };
+}
 async function permittedBilling(s: Services, j: Job, email: string) {
   if (!s.notice) throw new MailFault("configuration");
   const n = await s.notice(j.recipient, j.event);
@@ -71,7 +96,7 @@ async function permittedBilling(s: Services, j: Job, email: string) {
     n.language !== j.language
   )
     return;
-  return billingText(email, n, j.deadline);
+  return billingText(email, n, j.deadline, routeFor(s, j));
 }
 
 async function permitted(s: Services, j: Job) {
@@ -87,7 +112,7 @@ async function permitted(s: Services, j: Job) {
   }
   if (s.client.family === "billing") return permittedBilling(s, j, to.email);
   if (s.client.family === "device")
-    return deviceText(to, j.purpose === "device-connected", j.language, j.deadline);
+    return deviceText(to, j.purpose === "device-connected", j.language, j.deadline, routeFor(s, j));
   if (j.message) return true;
   if (!j.sealed) throw new MailFault("configuration");
   const raw = s.protection.open(j.event, j.sealed);
@@ -102,6 +127,13 @@ async function cancel(s: Services, j: Job): Promise<Change> {
   const stopped = await s.db`update mail.job set stop=true,sealed=null where lease=${j.lease}`;
   if (!stopped.count) return {};
   j.stop = true;
+  // A new barrier after a restore or retention gap says nothing about an
+  // earlier submission. Recover the original receipt before interpreting it.
+  if (!j.message && (j.restored || outsideRetention(s, j))) {
+    const first = await lookup(s, j);
+    if ("cancelled" in first) throw new MailFault("conflict");
+    return { receipt: first, stop: true };
+  }
   await s.client.discover("messages.cancel");
   const result = await s.client.cancel(j.key);
   if ("cancelled" in result) {
@@ -123,6 +155,9 @@ async function cancel(s: Services, j: Job): Promise<Change> {
     ...(view.state === "cancelled" ? {} : { issue: new MailFault("late") }),
   };
 }
+function outsideRetention(s: Services, j: Job) {
+  return j.started !== null && s.clock() >= j.started + j.retention_days * 86400000;
+}
 async function readStatus(s: Services, j: Job): Promise<Change> {
   if (j.message) return { view: await s.client.status(j.message) };
   const first = await s.client.lookup(j.key, j);
@@ -133,7 +168,7 @@ async function send(s: Services, j: Job, rendered: string): Promise<Change> {
   const { client, clock, db, protection } = s;
   const body = j.sealed ? protection.open(j.event, j.sealed) : rendered;
   if (rendered !== body) return cancel(s, j);
-  await client.discover("messages.write");
+  const capabilities = await client.preflight();
   if (clock() + timeout * 2 >= j.deadline) return { stop: true, done: !j.attempts };
   await client.validate(body, j);
   const current = await permitted(s, j);
@@ -142,10 +177,16 @@ async function send(s: Services, j: Job, rendered: string): Promise<Change> {
     return {};
   if (current !== body) return cancel(s, j);
   const now = clock();
+  if (capabilities.expires <= now + timeout) throw new MailFault("configuration");
+  const pair = classification.optional().parse(JSON.parse(body).classification);
+  if (pair && pair.key !== j.purpose) throw new MailFault("configuration");
   const started =
     await db`update mail.job j set started=coalesce(started,${now}),attempts=attempts+1,
+     classification=${pair ? db.json(pair) : null},
+     retention_days=case when attempts=0 then ${capabilities.retention} else retention_days end,
      language=${j.language},binding=${client.family === "identity" ? null : protection.bind(j.event, body)},sealed=coalesce(sealed,${j.sealed ?? protection.seal(j.event, body)})
-     from mail.stream s where j.family=s.family and s.enabled and s.dispatch_after<=${now} and s.phase='open' and j.lease=${j.lease}
+     from mail.stream s where j.family=s.family and s.enabled and s.dispatch_after<=${now} and s.phase='open'
+     and s.fault is null and s.scope=${client.route.scope} and j.lease=${j.lease}
      and not j.stop and least(j.until_ms,j.deadline)>${now + timeout} returning j.attempts`;
   if (!started.length) return {};
   j.attempts++;
@@ -158,6 +199,8 @@ async function retryCancellation(s: Services, j: Job): Promise<Change> {
   const current = await readStatus(s, j);
   if (current.view && ["queued", "scheduled", "retry_wait"].includes(current.view.state))
     return cancel(s, j);
+  if (current.receipt) return { ...current, stop: true };
+  if (!j.message && (j.restored || outsideRetention(s, j))) throw new MailFault("conflict");
   return current;
 }
 
@@ -167,7 +210,12 @@ async function priorSubmission(s: Services, j: Job): Promise<Change | undefined>
   try {
     return await readStatus(s, j);
   } catch (e) {
-    if (!(e instanceof MailFault && e.kind === "missing") || j.attempts >= maxAttempts) throw e;
+    if (
+      !(e instanceof MailFault && e.kind === "missing") ||
+      j.attempts >= maxAttempts ||
+      outsideRetention(s, j)
+    )
+      throw e;
   }
 }
 
@@ -190,13 +238,18 @@ async function advance(s: Services, j: Job): Promise<Change> {
   if (typeof body !== "string") throw new MailFault("configuration");
   return send(s, j, body);
 }
-function shouldPark(j: Job, issue: MailFault | undefined) {
+function shouldPark(s: Services, j: Job, issue: MailFault | undefined) {
   if (!issue) return false;
   if (["configuration", "conflict", "invalid"].includes(issue.kind)) return true;
-  return j.checks >= 7 || (j.attempts >= maxAttempts && issue.kind === "missing");
+  return (
+    j.checks >= 7 ||
+    (issue.kind === "missing" &&
+      (j.attempts >= maxAttempts || outsideRetention(s, j) || j.restored))
+  );
 }
 
-async function finish({ db, clock }: Services, j: Job, change: Change) {
+async function finish(s: Services, j: Job, change: Change) {
+  const { db, clock } = s;
   const { issue } = change;
   await db.begin(async (tx) => {
     // Serialize the receipt join with pages. A stale lease or restore loses this write.
@@ -207,22 +260,25 @@ async function finish({ db, clock }: Services, j: Job, change: Change) {
     if (change.receipt) await record(tx, j.event, change.receipt, now);
     if (change.view) await project(tx, change.view);
     const blocked = issue?.kind === "blocked" && !j.message;
-    const park = shouldPark(j, issue);
+    const park = shouldPark(s, j, issue);
+    const stop = !!change.stop || blocked || (park && issue?.kind !== "configuration");
     if (issue && (park || issue.kind === "late")) await review(tx, j.event, issue.kind);
     if (issue?.kind === "retry")
-      await tx`update mail.stream set dispatch_after=greatest(dispatch_after,${now + wait(j.checks, issue.wait)})`;
+      await tx`update mail.stream set throttles=throttles+1,dispatch_after=greatest(dispatch_after,${now + wait(j.checks, issue.wait)})`;
     const interrupted = active.stop && !j.stop;
     const delay = issue ? wait(j.checks, issue.wait) : 5000;
     const due = park ? Number.MAX_SAFE_INTEGER : now + delay;
     await tx`update mail.job set lease=null,until_ms=0,problem=${issue?.kind ?? null},
        checks=${issue ? j.checks + 1 : 0},late=late or ${issue?.kind === "late"},due=${interrupted ? 0 : due},
-       stop=stop or ${!!change.stop || blocked || park},done=done or ${!!change.done || blocked},
-       sealed=case when stop or ${!!change.stop || blocked || park || !!change.done} then null else sealed end
+       evidence_due=case when ${issue?.kind === "late"} and message is not null
+        and evidence_fault is distinct from 'retry' then 0 else evidence_due end,
+       stop=stop or ${stop},done=done or ${!!change.done || blocked},
+       sealed=case when stop or ${stop || !!change.done} then null else sealed end
        where lease=${j.lease}`;
   });
 }
-export async function deliverOne(s: Services) {
-  const j = await claim(s);
+export async function deliverOne(s: Services, cancellationOnly = false) {
+  const j = await claim(s, cancellationOnly);
   if (!j) return false;
   try {
     await finish(s, j, await advance(s, j));
@@ -234,25 +290,35 @@ export async function deliverOne(s: Services) {
 }
 
 export async function health(db: postgres.Sql, now: number) {
-  return db`select s.family,s.fault,s.phase,s.last_page,s.gaps,s.failures,j.purpose,j.problem,j.current_view->>'state' as state,
+  return db`select s.family,s.fault,s.phase,s.last_page,s.gaps,s.failures,s.throttles,s.feed_lag_ms,j.purpose,j.problem,j.evidence_fault,j.current_view->>'state' as state,
    count(*) filter(where not done)::int as pending,
    count(*) filter(where attempts>0 and message is null and not done)::int as uncertain,
    count(*) filter(where stop and not done)::int as cancelling,
+   count(*) filter(where cancellation_requested)::int as cancellation_requested,
+   count(*) filter(where current_view->>'state'='unknown')::int as unknown,
+   count(*) filter(where evidence_due is not null)::int as awaiting_evidence,
+   count(provider_accepted_at)::int as provider_accepted,count(delivered_at)::int as delivered,
+   max(${now}::bigint-floor(extract(epoch from stopped_at)*1000)) filter(where stop and not done) as oldest_cancellation_ms,
    count(message)::int as accepted,max(accepted-created) as longest_acceptance_ms,
    max(${now}::bigint-created) filter(where not done) as oldest_ms,
    (select count(*)::int from mail.event where pending) as unmatched,
-   (select count(*)::int from mail.review) as reviews
+   (select count(*)::int from mail.review) as reviews,
+   (select count(*)::int from mail.review r left join mail.review_completion c using(family,event,reason)
+    where c.completed_at is null) as pending_reviews
    from mail.stream s left join mail.job j using(family)
-   group by s.family,s.fault,s.phase,s.last_page,s.gaps,s.failures,j.purpose,j.problem,j.current_view->>'state'`;
+   group by s.family,j.purpose,j.problem,j.evidence_fault,j.current_view->>'state'`;
 }
 
 export function mailJobs(s: Services) {
   return {
     family: s.client.family,
     deliver: () => deliverOne(s),
+    cancel: () => deliverOne(s, true),
+    evidence: () => evidenceOne(s),
     poll: () => poll(s.db, s.client, s.clock),
     health: async () => ({
-      validUntil: await s.client.validUntil(),
+      validUntil: await s.client.validUntil().catch(() => 0),
+      http: s.client.metrics(),
       stream: await health(s.db, s.clock()),
     }),
   };

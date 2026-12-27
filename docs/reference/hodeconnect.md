@@ -2,7 +2,7 @@
 
 **2026-12-27 · Individual pilot · Local sink only**
 
-[ADR-0013 and its amendment](../decisions/0013-hodemail.md) select HodeConnect, formerly HodeMail, for all product mail. The [producer standard](https://github.com/HodeTech/HodeConnect/blob/7937775cd39571388b7abdc15ee44fdae268b1ed/docs/integrations/README.md) and [API 2.0.0 schema in OpenAPI 3.1.0](https://github.com/HodeTech/HodeConnect/blob/7937775cd39571388b7abdc15ee44fdae268b1ed/contracts/v2.openapi.json) are pinned to `7937775cd39571388b7abdc15ee44fdae268b1ed`. [Delivery form](../roadmap/hodeconnect-delivery.md) records the paired tests, owner actions and outstanding approvals.
+[ADR-0013 and its amendment](../decisions/0013-hodemail.md) select HodeConnect, formerly HodeMail, for all product mail. The [producer standard](https://github.com/HodeTech/HodeConnect/blob/3d318314961e6823193362546b8082c391443c13/docs/integrations/README.md) and [API 2.0.0 schema in OpenAPI 3.1.0](https://github.com/HodeTech/HodeConnect/blob/3d318314961e6823193362546b8082c391443c13/contracts/v2.openapi.json) are pinned to `3d318314961e6823193362546b8082c391443c13`. [Delivery form](../roadmap/hodeconnect-delivery.md) records the paired tests, owner actions and outstanding approvals.
 
 ## Current implementation
 
@@ -23,6 +23,16 @@ The private API had three local paths. Identity captured a code after commit. De
 | Devices | [Connection changes](../../packages/database/migrations/005-devices.sql) generate separate connected and disconnected notices. Use the approved label and short device reference. A pending connection precedes disconnection, including across a route change. No device proof or approval code leaves Portal. | Qualify the device list after authentication, ordering, account loss and feedback. |
 | Billing | [Order outcomes](../../apps/api/src/checkout/outcomes.ts), [automatic cancellation](../../apps/api/src/checkout/store.ts) and [reminders](../../apps/api/src/checkout/subscriptions.ts) determine the business event. | Agree one issuer per event with the merchant. Recheck authority at release, including an accepted message that has yet to leave the queue. |
 | Other uses | P08 support, P09 campaigns and later organization invitations have no active sender here. UptimeFinch owns its separate subscribers, grant and suppression decisions. | Require purpose-specific approval, opt-in and withdrawal where applicable. Never pass support notes, prompts, private rates or mailing lists through these three scopes. |
+
+## M4f selection and evidence
+
+Apply the [scope amendment](../decisions/0013-hodemail.md#m4f-scope-amendment). [Route validation](../../apps/api/src/mail/config.ts) requires environment, full scope, class, exact profile and address, expected policy and an explicit classification map. Only fixtures supply example senders. Reject shared scopes. Each environment requires its own registration. [Migration 024](../../packages/database/migrations/024-mail-evidence.sql) preserves the three original development streams and adds separate leases, message evidence and completion records. The development database cannot be repointed to staging or production.
+
+- Discover each operation with its own bearer, application certificate and `X-HodeConnect-Expected-Scope`. Verify v2, scope, single right, policy, lifetime and retention. A writer must find direct content and exactly one matching profile, address and class. A reader needs no senders. Additional senders, templates or reply options grant no automatic selection. Refuse copies, scheduling and assets. Recreate the client after credential rotation.
+- Match the configured purpose and positive string version against advertised classifications. Hold a required but missing pair. Omit the field for a legacy unclassified intent and preserve sealed bytes across revisions. Never opt a code, security notice or payment record into marketing. Quota mode and revision are independent of policy. Accept `off` at positive revisions and `warn` or `enforce`. Do not infer capacity from the mode.
+- Only submission carries `Idempotency-Key`. Separate an unaccepted key barrier from later recipient results. Match `results[0].id` to `recipients[0].messageId`. A single-message cancel uses an empty POST body. A lost reply, `too_late`, or `cancellationRequested` keeps the stop and monitoring obligation. A missing receipt after retention does not establish non-acceptance.
+- [Evidence worker](../../apps/api/src/mail/evidence.ts) reads `/delivery` independently of the message revision. Keep service admission time, optional provider acceptance and receiving-server delivery separate. No inferred timestamp or open tracking. Use the status endpoint for a new revision. Continue independent cancellations and the other families during an outage.
+- [Read-only summary](../../packages/database/migrations/025-mail-summary.sql) shows the last 100 selections per family on demand. Account sees only that member's device and billing totals. The active workforce owner can read grouped counts including identity. No addresses, event identifiers, codes, links or content appear. A cancellation request can coexist with an uncertain outcome. The summary does not settle a payment or prove that a person read mail.
 
 ## Checkout notices
 
@@ -49,11 +59,13 @@ Keep the schedule in Portal. Format the expected USD charge from integer cents i
 | `410 cursor_expired` | Pause dispatch, preserve live leases and wait for in-flight receipts, keep the generation, reconcile tracked messages and uncertain keys, then overlap from the oldest retained page. Keep the gap and any missing evidence for operator review. |
 | [Database restore](../../packages/database/restore-access.sql) | Fence the writer before worker access. Purge code envelopes, reset leases and checkpoints, start a new generation immediately. Rebuild projections even at lower revisions. Keep independent review effects. Reconcile every family through an empty page. The custodian must review all discrepancies and explicitly reopen. |
 
-Deploy readers aware of migration 019 before enabling any route. For rollback disable new selections, retain those readers, continue reconciliation and remove active workers only after all keys and cursors are accounted for. **Do not run pre-019 capture readers** against v2 rows, even after final delivery. They do not know the route marker.
+Deploy readers aware of migrations 019, 024 and 025 before enabling any route. For rollback disable new selections, retain those readers, continue reconciliation and remove active workers only after all keys and cursors are accounted for. **Do not run pre-019 capture readers** against v2 rows, even after final delivery. They do not know the route marker.
 
 ## Inbound support
 
 [Support](../roadmap/p08-operations.md) needs a separately qualified HodeConnect inbound contract, scoped aliases, message deduplication, loop prevention, size limits and safe handling of attachments. Recipient delivery events cannot supply replies. Portal owns membership, thread routing, public replies and linked-record authority. Quarantine mismatches. Neither the From address nor quoted history grants access.
+
+[Local support](../../apps/api/src/access/support-mail.ts) uses only an isolated capture role and synthetic mailbox proofs. M4f has no inbound sender verification or ticket routing API. The alias and `portal.invalid` locator are fixtures only. Never configure them as a sender or Reply-To. A future one-way notice must use an approved Portal destination, without promising replies. Qualify the two-way contract at [Mail 3](../roadmap/verification.md#hodeconnect-acceptance).
 
 ## Review boundary
 

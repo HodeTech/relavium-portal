@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { activityAction, activityView } from "./activity.ts";
+import { personalMail } from "./mail.ts";
+
+export { mailRows, personalMail } from "./mail.ts";
+
 import { supportAction, supportReply } from "./support.ts";
 
 export { type Activity, type ActivityRequest, activityPage, activityView } from "./activity.ts";
@@ -77,6 +81,7 @@ const proposal = {
 export const customerAction = z.discriminatedUnion("action", [
   checkoutAction,
   supportAction,
+  z.strictObject({ action: z.literal("notices"), ...owned }),
   activityAction,
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({ action: z.literal("send"), email: mailbox, language, recovery: z.boolean() }),
@@ -157,6 +162,7 @@ export const workspaceError = z.strictObject({
 const signedIn = z.strictObject({ signedIn: z.literal(true) });
 export const customerReplies = {
   support: supportReply,
+  notices: personalMail,
   view: accountView,
   checkout: billing,
   activity: activityView,

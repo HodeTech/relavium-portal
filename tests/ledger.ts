@@ -29,6 +29,7 @@ import { gatewaySuite, paidCapacity, restoredGateway } from "./gateway.ts";
 import { afterMailRestore, mailSuite } from "./hodeconnect.ts";
 import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
+import { summaryChecks } from "./mail-transport.ts";
 import { managementSuite } from "./management.ts";
 import { examples } from "./money.ts";
 import { resumeSupport } from "./resume-support.ts";
@@ -747,7 +748,14 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/019-hodeconnect.sql", "utf8"))
       .simple();
-    for (const file of ["020-operations", "021-management", "022-support", "023-support-mail"]) {
+    for (const file of [
+      "020-operations",
+      "021-management",
+      "022-support",
+      "023-support-mail",
+      "024-mail-evidence",
+      "025-mail-summary",
+    ]) {
       await root.unsafe(readFileSync(`packages/database/migrations/${file}.sql`, "utf8")).simple();
     }
     // Read the old fixture only after expanding all dependencies of the new reader.
@@ -760,6 +768,7 @@ try {
     await managementSuite({ root, seed, connect, cache });
     await supportSuite({ root, seed, connect, cache });
     await mailSuite({ root, seed, connect, cache });
+    await summaryChecks({ root, connect });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {

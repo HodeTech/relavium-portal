@@ -61,6 +61,7 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "mail.job",
     "mail.event",
     "mail.review",
+    "mail.review_completion",
     "checkout.merchants",
     "checkout.methods",
     "checkout.routes",

@@ -32,6 +32,10 @@ let recoveryPending = false;
 const { run, interrupted, dispose } = children(env);
 const reports = process.env.PORTAL_REPORTS;
 function execute(file, ...args) {
+  // Includes intentional lock waits for each migration and the complete
+  // commerce, operations and outbox suites. Individual timeouts stay bounded.
+  const databaseCase = file === "tests/accounts.ts" || file === "tests/ledger.ts";
+  const limit = databaseCase ? 120000 : undefined;
   if (reports && file.startsWith("tests/") && file !== "tests/isolation.ts") {
     const dir = mkdtempSync(join(reports, "bun-"));
     return run(
@@ -49,10 +53,11 @@ function execute(file, ...args) {
       {
         env: { ...env, PORTAL_SUITE: JSON.stringify([file, ...args]) },
       },
+      limit,
     );
   }
   const scale = file === "tests/ledger.ts" && args.includes("--portfolio");
-  return run(bun, ["--no-env-file", "--no-install", file, ...args], {}, scale ? 300000 : undefined);
+  return run(bun, ["--no-env-file", "--no-install", file, ...args], {}, scale ? 300000 : limit);
 }
 
 async function database(test) {
@@ -80,6 +85,23 @@ async function database(test) {
   } else await withWriter(bin, dir, test);
 }
 
+async function runSuite(test, args) {
+  if (args[0] === "restore") await execute("tools/fence.mjs", test);
+  if (typeof test === "function") await test(work, run);
+  else
+    await execute(
+      test,
+      ...args,
+      ...(test === "tests/ledger.ts" ? process.argv.slice(3).filter((x) => x !== "--") : []),
+    );
+  if (args[0] === "restore" && test !== "tests/accounts.ts") recoveryPending = false;
+  if (test === "tests/accounts.ts" && args[0] === "restore") {
+    await execute("tools/account-service.mjs");
+    recoveryPending = false;
+    await browser("tools/accounts.mjs");
+    if (reports) collectReports("browser");
+  }
+}
 async function withWriter(bin, dir, test, ...args) {
   if (interrupted()) throw new Error("Interrupted before startup");
   const writer = spawn(resolve(bin, "postgres"), ["-D", dir, "-h", "", "-k", work], {
@@ -108,19 +130,7 @@ async function withWriter(bin, dir, test, ...args) {
       }),
     ]);
     if (interrupted()) throw new Error("Interrupted at startup");
-    if (args[0] === "restore") await execute("tools/fence.mjs", test);
-    await execute(
-      test,
-      ...args,
-      ...(test === "tests/ledger.ts" ? process.argv.slice(3).filter((x) => x !== "--") : []),
-    );
-    if (args[0] === "restore" && test !== "tests/accounts.ts") recoveryPending = false;
-    if (test === "tests/accounts.ts" && args[0] === "restore") {
-      await execute("tools/account-service.mjs");
-      recoveryPending = false;
-      await browser("tools/accounts.mjs");
-      if (reports) collectReports("browser");
-    }
+    await runSuite(test, args);
   } catch (error) {
     failure = error;
   } finally {
@@ -181,8 +191,32 @@ function browser(file, ...args) {
     accounts ? 240000 : 30000,
   );
 }
-try {
-  await execute("tests/isolation.ts");
+async function testArtifacts() {
+  await execute("tests/contracts.ts");
+  await execute("tests/publication.ts");
+  await execute("tests/schedule.ts");
+  await execute("tests/releases.ts");
+  await execute("tests/ui.ts");
+  await execute("tests/operations.ts");
+  await execute("tests/status-profile.ts");
+  await run(process.execPath, [resolve("tools/build.mjs")], {
+    cwd: "tests/prior",
+    env: {
+      ...env,
+      npm_execpath: process.env.npm_execpath,
+      PNPM_HOME: process.env.PNPM_HOME,
+      XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+    },
+    stdio: "inherit",
+  });
+  await execute("tools/rollback.mjs");
+  await browser("tools/browser.mjs", ...(reports ? ["measure"] : []));
+  if (reports) {
+    await browser("tools/customer-preview.mjs", "--check", "--measure");
+    collectReports("portal", "admin", "review");
+  }
+}
+async function suite() {
   if (process.argv[2] === "stack") {
     await database("tests/stack.ts");
     if (interrupted()) throw new Error("Interrupted during test");
@@ -203,32 +237,22 @@ try {
     assert.ok(paths.length <= 1, "Expected at most one reader path");
     await compare(work, env, run, paths[0]);
   } else if (process.argv[2] === "test") {
-    await execute("tests/contracts.ts");
-    await execute("tests/publication.ts");
-    await execute("tests/schedule.ts");
-    await execute("tests/releases.ts");
-    await execute("tests/ui.ts");
-    await execute("tests/operations.ts");
-    await execute("tests/status-profile.ts");
-    await run(process.execPath, [resolve("tools/build.mjs")], {
-      cwd: "tests/prior",
-      env: {
-        ...env,
-        npm_execpath: process.env.npm_execpath,
-        PNPM_HOME: process.env.PNPM_HOME,
-        XDG_DATA_HOME: process.env.XDG_DATA_HOME,
-      },
-      stdio: "inherit",
-    });
-    await execute("tools/rollback.mjs");
-    await browser("tools/browser.mjs", ...(reports ? ["measure"] : []));
-    if (reports) {
-      await browser("tools/customer-preview.mjs", "--check", "--measure");
-      collectReports("portal", "admin", "review");
-    }
+    await testArtifacts();
   } else throw new Error("Unknown isolated check");
-} finally {
-  dispose();
-  if (safeToRemove && !recoveryPending) rmSync(work, { recursive: true, force: true });
-  else console.error("Retained isolated database for operator review", work);
 }
+
+// Optional paired tests use the same private socket and shutdown checks as the Portal suite.
+export async function isolatedDatabase(test) {
+  return isolated(() => database(test));
+}
+async function isolated(check) {
+  try {
+    await execute("tests/isolation.ts");
+    await check();
+  } finally {
+    dispose();
+    if (safeToRemove && !recoveryPending) rmSync(work, { recursive: true, force: true });
+    else console.error("Retained isolated database for operator review", work);
+  }
+}
+if (import.meta.main) await isolated(suite);

@@ -3,6 +3,7 @@ import {
   capability,
   type Finance,
   financeReply,
+  operationsMail,
   type StaffChange,
   staffAction,
   staffView,
@@ -164,6 +165,18 @@ async function staffInquiry(
     ? conversation(db, input, session)
     : timelineView(db, input, session);
 }
+async function readMail(
+  db: DB,
+  input: Extract<StaffAction, { action: "mail-summary" }>,
+  owner: boolean,
+  actor: string,
+  revision: number,
+  session: string,
+) {
+  if (!owner || actor !== input.actor || revision !== input.revision) return refuse();
+  const [row] = await db.execute(sql`select mail.summary(${session},null) as items`);
+  return row?.items ? reply(operationsMail.parse({ actor, rows: row.items })) : refuse();
+}
 export async function staff(
   db: DB,
   auth: Auth,
@@ -188,7 +201,9 @@ export async function staff(
   if (!login)
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
-  const lock = ["view", "timeline"].includes(input.action) ? sql`for share` : sql`for update`;
+  const lock = ["view", "mail-summary", "timeline"].includes(input.action)
+    ? sql`for share`
+    : sql`for update`;
   const [policy] = await db.execute(sql`select revision from workforce.policy ${lock}`);
   const revision = z.int().parse(policy?.revision);
   const [person] =
@@ -196,6 +211,9 @@ export async function staff(
  where p.id=${actor} and s.id=${login.session.id} and p.active and s."expiresAt">clock_timestamp() for share of s`);
   if (!person) return refuse("session", 401);
   const owner = person.owner === true;
+  if (input.action === "mail-summary") {
+    return readMail(db, input, owner, actor, revision, login.session.id);
+  }
   if (input.action === "inbox" || input.action === "timeline")
     return staffInquiry(db, input, login.session.id, actor, revision);
   if (input.action === "view") {
@@ -259,7 +277,7 @@ export async function staff(
   }
   type Mutation = Exclude<
     typeof parsed.data,
-    { action: "signin" | "view" | "signout" | "timeline" | "inbox" }
+    { action: "signin" | "view" | "signout" | "timeline" | "inbox" | "mail-summary" }
   >;
   function operation(action: Mutation) {
     if (action.action === "finance" || action.action === "manage") return action.decisionId;

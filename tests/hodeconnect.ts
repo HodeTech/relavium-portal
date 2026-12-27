@@ -10,6 +10,7 @@ import { fixture, type Setup } from "./checkout.ts";
 import { sink } from "./fixtures/hodeconnect.ts";
 import { lab } from "./fixtures/identity.ts";
 import { dispatch, enable, request as reserve, settle } from "./fixtures/ledger.ts";
+import { restChecks } from "./hodeconnect-rest.ts";
 
 async function databaseTime(root: Setup["root"]) {
   const [row] = await root`select floor(extract(epoch from clock_timestamp())*1000) as ms`;
@@ -23,7 +24,11 @@ async function codes({ connect, root }: Setup) {
   const clock = () => time;
   const { client, fixture: f, rotate } = sink("identity", clock);
   const protection = vault(randomBytes(32));
-  const config = { vault: protection, authoritySecret: randomBytes(32).toString("base64url") };
+  const config = {
+    route: client.route,
+    vault: protection,
+    authoritySecret: randomBytes(32).toString("base64url"),
+  };
   const { request, messages } = lab(identity, undefined, config);
   const s = { db, client, clock, protection };
   const jobs = mailJobs(s);
@@ -76,6 +81,16 @@ async function codes({ connect, root }: Setup) {
     time = await databaseTime(root);
     await assert.rejects(db`select proof from mail.job`, { code: "42501" });
     await assert.rejects(db`update mail.job set lease=gen_random_uuid()`, { code: "42501" });
+    await assert.rejects(db`update mail.stream set scope='other'`, { code: "428C9" });
+    const moved = sink("identity", clock, {
+      ...client.route,
+      environment: "staging",
+      scope: "hodetech/relavium/portal-identity/staging",
+      sender: { ...client.route.sender, address: "accounts@example.org" },
+    });
+    assert.equal(await deliverOne({ ...s, client: moved.client }), false);
+    assert.equal(await poll(db, moved.client, clock), false);
+    assert.equal(moved.fixture.history.length, 0);
     f.broad = true;
     await assert.rejects(client.discover("messages.write"), { kind: "configuration" });
     f.broad = false;
@@ -121,6 +136,32 @@ async function codes({ connect, root }: Setup) {
     assert.equal((await one())?.sealed, null);
     assert.equal((await health(db, time))[0]?.unmatched, 0);
     assert.equal(f.history.filter((x) => x === "messages").length, 1);
+    assert.deepEqual((await db`select classification from mail.job`)[0]?.classification, {
+      key: "sign-in",
+      version: "1",
+    });
+    const proof = {
+      id: m.id,
+      state: "delivered" as const,
+      cancellationRequested: false,
+      deliveredAt: new Date(time - 500).toISOString(),
+    };
+    f.deliveries.set(m.id, proof);
+    assert.equal(await jobs.evidence(), true);
+    assert.equal(await jobs.evidence(), false);
+    const [partial] = await db`select provider_accepted_at,delivered_at from mail.job`;
+    assert.equal(partial?.provider_accepted_at, null);
+    assert.equal(partial?.delivered_at.toISOString(), proof.deliveredAt);
+    time += 6000;
+    const providerAcceptedAt = new Date(time - 7000).toISOString();
+    f.deliveries.set(m.id, { ...proof, providerAcceptedAt });
+    assert.equal(await jobs.evidence(), true);
+    const [complete] =
+      await db`select provider_accepted_at,delivered_at,current_view from mail.job`;
+    assert.equal(complete?.current_view.revision, 3);
+    assert.equal(complete?.provider_accepted_at.toISOString(), providerAcceptedAt);
+    assert.equal(complete?.delivered_at.toISOString(), proof.deliveredAt);
+    assert.equal((await jobs.health()).stream[0]?.delivered, 1);
     const expected = { deadline: Date.parse(m.expiresAt), language: "tr" };
     f.lost = false;
     assert.deepEqual(await client.submit(j.key, raw, expected), f.receipts.get(j.key));
@@ -130,7 +171,11 @@ async function codes({ connect, root }: Setup) {
       (await lab(identity, undefined, config).request({ ...issue, action: "verify", otp })).status,
       200,
     );
-    f.items = [{ ...event, eventId: "evt_ponmlkjihgfedcba", message: m }];
+    f.items = Array.from({ length: 50 }, () => ({
+      ...event,
+      eventId: "evt_ponmlkjihgfedcba",
+      message: m,
+    }));
     f.stalled = true;
     assert.equal(await poll(db, client, clock), false);
     const [stuck] = await db`select cursor_token,fault,retry,failures from mail.stream`;
@@ -146,10 +191,13 @@ async function codes({ connect, root }: Setup) {
     assert.equal(stuck.cursor_token, f.after);
     assert.equal((await one())?.current_view?.state, "delivered");
     f.items = [];
+    const pages = f.history.filter((h) => h === "events").length;
     const results = await Promise.all([poll(db, client, clock), poll(db, client, clock)]);
     assert.equal(results.filter(Boolean).length, 1);
+    assert.equal(f.history.filter((h) => h === "events").length, pages + 1);
     assert.equal(await poll(db, client, clock), false);
-    time += 6000;
+    time += 8 * day;
+    const beforeGap = f.history.length;
     f.expired = true;
     assert.equal(await poll(db, client, clock), false);
     f.expired = false;
@@ -158,10 +206,40 @@ async function codes({ connect, root }: Setup) {
     assert.equal((await one())?.current_view?.revision, 3);
     assert.equal(await poll(db, client, clock), true);
     assert.equal((await health(db, time))[0]?.phase, "review");
+    assert.equal(f.after, undefined);
+    assert.deepEqual(
+      f.history.slice(beforeGap).filter((h) => h !== "capabilities"),
+      ["events", `messages/${m.id}`, "events"],
+    );
+    time = await databaseTime(root);
     await assert.rejects(db`update mail.stream set phase='open'`, { code: "42501" });
-    await root`update mail.stream set phase='open' where family='identity'`;
+    await root`update mail.stream set phase='open',retry=0,fault=null where family='identity'`;
+    // A conflict after the first record must roll back projection, effect and cursor.
+    const [beforePage] = await db`select cursor_token from mail.stream`;
+    f.items = [
+      {
+        ...event,
+        eventId: "evt_midpagecomplaint",
+        message: { ...delivered, state: "complained", revision: 4 },
+      },
+      {
+        ...event,
+        eventId: "evt_conflictrevision",
+        message: { ...delivered, state: "bounced", revision: 4 },
+      },
+    ];
+    assert.equal(await jobs.poll(), false);
+    assert.equal(
+      (await db`select cursor_token from mail.stream`)[0]?.cursor_token,
+      beforePage?.cursor_token,
+    );
+    assert.equal((await db`select from mail.event where id='evt_midpagecomplaint'`).length, 0);
+    assert.equal((await db`select from mail.review where reason='complained'`).length, 0);
+    assert.equal((await one())?.current_view?.state, "delivered");
+    await root`update mail.stream set phase='open',retry=0,fault=null where family='identity'`;
     await root`update identity.challenge set sent=sent-interval '31 seconds' where recovery and email=${issue.email}`;
     assert.equal((await request({ ...issue, recovery: true })).status, 200);
+    time = await databaseTime(root);
     f.lost = false;
     f.throttle = 429;
     await deliverOne(s);
@@ -193,10 +271,25 @@ async function codes({ connect, root }: Setup) {
     time += 5000;
     await deliverOne(s);
     f.tooLate = false;
+    // The 409 is a stop request, not a final result. A failed proof lookup
+    // keeps it pending without creating another submission.
+    f.deliveries.set(pendingCancel.id, {
+      id: pendingCancel.id,
+      state: "dispatching",
+      cancellationRequested: true,
+    });
+    f.failDelivery = true;
+    assert.equal(await jobs.evidence(), true);
+    assert.equal(await jobs.evidence(), false);
+    f.failDelivery = false;
     const countCancels = () => f.history.filter((h) => h === "submissions/cancel").length;
     const initial = countCancels();
     time += 6000;
     await deliverOne(s);
+    assert.equal(await jobs.evidence(), true);
+    const [transit] =
+      await db`select stop,done,cancellation_requested from mail.job where message=${pendingCancel.id}`;
+    assert.ok(transit?.stop && transit.cancellation_requested && !transit.done);
     assert.equal(countCancels(), initial);
     pendingCancel.state = "retry_wait";
     pendingCancel.revision++;
@@ -207,6 +300,32 @@ async function codes({ connect, root }: Setup) {
     await assert.rejects(db`update mail.job set stop=false where message=${pendingCancel.id}`, {
       code: "42501",
     });
+    pendingCancel.revision++;
+    pendingCancel.state = "unknown";
+    f.items = [{ ...event, eventId: "evt_contradiction001", message: pendingCancel }];
+    await root`update mail.stream set retry=0 where family='identity'`;
+    assert.equal(await jobs.poll(), true);
+    const [uncertain] =
+      await db`select stop,done,current_view from mail.job where message=${pendingCancel.id}`;
+    assert.ok(uncertain?.stop && !uncertain.done && uncertain.current_view.state === "unknown");
+    f.deliveries.set(pendingCancel.id, {
+      id: pendingCancel.id,
+      state: "unknown",
+      cancellationRequested: true,
+    });
+    assert.equal(await jobs.evidence(), true);
+    await assert.rejects(
+      db`insert into mail.review_completion(family,event,reason) select family,event,reason from mail.review`,
+      { code: "42501" },
+    );
+    await root`insert into mail.review_completion(family,event,reason)
+      select family,event,reason from mail.review where family='identity' and reason='unknown'`;
+    assert.equal((await health(db, time))[0]?.pending_reviews, 1);
+    time += 6000;
+    assert.equal(await deliverOne(s), true);
+    assert.equal(countCancels(), initial + 1);
+    // Operator parks this unresolved transfer without allowing a new send.
+    await root`update mail.job set due=${Number.MAX_SAFE_INTEGER} where message=${pendingCancel.id}`;
     const locked = { ...issue, email: "attempts@example.invalid" };
     assert.equal((await request(locked)).status, 200);
     const [pending] = await db`select event,sealed from mail.job where sealed is not null`;
@@ -219,10 +338,119 @@ async function codes({ connect, root }: Setup) {
     assert.equal((await db`select from mail.job where sealed is not null`).length, 0);
     await deliverOne(s);
     assert.equal((await request({ ...issue, email: "expire@example.invalid" })).status, 200);
+    await root`update mail.job set due=${Number.MAX_SAFE_INTEGER} where family='identity' and attempts=0 and not done`;
     time += 300000;
-    await deliverOne(s);
+    assert.equal(await deliverOne(s), true);
+    assert.equal((await db`select from mail.job where attempts=0 and not done`).length, 0);
     assert.equal(f.requests.size, 2);
     assert.equal((await db`select from mail.job where sealed is not null`).length, 0);
+    // An already sealed code retains its old, unclassified representation.
+    const oldIssuer = lab(identity, undefined, {
+      ...config,
+      route: { ...client.route, classifications: {} },
+    });
+    const old = { ...issue, email: "older@example.invalid" };
+    assert.equal((await oldIssuer.request(old)).status, 200);
+    time = await databaseTime(root);
+    await root`update mail.stream set dispatch_after=0 where family='identity'`;
+    assert.equal(await jobs.deliver(), true);
+    assert.equal(JSON.parse([...f.requests.values()].at(-1) ?? "{}").classification, undefined);
+    const renewed = { ...issue, email: "renewed@example.invalid" };
+    assert.equal((await request(renewed)).status, 200);
+    time = await databaseTime(root);
+    f.capabilities["messages.write"] = { classifications: [{ key: "recovery", version: "1" }] };
+    assert.equal(await jobs.deliver(), true);
+    assert.equal(f.requests.size, 3);
+    const [held] = await db`select event,sealed,stop from mail.job where problem='configuration'`;
+    assert.ok(held?.sealed && !held.stop);
+    delete f.capabilities["messages.write"];
+    await root`update mail.job set due=0 where event=${held.event}`;
+    assert.equal(await jobs.deliver(), true);
+    const replaced = [...f.messages.values()].at(-1);
+    assert.ok(replaced);
+    // Hold a status request for the old code open. A different replacement
+    // in the same family can still be cancelled under the original key.
+    const reading = Promise.withResolvers<void>(),
+      resume = Promise.withResolvers<void>();
+    const statusRequest = client.status;
+    client.status = async (id) => {
+      reading.resolve();
+      await resume.promise;
+      return statusRequest(id);
+    };
+    time += 6000;
+    const delayed = jobs.deliver();
+    try {
+      await Promise.race([
+        reading.promise,
+        delayed.then(() => assert.fail("Expected status read")),
+      ]);
+      await root`update identity.challenge set sent=sent-interval '31 seconds' where email=${renewed.email}`;
+      assert.equal((await request(renewed)).status, 200);
+      f.lostCancel = true;
+      assert.equal(await jobs.cancel(), true);
+      assert.equal(replaced.state, "cancelled");
+      assert.equal((await db`select done from mail.job where event=${held.event}`)[0]?.done, false);
+      f.lostCancel = false;
+      time += 6000;
+      assert.equal(await jobs.cancel(), true);
+      assert.equal((await db`select done from mail.job where event=${held.event}`)[0]?.done, true);
+      f.failStatus = true;
+    } finally {
+      resume.resolve();
+      await delayed;
+      client.status = statusRequest;
+      f.failStatus = false;
+    }
+    assert.equal(f.requests.size, 4);
+    await root`update identity.challenge set invalidated=true where email in (${old.email},${renewed.email})`;
+    assert.equal(await jobs.cancel(), true);
+    assert.equal(await jobs.cancel(), true);
+    assert.equal(f.requests.size, 4);
+    // An unavailable event reader holds new writes on only its own scope.
+    const deviceDB = connect("p_mail_device");
+    try {
+      const earlier = () => time - day;
+      const device = sink("device", earlier);
+      f.failEvents = true;
+      await root`update mail.stream set retry=0 where family='identity'`;
+      assert.deepEqual(await Promise.all([jobs.poll(), poll(deviceDB, device.client, earlier)]), [
+        false,
+        true,
+      ]);
+      assert.equal((await health(deviceDB, earlier()))[0]?.fault, null);
+      assert.equal((await health(db, time))[0]?.fault, "unconfirmed");
+      assert.equal((await deviceDB`select from mail.review_completion`).length, 0);
+      f.failEvents = false;
+      f.items = [];
+      time += 2000;
+      assert.equal(await jobs.poll(), true);
+    } finally {
+      await deviceDB.end();
+    }
+    // The producer may already have forgotten a lost acceptance. Neither
+    // replay nor creation of a fresh cancellation barrier can resolve it.
+    assert.equal((await request({ ...issue, email: "horizon@example.invalid" })).status, 200);
+    time = await databaseTime(root);
+    f.lost = true;
+    assert.equal(await jobs.deliver(), true);
+    const [aged] =
+      await db`select key from mail.job where problem='unconfirmed' and receipt is null`;
+    assert.ok(aged && f.receipts.delete(aged.key));
+    const cancels = countCancels();
+    time += 33 * day;
+    assert.equal(await jobs.deliver(), true);
+    assert.equal(f.history.at(-1), "submissions/lookup");
+    const [unresolved] =
+      await db`select stop,done,problem,sealed from mail.job where key=${aged.key}`;
+    assert.ok(
+      unresolved?.stop &&
+        !unresolved.done &&
+        !unresolved.sealed &&
+        unresolved.problem === "missing",
+    );
+    assert.equal(countCancels(), cancels);
+    assert.equal(f.requests.size, 5);
     // An unmatched complaint crosses the cold restore before the original key is recovered.
     assert.equal((await request({ ...issue, email: "restore@example.invalid" })).status, 200);
     time = await databaseTime(root);
@@ -562,7 +790,7 @@ export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" 
   try {
     assert.equal((await db`select from mail.job where sealed is not null`).length, 0);
     const [j] =
-      await db`select receipt from mail.job where purpose='sign-in' and message is not null`;
+      await db`select receipt from mail.job where purpose='sign-in' and delivered_at is not null`;
     assert.ok(j);
     const id = j.receipt.recipients[0].messageId;
     f.messages.set(id, {
@@ -575,7 +803,8 @@ export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" 
     });
     assert.equal((await health(db, now))[0]?.unmatched, 1);
     const [lost] =
-      await db`select key,deadline,language from mail.job where attempts>0 and receipt is null`;
+      await db`select key,deadline,language from mail.job j where attempts>0 and receipt is null
+        and not exists(select from mail.review r where r.family=j.family and r.event=j.event)`;
     const [complaint] = await db`select data from mail.event where pending`;
     assert.ok(lost && complaint);
     const early = complaint.data.message;
@@ -588,15 +817,41 @@ export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" 
     };
     f.receipts.set(lost.key, receipt);
     f.messages.set(early.id, { ...early, state: "queued", revision: 1 });
-    assert.equal((await db`select from mail.job where scan`).length, 3);
-    for (let i = 0; i < 4; i++) assert.equal(await poll(db, client, clock), true);
+    const [resolved] =
+      await db`select message,receipt from mail.job join mail.review_completion using(family,event)
+      where reason='unknown'`;
+    assert.ok(resolved);
+    const unknown = {
+      id: resolved.message,
+      state: "unknown" as const,
+      revision: 5,
+      acceptedAt: resolved.receipt.acceptedAt,
+      expiresAt: resolved.receipt.expiresAt,
+      updatedAt: resolved.receipt.acceptedAt,
+    };
+    f.messages.set(resolved.message, unknown);
+    const tracked = (await db`select from mail.job where scan`).length;
+    assert.equal(tracked, 6);
+    for (let i = 0; i < tracked; i++) assert.equal(await poll(db, client, clock), true);
+    // Status has the same revision as the overlap event. The internal
+    // completion still applies to the business effect in this generation.
+    const overlap = { ...complaint.data, eventId: "evt_replayedunknown1", message: unknown };
+    f.items = [overlap, overlap];
+    assert.equal(await poll(db, client, clock), true);
+    f.items = [];
+    assert.equal(await poll(db, client, clock), true);
     assert.equal((await health(db, now))[0]?.unmatched, 0);
     assert.equal((await db`select from mail.review where reason='complained'`).length, 1);
     assert.equal(
       (await db`select current_view from mail.job where key=${lost.key}`)[0]?.current_view.state,
       "queued",
     );
-    assert.equal((await db`select from mail.review where reason='missing'`).length, 1);
+    assert.equal((await db`select from mail.review where reason='missing'`).length, 3);
+    assert.equal((await db`select from mail.review where reason='unknown'`).length, 1);
+    assert.equal((await db`select from mail.review_completion where reason='unknown'`).length, 1);
+    assert.equal((await db`select from mail.review where reason='late'`).length, 1);
+    const [reviews] = await health(db, now);
+    assert.equal(reviews?.pending_reviews, reviews?.reviews - 1);
     assert.equal(
       (await db`select current_view from mail.job where message=${id}`)[0]?.current_view.revision,
       1,
@@ -610,6 +865,7 @@ export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" 
   }
 }
 export async function mailSuite(setup: Setup) {
+  await restChecks();
   await codes(setup);
   await commerce(setup);
   await resumed(setup);

@@ -142,6 +142,7 @@ async function send(path: "account" | "staff", body: Action) {
     input.action === "inbox" ||
     input.action === "manage" ||
     input.action === "timeline" ||
+    input.action === "mail-summary" ||
     input.action === "resolve" ||
     input.action === "save" ||
     input.action === "assign" ||
@@ -153,9 +154,14 @@ async function send(path: "account" | "staff", body: Action) {
   const result = schema.safeParse(data);
   if (
     !result.success ||
+    (input.action === "mail-summary" &&
+      (!("actor" in result.data) || result.data.actor !== input.actor)) ||
     (input.action === "inbox" &&
       (!("resource" in result.data) || result.data.resource !== input.resource)) ||
-    ((input.action === "checkout" || input.action === "activity" || input.action === "support") &&
+    ((input.action === "notices" ||
+      input.action === "checkout" ||
+      input.action === "activity" ||
+      input.action === "support") &&
       (!("scope" in result.data) || result.data.scope !== input.scope)) ||
     (input.action === "decide" &&
       !("approved" in result.data && result.data.approved === input.approve))

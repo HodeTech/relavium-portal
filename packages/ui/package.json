@@ -11,6 +11,7 @@
   "exports": {
     ".": "./src/index.tsx",
     "./localize": "./src/localize.ts",
+    "./mail": "./src/mail.tsx",
     "./private": "./src/private.tsx",
     "./status": "./src/status.tsx"
   }

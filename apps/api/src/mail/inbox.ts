@@ -26,16 +26,32 @@ async function effects(db: Tx, event: string, m: Message) {
   if (["bounced", "complained", "unknown", "suppressed", "failed"].includes(m.state))
     await review(db, event, m.state);
 }
+function followEvidence(state: Message["state"], stopped: boolean) {
+  return (
+    (state === "dispatching" && stopped) ||
+    ["submitted", "delayed", "unknown", "delivered", "bounced", "complained", "cancelled"].includes(
+      state,
+    )
+  );
+}
 export async function project(db: Tx, m: Message) {
   const [row] =
-    await db`select event,receipt,current_view from mail.job where message=${m.id} for update`;
+    await db`select event,receipt,current_view,stop,done,current_view=${db.json(m)} as same
+      from mail.job where message=${m.id} for update`;
   if (!row) return false;
   if (row.receipt?.acceptedAt !== m.acceptedAt || row.receipt.expiresAt !== m.expiresAt)
     throw new MailFault("conflict");
   const prior: Message | null = row.current_view;
-  if (prior?.revision === m.revision && prior.state !== m.state) throw new MailFault("conflict");
+  if (prior?.revision === m.revision && !row.same) throw new MailFault("conflict");
   if (!prior || prior.revision < m.revision) {
-    await db`update mail.job set current_view=${db.json(m)},done=${finished(m.state)} where message=${m.id}`;
+    const contradictory = !!prior && row.done && m.state === "unknown";
+    const retryStop = row.stop && ["queued", "scheduled", "retry_wait"].includes(m.state);
+    await db`update mail.job set current_view=${db.json(m)},done=${finished(m.state)},
+      stop=stop or ${contradictory},late=case when ${contradictory} then true when ${retryStop} then false else late end,
+      due=case when ${retryStop} then 0 else due end,
+      evidence_due=case when evidence_fault='retry' then evidence_due
+        when ${followEvidence(m.state, row.stop)} then 0 else null end,
+      evidence_checks=0 where message=${m.id}`;
   }
   await effects(db, row.event, m);
   return true;
@@ -60,6 +76,8 @@ export async function record(db: Tx, event: string, r: Receipt, now: number) {
   const waiting =
     await db`update mail.event e set pending=false from mail.stream s where e.family=s.family and e.pending and e.message=${first.messageId} returning e.data,e.generation=s.generation as active`;
   for (const e of waiting) {
+    if (e.data.message.acceptedAt !== r.acceptedAt || e.data.message.expiresAt !== r.expiresAt)
+      throw new MailFault("conflict");
     if (e.active) await project(db, e.data.message);
     else await effects(db, event, e.data.message);
   }
@@ -85,6 +103,7 @@ async function scan(
       language: j.language,
       deadline: Number(j.deadline),
     });
+    // A post-restore barrier alone cannot disprove earlier acceptance.
     if ("cancelled" in first) return { blocked: true };
     receipt = first;
     return { receipt, view: await client.status(first.recipients[0].messageId) };
@@ -96,11 +115,13 @@ async function scan(
 }
 
 export async function poll(db: postgres.Sql, client: Client, now: () => number) {
-  const [s] =
-    await db`select * from mail.stream where family=${client.family} and retry<=${now()} and phase<>'review'`;
+  const [s] = await db`update mail.stream set reader=gen_random_uuid(),reader_until=${now() + 45000}
+      where family=${client.family} and scope=${client.route.scope} and retry<=${now()} and phase<>'review'
+      and reader_until<=${now()} returning *`;
   if (!s) return false;
   const owns = (tx: Tx) =>
-    tx`select family from mail.stream where family=${s.family} and generation=${s.generation} and version=${s.version} for update`;
+    tx`select family from mail.stream where family=${s.family} and generation=${s.generation}
+       and version=${s.version} and reader=${s.reader} for update`;
   try {
     if (s.phase === "scan") {
       const [j] =
@@ -117,7 +138,9 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
           const [available] =
             await tx`select from mail.job where event=${j.event} and scan and until_ms<=${now()} and lease is not distinct from ${j.lease} for update skip locked`;
           if (!available) return false;
-          if (result.missing) await review(tx, j.event, result.missing);
+          const missing =
+            result.missing ?? (result.blocked && s.generation > 1 ? "unconfirmed" : undefined);
+          if (missing) await review(tx, j.event, missing);
           if (result.receipt) await record(tx, j.event, result.receipt, now());
           if (result.view) {
             try {
@@ -128,8 +151,10 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
               await tx`update mail.job set stop=true,sealed=null where event=${j.event}`;
             }
           }
-          await tx`update mail.job set scan=false,lease=null,until_ms=0,done=done or ${!!result.blocked},
-            stop=stop or ${!!result.blocked || !!result.missing},sealed=case when ${!!result.blocked || !!result.missing} then null else sealed end
+          await tx`update mail.job set scan=false,lease=null,until_ms=0,done=done or ${!!result.blocked && !missing},
+            stop=stop or ${!!result.blocked || !!missing},sealed=case when ${!!result.blocked || !!missing} then null else sealed end,
+            due=case when ${!!missing} then ${Number.MAX_SAFE_INTEGER} else due end,
+            problem=coalesce(${missing ?? null},problem)
             where event=${j.event}`;
           await tx`update mail.stream set version=version+1,fault=null,failures=0`;
           return true;
@@ -139,13 +164,21 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
     }
     await client.discover("events.read");
     const p = await client.events(s.cursor_token ?? undefined);
-    if (p.items.length && p.nextCursor === s.cursor_token) throw new MailFault("stalled");
+    if (
+      p.items.length &&
+      (p.nextCursor === s.cursor_token || s.recent_cursors.includes(p.nextCursor))
+    )
+      throw new MailFault("stalled");
     return await db.begin(async (tx) => {
       if (!(await owns(tx)).length) return false;
       await consume(tx, s.family, s.generation, p);
       const recoveryPhase = p.items.length ? "overlap" : "review";
       const phase = s.phase === "open" ? "open" : recoveryPhase;
+      const last = p.items.at(-1);
       await tx`update mail.stream set version=version+1,cursor_token=${p.nextCursor},phase=${phase},last_page=${now()},fault=null,failures=0,
+         recent_cursors=case when cursor_token is null or cursor_token=${p.nextCursor} then recent_cursors
+            else array_prepend(cursor_token,recent_cursors[1:31]) end,
+         feed_lag_ms=${last ? Math.max(0, now() - Date.parse(last.recordedAt)) : null},
          retry=${now() + (p.items.length ? 0 : 5000)}`;
       return true;
     });
@@ -154,7 +187,7 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
     await db.begin(async (tx) => {
       if (!(await owns(tx)).length) return;
       if (issue.kind === "expired" && s.phase !== "scan") {
-        await tx`update mail.stream set version=version+1,phase='scan',cursor_token=null,gaps=gaps+1,fault='expired',retry=0`;
+        await tx`update mail.stream set version=version+1,phase='scan',cursor_token=null,recent_cursors='{}',gaps=gaps+1,fault='expired',retry=0`;
         await tx`update mail.job set scan=(message IS NOT NULL OR attempts>0)`;
       } else {
         const quarantine =
@@ -165,5 +198,7 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
       }
     });
     return false;
+  } finally {
+    await db`update mail.stream set reader=null,reader_until=0 where reader=${s.reader}`;
   }
 }
