@@ -105,6 +105,8 @@ For the [private merchant profile](dodo-payments.md#order-protocol), posting nee
 
 ### Claims and decisions
 
+Suspension blocks new customer activity. An authorized staff reviewer may still decide a pending claim. Hold the member lock, then read the latest settings in a separate statement. Match the scoped pending claim, order, amount and current decision in the same transaction before restoring rights or retiring funds. A refund decision cannot reactivate the member or create a second payout.
+
 The [history action](../../apps/portal/src/refund.tsx) and a private `#refund=<order UUID>` link request the same authenticated `return` view. A link supplies a locator only. It cannot file, reveal another payer's details, consent to an order or change the funding source. The browser removes the locator from the address. On a competing decision read the case again under the current session.
 
 | State | Source of truth | Next permitted action |

@@ -92,7 +92,9 @@ The table and common controls below together apply to **each** workflow. The pre
 
 | Revision and environment | Observation | Verdict |
 | --- | --- | --- |
-| Portal `2bd8610` clean archive · old pin then candidate pin alone | Both runs exited 0 with 3/3 cases. Discovery still rejected extra profiles and positive off revisions in the focused reproduction. | PASS |
+| Portal `2bd8610` clean archive · old pin then candidate pin alone | Both paired runs exited 0 with 3/3 cases. | PASS |
+| Portal `2bd8610` · focused discovery | Rejected extra profiles and positive off revisions. | FAIL |
+| Portal `6f59313` · [expanded fixture](p08-evidence.md#hodeconnect-m4f) | Repeated profile discovery and the seven paired cases. See the [candidate recheck](#verification) for subsequent changes. | PASS |
 | Candidate archive · initial `pnpm verify` | Exit 1 with the system Python missing `jsonschema`. No producer checkout changes. | FAIL |
 | Candidate archive · Node 22.23.1, pnpm 12.18.0, Python 3.12 with pinned dependencies, local Docker | `pnpm verify` exited 0 with 286 tests and 10 additional checks. `pnpm test:integration` exited 0 with seven tests. | PASS |
 | Portal · [P08 results](p08-evidence.md#hodeconnect-m4f) | Consumer `328a219d24d1beba68a25b0aba50e957252d184a`. Seven paired tests passed on the unchanged rerun after a local database startup timeout. See the linked record for commands and exclusions. | PASS |
@@ -116,7 +118,7 @@ The table and common controls below together apply to **each** workflow. The pre
 | Portal and HodeConnect · paired rerun at `fe6db6c` | Three paired scopes passed. The seven producer checks also passed in a separate offline installation from the pinned archive. | PASS |
 | Portal · `ca8b7a8` · `pnpm run coverage` and `pnpm run check:preview` | 18,981 of 19,739 measured application and package lines (96.16%). The regression with an incomplete 202 reconciled by key with exactly one submission. Malformed status evidence still fails closed. | PASS |
 | Portal · `ca8b7a8` · paired rerun | The clean-tree check rejected a modified sibling. All three loopback suites passed from disposable clean copies of the two pinned revisions with offline dependencies. | PASS |
-| Portal · `33b215e` · `pnpm run coverage` and `pnpm run check:preview` | 19,078 of 19,847 measured application and package lines (96.13%). Includes the [Sonar review](p07-evidence.md#sonar-review-at-743e900), private database recovery and both browser languages. | PASS |
+| Portal · `33b215e` · `pnpm run coverage` and `pnpm run check:preview` | This run hit one more line than the independent [Master run](p07-evidence.md#pr-8-merge-verification) on the same inputs. The original profiles do not establish which line differed. 19,078 of 19,847 measured application and package lines (96.13%). Includes the [Sonar review](p07-evidence.md#sonar-review-at-743e900), private database recovery and both browser languages. | PASS |
 | Portal · `33b215e` · paired rerun | All three REST v2 loopback suites passed against the pinned HodeConnect revision in disposable clean copies with offline dependencies. | PASS |
 | Portal · Master `9a42318` · merge replay | Repeated the three paired REST v2 suites against the pinned producer in disposable clean copies. The isolated ledger, account and recovery suites passed on the merge commit. | PASS |
 | Portal · earlier documentation review | 139 Markdown files, 3,723 local link occurrences, 34 distinct cross-project dependency edges, 136 product decisions and 48 journey references checked. The delivery form and profile tables rendered consistently. | PASS |
