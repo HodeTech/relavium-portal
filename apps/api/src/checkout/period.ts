@@ -51,10 +51,9 @@ function index<T>(values: T[], key: (v: T) => string) {
 }
 type Queue = (owner: "billing" | "gateway", reason: string, source: string) => void;
 
-function balances(ctx: Context, batch: z.infer<typeof period>, flag: Queue) {
+function compareUsage(ctx: Context, batch: z.infer<typeof period>, flag: Queue) {
   const { book } = ctx.history;
-  const funds = index(batch.funds, (v) => v.lot),
-    usage = index(batch.usage, (v) => v.attempt);
+  const usage = index(batch.usage, (v) => v.attempt);
   // Usage belongs to the period in which settlement became observable.
   // A dispatch can precede confirmation by several reporting intervals.
   const settled = new Map<string, number>();
@@ -74,6 +73,12 @@ function balances(ctx: Context, batch: z.infer<typeof period>, flag: Queue) {
     usage.delete(key);
   }
   for (const key of usage.keys()) flag("gateway", "unexpected", key);
+}
+
+function balances(ctx: Context, batch: z.infer<typeof period>, flag: Queue) {
+  compareUsage(ctx, batch, flag);
+  const { book } = ctx.history;
+  const funds = index(batch.funds, (v) => v.lot);
   for (const l of book.lots.values()) {
     const row = funds.get(l.id),
       reserved = held(book, l.id);

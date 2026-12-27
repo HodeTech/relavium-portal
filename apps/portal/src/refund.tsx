@@ -8,7 +8,7 @@ import {
   transfer,
 } from "@portal/contracts/checkout";
 import { useLayoutEffect, useRef, useState } from "react";
-import { type Actions, Price, refundStatus } from "./checkout-ui.tsx";
+import { type Actions, localize, Price, refundStatus } from "./checkout-ui.tsx";
 import { itemName, Sheet, when } from "./payments.tsx";
 
 function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data: Billing }>) {
@@ -51,46 +51,66 @@ function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data:
 function resultText(state: ReturnView["state"], tr: boolean, plan: boolean) {
   switch (state) {
     case "available":
-      return tr
-        ? "Önizleme hesabınızı değiştirmez. Talebiniz onaylanırsa iade ilk ödeme yönteminize yapılır."
-        : "Previewing changes nothing. If approved, the refund goes to your original payment method.";
+      return localize(
+        tr,
+        "Previewing changes nothing. If approved, the refund goes to your original payment method.",
+        "Önizleme hesabınızı değiştirmez. Talebiniz onaylanırsa iade ilk ödeme yönteminize yapılır.",
+      );
     case "filed":
-      return tr
-        ? "Başvurunuz zamanında alındı. Tutar henüz sabitlenmedi. Son tutarı kontrol edip tekrar onaylayın."
-        : "You filed on time. The amount is not final. Check and confirm the updated amount.";
+      return localize(
+        tr,
+        "You filed on time. The amount is not final. Check and confirm the updated amount.",
+        "Başvurunuz zamanında alındı. Tutar henüz sabitlenmedi. Son tutarı kontrol edip tekrar onaylayın.",
+      );
     case "pending":
-      return tr
-        ? "Onaylanırsa tutar ilk ödeme yönteminize iade edilir."
-        : "If approved, this amount will be refunded to your original payment method.";
+      return localize(
+        tr,
+        "If approved, this amount will be refunded to your original payment method.",
+        "Onaylanırsa tutar ilk ödeme yönteminize iade edilir.",
+      );
     case "approved":
-      return tr
-        ? "İade kararı verildi. İlk ödeme yönteminize aktarım henüz doğrulanmadı."
-        : "Your refund was approved. Transfer to your original payment method is still unconfirmed.";
+      return localize(
+        tr,
+        "Your refund was approved. Transfer to your original payment method is still unconfirmed.",
+        "İade kararı verildi. İlk ödeme yönteminize aktarım henüz doğrulanmadı.",
+      );
     case "submitted":
-      return tr
-        ? "İade ödeme kuruluşuna iletildi. Sonucu buradan takip edin. Yeni talep oluşturmayın."
-        : "The refund was sent to the payment provider. Check back here for confirmation. Do not submit another request.";
+      return localize(
+        tr,
+        "The refund was sent to the payment provider. Check back here for confirmation. Do not submit another request.",
+        "İade ödeme kuruluşuna iletildi. Sonucu buradan takip edin. Yeni talep oluşturmayın.",
+      );
     case "failed":
-      return tr
-        ? "Ödeme tamamlanamadı. İade hakkınız korunuyor. Sonucu buradan takip edin."
-        : "Payment could not be completed. Your refund remains due. Check back here for an update.";
+      return localize(
+        tr,
+        "Payment could not be completed. Your refund remains due. Check back here for an update.",
+        "Ödeme tamamlanamadı. İade hakkınız korunuyor. Sonucu buradan takip edin.",
+      );
     case "posted":
-      return tr
-        ? "İlk ödeme yönteminize iade yapıldı. Hesabınıza yansıma süresi bankanıza bağlıdır."
-        : "The refund was issued to your original payment method. Your bank determines when it appears.";
+      return localize(
+        tr,
+        "The refund was issued to your original payment method. Your bank determines when it appears.",
+        "İlk ödeme yönteminize iade yapıldı. Hesabınıza yansıma süresi bankanıza bağlıdır.",
+      );
     case "withdrawn":
     case "denied":
       if (plan)
-        return tr
-          ? "Bu talep için ödeme yapılmaz. Planınızda kalan süre ve haklar kullanılabilir."
-          : "No refund will be paid for this request. Any remaining plan time and allowances are available.";
-      return tr
-        ? "Bu talep için ödeme yapılmaz. Kullanılmamış bakiye yeniden kullanılabilir."
-        : "No refund will be paid for this request. Unused funds are available again.";
+        return localize(
+          tr,
+          "No refund will be paid for this request. Any remaining plan time and allowances are available.",
+          "Bu talep için ödeme yapılmaz. Planınızda kalan süre ve haklar kullanılabilir.",
+        );
+      return localize(
+        tr,
+        "No refund will be paid for this request. Unused funds are available again.",
+        "Bu talep için ödeme yapılmaz. Kullanılmamış bakiye yeniden kullanılabilir.",
+      );
     case "consumed":
-      return tr
-        ? "Bu yüklemenin bir kısmı kullanıldığı için iade yapılamaz. Kalan tutarı kullanmak için talebinizi geri çekebilirsiniz."
-        : "Use of these funds prevents a refund. You can withdraw the request to release the remaining balance.";
+      return localize(
+        tr,
+        "Use of these funds prevents a refund. You can withdraw the request to release the remaining balance.",
+        "Bu yüklemenin bir kısmı kullanıldığı için iade yapılamaz. Kalan tutarı kullanmak için talebinizi geri çekebilirsiniz.",
+      );
   }
 }
 
@@ -162,7 +182,7 @@ export function Refund({
         </div>
       )}
       <small>
-        {v.filed ? (tr ? "Başvuru" : "Filed") : tr ? "Son başvuru" : "File before"} ·{" "}
+        {v.filed ? localize(tr, "Filed", "Başvuru") : localize(tr, "File before", "Son başvuru")} ·{" "}
         {when(v.filed ?? v.deadline, tr)}
       </small>
       <p
@@ -217,12 +237,8 @@ export function Refund({
           }
         >
           {wait
-            ? tr
-              ? "Başvuru tarihini koru"
-              : "Protect filing date"
-            : tr
-              ? "İade talebini onayla"
-              : "Confirm refund request"}
+            ? localize(tr, "Protect filing date", "Başvuru tarihini koru")
+            : localize(tr, "Confirm refund request", "İade talebini onayla")}
         </button>
       )}
       {pending && (
@@ -232,19 +248,21 @@ export function Refund({
           </button>
           {confirm ? (
             <>
-              <p id="withdraw-consequence" role="status">
-                {plan &&
-                  state === "pending" &&
-                  (tr
-                    ? "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz."
-                    : "Your remaining paid time and allowances resume. No new payment will be made.")}{" "}
-                {!plan &&
-                  (tr
-                    ? "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar."
-                    : "The refund hold on unused funds will be lifted.")}{" "}
-                {tr
-                  ? "Talep kapanır. İlk başvuru süresi uzamaz."
-                  : "This closes your request. The original deadline does not change."}
+              <p>
+                <output id="withdraw-consequence">
+                  {plan &&
+                    state === "pending" &&
+                    (tr
+                      ? "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz."
+                      : "Your remaining paid time and allowances resume. No new payment will be made.")}{" "}
+                  {!plan &&
+                    (tr
+                      ? "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar."
+                      : "The refund hold on unused funds will be lifted.")}{" "}
+                  {tr
+                    ? "Talep kapanır. İlk başvuru süresi uzamaz."
+                    : "This closes your request. The original deadline does not change."}
+                </output>
               </p>
               <button
                 ref={confirmButton}

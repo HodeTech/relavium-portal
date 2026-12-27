@@ -1,5 +1,7 @@
 import { type Finance, financeReply, type StaffView, staffAction } from "@portal/contracts/staff";
+import { localize } from "@portal/ui/localize";
 import { useState } from "react";
+import "./finance.css";
 
 type Props = Readonly<{
   user: StaffView;
@@ -21,6 +23,149 @@ type Snapshot = {
 };
 type Row = StaffView["resources"][number];
 
+function field(form: FormData, name: string) {
+  const value = form.get(name);
+  return typeof value === "string" ? value.trim() : "";
+}
+
+type Decision = Exclude<Finance["task"], { kind: "inspect" | "dismiss" }>;
+function decisionLabel(task: Decision, tr: boolean) {
+  switch (task.kind) {
+    case "refund":
+      return task.reason === "eligible"
+        ? localize(tr, "Approve refund", "İadeyi onayla")
+        : localize(tr, "Deny refund", "İadeyi reddet");
+    case "goodwill": {
+      const days = task.validDays ?? 30;
+      const unit = days === 1 ? "day" : "days";
+      return localize(tr, `Goodwill · ${days} ${unit}`, `Telafi · ${days} gün`);
+    }
+    case "correction":
+      return localize(tr, "Usage correction", "Kullanım düzeltmesi");
+  }
+}
+function ReviewSummary({
+  row,
+  review,
+  tr,
+  amount,
+}: Readonly<{ row: Row; review: Snapshot; tr: boolean; amount: string }>) {
+  return (
+    <output className="finance-review" aria-atomic="true">
+      <span>
+        {localize(tr, "Account", "Hesap")} · {row.label} · <code>{row.id}</code>
+      </span>
+      <span>
+        {localize(tr, "Order", "Sipariş")} · <code>{review.order}</code> ·{" "}
+        {localize(tr, "Revision", "Sürüm")} {review.expected}
+      </span>
+      <span>
+        {localize(tr, "Current plan", "Mevcut plan")} · {review.plan}
+      </span>
+      <span>
+        {localize(tr, "Requested amount", "Talep tutarı")} · {amount} ·{" "}
+        {localize(tr, "Filed", "Başvuru")} ·{" "}
+        {new Date(review.filed).toLocaleString(localize(tr, "en-US", "tr-TR"), {
+          dateStyle: "medium",
+          timeStyle: "long",
+        })}
+      </span>
+      {review.waiting && (
+        <span>
+          {localize(
+            tr,
+            "Usage or payment is pending. Inspect the request again when the hold clears before making a decision.",
+            "Kullanım veya ödeme sonucu bekleniyor. Karar vermeden önce talebi tekrar inceleyin.",
+          )}
+        </span>
+      )}
+      {review.blocked && (
+        <span>
+          {localize(
+            tr,
+            "Usage or payment status prevents approval.",
+            "Kullanım veya ödeme durumu onaya uygun değil.",
+          )}
+        </span>
+      )}
+      <span>
+        {review.subscription
+          ? localize(
+              tr,
+              `Approval ends this subscription and leaves Free. Denial leaves any remaining allowances on ${review.restoredPlan}.`,
+              `Onaylanan iadede ilgili abonelik sona erer ve plan Free olur. Reddedilirse kalan haklar ${review.restoredPlan} planında kullanılabilir.`,
+            )
+          : localize(
+              tr,
+              "Approval removes this top-up. Denial releases the refund hold on remaining funds.",
+              "Onay bu yüklemeyi bakiyeden düşer. Ret, kalan bakiye üzerindeki iade kısıtını kaldırır.",
+            )}
+      </span>
+    </output>
+  );
+}
+
+function Confirmation({
+  row,
+  tr,
+  t,
+  price,
+  reset,
+  commit,
+}: Readonly<{
+  row: Row;
+  tr: boolean;
+  t: Decision;
+  price: (amount: number) => string;
+  reset: () => void;
+  commit: () => void;
+}>) {
+  return (
+    <div>
+      <p>
+        {localize(tr, "Account", "Hesap")} · {row.label} · <code>{row.id}</code>
+      </p>
+      <p>
+        {decisionLabel(t, tr)} · {price(t.kind === "refund" ? t.amount / 100 : Number(t.amountUSD))}
+      </p>
+      {t.kind === "refund" && t.reason === "eligible" && (
+        <p>
+          {localize(
+            tr,
+            "The refund will go to the original payment method.",
+            "İade ilk ödeme yöntemine yapılacak.",
+          )}
+        </p>
+      )}
+      {t.kind !== "refund" && (
+        <p>
+          {t.kind === "goodwill"
+            ? localize(
+                tr,
+                "Adds usage credit. The plan stays unchanged.",
+                "Kullanım kredisi eklenir. Plan değişmez.",
+              )
+            : localize(
+                tr,
+                "Restores the overcharge to the original balance. The plan stays unchanged.",
+                "Hatalı kesinti ilk bakiyeye geri yüklenir. Plan değişmez.",
+              )}
+        </p>
+      )}
+      <p>
+        {localize(tr, "Reference", "Referans")} ·{" "}
+        <code>{t.kind === "refund" ? t.order : t.reference}</code>
+      </p>
+      <button type="button" onClick={reset}>
+        {localize(tr, "Cancel", "Vazgeç")}
+      </button>
+      <button type="button" onClick={commit}>
+        {localize(tr, "Record decision", "Kararı kaydet")}
+      </button>
+    </div>
+  );
+}
+
 function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Props) {
   const [review, setReview] = useState<Snapshot>();
   const [pending, setPending] = useState<Finance>();
@@ -29,7 +174,7 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
   const allows = (k: "goodwill" | "refund" | "correction") => row.permissions.includes(k);
   if (!allows("goodwill") && !allows("refund") && !allows("correction")) return null;
   const price = (x: number) =>
-    new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
+    new Intl.NumberFormat(localize(tr, "en-US", "tr-TR"), {
       style: "currency",
       currency: "USD",
       currencyDisplay: "code",
@@ -39,7 +184,7 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
     setFailed(false);
     const view = c.task.kind === "inspect";
     const response = financeReply.safeParse(
-      await refresh(c, view ? "" : tr ? "Karar kaydedildi." : "Decision recorded.", false),
+      await refresh(c, view ? "" : localize(tr, "Decision recorded.", "Karar kaydedildi."), false),
     );
     if (!response.success) {
       setFailed(true);
@@ -73,7 +218,6 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
     setFailed(false);
   }
   const t = pending?.task;
-  const refundPlan = review?.subscription ? "Free" : review?.plan;
   return (
     <details
       onToggle={(e) => {
@@ -87,60 +231,20 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
             onChange={reset}
             onSubmit={(e) => {
               e.preventDefault();
-              const order = String(new FormData(e.currentTarget).get("order")).trim();
+              const order = field(new FormData(e.currentTarget), "order");
               prepare({ kind: "inspect", order });
             }}
           >
             <label>
-              {tr ? "Ödeme kaydı kimliği" : "Order ID"}
+              {localize(tr, "Order ID", "Ödeme kaydı kimliği")}
               <input name="order" required autoComplete="off" />
             </label>
-            <button type="submit">{tr ? "Talebi incele" : "Inspect request"}</button>
+            <button type="submit">{localize(tr, "Inspect request", "Talebi incele")}</button>
           </form>
         )}
         {review && (!t || t.kind === "refund") && (
-          <div role="status" aria-atomic="true">
-            <p>
-              {tr ? "Hesap" : "Account"} · {row.label} · <code>{row.id}</code>
-            </p>
-            <p>
-              {tr ? "Sipariş" : "Order"} · <code>{review.order}</code> · {tr ? "Sürüm" : "Revision"}{" "}
-              {review.expected}
-            </p>
-            <p>
-              {tr ? "Mevcut plan" : "Current plan"} · {review.plan}
-            </p>
-            <p>
-              {tr ? "Talep tutarı" : "Requested amount"} · {price(review.amount / 100)} ·{" "}
-              {tr ? "Başvuru" : "Filed"} ·{" "}
-              {new Date(review.filed).toLocaleString(tr ? "tr-TR" : "en-US", {
-                dateStyle: "medium",
-                timeStyle: "long",
-              })}
-            </p>
-            {review.waiting && (
-              <p>
-                {tr
-                  ? "Kullanım veya ödeme sonucu bekleniyor. Karar vermeden önce talebi tekrar inceleyin."
-                  : "Usage or payment is pending. Inspect the request again when the hold clears before making a decision."}
-              </p>
-            )}
-            {review.blocked && (
-              <p>
-                {tr
-                  ? "Kullanım veya ödeme durumu onaya uygun değil."
-                  : "Usage or payment status prevents approval."}
-              </p>
-            )}
-            <p>
-              {review.subscription
-                ? tr
-                  ? `Onaylanan iadede ilgili abonelik sona erer ve plan ${refundPlan} olur. Reddedilirse kalan haklar ${review.restoredPlan} planında kullanılabilir.`
-                  : `Approval ends this subscription and leaves ${refundPlan}. Denial leaves any remaining allowances on ${review.restoredPlan}.`
-                : tr
-                  ? "Onay bu yüklemeyi bakiyeden düşer. Ret, kalan bakiye üzerindeki iade kısıtını kaldırır."
-                  : "Approval removes this top-up. Denial releases the refund hold on remaining funds."}
-            </p>
+          <>
+            <ReviewSummary row={row} tr={tr} review={review} amount={price(review.amount / 100)} />
             {!pending &&
               (["eligible", "ineligible"] as const).map((reason) => (
                 <button
@@ -158,15 +262,11 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
                   }
                 >
                   {reason === "eligible"
-                    ? tr
-                      ? "Uygun, onayla"
-                      : "Approve eligible request"
-                    : tr
-                      ? "Uygun değil, reddet"
-                      : "Deny ineligible request"}
+                    ? localize(tr, "Approve eligible request", "Uygun, onayla")
+                    : localize(tr, "Deny ineligible request", "Uygun değil, reddet")}
                 </button>
               ))}
-          </div>
+          </>
         )}
         {(["correction", "goodwill"] as const).map(
           (kind) =>
@@ -180,8 +280,8 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
                 onSubmit={(e) => {
                   e.preventDefault();
                   const form = new FormData(e.currentTarget);
-                  const reference = String(form.get("reference")).trim();
-                  const [whole, part = ""] = String(form.get("amount")).split(tr ? "," : ".");
+                  const reference = field(form, "reference");
+                  const [whole, part = ""] = field(form, "amount").split(localize(tr, ".", ","));
                   const amountUSD = `${whole}.${part.padEnd(6, "0")}`;
                   prepare(
                     kind === "correction"
@@ -198,26 +298,22 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
               >
                 <label>
                   {kind === "correction"
-                    ? tr
-                      ? "Doğrulanmış hata kimliği"
-                      : "Verified error ID"
-                    : tr
-                      ? "Telafi kaydı kimliği"
-                      : "Service recovery ID"}
+                    ? localize(tr, "Verified error ID", "Doğrulanmış hata kimliği")
+                    : localize(tr, "Service recovery ID", "Telafi kaydı kimliği")}
                   <input name="reference" required autoComplete="off" />
                 </label>
                 <label>
-                  {tr ? "USD (ondalık virgül)" : "USD (decimal point)"}
+                  {localize(tr, "USD (decimal point)", "USD (ondalık virgül)")}
                   <input
                     name="amount"
                     required
-                    pattern={`[0-9]+([${tr ? "," : "."}][0-9]{1,${kind === "correction" ? 7 : 6}})?`}
+                    pattern={`[0-9]+([${localize(tr, ".", ",")}][0-9]{1,${kind === "correction" ? 7 : 6}})?`}
                     inputMode="decimal"
                   />
                 </label>
                 {kind === "goodwill" && (
                   <label>
-                    {tr ? "Geçerlilik (gün)" : "Valid days"}
+                    {localize(tr, "Valid days", "Geçerlilik (gün)")}
                     <input
                       name="days"
                       required
@@ -230,78 +326,35 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
                 )}
                 <button type="submit">
                   {kind === "correction"
-                    ? tr
-                      ? "Düzeltmeyi incele"
-                      : "Review correction"
-                    : tr
-                      ? "Telafi kredisini incele"
-                      : "Review goodwill"}
+                    ? localize(tr, "Review correction", "Düzeltmeyi incele")
+                    : localize(tr, "Review goodwill", "Telafi kredisini incele")}
                 </button>
               </form>
             ),
         )}
         {invalid && (
-          <p role="alert">{tr ? "Kimliği ve tutarı kontrol edin." : "Check the ID and amount."}</p>
+          <p role="alert">
+            {localize(tr, "Check the ID and amount.", "Kimliği ve tutarı kontrol edin.")}
+          </p>
         )}
         {failed && (
           <p role="alert">
-            {tr
-              ? "Sonuç doğrulanamadı. Talebi yeniden inceleyin veya aynı kararı kontrol edin."
-              : "The result is unconfirmed. Inspect the request again or check the same decision."}
+            {localize(
+              tr,
+              "The result is unconfirmed. Inspect the request again or check the same decision.",
+              "Sonuç doğrulanamadı. Talebi yeniden inceleyin veya aynı kararı kontrol edin.",
+            )}
           </p>
         )}
         {pending && t && t.kind !== "inspect" && t.kind !== "dismiss" && (
-          <div>
-            <p>
-              {tr ? "Hesap" : "Account"} · {row.label} · <code>{row.id}</code>
-            </p>
-            <p>
-              {t.kind === "refund"
-                ? t.reason === "eligible"
-                  ? tr
-                    ? "İadeyi onayla"
-                    : "Approve refund"
-                  : tr
-                    ? "İadeyi reddet"
-                    : "Deny refund"
-                : t.kind === "goodwill"
-                  ? tr
-                    ? `Telafi · ${t.validDays ?? 0} gün`
-                    : `Goodwill · ${t.validDays ?? 0} ${t.validDays === 1 ? "day" : "days"}`
-                  : tr
-                    ? "Kullanım düzeltmesi"
-                    : "Usage correction"}{" "}
-              · {price(t.kind === "refund" ? t.amount / 100 : Number(t.amountUSD))}
-            </p>
-            {t.kind === "refund" && t.reason === "eligible" && (
-              <p>
-                {tr
-                  ? "İade ilk ödeme yöntemine yapılacak."
-                  : "The refund will go to the original payment method."}
-              </p>
-            )}
-            {t.kind !== "refund" && (
-              <p>
-                {t.kind === "goodwill"
-                  ? tr
-                    ? "Kullanım kredisi eklenir. Plan değişmez."
-                    : "Adds usage credit. The plan stays unchanged."
-                  : tr
-                    ? "Hatalı kesinti ilk bakiyeye geri yüklenir. Plan değişmez."
-                    : "Restores the overcharge to the original balance. The plan stays unchanged."}
-              </p>
-            )}
-            <p>
-              {tr ? "Referans" : "Reference"} ·{" "}
-              <code>{t.kind === "refund" ? t.order : t.reference}</code>
-            </p>
-            <button type="button" onClick={reset}>
-              {tr ? "Vazgeç" : "Cancel"}
-            </button>
-            <button type="button" onClick={() => void invoke(pending)}>
-              {tr ? "Kararı kaydet" : "Record decision"}
-            </button>
-          </div>
+          <Confirmation
+            row={row}
+            tr={tr}
+            t={t}
+            price={price}
+            reset={reset}
+            commit={() => void invoke(pending)}
+          />
         )}
       </fieldset>
     </details>
@@ -317,14 +370,16 @@ export function FinancialDesk(props: Props) {
   if (!rows.length) return null;
   return (
     <section>
-      <h2>{tr ? "İadeler ve düzeltmeler" : "Refunds and adjustments"}</h2>
+      <h2>{localize(tr, "Refunds and adjustments", "İadeler ve düzeltmeler")}</h2>
       <p>
-        {tr
-          ? "Kararlar deneme hesabına kaydedilir. Gerçek ödeme yapılmaz."
-          : "Decisions affect the test account. No real payments are made."}
+        {localize(
+          tr,
+          "Decisions affect the test account. No real payments are made.",
+          "Kararlar deneme hesabına kaydedilir. Gerçek ödeme yapılmaz.",
+        )}
       </p>
       {!props.why && (
-        <p>{tr ? "Önce işlem gerekçesini seçin." : "Choose a reason for action first."}</p>
+        <p>{localize(tr, "Choose a reason for action first.", "Önce işlem gerekçesini seçin.")}</p>
       )}
       {rows.map((row) => (
         <Desk {...props} row={row} key={`${user.actor}-${user.revision}-${row.id}-${props.why}`} />

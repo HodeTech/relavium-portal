@@ -568,6 +568,8 @@ function Changes({
       if (!r) return null;
       const gross = charge({ kind: "automatic", cents: r.cents }, data.taxBps).total;
       const left = Math.max(0, r.cap - data.committed - data.pending);
+      const count = Math.floor(left / gross);
+      const unit = count === 1 ? "top-up" : "top-ups";
       const terms = (v: Billing["recharge"]) => {
         if (!v) return localize(tr, "Off", "Kapalı");
         return tr
@@ -594,10 +596,7 @@ function Changes({
             {localize(tr, "Pending", "Bekleyen")} · {usd(data.pending, tr)}
             <br />
             {localize(tr, "Available under the new cap", "Yeni tavandan kalan")} · {usd(left, tr)} (
-            {tr
-              ? `en fazla ${Math.floor(left / gross)} yükleme`
-              : `up to ${Math.floor(left / gross)} ${Math.floor(left / gross) === 1 ? "top-up" : "top-ups"}`}
-            )
+            {tr ? `en fazla ${count} yükleme` : `up to ${count} ${unit}`})
           </p>
           <small>
             {localize(
@@ -1048,6 +1047,7 @@ function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing
   if (q.cycle?.kind !== "change") return null;
   const x = q.cycle,
     b = x.basis;
+  const unit = b.future === 1 ? "month" : "months";
   const percent = (v: number) =>
     new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
       style: "percent",
@@ -1066,7 +1066,7 @@ function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing
       <small>
         {tr
           ? `Düşük olan oran ve başlamamış ${b.future} tam ay aktarılır.`
-          : `Credit uses the smaller share plus ${b.future} full unused ${b.future === 1 ? "month" : "months"}.`}
+          : `Credit uses the smaller share plus ${b.future} full unused ${unit}.`}
       </small>
       <div className="row between">
         <span>{tr ? "Liste fiyatı" : "List price"}</span>

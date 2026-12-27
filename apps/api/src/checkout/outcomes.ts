@@ -147,17 +147,22 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},capture_serial=${captureSerial},captured=${result === "paid" ? e.captured : null}
  where scope=${scope} and id=${q.id}`);
   if (result !== "review") {
-    await closeOrder(ctx, q.id);
-    if (s.mandate?.order === q.id) s.mandate = null;
-    if (s.reservedCrossing === q.id) s.reservedCrossing = null;
-    if (result === "paid" || q.item.kind === "automatic" || q.cycle?.kind === "renewal")
-      await db.execute(
-        sql`insert into checkout.notices(scope,id,created_ms) values(${scope},${q.id},${now})`,
-      );
-    s.preview = null;
-    await save(ctx);
+    await finalizeOrder(ctx, r, result === "paid");
   }
   return result;
+}
+
+async function finalizeOrder(ctx: Context, { quote: q }: Order, paid: boolean) {
+  const { scope, db, s, now } = ctx;
+  await closeOrder(ctx, q.id);
+  if (s.mandate?.order === q.id) s.mandate = null;
+  if (s.reservedCrossing === q.id) s.reservedCrossing = null;
+  if (paid || q.item.kind === "automatic" || q.cycle?.kind === "renewal")
+    await db.execute(
+      sql`insert into checkout.notices(scope,id,created_ms) values(${scope},${q.id},${now})`,
+    );
+  s.preview = null;
+  await save(ctx);
 }
 
 export type Notice = {

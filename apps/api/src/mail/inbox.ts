@@ -30,11 +30,7 @@ export async function project(db: Tx, m: Message) {
   const [row] =
     await db`select event,receipt,current_view from mail.job where message=${m.id} for update`;
   if (!row) return false;
-  if (
-    !row.receipt ||
-    row.receipt.acceptedAt !== m.acceptedAt ||
-    row.receipt.expiresAt !== m.expiresAt
-  )
+  if (row.receipt?.acceptedAt !== m.acceptedAt || row.receipt.expiresAt !== m.expiresAt)
     throw new MailFault("conflict");
   const prior: Message | null = row.current_view;
   if (prior?.revision === m.revision && prior.state !== m.state) throw new MailFault("conflict");

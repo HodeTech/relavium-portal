@@ -291,13 +291,16 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (current() && (body?.action !== "checkout" || reason === "session")) setError(reason);
       }
 
-      try {
-        const result = body ? await send(path, body) : undefined;
-        if (!current()) return;
+      function notifyPeers(result: unknown) {
         // The shared cookie already changed, even if this tab's view cannot load.
         signedIn = isSignIn(result);
         if (signedIn) peers.current?.postMessage("reset");
         if (updatesUsage(body, last.current)) peers.current?.postMessage("usage");
+      }
+      try {
+        const result = body ? await send(path, body) : undefined;
+        if (!current()) return;
+        notifyPeers(result);
         if (read) await apply();
         if (!current()) return;
         if (!background) setDone(success);

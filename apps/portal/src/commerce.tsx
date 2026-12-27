@@ -35,6 +35,12 @@ type Props = Readonly<{
   navigate: (id: Area) => void;
   preferences: (lang: Language, code: string) => void;
 }>;
+function resolvedRequest(current: Billing | undefined, next: Billing) {
+  const pending = current?.pendingCase;
+  if (!pending || pending.order === next.pendingCase?.order) return;
+  if (next.request?.order === pending.order) return next.request;
+  return next.history.find((r) => r.order === pending.order)?.claim;
+}
 function changeKey(current: Billing) {
   // Stamp the terms shown to the payer, excluding transient notice and cursor fields.
   return JSON.stringify([
@@ -459,6 +465,79 @@ function CurrencySelector({
     </div>
   );
 }
+function PlanOptions({
+  user,
+  navigate,
+  blocked,
+  ...props
+}: Actions & Pick<Props, "user" | "navigate"> & Readonly<{ blocked: boolean }>) {
+  const { tr, data } = props;
+  const unavailable = user.plan !== "Free" && !data.subscription;
+  const { revision } = user;
+  const verify = user.sharing === "verify";
+  return (
+    <>
+      <div className="row between">
+        <b>
+          {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
+        </b>
+        <button type="button" onClick={() => navigate("billing")}>
+          {localize(tr, "Manage billing", "Ödemeleri yönet")}
+        </button>
+      </div>
+      {unavailable && (
+        <p>
+          {localize(
+            tr,
+            "You have a subscription. Plan changes are unavailable in this rehearsal.",
+            "Etkin aboneliğiniz var. Bu denemede plan değişikliği kapalı.",
+          )}
+        </p>
+      )}
+      {data.retryUntil && (
+        <p>
+          {localize(
+            tr,
+            "Plan purchases are paused during a renewal retry.",
+            "Yenilemeniz beklerken yeni plan seçilemez.",
+          )}
+        </p>
+      )}
+      <Plans
+        key={`${revision}/${verify}`}
+        {...props}
+        owner={user.email}
+        blocked={
+          blocked ||
+          unavailable ||
+          data.pendingCase?.item.kind === "subscription" ||
+          data.termPaused ||
+          !!data.retryUntil
+        }
+      />
+    </>
+  );
+}
+
+function PendingCase({ data, tr, busy, run, restricted }: Actions) {
+  const pending = data.pendingCase;
+  if (!pending) return null;
+  return (
+    <div className="panel row between">
+      <b>
+        {itemName(pending.item, tr)} · {refundStatus(pending.state, tr)}{" "}
+        {pending.amount > 0 && usd(pending.amount, tr)}
+      </b>
+      <button
+        type="button"
+        disabled={busy || restricted}
+        onClick={() => void run({ kind: "return", order: pending.order })}
+      >
+        {tr ? "Talebi yönet" : "Manage request"}
+      </button>
+    </div>
+  );
+}
 export function Commerce({ user, state, area, navigate, preferences, clearLocator }: Props) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
@@ -586,14 +665,8 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         !next.dispute &&
         reviewRevision.current === revision;
       if (data && !same) setChanged(true);
-      const pending = data?.pendingCase;
-      if (pending && pending.order !== next.pendingCase?.order) {
-        const resolved =
-          next.request?.order === pending.order
-            ? next.request
-            : next.history.find((r) => r.order === pending.order)?.claim;
-        if (resolved) setDecision(resolved);
-      }
+      const resolved = resolvedRequest(data, next);
+      if (resolved) setDecision(resolved);
       reviewRevision.current = revision;
       if (failure === "refresh" || failure === "command") setFailure(undefined);
       setData(
@@ -626,10 +699,11 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     origin.current = null;
     const order = data?.document?.quote.id ?? data?.request?.order;
     setDismissed(true);
+    const prefix = data?.document ? "receipt" : "return";
     requestAnimationFrame(() => {
       const target = opener?.isConnected
         ? opener
-        : order && document.getElementById(`${data?.document ? "receipt" : "return"}-${order}`);
+        : order && document.getElementById(`${prefix}-${order}`);
       (target || document.querySelector<HTMLElement>("main h1"))?.focus();
     });
   }
@@ -747,64 +821,9 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           )}
         </p>
       )}
-      {data.pendingCase && (
-        <div className="panel row between">
-          <b>
-            {itemName(data.pendingCase.item, tr)} · {refundStatus(data.pendingCase.state, tr)}{" "}
-            {data.pendingCase.amount > 0 && usd(data.pendingCase.amount, tr)}
-          </b>
-          <button
-            type="button"
-            disabled={busy || restricted}
-            onClick={() =>
-              data.pendingCase && void run({ kind: "return", order: data.pendingCase.order })
-            }
-          >
-            {tr ? "Talebi yönet" : "Manage request"}
-          </button>
-        </div>
-      )}
+      <PendingCase {...props} />
       {plans ? (
-        <>
-          <div className="row between">
-            <b>
-              {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
-            </b>
-            <button type="button" onClick={() => navigate("billing")}>
-              {localize(tr, "Manage billing", "Ödemeleri yönet")}
-            </button>
-          </div>
-          {user.plan !== "Free" && !data.subscription && (
-            <p>
-              {localize(
-                tr,
-                "You have a subscription. Plan changes are unavailable in this rehearsal.",
-                "Etkin aboneliğiniz var. Bu denemede plan değişikliği kapalı.",
-              )}
-            </p>
-          )}
-          {data.retryUntil && (
-            <p>
-              {localize(
-                tr,
-                "Plan purchases are paused during a renewal retry.",
-                "Yenilemeniz beklerken yeni plan seçilemez.",
-              )}
-            </p>
-          )}
-          <Plans
-            key={`${revision}/${verify}`}
-            {...props}
-            owner={user.email}
-            blocked={
-              blocked ||
-              (user.plan !== "Free" && !data.subscription) ||
-              data.pendingCase?.item.kind === "subscription" ||
-              data.termPaused ||
-              !!data.retryUntil
-            }
-          />
-        </>
+        <PlanOptions {...props} user={user} navigate={navigate} blocked={blocked} />
       ) : (
         <>
           <div className="row between">

@@ -335,18 +335,21 @@ async function checkoutRequest(
     return reply(result);
   } catch (error) {
     await audit(null);
-    if (!(error instanceof Denied)) throw error;
-    if (error.message === "session") return refuse("session", 401);
-    if (input.command.kind === "return" && ["order", "ineligible"].includes(error.message))
-      return refuse("ineligible", 409);
-    if (
-      ["stale", "pending", "recipient", "ineligible", "cap", "method", "operation"].includes(
-        error.message,
-      )
-    )
-      return refuse(error.message, 409);
-    return ["owner", "order", "document"].includes(error.message)
-      ? refuse()
-      : refuse("conflict", 409);
+    return checkoutFailure(error, input.command.kind);
   }
+}
+function checkoutFailure(error: unknown, kind: Action<"checkout">["command"]["kind"]) {
+  if (!(error instanceof Denied)) throw error;
+  if (error.message === "session") return refuse("session", 401);
+  if (kind === "return" && ["order", "ineligible"].includes(error.message))
+    return refuse("ineligible", 409);
+  if (
+    ["stale", "pending", "recipient", "ineligible", "cap", "method", "operation"].includes(
+      error.message,
+    )
+  )
+    return refuse(error.message, 409);
+  return ["owner", "order", "document"].includes(error.message)
+    ? refuse()
+    : refuse("conflict", 409);
 }

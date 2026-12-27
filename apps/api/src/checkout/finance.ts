@@ -24,22 +24,21 @@ export interface Adjustments {
 function intent({ staffSession: _, ...input }: StaffInstruction) {
   return JSON.stringify(input);
 }
+const recorded = Object.freeze({ recorded: true });
 async function replay(db: DB, scope: string, input: StaffInstruction) {
   const [prior] =
     await db.execute(sql`select response,intent=${intent(input)}::jsonb as same from metering.decisions
  where scope=${scope} and actor=${input.actor} and decision=${input.decisionId}`);
   if (!prior) return;
   requireThat(prior.same);
-  return input.task.kind === "inspect"
-    ? financeReply.parse(prior.response)
-    : { recorded: true as const };
+  return input.task.kind === "inspect" ? financeReply.parse(prior.response) : recorded;
 }
 async function record(
   db: DB,
   scope: string,
   input: StaffInstruction,
   now: number,
-  response: unknown = { recorded: true },
+  response: unknown = recorded,
 ) {
   const [row] = await db.execute(sql`select metering.record_decision(${scope},${input.staffSession},
  ${intent(input)}::jsonb,${now},${JSON.stringify(response)}::jsonb) as recorded`);
@@ -81,7 +80,7 @@ async function adjust(
       requireThat(await append(db, scope, history, { actor: String(row.actor) }, id, command, now));
       await record(db, scope, input, now);
     }
-    return { recorded: true };
+    return recorded;
   });
 }
 
@@ -97,7 +96,7 @@ async function dismiss(ctx: Context, input: StaffInstruction, source?: Adjustmen
     where scope=${ctx.scope} and reference=${t.reference} and observed<=${ctx.now}`);
   requireThat(signals.length === 1 && signals[0]?.same);
   await record(ctx.db, ctx.scope, input, ctx.now, { signal: proof.data });
-  return { recorded: true };
+  return recorded;
 }
 export function staffFinance(locked: Lock, clock?: () => number) {
   return async (scope: string, input: StaffInstruction, source?: Adjustments) => {
@@ -168,7 +167,7 @@ export function staffFinance(locked: Lock, clock?: () => number) {
         await finish(ctx, r, approve, approve ? "approved" : "denied");
         await save(ctx);
         await record(ctx.db, scope, input, ctx.now);
-        return { recorded: true };
+        return recorded;
       },
       t.kind === "refund" ? "maintain" : "inbox",
     );
