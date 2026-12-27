@@ -239,6 +239,8 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
   );
   const [user, setUser] = useState<T | null>();
+  // A transient view failure hides account data but does not end the session.
+  const [recovering, setRecovering] = useState(false);
   const [elapsed, setElapsed] = useState(viewTimer);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -291,6 +293,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         const value = decode(raw, last.current);
         if (path === "account") last.current = value;
         setElapsed(() => timer);
+        setRecovering(false);
         setUser(value);
         if (value.language) setLang(value.language);
       };
@@ -303,6 +306,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         }
         const signedOut = readError instanceof Error && readError.message === "session";
         last.current = undefined;
+        setRecovering(action.action !== "signout" && failureReason(readError) === "unavailable");
         setUser(signedOut ? null : undefined);
         if (signedOut && action.action === "signout") return;
         // A sign-in refusal is expected to leave the browser signed out.
@@ -348,10 +352,12 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (background && !body && reason === "unavailable") return false;
         if (reason === "session") {
           last.current = undefined;
+          setRecovering(false);
           setUser(null);
           if (!body) return;
         } else if (!body) {
           last.current = undefined;
+          setRecovering(reason === "unavailable");
           setUser(undefined);
         } else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           return reconcile(body, reason);
@@ -397,6 +403,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     const clear = () => {
       generation.current++;
       last.current = undefined;
+      setRecovering(false);
       setUser(undefined);
       setDone("");
       setError("");
@@ -456,6 +463,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   }, [refresh, user, busy]);
   function signout() {
     last.current = undefined;
+    setRecovering(false);
     setUser(undefined);
     peers.current?.postMessage("clear");
     void refresh({ action: "signout" }, "", false)
@@ -477,6 +485,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   }, [lang, path]);
   return {
     user,
+    recovering,
     elapsed,
     busy,
     checking,

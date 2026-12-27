@@ -45,6 +45,7 @@ UPDATE mail.job SET evidence_due=0 WHERE message IS NOT NULL AND EXISTS (
  SELECT FROM jsonb_to_record(current_view) AS view(state text,revision int)
  WHERE state IN ('submitted','delayed','unknown','delivered','bounced','complained')
  OR (state IN ('failed','suppressed') AND revision>1)
+ OR (state='dispatching' AND stop)
  OR (state='cancelled' AND revision>2));
 CREATE INDEX mail_evidence ON mail.job(family,evidence_due) WHERE evidence_due IS NOT NULL;
 CREATE INDEX mail_cancel ON mail.job(family,due,created) WHERE stop AND NOT done AND NOT late;

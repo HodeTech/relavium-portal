@@ -663,6 +663,32 @@ async function staffReview() {
     await portfolioLoad(root, identity, current);
   }
 }
+async function evidenceUpgrade(migration: string) {
+  const rollback = new Error("Rollback isolated mail upgrade");
+  await assert.rejects(
+    root.begin(async (tx) => {
+      await tx`insert into mail.job
+        (family,event,recipient,purpose,language,created,deadline,stop,late,attempts,
+         receipt,message,submission,current_view)
+        select 'device',id,gen_random_uuid(),'linked','en',1,2,stopped,stopped,1,
+          '{}'::jsonb,id,id,'{"state":"dispatching","revision":2}'::jsonb
+        from (values ('held',true),('active',false)) as jobs(id,stopped)`;
+      await tx.unsafe(migration).simple();
+      const rows = await tx`select event,evidence_due::int as due from mail.job
+        where family='device' and event in ('active','held') order by event`;
+      assert.deepEqual(
+        [...rows],
+        [
+          { event: "active", due: null },
+          { event: "held", due: 0 },
+        ],
+      );
+      throw rollback;
+    }),
+    (error) => error === rollback,
+  );
+}
+
 async function restore() {
   const [tied] = await root`select scope from identity.member where principal='tied'`;
   assert.ok(tied);
@@ -789,6 +815,7 @@ try {
           /row-level security/,
         );
       }
+      if (file === "024-mail-evidence") await evidenceUpgrade(migration);
       await root.unsafe(migration).simple();
     }
     // Read the old fixture only after expanding all dependencies of the new reader.

@@ -132,10 +132,12 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   await area.locator("input[name=annual][aria-invalid=true]").waitFor();
   await area.getByLabel("Annual USD").fill("240");
   await button("Review draft").click();
+  await area.getByText("Proposed · Plus", { exact: true }).waitFor();
   await confirm();
   await button("Compare terms").click();
   await area.getByText(/Affected accounts/).waitFor();
   await button("Review activation").click();
+  await area.getByText(/^Proposed · Plus · #[1-9]\d*$/).waitFor();
   await area.getByText("Local notice preview").waitFor();
   await area.getByText(/requires your confirmation/).waitFor();
   await page.setViewportSize({ width: 320, height: 850 });

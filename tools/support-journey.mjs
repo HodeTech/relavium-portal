@@ -31,7 +31,14 @@ async function retryOpen(page, button, t, delivery, visit) {
     await button(t("Send request", "Talep gönder")).press("Enter");
     const check = button(t("Check message", "Mesajı kontrol et"));
     await check.waitFor();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const retry = page.locator("[data-retry]");
+    await retry.waitFor();
+    assert.equal(await check.count(), 0);
     delivery.readFailure = false;
+    await retry.click();
+    await check.waitFor();
+    assert.equal(attempts.length, 1);
     await visit(t("Usage", "Kullanım"));
     await visit(t("Support", "Destek"));
     assert(await button(t("Send request", "Talep gönder")).isDisabled());

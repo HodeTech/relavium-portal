@@ -3,17 +3,18 @@
 DO $fence$
 DECLARE
   restored_family text;
+  mailbox_name CONSTANT text := 'helpdesk.mailbox';
   proof_family CONSTANT text := 'identity';
 BEGIN
   SET LOCAL lock_timeout='2s';
   -- The custodian must see every row, including all FORCE RLS families.
   SET LOCAL row_security=off;
-  IF (to_regclass('helpdesk.mailbox') IS NULL) <> (to_regrole('p_support') IS NULL) THEN
+  IF (to_regclass(mailbox_name) IS NULL) <> (to_regrole('p_support') IS NULL) THEN
     RAISE EXCEPTION 'Missing support authority after restore';
   END IF;
   LOCK TABLE identity.challenge, identity.member, identity.session, identity.verification,
     identity."deviceCode", identity.connection, identity.notice, workforce.session IN ACCESS EXCLUSIVE MODE;
-  IF to_regclass('helpdesk.mailbox') IS NOT NULL THEN
+  IF to_regclass(mailbox_name) IS NOT NULL THEN
     -- A concurrent inbound reader may already hold the mailbox and need
     -- membership next. Abort the fence instead of waiting in reverse order.
     LOCK TABLE helpdesk.mailbox IN ACCESS EXCLUSIVE MODE NOWAIT;
@@ -65,7 +66,7 @@ BEGIN
   END IF;
   -- Rotate both local proofs for every active recipient. Earlier aliases and
   -- queued captures remain bound to the old proof and cannot be released.
-  IF to_regclass('helpdesk.mailbox') IS NOT NULL THEN
+  IF to_regclass(mailbox_name) IS NOT NULL THEN
     TRUNCATE TABLE helpdesk.mailbox RESTRICT;
     INSERT INTO helpdesk.mailbox(scope,principal) SELECT scope,principal FROM identity.member WHERE active;
   END IF;

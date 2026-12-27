@@ -77,7 +77,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const menuButton = useRef<HTMLButtonElement>(null);
   const tr = lang === "tr";
   const otherLanguage = tr ? "en" : "tr";
-  const index = tr ? 1 : 0;
+  const areaTitle = (id: Area) => titles[id][tr ? 1 : 0];
   const scope = user?.scope;
   const [support, setSupport] = useState<SupportAction>();
   const [link, setLink] = useState(() => location.hash);
@@ -100,7 +100,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     return order;
   }, [link]);
   const prior = useRef(scope);
+  const retainSupport = state.recovering && user === undefined && !!support;
   useLayoutEffect(() => {
+    if (retainSupport) return;
     if (prior.current !== scope) {
       setSupport(undefined);
       receipt.current = null;
@@ -111,7 +113,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       }
     }
     prior.current = scope;
-  }, [scope, link]);
+  }, [scope, link, retainSupport]);
   useLayoutEffect(() => {
     const button = menuButton.current;
     if (!button || !scope || checking) return;
@@ -278,7 +280,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   onClick={() => navigate(id)}
                 >
                   <Icon name={id} size={19} />
-                  {titles[id][index]}
+                  {areaTitle(id)}
                 </button>
               ))}
           </div>
@@ -333,7 +335,11 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   {notice(error, lang)}
                 </div>
                 {!busy && user === undefined && (
-                  <button data-retry type="button" onClick={() => location.reload()}>
+                  <button
+                    data-retry
+                    type="button"
+                    onClick={() => (retainSupport ? void refresh() : location.reload())}
+                  >
                     {localize(tr, "Check status", "Durumu kontrol et")}
                   </button>
                 )}
@@ -350,7 +356,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                 <>
                   <div className="page-title">
                     <h1 tabIndex={-1} key={`${scope}-${area}`} ref={focusTitle}>
-                      {titles[area][index]}
+                      {areaTitle(area)}
                     </h1>
                     {area !== "account" && (
                       <div className="owner">

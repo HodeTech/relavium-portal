@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { merge, nodeLines, report, verifyWorkspace } from "./lines.mjs";
 import { pnpm } from "./runtime.mjs";
-import { git, sourceState } from "./source.mjs";
+import { sourceState } from "./source.mjs";
 
 function toolCoverage(directory) {
   const files = new Map();
@@ -45,7 +45,7 @@ const output = join(destination, "lcov.info");
 rmSync(output, { force: true });
 const scratch = mkdtempSync(join(destination, "run-"));
 try {
-  const { metadata } = sourceState();
+  const { metadata, paths } = sourceState();
   const directory = join(scratch, "node");
   execFileSync(process.execPath, [pnpm(process.env.npm_execpath), "run", "ci"], {
     env: { ...process.env, PORTAL_REPORTS: scratch, NODE_V8_COVERAGE: directory },
@@ -70,20 +70,7 @@ try {
       `Missing ${name} coverage`,
     );
   }
-  verifyWorkspace(
-    files,
-    git(
-      process.cwd(),
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "--",
-      "apps",
-      "packages",
-    ).split("\0"),
-  );
+  verifyWorkspace(files, paths);
   const { lcov, hit, total } = report(files);
   const tools = toolCoverage(directory);
   writeFileSync(join(scratch, "lcov.info"), lcov + tools.lcov);

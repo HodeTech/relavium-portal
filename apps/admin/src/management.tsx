@@ -193,11 +193,16 @@ function Revision({
   release,
   title,
   tr,
-}: Readonly<{ release: PlanRelease; title: string; tr: boolean }>) {
+}: Readonly<{
+  release: PlanRelease | Extract<Task, { kind: "draft" }>;
+  title: string;
+  tr: boolean;
+}>) {
   return (
     <article>
       <b>
-        {title} · {release.plan} · #{release.number}
+        {title} · {release.plan}
+        {"number" in release && <> · #{release.number}</>}
       </b>
       {release.effective > 0 && <p>{when(release.effective, tr)}</p>}
       {summary(release.terms, tr)}
@@ -464,7 +469,7 @@ function Confirmation({
   tr,
 }: Readonly<{ task: Task; view: ManageReply | undefined; tr: boolean }>) {
   if (view?.kind !== "terms" || (task.kind !== "approve" && task.kind !== "draft")) return null;
-  const future = task.kind === "approve" ? view.draft : { ...task, number: task.expected + 1 };
+  const future = task.kind === "approve" ? view.draft : task;
   if (!future) return null;
   return (
     <>
@@ -476,14 +481,14 @@ function Confirmation({
         />
         <Revision release={future} title={localize(tr, "Proposed", "Önerilen")} tr={tr} />
       </div>
-      {task.kind === "approve" && (
+      {task.kind === "approve" && view.draft && (
         <>
           <p>
             {localize(tr, "Affected accounts at review", "İnceleme anında etkilenen hesaplar")} ·{" "}
             {view.affected}
           </p>
           <b>{localize(tr, "Local notice preview", "Yerel bildirim önizlemesi")}</b>
-          <p>{planNotice(future, tr ? "tr" : "en")}</p>
+          <p>{planNotice(view.draft, tr ? "tr" : "en")}</p>
         </>
       )}
     </>
