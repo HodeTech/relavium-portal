@@ -7,6 +7,24 @@ import { SourceMapConsumer } from "source-map-js";
 
 const workspace = /^(?:apps|packages)\/[\w-]+\/src\/(?:[\w-]+\/)*[\w-]+\.tsx?$/;
 const tool = /^tools\/[\w-]+\.mjs$/;
+// The two public bootstraps are inlined by Vite. Only this exact mount-only
+// form may lack a source map. Any added logic requires measured coverage.
+export function verifyWorkspace(files, paths, read = readFileSync) {
+  for (const path of paths) {
+    if (!/^(apps|packages)\/[^/]+\/src\/.*\.tsx?$/.test(path) || path.endsWith(".d.ts")) continue;
+    if (files.get(path)?.size) continue;
+    const app = /^apps\/(portal|admin)\/src\/main\.tsx$/.exec(path)?.[1];
+    assert.ok(app, `Missing workspace coverage for ${path}`);
+    assert.equal(
+      read(path, "utf8").trim(),
+      `import { revision } from "@portal/contracts/revision";
+import { mount } from "@portal/ui";
+
+mount("${app}", revision);`,
+      `Unmeasured bootstrap changed: ${path}`,
+    );
+  }
+}
 export function record(files, path, line, runs) {
   if (!workspace.test(path) && !tool.test(path)) return;
   if (!files.has(path)) files.set(path, new Map());

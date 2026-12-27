@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p08) · [Verification](verification.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p08) · [Verification](verification.md) · [Isolated evidence](p08-evidence.md)
 
 Connect the data already produced by the services to the two web applications. Reuse permissions at the service boundary and expose only the fields appropriate to each audience.
 
@@ -11,6 +11,8 @@ Connect the data already produced by the services to the two web applications. R
 **For this phase** [Staff authority](../reference/access-control.md) · [UI and localization](../standards/frontend-and-localization.md) · [Audit and privacy](../standards/security-and-privacy.md)
 
 **[Isolated development](entry-review.md#isolated-development).** Build the customer and staff interfaces from synthetic histories and local signals. Capture messages locally. Keep real customer records, production controls and external UptimeFinch delivery inaccessible.
+
+[ADR-0021](../decisions/0021-isolated-operations.md) sets the local authority, visibility, plan and recovery rules. Reproduce the [P08 inputs](p07-evidence.md#p08-input-review) and verify actual CLI, inbound email and public status separately. Use only the [HodeConnect support substitute](../reference/hodeconnect.md#inbound-support) until the conversation contract is qualified.
 
 ## Work and acceptance
 

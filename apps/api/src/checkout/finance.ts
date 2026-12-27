@@ -114,11 +114,12 @@ export function staffFinance(locked: Lock, clock?: () => number) {
             null,
             async (ctx) => {
               requireThat(!ctx.merchant);
-              return (await find(ctx, t.order)).quote.item.kind === "subscription"
+              return !ctx.member.active ||
+                (await find(ctx, t.order)).quote.item.kind === "subscription"
                 ? ("term" as const)
                 : ("purchase" as const);
             },
-            "compare",
+            "inbox",
           );
     return locked(
       scope,
@@ -166,12 +167,14 @@ export function staffFinance(locked: Lock, clock?: () => number) {
             t.expected === ctx.lockedRevision &&
             (!approve || !blocked),
         );
+        // The journal requires this same-transaction decision for inactive members.
+        // A failed close rolls the decision and settings back together.
+        await record(ctx.db, scope, input, ctx.now);
         await finish(ctx, r, approve, approve ? "approved" : "denied");
         await save(ctx);
-        await record(ctx.db, scope, input, ctx.now);
         return recorded;
       },
-      t.kind === "refund" ? "maintain" : "inbox",
+      t.kind === "refund" ? "refund" : "inbox",
     );
   };
 }

@@ -111,7 +111,9 @@ export const command = z.discriminatedUnion("type", [
   }),
   o({ type: kind("dispatch"), ...attempt, device: z.uuid(), route }),
   o({ type: kind("cancel"), ...attempt }),
-  o({ type: kind("sent"), ...attempt }),
+  // A receipt identifies a post-settlement handoff to the host. Without it
+  // this remains the original acknowledgement of a send to the provider.
+  o({ type: kind("sent"), ...attempt, mediaReceipt: ref.optional() }),
   o({ type: kind("void"), ...attempt, proof: ref }),
   o({
     type: kind("settle"),
@@ -162,7 +164,22 @@ export type Attempt = {
   service?: number;
   actual?: Measurement;
   settlement?: Input<"settle">;
+  mediaDelivered?: true;
 };
+export function transferOf(a: Attempt) {
+  const bill = a.settlement;
+  if (bill && a.request.gateway?.request.format === "image") {
+    // A legacy settlement could claim delivery before the host acknowledged the media.
+    if (a.mediaDelivered) return "delivered";
+    if (bill.delivery === "delivered") return "interrupted";
+    return bill.delivery ?? (bill.outcome === "success" ? "interrupted" : undefined);
+  }
+  // A lookup can confirm the bill after the stream disconnects. Only
+  // direct delivery proves that output reached the host.
+  if (a.request.gateway && bill?.outcome === "success" && bill.actual.output > 0)
+    return bill.delivery ?? "interrupted";
+  return bill?.delivery;
+}
 export function empty() {
   return {
     seq: 0,

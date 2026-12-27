@@ -9,6 +9,7 @@ import { environment } from "./environment.ts";
 import { priorPreferences } from "./fixtures/account-ca505b8.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
+import { mailTransport } from "./mail-transport.ts";
 import { staffSuite } from "./staff.ts";
 
 const config = environment();
@@ -212,6 +213,12 @@ async function identity() {
   const recover = await send(a, true);
   assert.equal((await request({ ...recover, recovery: false })).status, 400);
   const concurrent = await send(a);
+  for (let i = 0; i < 2; i++)
+    assert.equal(
+      (await request({ ...concurrent, otp: concurrent.otp === "000000" ? "111111" : "000000" }))
+        .status,
+      400,
+    );
   const sibling = cookie(await request(concurrent));
   const recovered = cookie(await request(recover));
   assert.equal((await request(view, sibling)).status, 401);
@@ -265,7 +272,7 @@ async function identity() {
 }
 async function permissions() {
   const tables =
-    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout','mail')`;
+    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk')`;
   assert.ok(tables.some((t) => t.schema === "checkout" && t.name === "delivery_conflicts"));
   for (const [role, schema, fn] of [
     ["p_identity", "identity", null],
@@ -273,6 +280,7 @@ async function permissions() {
     ["p_mail_identity", "mail", null],
     ["p_mail_device", "mail", null],
     ["p_mail_billing", "mail", null],
+    ["p_support", null, null],
     ["p_completion", null, "confirm_success"],
     ["p_signal", null, "report"],
   ] as const) {
@@ -296,7 +304,7 @@ async function permissions() {
         await assert.rejects(client`select * from ${relation} limit 0`, { code: "42501" });
       }
       const extra =
-        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout','mail')
+        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk')
       and n.nspname is distinct from ${schema} and c.relkind='r' and
       (has_table_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or
       has_any_column_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`;
@@ -339,6 +347,12 @@ try {
       ["017-subscriptions", "checkout.orders", "checkout.renewal_once"],
       ["018-finance", "checkout.orders", "checkout.exceptions"],
       ["019-hodeconnect", "identity.challenge", "mail.job"],
+      ["020-operations", "workforce.resource", "workforce.inspection"],
+      ["021-management", "workforce.resource", "workforce.management"],
+      ["022-support", "workforce.resource", "helpdesk.ticket"],
+      ["023-support-mail", "helpdesk.ticket", "helpdesk.mailbox"],
+      ["024-mail-evidence", "mail.job", "mail.review_completion"],
+      ["025-mail-summary", "mail.job", "mail.mail_recent"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
@@ -351,6 +365,7 @@ try {
         await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
       }
     }
+    await mailTransport();
     await permissions();
     for (const [role, allowed] of [
       ["p_staff", ["close_case", "report"]],

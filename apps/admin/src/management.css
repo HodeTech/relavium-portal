@@ -1,0 +1,26 @@
+.manage {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.manage .term-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: 1rem;
+}
+.manage .term-fields > *,
+.manage fieldset,
+.manage input,
+.manage select {
+  min-width: 0;
+  max-width: 100%;
+}
+.manage .term-grid {
+  display: grid;
+  gap: 0.25rem;
+}
+.manage .term-grid dd {
+  margin: 0 0 0.5rem;
+}
+.manage .term-grid dt {
+  font-size: 0.9em;
+}

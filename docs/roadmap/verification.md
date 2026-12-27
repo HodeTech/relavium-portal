@@ -177,6 +177,8 @@ These checks cover failure paths that a successful walkthrough cannot establish.
 
 ### HodeConnect acceptance
 
+Use the [M4f delivery matrix](hodeconnect-delivery.md#m4f-delivery-matrix). For each isolated application prove exact sender selection, policy, classification, separate credentials and cancellation. Exercise the shared client against lost acknowledgements and mailbox counts on identity, day-eight gaps and post-retention uncertainty on device, and quota changes and late evidence without a new revision on billing. Qualify each deployed binding separately. Count messages in the synthetic mailbox. Retest after a producer merge changes the pinned SHA. The P08 support simulation remains independent of these results.
+
 Apply the [mail profile](../reference/hodeconnect.md) by purpose. Compare the [paired evidence](hodeconnect-delivery.md) with the approved sender, content revision, scope and release controls. Use synthetic, local evidence first. Require separate integrated verdicts on approved matching revisions for every required path before P10-04. No email integration is qualified by a fixture or a provider test alone.
 
 | Check | Required evidence |

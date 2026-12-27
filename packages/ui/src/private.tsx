@@ -107,6 +107,18 @@ export function notice(reason: string, lang: Language) {
   return pair[lang === "tr" ? 1 : 0];
 }
 type Action = CustomerAction | StaffAction;
+// Dashboard readback has its own lifetime and must not displace an interactive request.
+export function readBilling(scope: string, revision: number) {
+  return send("account", {
+    action: "checkout",
+    version: "checkout-1",
+    scope,
+    revision,
+    expected: 1,
+    operation: crypto.randomUUID(),
+    command: { kind: "read" },
+  });
+}
 async function send(path: "account" | "staff", body: Action) {
   const command = path === "account" ? customerAction.safeParse(body) : staffAction.safeParse(body);
   if (!command.success) throw new Error("invalid");
@@ -119,12 +131,18 @@ async function send(path: "account" | "staff", body: Action) {
     body: JSON.stringify(command.data),
     signal: AbortSignal.timeout(8000),
   });
-  const data: unknown = await response.json();
+  const data: unknown = await response.json().catch(() => {
+    throw new Error("unavailable");
+  });
   if (!response.ok) throw new Error(workspaceError.safeParse(data).data?.error ?? "unavailable");
   const input = command.data;
   if (input.action === "view") return data;
   const schema =
     input.action === "finance" ||
+    input.action === "inbox" ||
+    input.action === "manage" ||
+    input.action === "timeline" ||
+    input.action === "mail-summary" ||
     input.action === "resolve" ||
     input.action === "save" ||
     input.action === "assign" ||
@@ -136,7 +154,14 @@ async function send(path: "account" | "staff", body: Action) {
   const result = schema.safeParse(data);
   if (
     !result.success ||
-    (input.action === "checkout" &&
+    (input.action === "mail-summary" &&
+      (!("actor" in result.data) || result.data.actor !== input.actor)) ||
+    (input.action === "inbox" &&
+      (!("resource" in result.data) || result.data.resource !== input.resource)) ||
+    ((input.action === "notices" ||
+      input.action === "checkout" ||
+      input.action === "activity" ||
+      input.action === "support") &&
       (!("scope" in result.data) || result.data.scope !== input.scope)) ||
     (input.action === "decide" &&
       !("approved" in result.data && result.data.approved === input.approve))
@@ -155,7 +180,20 @@ function focusTarget(unavailable: boolean, completed: boolean) {
   return completed ? "main .message" : "main h1";
 }
 function reportsFailure(action: Action | undefined) {
-  return action?.action === "checkout" || action?.action === "finance";
+  return (
+    action &&
+    [
+      "checkout",
+      "finance",
+      "manage",
+      "timeline",
+      "activity",
+      "support",
+      "inbox",
+      "notices",
+      "mail-summary",
+    ].includes(action.action)
+  );
 }
 function failureReason(e: unknown) {
   if (e instanceof TypeError || e instanceof DOMException) return "unavailable";
@@ -171,6 +209,15 @@ function updatesUsage(body: Action | undefined, value: unknown) {
       value.checkoutEnabled === true
     );
   return body?.action === "checkout" && !["read", "document", "return"].includes(body.command.kind);
+}
+function sameMembership(action: Extract<Action, { action: "support" }>, view: object | undefined) {
+  return (
+    view &&
+    "scope" in view &&
+    view.scope === action.scope &&
+    "revision" in view &&
+    view.revision === action.revision
+  );
 }
 function isSignIn(result: unknown) {
   return !!result && typeof result === "object" && "signedIn" in result && result.signedIn === true;
@@ -192,6 +239,8 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
   );
   const [user, setUser] = useState<T | null>();
+  // A transient view failure hides account data but does not end the session.
+  const [recovering, setRecovering] = useState(false);
   const [elapsed, setElapsed] = useState(viewTimer);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -244,6 +293,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         const value = decode(raw, last.current);
         if (path === "account") last.current = value;
         setElapsed(() => timer);
+        setRecovering(false);
         setUser(value);
         if (value.language) setLang(value.language);
       };
@@ -256,6 +306,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         }
         const signedOut = readError instanceof Error && readError.message === "session";
         last.current = undefined;
+        setRecovering(action.action !== "signout" && failureReason(readError) === "unavailable");
         setUser(signedOut ? null : undefined);
         if (signedOut && action.action === "signout") return;
         // A sign-in refusal is expected to leave the browser signed out.
@@ -264,13 +315,20 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (current()) setError(reason);
       }
       async function reconcile(action: Action, reason: string) {
+        // A membership conflict precedes support replay. Only a fresh view
+        // of the same revision can distinguish a rejected ticket change.
+        const message =
+          reason === "conflict" && action.action === "support" && action.task.kind !== "read";
         try {
           await apply();
+          if (message && !sameMembership(action, last.current)) return { error: "unavailable" };
           if (current() && ["login", "verify", "signin"].includes(action.action)) {
             if (!signedIn) peers.current?.postMessage("reset");
             return;
           }
         } catch (readError) {
+          if (message && failureReason(readError) === "unavailable")
+            return { error: "unavailable" };
           return failedReadback(action, reason, readError);
         }
         if (current() && !reportsFailure(action)) setError(reason);
@@ -280,13 +338,26 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           setError("delivery");
           return { unconfirmed: true };
         }
+        // A lost reply needs the original message or decision ID. A second unavailable
+        // request would tear down the only in-memory copy of that retry.
+        if (
+          reason === "unavailable" &&
+          (body?.action === "notices" ||
+            body?.action === "mail-summary" ||
+            body?.action === "inbox" ||
+            body?.action === "support" ||
+            body?.action === "manage")
+        )
+          return;
         if (background && !body && reason === "unavailable") return false;
         if (reason === "session") {
           last.current = undefined;
+          setRecovering(false);
           setUser(null);
           if (!body) return;
         } else if (!body) {
           last.current = undefined;
+          setRecovering(reason === "unavailable");
           setUser(undefined);
         } else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           return reconcile(body, reason);
@@ -313,7 +384,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         const reason = failureReason(e);
         const outcome = await handleFailure(reason);
         // The invoking screen knows which read or decision can safely be retried.
-        if (current() && reportsFailure(body)) return { error: reason };
+        if (current() && reportsFailure(body)) return outcome ?? { error: reason };
         return outcome;
       } finally {
         if (current()) {
@@ -332,6 +403,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     const clear = () => {
       generation.current++;
       last.current = undefined;
+      setRecovering(false);
       setUser(undefined);
       setDone("");
       setError("");
@@ -391,6 +463,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   }, [refresh, user, busy]);
   function signout() {
     last.current = undefined;
+    setRecovering(false);
     setUser(undefined);
     peers.current?.postMessage("clear");
     void refresh({ action: "signout" }, "", false)
@@ -412,6 +485,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   }, [lang, path]);
   return {
     user,
+    recovering,
     elapsed,
     busy,
     checking,

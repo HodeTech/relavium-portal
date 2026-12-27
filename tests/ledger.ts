@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { activity } from "../apps/api/src/ledger/activity.ts";
 import { personal, spending } from "../apps/api/src/ledger/desks.ts";
 import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
@@ -29,9 +30,13 @@ import { gatewaySuite, paidCapacity, restoredGateway } from "./gateway.ts";
 import { afterMailRestore, mailSuite } from "./hodeconnect.ts";
 import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
+import { summaryChecks } from "./mail-transport.ts";
+import { managementSuite } from "./management.ts";
 import { examples } from "./money.ts";
+import { resumeSupport } from "./resume-support.ts";
 import { returnsSuite } from "./returns.ts";
 import { subscriptions } from "./subscriptions.ts";
+import { supportSuite } from "./support.ts";
 
 const { socket } = environment();
 const redis = process.argv.slice(3).find((x) => x !== "--portfolio");
@@ -153,6 +158,22 @@ async function races() {
   const repeat = await a.record(owner, "redelivery", settle(second, 2500000));
   assert.equal(repeat.fresh, false);
   assert.equal(repeat.settlement?.customer, 60000000);
+  const replaced = await a.inspect(owner);
+  assert.equal(replaced.attempts.get(win.attempt)?.status, "void");
+  const history = activity(replaced, {
+    action: "activity",
+    scope: owner,
+    revision: 1,
+    sequence: replaced.seq,
+    offset: 0,
+    edges: [now - 1, now + 1],
+    detail: win.operation,
+  });
+  assert.equal(history.totals.attempts, 1);
+  assert.deepEqual(
+    history.detail?.attempts.map((row) => row.index),
+    [2],
+  );
   const correct = service("left", "correct");
   const change = {
     type: "correct",
@@ -642,6 +663,32 @@ async function staffReview() {
     await portfolioLoad(root, identity, current);
   }
 }
+async function evidenceUpgrade(migration: string) {
+  const rollback = new Error("Rollback isolated mail upgrade");
+  await assert.rejects(
+    root.begin(async (tx) => {
+      await tx`insert into mail.job
+        (family,event,recipient,purpose,language,created,deadline,stop,late,attempts,
+         receipt,message,submission,current_view)
+        select 'device',id,gen_random_uuid(),'linked','en',1,2,stopped,stopped,1,
+          '{}'::jsonb,id,id,'{"state":"dispatching","revision":2}'::jsonb
+        from (values ('held',true),('active',false)) as jobs(id,stopped)`;
+      await tx.unsafe(migration).simple();
+      const rows = await tx`select event,evidence_due::int as due from mail.job
+        where family='device' and event in ('active','held') order by event`;
+      assert.deepEqual(
+        [...rows],
+        [
+          { event: "active", due: null },
+          { event: "held", due: 0 },
+        ],
+      );
+      throw rollback;
+    }),
+    (error) => error === rollback,
+  );
+}
+
 async function restore() {
   const [tied] = await root`select scope from identity.member where principal='tied'`;
   assert.ok(tied);
@@ -744,6 +791,33 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/019-hodeconnect.sql", "utf8"))
       .simple();
+    for (const file of [
+      "020-operations",
+      "021-management",
+      "022-support",
+      "023-support-mail",
+      "024-mail-evidence",
+      "025-mail-summary",
+    ]) {
+      const migration = readFileSync(`packages/database/migrations/${file}.sql`, "utf8");
+      if (
+        ["020-operations", "021-management", "024-mail-evidence", "025-mail-summary"].includes(file)
+      ) {
+        // Simulate a custodian with table privileges but without BYPASSRLS.
+        await assert.rejects(
+          root.begin(async (tx) => {
+            await tx`create role limited_custodian nologin nobypassrls`;
+            await tx`grant usage on schema metering,checkout,mail to limited_custodian`;
+            await tx`grant select on metering.journal,checkout.settings,mail.job to limited_custodian`;
+            await tx`set local role limited_custodian`;
+            await tx.unsafe(migration).simple();
+          }),
+          /row-level security/,
+        );
+      }
+      if (file === "024-mail-evidence") await evidenceUpgrade(migration);
+      await root.unsafe(migration).simple();
+    }
     // Read the old fixture only after expanding all dependencies of the new reader.
     await checkUpgrade();
     await paidCapacity(gateway);
@@ -751,7 +825,10 @@ try {
     await checkoutSuite({ root, seed, connect, cache });
     await subscriptions({ root, seed, connect, cache });
     await returnsSuite({ root, seed, connect, cache });
+    await managementSuite({ root, seed, connect, cache });
+    await supportSuite({ root, seed, connect, cache });
     await mailSuite({ root, seed, connect, cache });
+    await summaryChecks({ root, connect });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {
@@ -763,6 +840,7 @@ try {
     await staffReview();
     await restoredCheckout({ root, connect });
     await afterMailRestore({ root, connect });
+    await resumeSupport({ root, connect });
   }
   console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");
 } finally {

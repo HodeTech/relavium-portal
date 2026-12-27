@@ -1,0 +1,359 @@
+import {
+  type Inquiry,
+  pageSize,
+  type StaffAction,
+  type StaffView,
+  type Timeline,
+  timelineReply,
+} from "@portal/contracts/staff";
+import { localize } from "@portal/ui/localize";
+import { useLayoutEffect, useRef, useState } from "react";
+import "./operations.css";
+
+type Props = Readonly<{
+  user: StaffView;
+  busy: boolean;
+  tr: boolean;
+  only?: string;
+  why: Inquiry["reason"] | undefined;
+  refresh: (body: StaffAction, message: string, read: boolean) => Promise<unknown>;
+}>;
+type Report = NonNullable<Timeline["report"]>;
+const states = {
+  interrupted: ["Interrupted", "Kesildi"],
+  timeout: ["Timed out", "Zaman aşımı"],
+  cancelled: ["Cancelled", "İptal edildi"],
+  paid: ["Paid", "Ödendi"],
+  pending: ["Pending", "Bekliyor"],
+  review: ["Under review", "İnceleniyor"],
+  declined: ["Declined", "Reddedildi"],
+  filed: ["Filed", "Başvuru alındı"],
+  approved: ["Approved", "Onaylandı"],
+  submitted: ["Submitted", "İletildi"],
+  failed: ["Failed", "Başarısız"],
+  posted: ["Refunded", "İade edildi"],
+  withdrawn: ["Withdrawn", "Geri çekildi"],
+  denied: ["Denied", "Reddedildi"],
+  failure: ["Failed", "Başarısız"],
+  success: ["Successful", "Başarılı"],
+};
+function displays(tr: boolean) {
+  const locale = tr ? "tr-TR" : "en-US";
+  const usd = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "code",
+    maximumFractionDigits: 7,
+  });
+  const date = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  });
+  return {
+    at: (v: number) => `${date.format(v)} UTC`,
+    money: (v: number | null, scale = 10_000_000) =>
+      v === null ? localize(tr, "Under review", "İnceleniyor") : usd.format(v / scale),
+    state: (v: keyof typeof states) => states[v][tr ? 1 : 0],
+  };
+}
+function Results({ report, tr }: { readonly report: Report; readonly tr: boolean }) {
+  const { money, state, at } = displays(tr);
+  const t = (en: string, turkish: string) => localize(tr, en, turkish);
+  return (
+    <>
+      <div className="ops-overview">
+        <div>
+          {t("Last recorded plan", "Son kayıtlı plan")}
+          <strong>{report.lastPlan ?? "—"}</strong>
+        </div>
+        <div>
+          {t("Unspent prepaid funds", "Harcanmamış bakiye")}
+          <strong>{money(report.prepaid)}</strong>
+        </div>
+        <div>
+          {t("Open attempts", "Açık denemeler")}
+          <strong>{report.open}</strong>
+        </div>
+      </div>
+      <h3>{t("Contribution by plan and model", "Plan ve model bazında katkı")}</h3>
+      <p>
+        {t(
+          "Estimate before fees. Plan rows include subscription sales after refunds, excluding tax. Model rows exclude subscription sales. Credits and unused top-ups are not revenue.",
+          "Ücretler öncesi tahmin. Plan satırlarında iade ve vergi düşülmüş abonelik satışları dahildir. Model satırları abonelik satışlarını içermez. Krediler ve kullanılmamış yüklemeler gelir sayılmaz.",
+        )}
+      </p>
+      {report.plans.length === 0 && (
+        <p>{t("No settled activity yet.", "Henüz kesinleşmiş işlem yok.")}</p>
+      )}
+      {[report.plans, report.models].map(
+        (rows, index) =>
+          rows.length > 0 && (
+            <section key={index === 0 ? "plans" : "models"}>
+              <h4>
+                {index === 0
+                  ? t("Plan totals · all pages", "Plan toplamları · tüm sayfalar")
+                  : t("By model · this page", "Model bazında · bu sayfa")}
+              </h4>
+              {rows.map((row) => (
+                <article
+                  className="ops-group"
+                  key={JSON.stringify([row.plan, "model" in row && row.model])}
+                >
+                  <b>
+                    {row.plan}
+                    {"model" in row && <> · {row.model}</>}
+                  </b>
+                  <dl>
+                    {"salesCents" in row && (
+                      <div>
+                        <dt>{t("Subscriptions", "Abonelikler")}</dt>
+                        <dd>{money(row.salesCents, 100)}</dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>{t("Billed usage", "Ücretli kullanım")}</dt>
+                      <dd>{money(row.purchased)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Promotions", "Promosyon")}</dt>
+                      <dd>{money(row.promotion)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Goodwill", "Hediye")}</dt>
+                      <dd>{money(row.goodwill)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Corrections applied", "Düşülen düzeltme")}</dt>
+                      <dd>{money(row.corrected)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Provider cost", "Sağlayıcı maliyeti")}</dt>
+                      <dd>{money(row.providerMicroUSD, 1_000_000)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Net contribution", "Net katkı")}</dt>
+                      <dd>{money(row.contribution)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Settled attempts", "Kesinleşen deneme")}</dt>
+                      <dd>{row.attempts}</dd>
+                    </div>
+                  </dl>
+                </article>
+              ))}
+            </section>
+          ),
+      )}
+      <h3>{t("Dispatch history", "İstek geçmişi")}</h3>
+      {report.calls.length === 0 ? (
+        <p>{t("No dispatches on this page.", "Bu sayfada istek yok.")}</p>
+      ) : (
+        <ul>
+          {report.calls.map((row, i) => (
+            <li key={JSON.stringify([row.operation, row.at, i])}>
+              {at(row.at)} · {row.plan} · {row.model} · {state(row.outcome)} · {row.operation}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+function Payments({
+  payments,
+  tr,
+}: {
+  readonly payments: NonNullable<Timeline["payments"]>;
+  readonly tr: boolean;
+}) {
+  const { state, at, money } = displays(tr);
+  return (
+    <>
+      <h3>{localize(tr, "Payments and refunds", "Ödemeler ve iadeler")}</h3>
+      {payments.length === 0 && (
+        <p>{localize(tr, "No payments on this page.", "Bu sayfada ödeme yok.")}</p>
+      )}
+      {payments.map((r) => (
+        <article key={r.order} className="ops-group">
+          <b>
+            {r.plan ?? localize(tr, "Top-up", "Bakiye yükleme")} · {money(r.total, 100)} ·{" "}
+            {state(r.state)}
+          </b>
+          <div>
+            {at(r.at)} · {r.order}
+          </div>
+          {r.disputed && <p>{localize(tr, "Disputed", "İtiraz edildi")}</p>}
+          {r.unmatched && (
+            <p>
+              {localize(
+                tr,
+                "Balance reversed · payout not reconciled",
+                "Bakiye geri alındı · ödeme mutabakatı bekleniyor",
+              )}
+            </p>
+          )}
+          {r.claim && (
+            <p>
+              {localize(tr, "Refund", "İade")} · {state(r.claim)} · {money(r.amount, 100)}
+            </p>
+          )}
+        </article>
+      ))}
+    </>
+  );
+}
+
+export function Operations({ user, busy, why, refresh, tr, only }: Props) {
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<Timeline>();
+  const [limit, setLimit] = useState(8);
+  const [failed, setFailed] = useState(false);
+  const t = (en: string, turkish: string) => localize(tr, en, turkish);
+  const pageTitle = useRef<HTMLHeadingElement>(null);
+  const scope = JSON.stringify([
+    user.actor,
+    user.revision,
+    why,
+    only,
+    user.accounts,
+    user.resources.map((r) => [r.id, r.permissions]),
+  ]);
+  const context = useRef({ scope });
+  useLayoutEffect(() => {
+    context.current = { scope };
+    setFailed(false);
+    setResult(undefined);
+  }, [scope]);
+  useLayoutEffect(() => {
+    if (result) pageTitle.current?.focus();
+  }, [result]);
+  const accounts = new Set(user.accounts);
+  const records = user.resources.filter(
+    (row) =>
+      (!only || row.id === only) &&
+      accounts.has(row.id) &&
+      (row.permissions.includes("payment.read") || row.permissions.includes("report")),
+  );
+  if (!records.length) return null;
+  const heading = only ? "ops-thread-title" : "ops-title";
+  const normalize = (text: string) => text.trim().toLocaleLowerCase(tr ? "tr-TR" : "en-US");
+  const matches = records.filter((row) => normalize(row.label).includes(normalize(query)));
+  const selected = records.find((row) => row.id === result?.resource);
+  async function load(resource: string, offset = 0, snapshot?: string) {
+    if (!why || busy) return;
+    setFailed(false);
+    setResult(undefined);
+    const active = context.current;
+    const parsed = timelineReply.safeParse(
+      await refresh(
+        {
+          action: "timeline",
+          actor: user.actor,
+          revision: user.revision,
+          resource,
+          reason: why,
+          offset,
+          ...(snapshot ? { snapshot } : {}),
+        },
+        "",
+        false,
+      ),
+    );
+    if (active !== context.current) return;
+    if (
+      parsed.success &&
+      parsed.data.resource === resource &&
+      parsed.data.revision === user.revision &&
+      parsed.data.offset === offset &&
+      (!snapshot || parsed.data.snapshot === snapshot)
+    )
+      setResult(parsed.data);
+    else setFailed(true);
+  }
+  return (
+    <section className="operations" aria-labelledby={heading}>
+      <h2 id={heading}>{t("Account activity", "Hesap hareketleri")}</h2>
+      {!only && (
+        <label>
+          {t("Search by account label", "Hesap adına göre ara")}
+          <input
+            type="search"
+            value={query}
+            disabled={busy}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(8);
+              setResult(undefined);
+              setFailed(false);
+            }}
+          />
+        </label>
+      )}
+      {!why && (
+        <small>
+          {t(
+            "Select a reason above to read account history.",
+            "Hesap geçmişini görmek için yukarıdan bir gerekçe seçin.",
+          )}
+        </small>
+      )}
+      {matches.length === 0 && <output>{t("No matching accounts.", "Eşleşen hesap yok.")}</output>}
+      <div className="actions">
+        {matches.slice(0, limit).map((row) => (
+          <button
+            key={row.id}
+            aria-pressed={selected === row}
+            type="button"
+            disabled={busy || !why}
+            onClick={() => void load(row.id)}
+          >
+            {only ? t("View account activity", "Hesap hareketlerini görüntüle") : row.label}
+          </button>
+        ))}
+      </div>
+      {matches.length > limit && (
+        <button type="button" disabled={busy} onClick={() => setLimit(limit + 8)}>
+          {t("Show more accounts", "Daha fazla hesap göster")}
+        </button>
+      )}
+      {failed && (
+        <p role="alert">
+          {t(
+            "Could not load the record. Refresh access and retry.",
+            "Kayıt yüklenemedi. Yetkileri yenileyip tekrar deneyin.",
+          )}
+        </p>
+      )}
+      {result && selected && (
+        <>
+          <h3 ref={pageTitle} tabIndex={-1} aria-live="polite">
+            {selected.label} · {result.active ? t("Active", "Etkin") : t("Suspended", "Askıda")} ·{" "}
+            {t("Page", "Sayfa")} {1 + result.offset / pageSize}
+          </h3>
+          {result.payments && <Payments payments={result.payments} tr={tr} />}
+          {result.report && <Results report={result.report} tr={tr} />}
+          <div className="actions">
+            <button
+              disabled={busy || !result.offset}
+              type="button"
+              onClick={() => void load(selected.id, result.offset - pageSize, result.snapshot)}
+            >
+              {t("Previous page", "Önceki sayfa")}
+            </button>
+            <button
+              disabled={busy || !result.more}
+              type="button"
+              onClick={() => void load(selected.id, result.offset + pageSize, result.snapshot)}
+            >
+              {t("Next page", "Sonraki sayfa")}
+            </button>
+            <button disabled={busy} type="button" onClick={() => setResult(undefined)}>
+              {t("Close account history", "Hesap geçmişini kapat")}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

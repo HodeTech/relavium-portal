@@ -20,7 +20,7 @@ import { environment } from "../tests/environment.ts";
 import { priorView } from "../tests/fixtures/account-ca505b8.ts";
 import { row } from "../tests/fixtures/catalog.ts";
 import { DodoFixture } from "../tests/fixtures/dodo.ts";
-import { admin, lab, portal } from "../tests/fixtures/identity.ts";
+import { admin, lab, portal, sessionCookie } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
 import {
   dispatch,
@@ -37,6 +37,10 @@ import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
 import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
+import { verifyManagement } from "./management-journey.mjs";
+import { checkStatusLink, statusJourney } from "./status-journey.mjs";
+import { inboxJourney, supportJourney } from "./support-journey.mjs";
+import { usageJourney } from "./usage-journey.mjs";
 
 const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, NODE_V8_COVERAGE, ...isolated } = process.env;
 const { socket } = environment(isolated);
@@ -247,6 +251,31 @@ async function replyToRequest(route, action, delivery, res) {
   if (action === "signout" && delivery.signout === "after") return route.abort();
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
+  return finishReply(route, action, delivery, res);
+}
+async function finishReply(route, action, delivery, res) {
+  if (action === "manage" && delivery.dropManage && res.ok) {
+    delivery.dropManage = false;
+    return route.abort();
+  }
+  if (action === "timeline" && delivery.timeline && res.ok) {
+    const input = route.request().postDataJSON();
+    const value = await res.json();
+    delivery.timeline.push({ input, ...value });
+    return route.fulfill({ json: value });
+  }
+  if (
+    action === "support" &&
+    res.ok &&
+    delivery.dropSupport === route.request().postDataJSON().task.kind
+  ) {
+    delivery.dropSupport = false;
+    return route.fulfill({ status: 503, body: "<html></html>" });
+  }
+  if (action === "inbox" && delivery.dropInbox && res.ok) {
+    delivery.dropInbox = false;
+    return route.fulfill({ status: 503, json: { error: "unavailable" } });
+  }
   return deliverResponse(route, action, delivery, res);
 }
 async function deliverResponse(route, action, delivery, res) {
@@ -417,6 +446,50 @@ async function readiness(probe, expected) {
   assert.deepEqual(await response.json(), { ready: expected });
 }
 const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+async function verifyMailReadback(page, button, t, staff = false) {
+  const path = staff ? "**/private/v1/staff" : "**/private/v1/account";
+  const area = page.getByRole("region", { name: t("Email activity", "E-posta etkinliği") });
+  const inspect = button(t("Check email status", "E-posta durumunu kontrol et"));
+  const rows = [
+    { family: "device", state: "delivered", count: 4, cancelling: false },
+    { family: "billing", state: "pending", count: 2, cancelling: true },
+  ];
+  if (staff) rows.push({ family: "identity", state: "unknown", count: 1, cancelling: false });
+  let offline = true;
+  const render = (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action !== (staff ? "mail-summary" : "notices")) return route.fallback();
+    if (offline) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return route.fulfill({
+      json: staff ? { actor: body.actor, rows } : { scope: body.scope, rows },
+    });
+  };
+  await page.route(path, render);
+  try {
+    await inspect.click();
+    await area
+      .getByText(t("Could not load email activity.", "E-posta etkinliği yüklenemedi."))
+      .waitFor();
+    offline = false;
+    await inspect.click();
+    await area.getByText(t(/Cancellation requested · 2/, /İptal istendi · 2/)).waitFor();
+    assert.deepEqual(
+      await area.locator("strong").allTextContents(),
+      rows.map((r) => String(r.count)),
+    );
+    assert.doesNotMatch(await area.innerText(), /@|[a-f0-9]{8}-[a-f0-9]{4}-|\d{6}/i);
+  } finally {
+    await page.unroute(path, render);
+  }
+}
+
+async function checkAccountMessages(name, page, button, copy) {
+  if (name === copy("Account", "Hesap")) {
+    await button(copy("Check email status", "E-posta durumunu kontrol et")).click();
+    await page.getByText(copy("No messages to show.", "Gösterilecek ileti yok.")).waitFor();
+    await verifyMailReadback(page, button, copy);
+  }
+}
 async function customer(browser, tr, width) {
   const { page, button, heading, fits, close, delivery } = await workspace(
     browser,
@@ -431,6 +504,7 @@ async function customer(browser, tr, width) {
   const usage = copy("Usage", "Kullanım");
   await page.goto(`${portal}/account${copy("", "?lang=tr")}`);
   await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
+  await checkStatusLink(page, tr);
   assert.equal(await page.locator("header .wordmark").textContent(), "Relavium Access");
   assert.equal(await page.locator("header .portal-mark").count(), 1);
   assert.equal(
@@ -678,6 +752,7 @@ async function customer(browser, tr, width) {
     await button(name).focus();
     await page.keyboard.press("Enter");
     await heading(name);
+    await checkAccountMessages(name, page, button, copy);
     await fits();
   }
   await openMenu(page);
@@ -733,6 +808,9 @@ async function customer(browser, tr, width) {
     );
   await reload(page);
   await heading(usage);
+  await statusJourney(page, tr);
+  await usageJourney({ page, button, t: copy, fits });
+  await supportJourney({ page, button, t: copy, fits, delivery });
   await page
     .getByText(copy("First request completed", "İlk istek tamamlandı"), { exact: true })
     .waitFor();
@@ -1178,6 +1256,35 @@ async function verifyFinance(owner) {
     assert.equal(book.lots.get(`paid-${first.id}`).restored, 20000000);
     assert.equal(book.lots.get(`case-${gift}`).amount, 50000000);
     await owner.fits();
+    const operations = page.locator(".operations");
+    await operations.getByRole("searchbox").fill("Billing example");
+    await operations.getByRole("button", { name: "Billing example" }).click();
+    await operations.getByText("Payments and refunds").waitFor();
+    await operations.getByText("Unspent prepaid funds").waitFor();
+    assert.equal(await operations.getByText("Provider cost").count(), 2);
+    // The approved $5 refund retired its lot. Goodwill is not prepaid.
+    assert.equal(book.lots.get(`paid-${q.id}`).refunded, `return-${q.id}`);
+    assert.equal(
+      (await operations.locator(".ops-overview strong").nth(1).innerText()).replaceAll(/\s/g, ""),
+      "USD19.60",
+    );
+    await owner.fits();
+    await operations.getByText(/Active · Page/).waitFor();
+    for (let i = 0; i < 9; i++) await lab.pay({ kind: "manual", cents: 500 + i });
+    const subscription = await verifyManagement(owner, async () => {
+      const [row] =
+        await root`select floor(extract(epoch from clock_timestamp())*1000)::float8 as now`;
+      lab.advance(Math.max(0, Number(row.now) - lab.clock() - 60000));
+      return lab.pay({ kind: "subscription", plan: "Plus", months: 1 });
+    });
+    await root`select helpdesk.append(${scope},'browserlab','portal',${root.json({
+      messageId: crypto.randomUUID(),
+      task: { kind: "open", topic: "billing", body: "Example billing question" },
+    })}::jsonb)`;
+    await owner.button("Check email status").click();
+    await owner.page.getByText("No messages to show.").waitFor();
+    await verifyMailReadback(owner.page, owner.button, (en) => en, true);
+    await inboxJourney(owner, subscription.id);
   } finally {
     decide = undefined;
     financeResource = undefined;
@@ -1436,6 +1543,60 @@ async function verifyPaidInventory(readAccount) {
   );
 }
 
+// Follow one real private staff reply back to the exact P07 payment preview.
+async function reviewFromSupport({ page, button, t, width, root, scope, order, fits }) {
+  if (width === 320) await button(t("Menu", "Menü")).click();
+  await button(t("Support", "Destek")).click();
+  await page.evaluate(() => history.replaceState(null, "", `/device${location.search}`));
+  const form = page.locator(".support");
+  await form.locator("select[name=topic]").selectOption("subscription");
+  await form.locator("select[name=link]").selectOption("payment");
+  await button(t("Find recent records", "Son kayıtları bul")).click();
+  await form.locator("select[name=recent]").selectOption(order);
+  assert.equal(await form.locator("input[name=reference]").inputValue(), order);
+  await form
+    .locator("textarea[name=body]")
+    .fill(t("Review my subscription", "Aboneliğimi inceleyin"));
+  const saved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/private/v1/account") && r.request().postDataJSON()?.task?.kind === "open",
+  );
+  await button(t("Send request", "Talep gönder")).click();
+  const opened = await (await saved).json();
+  assert.equal(opened.selected?.payment, order);
+  await fits();
+  const [{ id: resource }] =
+    await root`select id from workforce.resource where scope=${scope} limit 1`;
+  office.verify("owner");
+  const cookie = sessionCookie(await office.request({ action: "signin" }), "staff");
+  const { revision } = await (await office.request({ action: "view" }, cookie)).json();
+  const answer = await office.request(
+    {
+      action: "inbox",
+      reason: "case-review",
+      actor: "owner",
+      messageId: crypto.randomUUID(),
+      revision,
+      resource,
+      task: {
+        kind: "reply",
+        ticket: opened.selected.id,
+        expected: 1,
+        refund: true,
+        body: t("Review your options", "Seçeneklerinizi inceleyin"),
+      },
+    },
+    cookie,
+  );
+  assert.equal(answer.status, 200);
+  await button(t("Load requests", "Talepleri yükle")).click();
+  await form.locator(".support-cases button").first().click();
+  const link = form.getByRole("link", { name: t("Review refund", "İadeyi incele") });
+  await link.waitFor();
+  assert.equal(await link.getAttribute("href"), `#refund=${order}`);
+  await fits();
+  await link.press("Enter");
+}
 async function checkoutBrowser(browser, width, routed, tr) {
   const t = (en, local) => (tr ? local : en);
   const { page, button, heading, fits, close, delivery } = await workspace(
@@ -1859,7 +2020,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     {
       await navigate(page, `${portal}/account#refund=invalid`);
       await page.getByText(t(/Could not open this refund/, /Bu iade talebi açılamadı/)).waitFor();
-      await navigate(page, `${portal}/account#refund=${order}`);
+      await reviewFromSupport({ page, button, t, width, root, scope, order, fits });
       await dialog.getByText(t("Refund preview", "İade önizlemesi")).waitFor();
       await dialog.getByText(email, { exact: false }).waitFor();
       await dialog.getByText(t(/Current plan · Plus/, /Mevcut plan · Plus/)).waitFor();

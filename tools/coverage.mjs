@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { merge, nodeLines, report } from "./lines.mjs";
+import { merge, nodeLines, report, verifyWorkspace } from "./lines.mjs";
 import { pnpm } from "./runtime.mjs";
 import { sourceState } from "./source.mjs";
 
@@ -20,7 +20,8 @@ function toolCoverage(directory) {
   const files = new Map();
   const sources = new Map();
   for (const name of readdirSync("tools")) {
-    if (!/^[\w-]+\.mjs$/.test(name)) continue;
+    // The Bun-only adapter has no Node V8 profile.
+    if (name === "coverage.test.mjs" || !name.endsWith(".mjs")) continue;
     const file = join("tools", name);
     sources.set(pathToFileURL(file).href, { file, source: readFileSync(file, "utf8") });
   }
@@ -44,7 +45,7 @@ const output = join(destination, "lcov.info");
 rmSync(output, { force: true });
 const scratch = mkdtempSync(join(destination, "run-"));
 try {
-  const { metadata } = sourceState();
+  const { metadata, paths } = sourceState();
   const directory = join(scratch, "node");
   execFileSync(process.execPath, [pnpm(process.env.npm_execpath), "run", "ci"], {
     env: { ...process.env, PORTAL_REPORTS: scratch, NODE_V8_COVERAGE: directory },
@@ -69,6 +70,7 @@ try {
       `Missing ${name} coverage`,
     );
   }
+  verifyWorkspace(files, paths);
   const { lcov, hit, total } = report(files);
   const tools = toolCoverage(directory);
   writeFileSync(join(scratch, "lcov.info"), lcov + tools.lcov);

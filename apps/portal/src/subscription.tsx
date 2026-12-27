@@ -195,7 +195,7 @@ export function Schedule(props: ScheduleProps) {
   const { data, tr, busy, restricted, decision, select } = props;
   const sub = data.subscription;
   if (!sub) return null;
-  const { item, next, end, cancelled } = sub;
+  const { item, next, end, cancelled, proposal } = sub;
   const pause = data.termPaused;
   return (
     <section className="panel stack">
@@ -265,6 +265,24 @@ export function Schedule(props: ScheduleProps) {
           </>
         )}
       </div>
+      {proposal && !cancelled && (
+        <div className="stack">
+          <p>
+            {localize(
+              tr,
+              "A staff member suggested this plan for renewal. Nothing changes unless you confirm.",
+              "Destek ekibi yenileme için bu planı önerdi. Siz onaylamadıkça hiçbir şey değişmez.",
+            )}
+          </p>
+          <button
+            type="button"
+            disabled={busy || restricted || pause || !!data.retryUntil}
+            onClick={() => select(proposal)}
+          >
+            {localize(tr, "Review suggestion", "Öneriyi incele")} · {itemName(proposal, tr)}
+          </button>
+        </div>
+      )}
       {decision !== undefined && <RenewalConfirmation {...props} sub={sub} decision={decision} />}
     </section>
   );

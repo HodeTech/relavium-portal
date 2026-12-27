@@ -16,7 +16,15 @@ import type { Route } from "../publication/qualification.ts";
 import { fresh, live } from "../publication/release.ts";
 import type { State } from "../publication/review.ts";
 import { history } from "./desks.ts";
-import { type Attempt, type Book, current, type Input, open, requireThat } from "./model.ts";
+import {
+  type Attempt,
+  type Book,
+  current,
+  type Input,
+  open,
+  requireThat,
+  transferOf,
+} from "./model.ts";
 import type { meter } from "./store.ts";
 
 type Writer = ReturnType<typeof meter>;
@@ -115,6 +123,7 @@ function choose(r: Intent, p: Profile, now: number, input: number, previous?: st
 function view(a: Attempt, id: Address): View {
   const g = a.request.gateway;
   requireThat(g && a.request.operation === id.operation);
+  const delivery = transferOf(a);
   return {
     ...id,
     model: a.request.route.model,
@@ -123,7 +132,7 @@ function view(a: Attempt, id: Address): View {
     included: a.parts.length === 0,
     customerTenths: a.actual?.customer ?? (open(a) && a.parts.length ? a.maximum * 24 : 0),
     ...(a.settlement ? { usage: a.settlement.actual } : {}),
-    ...(a.settlement?.delivery ? { delivery: a.settlement.delivery } : {}),
+    ...(delivery ? { delivery } : {}),
     state: a.status === "settled" ? (a.settlement?.outcome ?? "failure") : a.status,
   };
 }
@@ -194,6 +203,11 @@ export function gatewayAuthority(
         act(view(a, id));
       });
     },
+    async mediaDelivered(raw, mediaReceipt) {
+      const { scope, operation, attempt } = address.parse(raw);
+      requireThat(mediaReceipt, "delivery");
+      await record(scope, { type: "sent", operation, attempt, mediaReceipt });
+    },
     async record(raw, evidence, delivery) {
       const id = address.parse(raw);
       const a = lookup(await writer.inspect(id.scope), id);
@@ -203,6 +217,10 @@ export function gatewayAuthority(
         if (a.status === "void") requireThat(a.proof === result.proof, "proof");
         else await record(id.scope, { type: "void", operation, attempt, proof: result.proof });
       } else {
+        requireThat(
+          delivery !== "delivered" || a.request.gateway?.request.format !== "image",
+          "delivery",
+        );
         const { state: _, ...receipt } = result;
         await record(id.scope, { type: "settle", operation, attempt, ...receipt, delivery });
       }

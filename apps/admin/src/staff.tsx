@@ -7,11 +7,16 @@ import {
   type StaffView,
   staffView,
 } from "@portal/contracts/staff";
+import type { InboxAction } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
+import { MailSummary } from "@portal/ui/mail";
 import { Frame, useWorkspace } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import { Catalog } from "./catalog.tsx";
 import { FinancialDesk } from "./finance.tsx";
+import { Inbox } from "./inbox.tsx";
+import { Management, useDecisions } from "./management.tsx";
+import { Operations } from "./operations.tsx";
 
 const alerts = {
   normal: ["Below target.", "Hedefin altında."],
@@ -251,6 +256,53 @@ function Editor({ user, busy, tr, send }: Props) {
 function decode(data: unknown) {
   return staffView.parse(data);
 }
+type ConsoleProps = Readonly<{
+  user: StaffView;
+  tr: boolean;
+  busy: boolean;
+  refresh: (body?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
+  elapsed: () => number;
+  clearStatus: () => void;
+}>;
+type PendingInbox = Readonly<{
+  retry: InboxAction | undefined;
+  setRetry: (action: InboxAction | undefined) => void;
+}>;
+function StaffSession(props: ConsoleProps) {
+  const decisions = useDecisions();
+  const { user, tr } = props;
+  const [retry, setRetry] = useState<InboxAction>();
+  const [acknowledged, setAcknowledged] = useState(user.revision);
+  const permitted = retry && user.queue?.some((q) => q.resource === retry.resource);
+  useEffect(() => {
+    if (retry && !permitted) setRetry(undefined);
+  }, [retry, permitted]);
+  return (
+    <>
+      <div aria-live="polite">
+        {acknowledged !== user.revision && (
+          <p>
+            {localize(
+              tr,
+              "Access changed. Unsent drafts and staged changes were cleared. Reload the account to review current permissions.",
+              "Yetkiler değişti. Gönderilmemiş taslaklar ve onay bekleyen değişiklikler temizlendi. Güncel yetkileri görmek için hesabı yeniden yükleyin.",
+            )}
+            <button type="button" onClick={() => setAcknowledged(user.revision)}>
+              {localize(tr, "Dismiss", "Kapat")}
+            </button>
+          </p>
+        )}
+      </div>
+      <Console
+        key={user.revision}
+        {...props}
+        decisions={decisions}
+        retry={permitted ? retry : undefined}
+        setRetry={setRetry}
+      />
+    </>
+  );
+}
 function Console({
   user,
   elapsed,
@@ -258,15 +310,23 @@ function Console({
   busy,
   refresh,
   clearStatus,
-}: Readonly<{
-  user: StaffView;
-  tr: boolean;
-  busy: boolean;
-  refresh: (body?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
-  elapsed: () => number;
-  clearStatus: () => void;
-}>) {
-  const [why, setWhy] = useState("");
+  decisions,
+  retry,
+  setRetry,
+}: ConsoleProps & PendingInbox & Readonly<{ decisions: ReturnType<typeof useDecisions> }>) {
+  const [changes, setChanges] = useState(0);
+  const [reviewVersion, setReviewVersion] = useState(0);
+  const update: typeof refresh = (body, message, read) => {
+    const reviewChanged = !body || (body.action === "finance" && body.task.kind !== "inspect");
+    if (reviewChanged) setReviewVersion((n) => n + 1);
+    if (
+      reviewChanged ||
+      (body.action === "manage" && !["subscription", "terms", "access"].includes(body.task.kind))
+    )
+      setChanges((n) => n + 1);
+    return refresh(body, message, read);
+  };
+  const [why, setWhy] = useState<string>(retry?.reason ?? "");
   useEffect(() => {
     if (busy || !user.budget) return;
     const delay = user.budget.end - user.budget.asOf - elapsed();
@@ -305,12 +365,20 @@ function Console({
       <p>
         {user.actor} · {localize(tr, "Access revision", "Yetki sürümü")} {user.revision}
       </p>
-      <button type="button" disabled={busy} onClick={() => void refresh()}>
+      <button type="button" disabled={busy} onClick={() => void update()}>
         {localize(tr, "Refresh", "Yenile")}
       </button>
       <label>
         {localize(tr, "Reason for action", "İşlem gerekçesi")}
-        <select value={why} required disabled={busy} onChange={(e) => setWhy(e.target.value)}>
+        <select
+          value={why}
+          required
+          disabled={busy}
+          onChange={(e) => {
+            setWhy(e.target.value);
+            setChanges((n) => n + 1);
+          }}
+        >
           <option value="">{localize(tr, "Choose a reason", "Gerekçe seçin")}</option>
           {reason.options.map((value) => (
             <option key={value} value={value}>
@@ -319,6 +387,24 @@ function Console({
           ))}
         </select>
       </label>
+      <Inbox
+        changes={changes}
+        retry={retry}
+        setRetry={setRetry}
+        user={user}
+        tr={tr}
+        busy={busy}
+        refresh={update}
+        why={reason.safeParse(why).data}
+      />
+      <Operations
+        key={`reports-${why}-${changes}`}
+        user={user}
+        tr={tr}
+        busy={busy}
+        refresh={refresh}
+        why={reason.safeParse(why).data}
+      />
       {budget && (
         <section>
           <h2>{localize(tr, "Provider costs", "Sağlayıcı maliyetleri")}</h2>
@@ -452,12 +538,36 @@ function Console({
           }}
         />
       )}
+      {user.owner && (
+        <MailSummary
+          key={`${user.actor}/${user.revision}`}
+          owner
+          busy={busy}
+          tr={tr}
+          read={() =>
+            refresh(
+              { action: "mail-summary", actor: user.actor, revision: user.revision },
+              "",
+              false,
+            )
+          }
+        />
+      )}
       {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}
+      <Management
+        reviewVersion={reviewVersion}
+        decisions={decisions}
+        user={user}
+        busy={busy}
+        tr={tr}
+        refresh={update}
+        why={reason.safeParse(why).data}
+      />
       <FinancialDesk
         user={user}
         tr={tr}
         busy={busy}
-        refresh={refresh}
+        refresh={update}
         why={reason.safeParse(why).data}
       />
       <h2>{localize(tr, "Check a permission", "İzin kontrolü")}</h2>
@@ -495,6 +605,16 @@ export function Admin() {
   const state = useWorkspace("staff", decode);
   const { user, lang, busy, setLang, refresh, signout, setDone } = state;
   const tr = lang === "tr";
+  // Revocation can come from a different operator on a different device.
+  // Revalidate quietly while a delegated support grant is in use.
+  const delegated = user && !user.owner && !!user.queue?.length;
+  useEffect(() => {
+    if (!delegated) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh(undefined, "", true, true);
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [delegated, refresh]);
   return (
     <Frame
       {...state}
@@ -526,9 +646,9 @@ export function Admin() {
         </section>
       )}
       {user && (
-        <Console
+        <StaffSession
           elapsed={state.elapsed}
-          key={`${user.actor}-${user.revision}`}
+          key={user.actor}
           user={user}
           tr={tr}
           busy={busy}

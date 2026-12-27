@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { browserLines, counter, merge, nodeLines, report } from "./lines.mjs";
+import { browserLines, counter, merge, nodeLines, report, verifyWorkspace } from "./lines.mjs";
 
 const sources = new Map();
 const file = "apps/api/src/main.ts";
@@ -25,6 +25,20 @@ for (const sample of [
   assert.throws(() => merge(new Map(), sample));
 assert.throws(() => report(new Map()), /No lines/);
 assert.throws(() => report(new Map([[file, new Map([[1000000, 1]])]])), /Unmapped/);
+verifyWorkspace(sources, [
+  file,
+  "apps/portal/src/main.tsx",
+  "apps/admin/src/main.tsx",
+  "apps/portal/src/assets.d.ts",
+]);
+assert.throws(
+  () => verifyWorkspace(sources, ["packages/contracts/src/added.ts"]),
+  /Missing workspace/,
+);
+assert.throws(
+  () => verifyWorkspace(sources, ["apps/admin/src/main.tsx"], () => "doWork();"),
+  /Unmeasured bootstrap/,
+);
 const functions = [
   {
     ranges: [

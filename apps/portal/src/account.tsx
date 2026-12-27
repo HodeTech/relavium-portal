@@ -1,5 +1,7 @@
 import { currency, issuer, type Language, mailbox } from "@portal/contracts/access";
 import { localize } from "@portal/ui/localize";
+import { MailSummary } from "@portal/ui/mail";
+import { StatusLink } from "@portal/ui/status";
 import { useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 import type { Workspace } from "./portal.tsx";
@@ -24,13 +26,17 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
       address.current?.focus();
       return;
     }
-    const delivered = await refresh(
+    const requested = await refresh(
       { action: "send", ...details },
-      localize(tr, "Code sent.", "Kod gönderildi."),
+      localize(
+        tr,
+        "Code requested. Delivery may take a moment.",
+        "Kod talep edildi. Ulaşması biraz sürebilir.",
+      ),
       false,
     );
-    if (!delivered) return;
-    if (code.current && typeof delivered === "object" && "sent" in delivered)
+    if (!requested) return;
+    if (code.current && typeof requested === "object" && "sent" in requested)
       code.current.value = "";
     setSent(true);
     requestAnimationFrame(() => code.current?.focus());
@@ -171,6 +177,7 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
             </button>
           </>
         )}
+        <StatusLink tr={tr} />
       </section>
     </div>
   );
@@ -276,6 +283,12 @@ export function Account({
           )}
         </div>
       </section>
+      <MailSummary
+        key={`${user.scope}/${user.revision}`}
+        busy={busy}
+        tr={tr}
+        read={() => refresh({ action: "notices", ...intent }, "", false)}
+      />
     </div>
   );
 }

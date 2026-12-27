@@ -12,7 +12,7 @@ Use [remaining value](../analysis/private/product-decisions.md#25-value-transfer
 
 **[Isolated development](entry-review.md#isolated-development).** Exercise changes, refunds, retries and renewals on test balances and a controlled clock. Hold undecided rules for P00-06 and repeat the lifecycle against approved P06 events after P00-07. No real subscriptions or funds move here.
 
-[Implementation and review evidence](p07-evidence.md) · [Private lifecycle](../reference/commerce.md#private-lifecycle) · [Recovery](../reference/data-ownership.md#subscription-recovery)
+[PR 8 merge verification](p07-evidence.md#pr-8-merge-verification) · [Private lifecycle](../reference/commerce.md#private-lifecycle) · [Recovery](../reference/data-ownership.md#subscription-recovery)
 
 ## Work and acceptance
 

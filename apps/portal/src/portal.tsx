@@ -1,14 +1,17 @@
 import { type AccountView, accountView, currency, readLimits } from "@portal/contracts/access";
+import type { SupportAction } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
 import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Account, SignIn } from "./account.tsx";
+import { ActivityPanel } from "./activity.tsx";
 import { Brand, Icon } from "./art.tsx";
 import { Commerce } from "./commerce.tsx";
 import { Devices, Warning } from "./devices.tsx";
 import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
 import { Guide, Info, Usage } from "./pages.tsx";
+import { Support } from "./support.tsx";
 import "./customer.css";
 
 const titles = {
@@ -35,11 +38,11 @@ function selectedArea(
 ): Area {
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
   if (currentPage) return currentPage;
-  if (location.pathname === "/device") return "devices";
   if (user?.checkoutEnabled) {
     if (link === "#subscription") return "plans";
     if (link === "#billing" || /^#(?:receipt|refund)=/.test(link)) return "billing";
   }
+  if (location.pathname === "/device") return "devices";
   return user?.success ? "usage" : "setup";
 }
 function displayChoice(code?: string) {
@@ -47,7 +50,10 @@ function displayChoice(code?: string) {
   return code ? "manual" : "country";
 }
 function decode(data: unknown, prev?: AccountView) {
-  const v = accountView.parse(data);
+  const v = accountView.safeParse(data).data;
+  if (!v) throw new Error("unavailable");
+  if (prev?.scope === v.scope && (v.revision < prev.revision || (prev.success && !v.success)))
+    throw new Error("unavailable");
   if (
     prev?.scope === v.scope &&
     prev.usage &&
@@ -72,8 +78,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const menuButton = useRef<HTMLButtonElement>(null);
   const tr = lang === "tr";
   const otherLanguage = tr ? "en" : "tr";
-  const index = tr ? 1 : 0;
+  const areaTitle = (id: Area) => titles[id][tr ? 1 : 0];
   const scope = user?.scope;
+  const [support, setSupport] = useState<SupportAction>();
   const [link, setLink] = useState(() => location.hash);
   // A receipt hash changes the Commerce key. Hand it to the billing mount once.
   const receipt = useRef<{ kind: "return" | "document"; order: string } | null>(null);
@@ -94,17 +101,20 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     return order;
   }, [link]);
   const prior = useRef(scope);
+  const retainSupport = state.recovering && user === undefined && !!support;
   useLayoutEffect(() => {
+    if (retainSupport) return;
     if (prior.current !== scope) {
+      setSupport(undefined);
       receipt.current = null;
       setPage(undefined);
-      if (prior.current && /^#(?:receipt|refund)=/.test(link)) {
+      if (prior.current && link) {
         setLink("");
         history.replaceState(null, "", location.pathname + location.search);
       }
     }
     prior.current = scope;
-  }, [scope, link]);
+  }, [scope, link, retainSupport]);
   useLayoutEffect(() => {
     const button = menuButton.current;
     if (!button || !scope || checking) return;
@@ -271,7 +281,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   onClick={() => navigate(id)}
                 >
                   <Icon name={id} size={19} />
-                  {titles[id][index]}
+                  {areaTitle(id)}
                 </button>
               ))}
           </div>
@@ -326,7 +336,11 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   {notice(error, lang)}
                 </div>
                 {!busy && user === undefined && (
-                  <button data-retry type="button" onClick={() => location.reload()}>
+                  <button
+                    data-retry
+                    type="button"
+                    onClick={() => (retainSupport ? void refresh() : location.reload())}
+                  >
                     {localize(tr, "Check status", "Durumu kontrol et")}
                   </button>
                 )}
@@ -343,7 +357,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                 <>
                   <div className="page-title">
                     <h1 tabIndex={-1} key={`${scope}-${area}`} ref={focusTitle}>
-                      {titles[area][index]}
+                      {areaTitle(area)}
                     </h1>
                     {area !== "account" && (
                       <div className="owner">
@@ -403,21 +417,39 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       activity={
                         sample?.activity ??
                         (user.usage && (
-                          <Spending
-                            key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
-                            user={user}
-                            data={user.usage}
-                            busy={busy}
-                            refresh={refresh}
-                          />
+                          <>
+                            <ActivityPanel
+                              key={`${user.scope}/${user.usage.sequence}`}
+                              user={user}
+                              data={user.usage}
+                              busy={busy}
+                              refresh={refresh}
+                            />
+                            <Spending
+                              key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
+                              user={user}
+                              data={user.usage}
+                              busy={busy}
+                              refresh={refresh}
+                            />
+                          </>
                         ))
                       }
+                    />
+                  )}
+                  {area === "support" && !sample && (
+                    <Support
+                      key={user.scope}
+                      {...controls}
+                      submitted={support}
+                      setRetry={setSupport}
                     />
                   )}
                   {(area === "privacy" ||
                     area === "support" ||
                     ((area === "billing" || area === "plans") && !user.checkoutEnabled)) && (
                     <Info
+                      sample={Boolean(sample)}
                       plan={user.plan}
                       active={user.usage?.active ?? true}
                       area={area}

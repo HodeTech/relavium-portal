@@ -176,6 +176,11 @@ await scratch("portal-inputs-", async (fixture, run) => {
   unlinkSync(path);
   const deleted = sourceState(fixture);
   assert.ok(deleted.metadata.dirty);
+  assert.ok(before.paths.includes("apps/portal/input.ts"));
+  assert.deepEqual(
+    deleted.paths,
+    before.paths.filter((file) => file !== "apps/portal/input.ts"),
+  );
   assert.notEqual(deleted.metadata.inputs, before.metadata.inputs);
   const installed = join(fixture, "node_modules/.pnpm");
   mkdirSync(installed, { recursive: true });

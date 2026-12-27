@@ -227,6 +227,7 @@ export const billing = o({
   termPaused: z.boolean(),
   lifecycle: z.boolean().optional(),
   subscription: o({
+    proposal: subscription.optional(),
     item: subscription,
     end: positive,
     next: subscription.nullable(),

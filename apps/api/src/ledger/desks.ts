@@ -3,11 +3,13 @@ import { cases, costSums, pastAlerts, type StaffAction } from "@portal/contracts
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { type DB, refuse, reply } from "../access/common.ts";
+import { successful } from "./activity.ts";
 import { portfolio } from "./controls.ts";
 import { apply, type Entry, event, replay } from "./journal.ts";
-import { Denied, time } from "./model.ts";
+import { current, Denied, time } from "./model.ts";
 import { project } from "./projection.ts";
 import { append, instant } from "./store.ts";
+import { anniversary } from "./windows.ts";
 
 export async function history(db: DB, scope: string, sid: string) {
   const rows = await db.execute<Entry>(
@@ -16,6 +18,9 @@ export async function history(db: DB, scope: string, sid: string) {
   return replay(Array.from(rows), scope);
 }
 export async function personal(db: DB, owner: string, scope: string, sid: string) {
+  return (await personalView(db, owner, scope, sid)).usage;
+}
+export async function personalView(db: DB, owner: string, scope: string, sid: string) {
   const h = await history(db, scope, sid);
   const now = await instant(db);
   if (!h.book.term) {
@@ -51,7 +56,15 @@ export async function personal(db: DB, owner: string, scope: string, sid: string
       now,
     );
   }
-  return project(h.book, scope, now);
+  const term = current(h.book);
+  return {
+    usage: project(h.book, scope, now),
+    success: successful(h.book),
+    period: {
+      anchor: term.anchor,
+      end: term.plan === "Free" ? null : anniversary(term.anchor, term.months) + term.paused,
+    },
+  };
 }
 function matchesPreview(
   book: Awaited<ReturnType<typeof history>>["book"],

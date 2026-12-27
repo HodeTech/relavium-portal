@@ -61,6 +61,7 @@ export const settings = z.strictObject({
       term: z.string(),
       item: subscription,
       next: subscription.nullable(),
+      proposal: subscription.optional(),
       tax: quote.shape.taxBps.nullable(),
       epoch: z.int().nonnegative(),
       value: z.int().positive(),

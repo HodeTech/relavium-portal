@@ -1,0 +1,84 @@
+.customer {
+  & .plan-overview {
+    padding-block: 0.7rem;
+    font-variant-numeric: tabular-nums;
+    & small {
+      display: block;
+    }
+  }
+  & .activity {
+    container: usage / inline-size;
+    font-variant-numeric: tabular-nums;
+    & summary {
+      cursor: pointer;
+      color: var(--accent);
+      padding-block: 0.5rem;
+    }
+    & button[aria-pressed="true"] {
+      background: var(--selected);
+      color: var(--accent);
+    }
+    & .activity-totals {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(8.6rem, 100%), 1fr));
+      gap: 1rem;
+      color: var(--muted);
+      font-size: 0.84rem;
+      & b {
+        display: block;
+        font-size: 1.03rem;
+      }
+    }
+    & .activity-bars {
+      display: flex;
+      align-items: end;
+      height: 5.5rem;
+      border-bottom: 1px solid var(--border);
+      gap: clamp(1px, 0.5vw, 4px);
+      margin-block: 0.7rem;
+      & div {
+        flex: 1;
+        background: var(--accent);
+        border-radius: 3px 3px 0 0;
+      }
+    }
+    & .activity-breakdown {
+      border-bottom: 1px solid var(--border);
+      padding-block: 0.6rem;
+      font-size: 0.92rem;
+      overflow-wrap: anywhere;
+      & small {
+        display: flex;
+        flex-wrap: wrap;
+        column-gap: 0.75rem;
+        margin-top: 0.25rem;
+      }
+    }
+    & .activity-line {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 1rem;
+      width: 100%;
+      text-align: start;
+      font-weight: 400;
+      padding-block: 0.85rem;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid var(--border);
+      border-radius: 0;
+      & span:last-child {
+        text-align: end;
+      }
+      &:hover {
+        background: var(--tint);
+      }
+      @container usage (width < 26rem) {
+        grid-template-columns: 1fr;
+        gap: 0.25rem;
+        & span:last-child {
+          text-align: start;
+        }
+      }
+    }
+  }
+}

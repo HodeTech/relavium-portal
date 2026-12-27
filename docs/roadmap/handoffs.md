@@ -84,7 +84,7 @@ The 2026-12-22 service choice now uses the name [HodeConnect](#hodeconnect-in-pa
 
 ## HodeConnect in parallel
 
-[Portal](../reference/hodeconnect.md) owns recipients, content, language, deadlines, permission and reconciliation. [HodeConnect](https://github.com/HodeTech/HodeConnect/blob/7937775cd39571388b7abdc15ee44fdae268b1ed/docs/integrations/README.md) owns sender controls, routing, suppression and transport evidence. The direct-content REST v2 choice replaces the earlier template proposals for the nine current purposes. Use the [paired evidence](hodeconnect-delivery.md), then record separate [acceptance](verification.md#hodeconnect-acceptance) for each real deployment.
+[Portal](../reference/hodeconnect.md) owns recipients, content, language, deadlines, permission and reconciliation. [HodeConnect](https://github.com/HodeTech/HodeConnect/blob/5380b20ad756aad5bf9e99445b99a0d989e9ae8f/docs/integrations/README.md) owns sender controls, routing, suppression and transport evidence. The direct-content REST v2 choice replaces the earlier template proposals for the nine current purposes. M4f keeps separate application scopes. Review the [rollout matrix](hodeconnect-delivery.md#m4f-delivery-matrix) and [paired evidence](hodeconnect-delivery.md), then record separate [acceptance](verification.md#hodeconnect-acceptance) for each real deployment.
 
 | Owners | Handoff and required proof |
 | --- | --- |

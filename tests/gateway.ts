@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import type postgres from "postgres";
+import { activity, successful } from "../apps/api/src/ledger/activity.ts";
 import { gatewayAuthority, type Profile } from "../apps/api/src/ledger/admission.ts";
-import { open } from "../apps/api/src/ledger/model.ts";
+import { type Entry, event, replay } from "../apps/api/src/ledger/journal.ts";
+import { type Book, open, transferOf } from "../apps/api/src/ledger/model.ts";
 import { nightly } from "../apps/api/src/ledger/reconcile.ts";
 import type { meter } from "../apps/api/src/ledger/store.ts";
 import { windows } from "../apps/api/src/ledger/windows.ts";
@@ -213,6 +215,48 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
   };
 }
 type Lab = Awaited<ReturnType<typeof setup>>;
+function query(g: Lab, book: Book) {
+  return {
+    action: "activity" as const,
+    scope: g.scope,
+    revision: 1,
+    sequence: book.seq,
+    offset: 0,
+    edges: [book.at - 86400000, book.at + 1],
+  };
+}
+function paidReport(g: Lab, book: Book) {
+  assert.equal(successful(book), true);
+  const q = query(g, book);
+  const first = activity(book, q);
+  assert.equal(first.totals.purchased, 96);
+  assert.equal(first.totals.included, 0);
+  assert.equal(first.rows[0]?.plan, "Free");
+  assert.equal(first.rows[0]?.funding, "balance");
+  const a = book.operations.get("manual");
+  const part = a?.actual?.parts[0];
+  assert(a && part);
+  // Project a later correction in an isolated replay copy only.
+  book.corrections.set(`${a.request.attempt}/${part.lot}`, { limit: part.amount, total: 6 });
+  const corrected = activity(book, q);
+  assert.equal(corrected.totals.purchased, 90);
+  assert.equal(corrected.totals.corrected, 6);
+  assert.equal(corrected.days[0]?.purchased, 90);
+  assert.equal(corrected.models[0]?.purchased, 90);
+}
+function replacementReport(g: Lab, book: Book) {
+  const view = activity(book, { ...query(g, book), detail: "safe-failure" });
+  assert.equal(view.totals.requests, 3);
+  assert.equal(view.totals.attempts, 4);
+  assert.equal(view.totals.purchased, 192);
+  assert.deepEqual(
+    view.detail?.attempts.map((a) => [a.index, a.funding, a.outcome]),
+    [
+      [1, "included", "failure"],
+      [2, "balance", "success"],
+    ],
+  );
+}
 async function lifecycle(env: Setup) {
   const g = await setup(env, "basic");
   const { run, token, frames, host, actions, profile, sends } = g;
@@ -396,6 +440,7 @@ async function fallback(env: Setup) {
   await funding(g, env.time());
   const manual = { ...opts, offer: "sonnet", access: "extra" } as const;
   assert.equal(view(await g.run("manual", manual)).customerTenths, 96);
+  paidReport(g, await g.book());
   assert.equal(windows(await g.book(), env.time()).five?.reset, null);
   env.advance(295 * 60000 - 1000);
   g.profile.checked = env.time();
@@ -447,6 +492,7 @@ async function fallback(env: Setup) {
   const paid = view(await g.run("safe-failure", fallback));
   assert.equal(paid.model, "sonnet");
   assert.equal(paid.customerTenths, 96);
+  replacementReport(g, await g.book());
   assert.equal(windows(await g.book(), env.time()).monthly.used, 5);
   g.profile.available = (r) => !r.economical;
   await g.receipts.record(g.scope, "topup", purchase("topup", "2.000000", env.time()));
@@ -606,6 +652,7 @@ async function media(env: Setup) {
   assert.equal(lookups, 0);
   const result = await restarted.poll(g.token, id, false, g.host);
   assert.equal(result.state, "success");
+  assert.equal(view(result).delivery, "delivered");
   assert.equal(g.samples[1]?.result, "completed");
   assert(late);
   assert.throws(() => late?.(Uint8Array.of(88)));
@@ -616,6 +663,15 @@ async function media(env: Setup) {
   const cancelled = await g.gateway.poll(g.token, target(two), true, g.host);
   assert.equal(cancelled.state, "cancelled");
   assert.equal((await g.book()).operations.get("cancel-job")?.actual?.provider, 7);
+  const book = await g.book();
+  const images = activity(book, query(g, book));
+  assert.equal(images.rows.length, 2);
+  assert(successful(book));
+  assert.equal(images.rows.find((row) => row.operation === "picture")?.outcome, "success");
+  assert.equal(book.operations.get("picture")?.settlement?.delivery, undefined);
+  await assert.rejects(g.access.mediaDelivered(id, "wrong-receipt"));
+  assert(images.rows.every((row) => row.kind === "image"));
+  assert.equal(images.rows.find((row) => row.operation === "cancel-job")?.outcome, "cancelled");
   assert.equal(g.samples.filter((s) => s.result === "completed").length, 1);
   assert.equal(g.sends.length, 2);
   const monitor = observations(Math.floor(env.time() / 60000) * 60000, () => true);
@@ -664,6 +720,9 @@ async function cacheAndInvoice(env: Setup) {
     const v = view(
       await g.run(operation, { cache: index === 0 ? "off" : "5m", reasoning: 1 }, 2048),
     );
+    const history = await g.book();
+    const detail = activity(history, { ...query(g, history), detail: operation }).detail;
+    assert.equal(detail?.attempts[0]?.tokens?.input, 2048);
     const providerMicroUSD = costs[index];
     assert.equal((await g.book()).operations.get(operation)?.actual?.provider, providerMicroUSD);
     lines.push({ ...base, operation, attempt: v.attempt, receipt, usage, providerMicroUSD });
@@ -867,6 +926,23 @@ async function hostSequence(g: Lab, profile: string) {
   assert.equal(local.profile, profile === "new" ? "temporary" : "existing");
   assert.match(notice, profile === "new" ? /Tekrar göndermeyin/ : /Do not resend/);
 }
+function clientReport(g: Lab, book: Book) {
+  const request = query(g, book);
+  const view = activity(book, request);
+  assert.equal(successful(book), true);
+  assert.equal(view.totals.requests, 3);
+  assert.equal(view.totals.included, 2);
+  assert.equal(view.totals.pending, 1);
+  assert.equal(view.rows.find((r) => r.operation === "interrupt")?.outcome, "pending");
+  assert.equal(view.days[0]?.requests, 3);
+  assert.equal(view.models[0]?.model, "haiku");
+  assert.doesNotMatch(JSON.stringify(view), /tokens|provider|receipt|vault|bytes|route|cache/i);
+  const detail = activity(book, { ...request, detail: "agent" });
+  assert.deepEqual(detail.detail?.attempts[0]?.tokens, { input: 1, output: 1 });
+  assert.throws(() => activity(book, { ...request, sequence: book.seq + 1 }));
+  assert.throws(() => activity(book, { ...request, detail: "refuse" }));
+  assert.throws(() => activity(book, { ...request, offset: 8, detail: "agent" }));
+}
 async function localClient(env: Setup) {
   for (const enabled of [true, false])
     for (const profile of ["new", "personal"]) {
@@ -878,6 +954,7 @@ async function localClient(env: Setup) {
       };
       await hostSequence(g, profile);
       const book = await g.book();
+      clientReport(g, book);
       assert.equal(book.attempts.size, 3);
       assert.equal(book.operations.get("agent")?.actual?.provider, 4);
       assert.equal(book.operations.get("workflow")?.actual?.provider, 4);
@@ -915,6 +992,9 @@ async function interruption(env: Setup) {
     receipt: "no-usage",
   });
   assert.equal((await g.gateway.poll(g.token, empty.id, false, g.host)).state, "failure");
+  const failed = await g.book();
+  assert.equal(successful(failed), false);
+  assert.equal(activity(failed, query(g, failed)).rows[0]?.outcome, "failure");
   const resolved = windows(await g.book(), first).five;
   assert.equal(resolved?.reset, reset);
   assert.equal(resolved.used, 0);
@@ -1105,7 +1185,12 @@ async function recoveryEdges(env: Setup) {
   assert.equal((await g.gateway.poll(g.token, ack.id, true, g.host)).state, "sent");
   abort.abort();
   assert.equal((await active).state, "lookup");
-  assert.equal((await g.gateway.poll(g.token, ack.id, false, g.host)).state, "success");
+  const confirmed = view(await g.gateway.poll(g.token, ack.id, false, g.host));
+  assert.equal(confirmed.state, "success");
+  assert.equal(confirmed.delivery, "interrupted");
+  const unconfirmed = await g.book();
+  assert(!successful(unconfirmed));
+  assert.equal(activity(unconfirmed, query(g, unconfirmed)).rows[0]?.outcome, "interrupted");
   g.actions.send = async () => success();
   assert.equal((await g.run("no-bytes")).state, "interrupted");
   assert.equal((await g.book()).operations.get("no-bytes")?.actual?.provider, 4);
@@ -1329,11 +1414,42 @@ async function outputEvidence(env: Setup) {
   assert.equal(part?.settlement?.safeFailure, undefined);
   assert.equal(part?.settlement?.delivery, "delivered");
   assert.equal(part?.actual?.provider, 1);
+  assert(part);
+  await assert.rejects(
+    g.access.mediaDelivered(
+      {
+        scope: g.scope,
+        operation: part.request.operation,
+        attempt: part.request.attempt,
+      },
+      "cost",
+    ),
+    /delivery/,
+  );
   assert.equal(g.sends.length, 2);
   await assert.rejects(g.access.record(target(bill), success()));
   const original = g.access.status;
   g.access.status = async (...args) => ({ ...(await original(...args)), privateDetail: "invalid" });
   assert.equal((await g.gateway.status(g.token, target(bill))).state, "denied");
+}
+async function legacyImage(root: Setup["root"], g: Lab) {
+  const rows = await root<Entry[]>`select sequence,body,result from metering.journal
+    where scope=${g.scope} order by sequence`;
+  const last = rows.at(-1);
+  assert(last);
+  const entry = event.parse(JSON.parse(last.body));
+  assert(entry.input.type === "settle" && entry.input.operation === "empty");
+  for (const delivery of ["delivered", "interrupted", "timeout"] as const) {
+    entry.input.delivery = delivery;
+    last.body = JSON.stringify(event.parse(entry));
+    const { book } = replay(rows, g.scope);
+    const attempt = book.operations.get("empty");
+    assert(attempt && !attempt.mediaDelivered);
+    const expected = delivery === "timeout" ? "timeout" : "interrupted";
+    assert.equal(transferOf(attempt), expected);
+    assert.equal(activity(book, query(g, book)).rows[0]?.outcome, expected);
+    assert(!successful(book));
+  }
 }
 async function mediaEvidence(env: Setup) {
   const g = await setup(env, "billed-media");
@@ -1351,6 +1467,7 @@ async function mediaEvidence(env: Setup) {
     receipt,
   });
   const empty = await job("empty");
+  await assert.rejects(g.access.mediaDelivered(empty, "empty"));
   assert.equal((await g.gateway.poll(other.token, empty, true, other.host)).state, "denied");
   await assert.rejects(other.access.record(empty, complete("foreign")));
   g.actions.control = () => Promise.resolve(complete("empty"));
@@ -1359,6 +1476,28 @@ async function mediaEvidence(env: Setup) {
   assert.equal(billed.delivery, "interrupted");
   assert(!billed.pending);
   assert.equal((await g.book()).operations.get("empty")?.actual?.provider, 7);
+  await assert.rejects(g.access.mediaDelivered(empty, "empty"));
+
+  await legacyImage(env.root, g);
+  const dropped = await job("dropped");
+  g.actions.control = (_id, _cancel, write) => {
+    write(Uint8Array.of(1));
+    return Promise.resolve(complete("dropped"));
+  };
+  const broken = {
+    ...g.host,
+    emit(frame: Frame) {
+      if (frame.event === "progress") throw new Error("Disconnected");
+    },
+  };
+  assert.equal((await g.gateway.poll(g.token, dropped, false, broken)).state, "interrupted");
+  // First marker attempt against a successful, settled job must check the receipt.
+  const before = await g.book();
+  await assert.rejects(g.access.mediaDelivered(dropped, "incorrect"), /delivery/);
+  assert.equal((await g.book()).seq, before.seq);
+  const recovered = view(await g.make().poll(g.token, dropped, false, g.host));
+  assert.equal(recovered.delivery, "interrupted");
+  assert(!recovered.pending);
 
   const conflict = await job("conflicting");
   g.actions.control = (_id, _cancel, write) => {
@@ -1397,7 +1536,40 @@ async function mediaEvidence(env: Setup) {
   assert.equal((await g.gateway.poll(g.token, revoke, false, g.host)).state, "denied");
   assert.equal(g.frames.filter((f) => f.event === "progress").length, 0);
   assert.equal(g.samples.filter((s) => s.result === "completed").length, 0);
-  assert.equal((await g.book()).operations.get("revoked")?.actual?.provider, 7);
+  const book = await g.book();
+  assert(!successful(book));
+  const history = activity(book, query(g, book));
+  for (const op of ["dropped", "revoked"]) {
+    assert.equal(book.operations.get(op)?.actual?.provider, 7);
+    assert.equal(history.rows.find((r) => r.operation === op)?.outcome, "interrupted");
+  }
+  // Simulate independent acceptance of the original receipt after the failed host.
+  await g.access.mediaDelivered(dropped, "dropped");
+  assert.equal((await g.book()).operations.get("dropped")?.mediaDelivered, true);
+  await assert.rejects(g.access.mediaDelivered(dropped, "changed"));
+
+  const ack = await setup(env, "media-ack");
+  ack.actions.send = g.actions.send;
+  let lookups = 0;
+  ack.actions.control = async (_id, _cancel, write) => {
+    lookups++;
+    write(Uint8Array.of(1));
+    return complete("ack");
+  };
+  const address = target(view(await ack.run("ack", image)));
+  const delivered = ack.access.mediaDelivered;
+  ack.access.mediaDelivered = async (...args) => {
+    await delivered(...args);
+    throw new Error("Lost acknowledgement");
+  };
+  assert.equal((await ack.gateway.poll(ack.token, address, false, ack.host)).state, "lookup");
+  assert.equal(
+    view(await ack.make().poll(ack.token, address, false, ack.host)).delivery,
+    "delivered",
+  );
+  assert.equal(ack.frames.filter((frame) => frame.event === "progress").length, 1);
+  assert.equal(lookups, 1);
+  assert.equal((await ack.book()).operations.get("ack")?.actual?.provider, 7);
 }
 async function controlAbort(env: Setup) {
   const g = await setup(env, "control");

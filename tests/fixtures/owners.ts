@@ -31,6 +31,17 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "workforce.session",
     "workforce.interventions",
     "workforce.finance_refusals",
+    "workforce.inspection",
+    "workforce.management",
+    "workforce.plan_notice",
+    "workforce.suspensions",
+    "helpdesk.ticket",
+    "helpdesk.event",
+    "helpdesk.audit",
+    "helpdesk.mailbox",
+    "helpdesk.inbound",
+    "helpdesk.quarantine",
+    "helpdesk.delivery",
     "workforce.claims",
     "workforce.catalog_scope",
     "workforce.readback",
@@ -51,6 +62,7 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "mail.job",
     "mail.event",
     "mail.review",
+    "mail.review_completion",
     "checkout.merchants",
     "checkout.methods",
     "checkout.routes",
@@ -66,7 +78,7 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     const rows = await db`select to_jsonb(t)::text as item from ${db(table)} t order by 1`;
     digest.update(JSON.stringify([table, rows.map((r) => r.item)]));
   }
-  const schemas = ["pilot", "identity", "workforce", "metering", "checkout", "mail"];
+  const schemas = ["pilot", "identity", "workforce", "metering", "checkout", "mail", "helpdesk"];
   const definitions = await db`select pg_get_functiondef(p.oid) as body, proacl::text as privileges,
     proowner::regrole::text as owner from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname in ${db(schemas)} order by 1`;

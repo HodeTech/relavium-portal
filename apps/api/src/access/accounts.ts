@@ -6,9 +6,11 @@ import {
   type Language,
   mailbox,
 } from "@portal/contracts";
+import { personalMail } from "@portal/contracts/access";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { personal, spending } from "../ledger/desks.ts";
+import { activity } from "../ledger/activity.ts";
+import { history, personalView, spending } from "../ledger/desks.ts";
 import { Denied } from "../ledger/model.ts";
 import { codeAttempts, codeMinutes, portal } from "./auth.ts";
 import {
@@ -22,6 +24,7 @@ import {
   reply,
 } from "./common.ts";
 import { connected, decide, expireDevices } from "./devices.ts";
+import { conversation } from "./support.ts";
 
 const assertion = z.strictObject({
   issuer,
@@ -235,12 +238,13 @@ export async function customer(
     return refuse("session", 401);
   if (input.action === "view") {
     const view = async () => {
-      const usage = services.ledger
-        ? await personal(db, id, z.uuid().parse(member.scope), login.session.id)
+      const account = services.ledger
+        ? await personalView(db, id, z.uuid().parse(member.scope), login.session.id)
         : undefined;
       const links = await db.execute(
         sql`select "providerId" from identity.account where "userId"=${id} and active order by 1`,
       );
+      const usage = account?.usage;
       const { chosen_currency, ...identity } = member;
       const plan = usage?.plan ?? String(member.plan);
       const active = usage?.active ?? true;
@@ -256,7 +260,10 @@ export async function customer(
       return reply(
         accountView.parse({
           ...identity,
-          ...(enabled ? { checkoutEnabled: true, followCountry: !chosen_currency } : {}),
+          success: identity.success || !!account?.success,
+          ...(enabled
+            ? { checkoutEnabled: true, followCountry: !chosen_currency, period: account?.period }
+            : {}),
           usage,
           plan,
           catalogEnabled: services.catalog && showCatalog ? true : undefined,
@@ -277,6 +284,11 @@ export async function customer(
         ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
         : refuse();
     if (input.revision !== member.revision) return refuse("conflict", 409);
+    if (input.action === "notices") {
+      return readMail(db, login.session.id, input.scope);
+    }
+    if (input.action === "support") return conversation(db, input, login.session.id);
+    if (input.action === "activity") return readActivity(db, input, login.session.id, services);
     if (input.action === "devices") return reply(await connected(db, id, input.after));
     if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
     if (input.action === "link") {
@@ -294,6 +306,28 @@ export async function customer(
   return change();
 }
 
+async function readActivity(
+  db: DB,
+  input: Action<"activity">,
+  session: string,
+  services: LocalServices,
+) {
+  if (!services.ledger) return refuse();
+  const { book } = await history(db, input.scope, session);
+  if (book.seq !== input.sequence) return refuse("conflict", 409);
+  try {
+    return reply(activity(book, input));
+  } catch (e) {
+    if (e instanceof Denied && e.message === "stale") return refuse("conflict", 409);
+    if (e instanceof Denied) return refuse();
+    throw e;
+  }
+}
+
+async function readMail(db: DB, session: string, scope: string) {
+  const [row] = await db.execute(sql`select mail.summary(${session},${scope}) as items`);
+  return row?.items ? reply(personalMail.parse({ scope, rows: row.items })) : refuse();
+}
 async function checkoutRequest(
   db: DB,
   headers: Headers,

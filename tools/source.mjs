@@ -108,7 +108,7 @@ export function sourceState(cwd = root, copy = null) {
     runtime,
   };
   assert.equal(git(cwd, "rev-parse", "HEAD").trim(), source, "Commit changed during capture");
-  return { metadata, changes: changes.digest("hex") };
+  return { metadata, paths: files, changes: changes.digest("hex") };
 }
 export function verifySource(before, cwd = root) {
   assert.deepEqual(sourceState(cwd), before, "Build inputs changed during compilation");

@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./browser": "./src/browser.ts",
+    "./support": "./src/support.ts",
     "./staff": "./src/staff.ts",
     "./gateway": "./src/gateway.ts",
     "./catalog": "./src/catalog.ts",

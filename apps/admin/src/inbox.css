@@ -1,0 +1,56 @@
+.workspace .inbox {
+  overflow-wrap: anywhere;
+  & textarea {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    font: inherit;
+    border: 1px solid #576964;
+    border-radius: 0.5rem;
+    padding: 0.7rem;
+    resize: vertical;
+  }
+  & article {
+    margin-block: 1rem;
+    padding-block: 0.8rem;
+    border-top: 1px solid #cddad9;
+  }
+  & article p {
+    white-space: pre-wrap;
+  }
+  & article small {
+    display: block;
+  }
+  & .inbox-queue {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.6rem;
+    margin-block: 1rem;
+    & button {
+      display: grid;
+      gap: 0.3rem;
+      text-align: start;
+      font-weight: 400;
+    }
+  }
+  & .inbox-note {
+    background: #fff3dd;
+    color: #54370b;
+    padding: 1rem;
+    border-left: 3px solid #a65a01;
+  }
+  & .inbox-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 1rem;
+  }
+  & .inbox-cases {
+    display: grid;
+    gap: 0.5rem;
+    margin-block: 0.8rem;
+  }
+  & button[aria-pressed="true"] {
+    background: #12493f;
+    color: white;
+  }
+}

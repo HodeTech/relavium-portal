@@ -68,6 +68,7 @@ function Review() {
     setError,
     busy: false,
     checking: false,
+    recovering: false,
     signout() {
       setUser(null);
       setDone("");

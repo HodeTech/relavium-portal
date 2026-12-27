@@ -199,6 +199,8 @@ function economicKey(c: Event["input"]) {
       return `correct/${c.attempt}/${c.lot}`;
     case "settle":
       return `settle/${c.attempt}`;
+    case "sent":
+      return c.mediaReceipt ? `media/${c.attempt}` : null;
     default:
       return null;
   }
@@ -228,7 +230,27 @@ function priorEffect(b: Book, c: Event["input"], id: string) {
     b.effects.set(key, { intent, id });
   }
 }
-export function apply(b: Book, { input: c, at, id, rules, guards }: Event) {
+function handedOff(b: Book, c: Extract<Event["input"], { type: "sent" }>) {
+  const a = b.attempts.get(c.attempt);
+  requireThat(
+    a?.request.operation === c.operation &&
+      a.request.gateway?.request.format === "image" &&
+      a.settlement?.outcome === "success" &&
+      !a.settlement.delivery &&
+      a.settlement.receipt === c.mediaReceipt,
+    "delivery",
+  );
+  // Do not touch the original settlement, allocation or holds revision.
+  a.mediaDelivered = true;
+  return { mediaDelivered: true };
+}
+function advance(
+  b: Book,
+  c: Event["input"],
+  at: number,
+  rules: Event["rules"],
+  guards: Event["guards"],
+) {
   requireThat((!b.individual || rules) && (!b.guards || guards) && (!guards || rules), "rules");
   b.guards = guards === 2;
   if (c.type === "adopt") requireThat(rules && !b.individual && b.term, "rules");
@@ -236,8 +258,12 @@ export function apply(b: Book, { input: c, at, id, rules, guards }: Event) {
   requireThat(at >= b.at, "clock");
   b.at = at;
   b.seq++;
+}
+export function apply(b: Book, { input: c, at, id, rules, guards }: Event) {
+  advance(b, c, at, rules, guards);
   const duplicate = priorEffect(b, c, id);
   if (duplicate) return duplicate;
+  if (c.type === "sent" && c.mediaReceipt) return handedOff(b, c);
   switch (c.type) {
     case "adopt":
       return { rules };
