@@ -22,14 +22,15 @@ CREATE TABLE helpdesk.event (
  source text NOT NULL CHECK(source IN ('portal','email','staff')),
  kind text NOT NULL CHECK(kind IN ('message','note','status','assign')),
  body text CHECK(length(btrim(body)) BETWEEN 1 AND 1200 AND octet_length(body)<=3600),
- refund boolean NOT NULL DEFAULT false, assignee text REFERENCES workforce.principal,
+ refund boolean NOT NULL DEFAULT false, refund_order uuid, assignee text REFERENCES workforce.principal,
  state text NOT NULL CHECK(state IN ('open','waiting','resolved')),
  message_id uuid NOT NULL, fingerprint bytea NOT NULL,
  created timestamptz NOT NULL DEFAULT clock_timestamp(),
  CHECK((source='staff')=(resource IS NOT NULL)),
  CHECK(source='staff' OR (kind='message' AND NOT refund AND state='open')),
  CHECK((kind IN ('message','note'))=(body IS NOT NULL)),
- CHECK(NOT refund OR kind='message'),
+ CHECK(NOT refund OR kind='message'), CHECK(refund=(refund_order IS NOT NULL)),
+ FOREIGN KEY(scope,refund_order) REFERENCES checkout.orders(scope,id),
  UNIQUE(scope,source,author,message_id), UNIQUE(ticket,version)
 );
 CREATE UNIQUE INDEX public_changes ON helpdesk.event(ticket,public_version)
@@ -60,7 +61,7 @@ CREATE FUNCTION helpdesk.eligible(agent text,target uuid) RETURNS boolean LANGUA
 $$;
 -- Match customer activity: a dispatched attempt that has not subsequently
 -- been voided. A replacement is independent of any void on its predecessor.
-CREATE FUNCTION helpdesk.linked(target uuid,order_id uuid,operation text,refund boolean)
+CREATE FUNCTION helpdesk.linked(target uuid,order_id uuid,operation text,refund boolean,existing boolean DEFAULT false)
  RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT CASE
   WHEN order_id IS NOT NULL THEN operation IS NULL AND EXISTS(
@@ -72,19 +73,31 @@ CREATE FUNCTION helpdesk.linked(target uuid,order_id uuid,operation text,refund 
    SELECT FROM metering.journal j WHERE j.scope=target
    AND j.body::jsonb#>>'{input,type}'='dispatch' AND j.body::jsonb#>>'{input,operation}'=operation
    AND j.result::jsonb->>'status'='unknown'
-   AND NOT EXISTS(SELECT FROM metering.journal v WHERE v.scope=target AND v.sequence>j.sequence
+   AND (existing OR NOT EXISTS(SELECT FROM metering.journal v WHERE v.scope=target AND v.sequence>j.sequence
     AND v.body::jsonb#>>'{input,attempt}'=j.body::jsonb#>>'{input,attempt}'
-    AND v.result::jsonb->>'status'='void')) END
+    AND v.result::jsonb->>'status'='void'))) END
 $$;
 
 -- Called after authentication and the member lock. Only the separate
 -- verified inbound adapter can append an email without a browser version.
+CREATE FUNCTION helpdesk.options(target uuid,desk uuid,person text,ref uuid)
+ RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+ SELECT o.id FROM helpdesk.ticket t JOIN checkout.orders o ON o.scope=t.scope
+ WHERE t.id=ref AND t.scope=target AND desk IS NOT NULL
+   AND o.state='paid' AND o.quote#>>'{item,kind}'='subscription'
+   AND (t.payment=o.id OR (t.payment IS NULL AND EXISTS(
+       SELECT FROM workforce.principal p WHERE p.id=person AND p.active AND (p.owner OR EXISTS(
+        SELECT FROM workforce.assignment a JOIN workforce.role g ON a.role=g.id
+        WHERE a.staff=person AND a.resource=desk AND g.permissions ? 'payment.read')))))
+ ORDER BY o.sequence DESC
+$$;
 CREATE FUNCTION helpdesk.append(target uuid,person text,channel text,item jsonb)
  RETURNS uuid LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
  task jsonb:=item->'task'; op text:=task->>'kind'; msg uuid:=(item->>'messageId')::uuid;
  staff boolean:=channel='staff'; desk uuid:=(item->>'resource')::uuid;
  ref uuid:=(task->>'ticket')::uuid; pay uuid:=(task->>'payment')::uuid; activity text:=task->>'usage';
+ chosen uuid:=(task->>'order')::uuid;
  link boolean:=coalesce((task->>'refund')::boolean,false);
  intent bytea:=sha256(convert_to((item-'revision')::text,'UTF8'));
  previous helpdesk.event%ROWTYPE; next_state text:='open'; agent text;
@@ -112,7 +125,12 @@ BEGIN
     RETURNING id INTO ref;
  ELSE
    SELECT t.payment,t.usage INTO pay,activity FROM helpdesk.ticket t WHERE t.scope=target AND t.id=ref;
-   IF NOT FOUND OR NOT helpdesk.linked(target,pay,activity,link) THEN RETURN NULL; END IF;
+   IF NOT FOUND OR NOT helpdesk.linked(target,pay,activity,false,true) THEN RETURN NULL; END IF;
+   IF link THEN
+     chosen:=coalesce(chosen,pay);
+     IF chosen IS NULL OR NOT EXISTS(SELECT FROM helpdesk.options(target,desk,person,ref) x WHERE x=chosen)
+       THEN RETURN NULL; END IF;
+   ELSIF chosen IS NOT NULL THEN RETURN NULL; END IF;
    SELECT * INTO previous FROM helpdesk.event e WHERE e.ticket=ref ORDER BY version DESC LIMIT 1;
    IF NOT FOUND OR (channel<>'email' AND (task->>'expected')::bigint IS DISTINCT FROM
         (CASE WHEN staff THEN previous.version ELSE previous.public_version END))
@@ -130,11 +148,11 @@ BEGIN
    END IF;
  END IF;
  INSERT INTO helpdesk.event(scope,ticket,version,public_version,author,resource,source,kind,body,
-   refund,assignee,state,message_id,fingerprint)
+   refund,refund_order,assignee,state,message_id,fingerprint)
  VALUES(target,ref,coalesce(previous.version,0)+1,
    coalesce(previous.public_version,0)+CASE WHEN op IN ('assign','note') THEN 0 ELSE 1 END,
    person,desk,channel,CASE WHEN op IN ('open','reply') THEN 'message' ELSE op END,task->>'body',
-   link,agent,next_state,msg,intent);
+   link,chosen,agent,next_state,msg,intent);
  RETURN ref;
 END
 $$;
@@ -158,7 +176,10 @@ CREATE FUNCTION helpdesk.recent(target uuid) RETURNS jsonb LANGUAGE sql STABLE
  SELECT jsonb_build_object('payment',coalesce((SELECT jsonb_agg(p ORDER BY p.at DESC,p.reference) FROM payments p),'[]'),
    'usage',coalesce((SELECT jsonb_agg(a ORDER BY a.at DESC,a.reference) FROM activity a),'[]'))
 $$;
-CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb)
+-- Installed before the mail adapter. A missing adapter cannot imply delivery.
+CREATE FUNCTION helpdesk.delivery_state(n integer) RETURNS text LANGUAGE sql STABLE
+ SET search_path=pg_catalog,pg_temp AS $$ SELECT 'blocked'::text $$;
+CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb,person text)
  RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  WITH summaries AS (
   SELECT t.id,last_event.seq,jsonb_build_object(
@@ -175,8 +196,9 @@ CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb)
  ), history AS (
   SELECT CASE WHEN desk IS NULL THEN e.public_version ELSE e.version END AS ordinal,
    jsonb_build_object('ordinal',CASE WHEN desk IS NULL THEN e.public_version ELSE e.version END,'at',floor(extract(epoch FROM e.created)*1000)::bigint,
-    'source',e.source,'body',e.body,'refund',e.refund)
+    'source',e.source,'body',e.body,'refund',e.refund,'order',e.refund_order)
     || CASE WHEN desk IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('note',e.kind='note',
+     'mail',CASE WHEN e.source='staff' AND e.kind='message' THEN helpdesk.delivery_state(e.seq) END,
      'author',CASE WHEN e.source='staff' THEN e.author END) END AS line
   FROM helpdesk.event e WHERE e.scope=target AND e.ticket=ref
    AND (e.kind='message' OR (desk IS NOT NULL AND e.kind='note'))
@@ -184,6 +206,7 @@ CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb)
   ORDER BY e.version DESC LIMIT 21
  ), lines AS (SELECT * FROM history ORDER BY ordinal DESC LIMIT 20)
  SELECT jsonb_build_object(
+  'snapshot',encode(sha256(convert_to(target::text||coalesce((SELECT max(seq)::text FROM summaries),'0'),'UTF8')),'hex'),
   'tickets',coalesce((SELECT jsonb_agg(summary ORDER BY seq DESC)
     FROM (SELECT * FROM page ORDER BY seq DESC LIMIT 10) p),'[]'),
   'more',(SELECT count(*)>10 FROM page),
@@ -193,10 +216,32 @@ CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb)
   || CASE WHEN desk IS NULL AND task ? 'pick' THEN jsonb_build_object('recent',helpdesk.recent(target))
           ELSE '{}'::jsonb END
   || CASE WHEN desk IS NULL THEN jsonb_build_object('scope',target)
-   ELSE jsonb_build_object('resource',desk,'agents',(SELECT jsonb_agg(p.id ORDER BY p.id)
+   ELSE jsonb_build_object('resource',desk,'orders',ARRAY(SELECT helpdesk.options(target,desk,person,ref)),'agents',(SELECT jsonb_agg(p.id ORDER BY p.id)
      FROM workforce.principal p WHERE helpdesk.eligible(p.id,desk))) END
 $$;
 
+CREATE INDEX staff_retry ON helpdesk.audit(actor,message_id,id) WHERE source='staff';
+CREATE FUNCTION helpdesk.used(person text,msg uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+ SET search_path=pg_catalog,pg_temp AS $$
+  SELECT EXISTS(SELECT FROM helpdesk.audit WHERE source='staff' AND actor=person AND message_id=msg)
+$$;
+CREATE FUNCTION helpdesk.queue(sid text) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER
+ SET search_path=pg_catalog,pg_temp AS $$
+  WITH visible AS (
+   SELECT r.id,r.scope,s."userId" AS agent FROM workforce.session s CROSS JOIN workforce.resource r
+    JOIN identity.member m ON m.scope=r.scope AND m.active
+   WHERE s.id=sid AND s."expiresAt">clock_timestamp() AND helpdesk.eligible(s."userId",r.id)
+  ), summary AS (
+   SELECT v.id,count(*) FILTER(WHERE e.state='open') AS open,count(*) FILTER(WHERE e.state='waiting') AS waiting,
+    count(*) FILTER(WHERE e.assignee=v.agent AND e.state<>'resolved') AS assigned,
+    coalesce(floor(extract(epoch FROM max(e.created))*1000)::bigint,0) AS updated
+   FROM visible v LEFT JOIN helpdesk.ticket t ON v.scope=t.scope
+   LEFT JOIN LATERAL (SELECT state,assignee,created FROM helpdesk.event WHERE ticket=t.id
+     ORDER BY version DESC LIMIT 1) e ON true GROUP BY v.id
+  )
+  SELECT coalesce(jsonb_agg(jsonb_build_object('resource',id,'open',open,'waiting',waiting,
+    'assigned',assigned,'updated',updated) ORDER BY updated DESC,id),'[]') FROM summary
+$$;
 CREATE FUNCTION helpdesk.act(item jsonb,sid text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
  SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
@@ -204,7 +249,7 @@ DECLARE
  target uuid; person text; desk uuid; why text; policy integer; allowed boolean; deadline timestamptz;
  task jsonb:=item->'task'; op text:=task->>'kind'; msg uuid:=(item->>'messageId')::uuid;
  ref uuid:=(task->>'ticket')::uuid; result text:='denied'; old_version integer; new_version integer;
- intent bytea:=sha256(convert_to((item-'revision')::text,'UTF8')); seen helpdesk.audit%ROWTYPE;
+ intent bytea:=sha256(convert_to((item-'revision')::text,'UTF8')); seen helpdesk.audit%ROWTYPE; answer jsonb;
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' OR msg IS NULL OR op IS NULL
     OR item->>'action' IS DISTINCT FROM (CASE WHEN staff THEN 'inbox' ELSE 'support' END)
@@ -212,7 +257,14 @@ BEGIN
  IF staff THEN
    desk:=(item->>'resource')::uuid;
    why:=item->>'reason';
-   SELECT revision INTO policy FROM workforce.policy FOR SHARE;
+   SELECT revision INTO policy FROM workforce.policy FOR UPDATE;
+   IF workforce.finance_recorded(item->>'actor',msg) OR EXISTS(
+     SELECT FROM workforce.audit WHERE actor=item->>'actor' AND operation=msg
+     UNION ALL SELECT FROM workforce.reviews WHERE actor=item->>'actor' AND operation=msg
+     UNION ALL SELECT FROM workforce.interventions WHERE actor=item->>'actor' AND decision=msg
+     UNION ALL SELECT FROM workforce.management WHERE actor=item->>'actor' AND decision=msg
+     UNION ALL SELECT FROM workforce.finance_refusals WHERE actor=item->>'actor' AND operation=msg)
+   THEN RETURN '{"error":"conflict"}'; END IF;
    SELECT p.id,r.scope,s."expiresAt" INTO person,target,deadline FROM workforce.session s
     JOIN workforce.principal p ON p.id=s."userId" JOIN workforce.resource r ON r.id=desk
     WHERE s.id=sid AND p.id=item->>'actor' AND p.active FOR SHARE OF s;
@@ -234,7 +286,7 @@ BEGIN
  ELSE RETURN NULL;
  END IF;
  IF allowed AND deadline>clock_timestamp() THEN
-   SELECT * INTO seen FROM helpdesk.audit a WHERE a.scope=target AND a.actor=person
+   SELECT * INTO seen FROM helpdesk.audit a WHERE (staff OR a.scope=target) AND a.actor=person
     AND a.source=channel AND a.message_id=msg ORDER BY a.id LIMIT 1;
    IF (item->>'revision')::bigint IS DISTINCT FROM policy
       OR (FOUND AND (seen.fingerprint<>intent OR seen.outcome<>'allowed'))
@@ -253,6 +305,11 @@ BEGIN
      END IF;
    END IF;
  END IF;
+ IF result='allowed' THEN
+   answer:=helpdesk.page(target,desk,ref,task,person);
+   IF op='read' AND coalesce((task->>'offset')::integer,0)>0 AND
+      (task->>'snapshot') IS DISTINCT FROM (answer->>'snapshot') THEN result:='conflict'; END IF;
+ END IF;
  -- No conversation text, addresses or authentication evidence in the audit.
  INSERT INTO helpdesk.audit(actor,scope,resource,reason,source,kind,message_id,fingerprint,ticket,
     outcome,revision,prior_version,version)
@@ -260,11 +317,12 @@ BEGIN
     CASE WHEN result='allowed' THEN ref END,result,policy,old_version,new_version);
  IF result='denied' THEN RETURN NULL; END IF;
  IF result='conflict' THEN RETURN '{"error":"conflict"}'; END IF;
- RETURN helpdesk.page(target,desk,ref,task);
+ RETURN answer;
 END
 $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA helpdesk FROM PUBLIC;
 GRANT USAGE ON SCHEMA helpdesk TO p_staff,p_identity;
 GRANT EXECUTE ON FUNCTION helpdesk.act(jsonb,text) TO p_staff,p_identity;
+GRANT EXECUTE ON FUNCTION helpdesk.used(text,uuid),helpdesk.queue(text) TO p_staff;
 END
 $migration$;

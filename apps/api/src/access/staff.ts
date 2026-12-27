@@ -1,3 +1,4 @@
+import type { StaffAction } from "@portal/contracts/staff";
 import {
   capability,
   type Finance,
@@ -151,6 +152,18 @@ async function authorize(
     return assign();
   }
 }
+async function staffInquiry(
+  db: DB,
+  input: Extract<StaffAction, { action: "inbox" | "timeline" }>,
+  session: string,
+  actor: string,
+  revision: number,
+) {
+  if (input.actor !== actor || input.revision !== revision) return refuse("conflict", 409);
+  return input.action === "inbox"
+    ? conversation(db, input, session)
+    : timelineView(db, input, session);
+}
 export async function staff(
   db: DB,
   auth: Auth,
@@ -175,9 +188,7 @@ export async function staff(
   if (!login)
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
-  const lock = ["view", "timeline", "inbox"].includes(input.action)
-    ? sql`for share`
-    : sql`for update`;
+  const lock = ["view", "timeline"].includes(input.action) ? sql`for share` : sql`for update`;
   const [policy] = await db.execute(sql`select revision from workforce.policy ${lock}`);
   const revision = z.int().parse(policy?.revision);
   const [person] =
@@ -185,22 +196,21 @@ export async function staff(
  where p.id=${actor} and s.id=${login.session.id} and p.active and s."expiresAt">clock_timestamp() for share of s`);
   if (!person) return refuse("session", 401);
   const owner = person.owner === true;
-  if (input.action === "inbox" || input.action === "timeline") {
-    if (input.actor !== actor || input.revision !== revision) return refuse("conflict", 409);
-    return input.action === "inbox"
-      ? conversation(db, input, login.session.id)
-      : timelineView(db, input, login.session.id);
-  }
+  if (input.action === "inbox" || input.action === "timeline")
+    return staffInquiry(db, input, login.session.id, actor, revision);
   if (input.action === "view") {
     const view = async () => {
       const [available] = await db.execute(
-        sql`select to_regprocedure('workforce.accounts(text)') is not null as ready`,
+        sql`select to_regprocedure('workforce.accounts(text)') is not null as ready,to_regprocedure('helpdesk.queue(text)') is not null as support`,
       );
       const accounts = available?.ready
         ? (await db.execute(sql`select workforce.accounts(${login.session.id}) as id`)).map(
             (row) => row.id,
           )
         : undefined;
+      const [pending] = available?.support
+        ? await db.execute(sql`select helpdesk.queue(${login.session.id}) as tasks`)
+        : [];
       const list = await resources(db, actor, owner);
       const [plans] = services.catalogDesk
         ? await db.execute(sql`select c.resource from workforce.catalog_scope c
@@ -211,6 +221,7 @@ export async function staff(
         staffView.parse({
           actor,
           accounts,
+          queue: pending?.tasks,
           planResource: plans?.resource,
           finance: services.finance
             ? list.map((x) => String(x.id)).filter((id) => services.financialResource?.(id) ?? true)
@@ -334,8 +345,12 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
     const op = operation(input);
     // The P04 authorization rehearsal also runs before expansion 018.
     const [schema] = await db.execute(
-      sql`select to_regclass('workforce.finance_refusals') is not null as expanded, to_regclass('workforce.management') is not null as operations`,
+      sql`select to_regclass('workforce.finance_refusals') is not null as expanded, to_regclass('workforce.management') is not null as operations,to_regprocedure('helpdesk.used(text,uuid)') is not null as support`,
     );
+    if (schema?.support) {
+      const [mail] = await db.execute(sql`select helpdesk.used(${actor},${op}) as used`);
+      if (mail?.used) return refuse("conflict", 409);
+    }
     if (finance && !schema?.expanded) return refuse();
     const [used] = !schema?.expanded
       ? []

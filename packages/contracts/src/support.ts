@@ -25,7 +25,9 @@ export const supportBody = z
       new TextEncoder().encode(s).length <= 3600,
   );
 const target = { ticket: id, expected: positive };
+const snapshot = z.string().regex(/^[0-9a-f]{64}$/);
 const read = o({
+  snapshot: snapshot.optional(),
   kind: z.literal("read"),
   ticket: id.optional(),
   offset: z.int().nonnegative().max(2147483647).optional(),
@@ -58,7 +60,7 @@ export const inboxAction = o({
   ...fields,
   task: z.discriminatedUnion("kind", [
     read,
-    o({ ...reply, refund: z.boolean() }),
+    o({ ...reply, refund: z.boolean(), order: id.optional() }).refine((x) => !x.order || x.refund),
     o({ kind: z.literal("note"), ...target, body: supportBody }),
     o({ kind: z.literal("assign"), ...target, assignee: actor.nullable() }),
     o({ kind: z.literal("status"), ...target, state }),
@@ -79,12 +81,19 @@ const line = {
   source: z.enum(["portal", "email", "staff"]),
   body: supportBody,
   refund: z.boolean(),
+  order: id.nullable(),
 };
 const message = o(line);
-const internal = o({ ...line, note: z.boolean(), author: z.string().nullable() });
+const internal = o({
+  ...line,
+  mail: z.enum(["captured", "pending", "blocked"]).nullable(),
+  note: z.boolean(),
+  author: z.string().nullable(),
+});
 const ticket = o(summary);
 const review = o({ ...summary, assignee: actor.nullable() });
 export const supportReply = o({
+  snapshot,
   scope: id,
   tickets: z.array(ticket).max(10),
   recent: o({
@@ -97,6 +106,8 @@ export const supportReply = o({
   before: positive.nullable(),
 });
 export const inboxReply = o({
+  snapshot,
+  orders: z.array(id),
   resource: id,
   tickets: z.array(review).max(10),
   more: z.boolean(),

@@ -18,6 +18,21 @@
   & article p {
     white-space: pre-wrap;
   }
+  & article small {
+    display: block;
+  }
+  & .inbox-queue {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.6rem;
+    margin-block: 1rem;
+    & button {
+      display: grid;
+      gap: 0.3rem;
+      text-align: start;
+      font-weight: 400;
+    }
+  }
   & .inbox-note {
     background: #fff3dd;
     color: #54370b;

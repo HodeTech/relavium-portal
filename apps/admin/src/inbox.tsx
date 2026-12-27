@@ -16,11 +16,13 @@ type Props = Readonly<{
   busy: boolean;
   tr: boolean;
   why: InboxAction["reason"] | undefined;
-  refresh: (input: StaffAction, message: string, read: boolean) => Promise<unknown>;
+  refresh: (input?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
 }>;
 type Ticket = InboxReply["tickets"][number];
 type Task = InboxAction["task"];
 type Send = (task: Task) => void;
+type Draft = { reply: string; note: string; order: string };
+const blank: Draft = { reply: "", note: "", order: "" };
 const stateLabels = {
   open: ["Open", "Açık"],
   waiting: ["Waiting for customer", "Müşteri yanıtı bekleniyor"],
@@ -54,6 +56,8 @@ type ThreadProps = Readonly<{
   busy: boolean;
   view: InboxReply;
   send: Send;
+  draft: Draft;
+  edit: (draft: Draft) => void;
 }>;
 function Handling({ ticket, view, busy, tr, send }: ThreadProps) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
@@ -119,9 +123,10 @@ function Handling({ ticket, view, busy, tr, send }: ThreadProps) {
     </div>
   );
 }
-function Compose({ ticket, busy, tr, send }: ThreadProps) {
+function Compose({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
   const target = { ticket: ticket.id, expected: ticket.version };
+  const order = view.orders.includes(draft.order) ? draft.order : "";
   return (
     <>
       <p id="inbox-guidance">
@@ -133,12 +138,12 @@ function Compose({ ticket, busy, tr, send }: ThreadProps) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const data = new FormData(e.currentTarget);
           send({
             ...target,
             kind: "reply",
-            body: String(data.get("reply")),
-            refund: data.has("refund"),
+            body: draft.reply,
+            refund: !!order,
+            ...(!ticket.payment && order ? { order } : {}),
           });
         }}
       >
@@ -147,16 +152,45 @@ function Compose({ ticket, busy, tr, send }: ThreadProps) {
           <textarea
             aria-describedby="inbox-guidance"
             name="reply"
+            value={draft.reply}
+            onChange={(e) => edit({ ...draft, reply: e.target.value })}
             rows={3}
             disabled={busy}
             maxLength={1200}
             required
           />
         </label>
-        {ticket.payment && (
+        {ticket.payment && view.orders.includes(ticket.payment) && (
           <label className="permission">
-            <input type="checkbox" name="refund" disabled={busy} />
+            <input
+              type="checkbox"
+              name="refund"
+              disabled={busy}
+              checked={order === ticket.payment}
+              onChange={(e) =>
+                edit({ ...draft, order: e.target.checked ? (ticket.payment ?? "") : "" })
+              }
+            />
             {t("Include refund link", "İade bağlantısı ekle")}
+          </label>
+        )}
+        {!ticket.payment && view.orders.length > 0 && (
+          <label>
+            {t(
+              "Refund link for subscription order (optional)",
+              "Abonelik siparişi için iade bağlantısı (isteğe bağlı)",
+            )}
+            <select
+              name="order"
+              disabled={busy}
+              value={order}
+              onChange={(e) => edit({ ...draft, order: e.target.value })}
+            >
+              <option value="">{t("No refund link", "İade bağlantısı yok")}</option>
+              {view.orders.map((id) => (
+                <option key={id}>{id}</option>
+              ))}
+            </select>
           </label>
         )}
         <button type="submit" disabled={busy}>
@@ -170,7 +204,7 @@ function Compose({ ticket, busy, tr, send }: ThreadProps) {
           send({
             ...target,
             kind: "note",
-            body: String(new FormData(e.currentTarget).get("note")),
+            body: draft.note,
           });
         }}
       >
@@ -179,6 +213,8 @@ function Compose({ ticket, busy, tr, send }: ThreadProps) {
           <textarea
             aria-describedby="inbox-guidance"
             name="note"
+            value={draft.note}
+            onChange={(e) => edit({ ...draft, note: e.target.value })}
             rows={3}
             disabled={busy}
             maxLength={1200}
@@ -203,6 +239,11 @@ function Thread(props: ThreadProps) {
     staff: t("Staff", "Personel"),
     email: t("Customer · email", "Müşteri · e-posta"),
     portal: t("Customer · portal", "Müşteri · portal"),
+  };
+  const delivery = {
+    pending: t("Email pending", "E-posta beklemede"),
+    captured: t("Email captured locally", "E-posta yerel olarak kaydedildi"),
+    blocked: t("Email blocked", "E-posta engellendi"),
   };
   return (
     <div className="inbox-thread">
@@ -245,25 +286,101 @@ function Thread(props: ThreadProps) {
           <strong>{m.note ? t("Internal note", "İç not") : labels[m.source]}</strong> {m.author} ·{" "}
           <small>{date(m.at, tr)}</small>
           <p dir="auto">{m.body}</p>
-          {m.refund && <small>{t("Refund link included", "İade bağlantısı eklendi")}</small>}
+          {m.refund && (
+            <small>
+              {t("Refund link included", "İade bağlantısı eklendi")} · {m.order}
+            </small>
+          )}
+          {m.mail && <small>{delivery[m.mail]}</small>}
         </article>
       ))}
-      <Compose key={`actions-${ticket.version}`} {...props} />
+      <Compose {...props} />
     </div>
   );
 }
+function Tickets({
+  view,
+  offset,
+  locked,
+  tr,
+  send,
+}: Readonly<{ view: InboxReply; offset: number; locked: boolean; tr: boolean; send: Send }>) {
+  const t = (en: string, turkish: string) => localize(tr, en, turkish);
+  return (
+    <div className="inbox-cases">
+      {!view.tickets.length && <p>{t("No requests.", "Talep yok.")}</p>}
+      {view.tickets.map((ticket) => (
+        <button
+          type="button"
+          key={ticket.id}
+          disabled={locked}
+          aria-pressed={ticket.id === view.selected?.id}
+          onClick={() => send({ kind: "read", ticket: ticket.id })}
+        >
+          {label(ticket, tr)} · {ticket.assignee ?? t("Unassigned", "Atanmamış")} ·{" "}
+          {date(ticket.updated, tr)}
+        </button>
+      ))}
+      <div className="actions">
+        {offset > 0 && (
+          <button
+            type="button"
+            disabled={locked}
+            onClick={() => send({ kind: "read", offset: offset - 10 })}
+          >
+            {t("Newer requests", "Daha yeni talepler")}
+          </button>
+        )}
+        {view.more && (
+          <button
+            type="button"
+            disabled={locked}
+            onClick={() => send({ kind: "read", offset: offset + 10 })}
+          >
+            {t("Older requests", "Daha eski talepler")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+function checkedResult(result: unknown, input: InboxAction) {
+  const data = inboxReply.safeParse(result).data;
+  if (!data || data.resource !== input.resource) return;
+  const { task } = input;
+  if (task.ticket && task.ticket !== data.selected?.id) return;
+  if (task.kind === "read" && task.snapshot && task.snapshot !== data.snapshot) return;
+  return data;
+}
 function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: string }) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
-  const [view, setView] = useState<InboxReply>();
-  const [offset, setOffset] = useState(0);
+  // A successful staff refresh invalidates this conversation, even when
+  // actor and policy revision stay the same. Never display a past result.
+  const [readback, setReadback] = useState<{
+    owner: StaffView;
+    data: InboxReply;
+    offset: number;
+    saved: boolean;
+  }>();
+  const current = readback?.owner === user ? readback : undefined;
+  const view = current?.data;
+  const offset = current?.offset ?? 0;
+  const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
   const [retry, setRetry] = useState<InboxAction>();
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
   const locked = busy || !!retry;
+  function edit(ticket: string, update: Partial<Draft>) {
+    setDrafts((previous) => {
+      const copy = new Map(previous);
+      const next = { ...(previous.get(ticket) ?? blank), ...update };
+      if (next.note || next.reply || next.order) copy.set(ticket, next);
+      else copy.delete(ticket);
+      return copy;
+    });
+  }
   async function invoke(input: InboxAction) {
     if (busy || !why) return;
     setError("");
-    setSaved(false);
     const parsed = inboxAction.safeParse(input);
     if (!parsed.success) {
       setError(
@@ -275,11 +392,11 @@ function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: st
       return;
     }
     const result = await refresh(parsed.data, "", false);
-    const data = inboxReply.safeParse(result).data;
+    const data = checkedResult(result, input);
     const task = input.task;
     setRetry(undefined);
-    if (!data || data.resource !== resource || (task.ticket && task.ticket !== data.selected?.id)) {
-      setView(undefined);
+    if (!data) {
+      setReadback(undefined);
       const reason = workspaceError.safeParse(result).data?.error;
       if (task.kind !== "read" && (!reason || reason === "unavailable")) {
         setRetry(input);
@@ -298,12 +415,28 @@ function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: st
         );
       return;
     }
-    setView(data);
-    setOffset(task.kind === "read" ? (task.offset ?? 0) : 0);
-    setSaved(task.kind !== "read");
+    // A private note, status or assignment must not discard a public
+    // draft or carry its contents into the other form.
+    if (task.kind === "reply") edit(task.ticket, { reply: "", order: "" });
+    if (task.kind === "note") edit(task.ticket, { note: "" });
+    if (data.selected) {
+      const order = drafts.get(data.selected.id)?.order;
+      if (order && !data.orders.includes(order)) edit(data.selected.id, { order: "" });
+    }
+    setReadback({
+      owner: user,
+      data,
+      offset: task.kind === "read" ? (task.offset ?? 0) : 0,
+      saved: task.kind !== "read",
+    });
   }
   function send(task: Task) {
     if (!why || locked) return;
+    if (task.kind === "read") {
+      const page = task.ticket ? offset : (task.offset ?? 0);
+      if (page > 0 && !view) return;
+      task = { ...task, offset: page, ...(page > 0 && view ? { snapshot: view.snapshot } : {}) };
+    }
     void invoke({
       action: "inbox",
       resource,
@@ -311,7 +444,7 @@ function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: st
       actor: user.actor,
       revision: user.revision,
       messageId: crypto.randomUUID(),
-      task: task.kind === "read" && task.ticket ? { ...task, offset } : task,
+      task,
     });
   }
   return (
@@ -325,50 +458,20 @@ function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: st
           {t("Check inbox action", "Destek işlemini kontrol et")}
         </button>
       )}
-      {saved && <p role="status">{t("Request updated.", "Talep güncellendi.")}</p>}
-      {view && (
-        <div className="inbox-cases">
-          {!view.tickets.length && <p>{t("No requests.", "Talep yok.")}</p>}
-          {view.tickets.map((ticket) => (
-            <button
-              type="button"
-              key={ticket.id}
-              disabled={locked}
-              aria-pressed={ticket.id === view.selected?.id}
-              onClick={() => send({ kind: "read", ticket: ticket.id })}
-            >
-              {label(ticket, tr)} · {ticket.assignee ?? t("Unassigned", "Atanmamış")} ·{" "}
-              {date(ticket.updated, tr)}
-            </button>
-          ))}
-          <div className="actions">
-            {offset > 0 && (
-              <button
-                type="button"
-                disabled={locked}
-                onClick={() => send({ kind: "read", offset: offset - 10 })}
-              >
-                {t("Newer requests", "Daha yeni talepler")}
-              </button>
-            )}
-            {view.more && (
-              <button
-                type="button"
-                disabled={locked}
-                onClick={() => send({ kind: "read", offset: offset + 10 })}
-              >
-                {t("Older requests", "Daha eski talepler")}
-              </button>
-            )}
-          </div>
-        </div>
+      {current?.saved && !error && !busy && (
+        <p role="status">{t("Request updated.", "Talep güncellendi.")}</p>
       )}
+      {view && <Tickets view={view} offset={offset} locked={locked} tr={tr} send={send} />}
       {view?.selected && (
         <Thread
           key={view.selected.id}
           view={view}
           ticket={view.selected}
           send={send}
+          draft={drafts.get(view.selected.id) ?? blank}
+          edit={(draft) => {
+            if (view.selected) edit(view.selected.id, draft);
+          }}
           tr={tr}
           busy={locked}
         />
@@ -379,15 +482,57 @@ function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: st
 export function Inbox(props: Props) {
   const { user, busy, tr, why } = props;
   const [selection, setSelection] = useState("");
+  const [limit, setLimit] = useState(8);
   const accounts = new Set(user.accounts);
-  const candidates = user.resources.filter(
+  const allowed = user.resources.filter(
     (r) => accounts.has(r.id) && r.permissions.includes("support"),
   );
+  const labels = new Map(allowed.map((row) => [row.id, row.label]));
+  const queue = (user.queue ?? []).filter((item) => labels.has(item.resource));
+  const active = new Set(queue.map((item) => item.resource));
+  const candidates = allowed.filter((row) => active.has(row.id));
   if (!candidates.length) return null;
   const row = candidates.find((r) => r.id === selection);
+  const pending = queue.filter((item) => item.open > 0 || item.waiting > 0);
+  const t = (en: string, turkish: string) => localize(tr, en, turkish);
   return (
     <section className="inbox">
       <h2>{localize(tr, "Support inbox", "Destek kutusu")}</h2>
+      <p>
+        {t(
+          "Unresolved requests at last refresh, newest first.",
+          "Son yenilemede açık kalan talepler, en yeniden en eskiye.",
+        )}
+      </p>
+      <button type="button" disabled={busy} onClick={() => void props.refresh()}>
+        {t("Refresh queue", "Sırayı yenile")}
+      </button>
+      <div className="inbox-queue">
+        {pending.length === 0 && <p>{t("No pending requests.", "Bekleyen talep yok.")}</p>}
+        {pending.slice(0, limit).map((item) => (
+          <button
+            type="button"
+            key={item.resource}
+            disabled={busy || !why}
+            aria-pressed={item.resource === row?.id}
+            onClick={() => setSelection(item.resource)}
+          >
+            <strong>{labels.get(item.resource)}</strong>
+            <span>
+              {t("Open", "Açık")} · {item.open} / {t("Waiting", "Bekleyen")} · {item.waiting}
+            </span>
+            <span>
+              {t("Assigned to me", "Bana atanan")} · {item.assigned}
+            </span>
+            <small>{date(item.updated, tr)}</small>
+          </button>
+        ))}
+      </div>
+      {limit < pending.length && (
+        <button type="button" disabled={busy} onClick={() => setLimit((n) => n + 8)}>
+          {t("More pending accounts", "Diğer bekleyen hesaplar")}
+        </button>
+      )}
       <label>
         {localize(tr, "Support account", "Destek hesabı")}
         <select
@@ -409,7 +554,13 @@ export function Inbox(props: Props) {
           {localize(tr, "Select a reason above first.", "Önce yukarıdan bir gerekçe seçin.")}
         </small>
       )}
-      {row && <Desk {...props} key={row.id} resource={row.id} />}
+      {row && (
+        <Desk
+          {...props}
+          key={[row.id, user.actor, user.revision, why].join("/")}
+          resource={row.id}
+        />
+      )}
       {row && (row.permissions.includes("payment.read") || row.permissions.includes("report")) && (
         <Operations key={`ops-${row.id}`} only={row.id} {...props} />
       )}

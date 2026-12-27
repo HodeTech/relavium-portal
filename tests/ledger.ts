@@ -31,6 +31,7 @@ import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
 import { managementSuite } from "./management.ts";
 import { examples } from "./money.ts";
+import { resumeSupport } from "./resume-support.ts";
 import { returnsSuite } from "./returns.ts";
 import { subscriptions } from "./subscriptions.ts";
 import { supportSuite } from "./support.ts";
@@ -770,8 +771,7 @@ try {
     await staffReview();
     await restoredCheckout({ root, connect });
     await afterMailRestore({ root, connect });
-    assert.equal((await root`select from helpdesk.mailbox where principal='helpuser'`).length, 0);
-    assert((await root`select from helpdesk.event where author='helpuser'`).length > 0);
+    await resumeSupport({ root, connect });
   }
   console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");
 } finally {

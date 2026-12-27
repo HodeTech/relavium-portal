@@ -50,6 +50,33 @@ async function rejects(root: Setup["root"], inbox: Sink, box: Channel) {
   }
 }
 
+// Seed the same public staff mutation as the authenticated inbox tests,
+// under the member lock. No staff session is available to the mail login.
+export async function queueReply(
+  root: Setup["root"],
+  scope: string,
+  resource: string,
+  agent: string,
+  ticket: string,
+  expected: number,
+) {
+  const messageId = uuid();
+  const item = {
+    resource,
+    messageId,
+    task: { kind: "reply", ticket, body: "Örnek yanıt", refund: false, expected },
+  };
+  await root.begin(async (tx) => {
+    await tx`select from workforce.policy for share`;
+    await tx`select from identity.member where scope=${scope} for update`;
+    await tx`select helpdesk.append(${scope},${agent},'staff',${tx.json(item)}::jsonb)`;
+  });
+  const [row] = await root`select token from helpdesk.delivery join helpdesk.event using(seq)
+     where message_id=${messageId}`;
+  assert(row);
+  return String(row.token);
+}
+
 async function freeCustomer(setup: Setup, inbox: Sink, other: Channel, agent: string) {
   const { root } = setup;
   const principal = "mailfree";
@@ -65,25 +92,8 @@ async function freeCustomer(setup: Setup, inbox: Sink, other: Channel, agent: st
     values(${scope},'Inbox exercise') returning id`;
   assert(desk);
   await root`update identity.member set language='tr' where scope=${scope}`;
-  // Seed the same public staff mutation as the authenticated inbox tests,
-  // under the member lock. No staff session is available to the mail login.
-  const enqueue = async (expected: number) => {
-    const messageId = uuid();
-    const item = {
-      resource: desk.id,
-      messageId,
-      task: { kind: "reply", ticket, body: "Örnek yanıt", refund: false, expected },
-    };
-    await root.begin(async (tx) => {
-      await tx`select from workforce.policy for share`;
-      await tx`select from identity.member where scope=${scope} for update`;
-      await tx`select helpdesk.append(${scope},${agent},'staff',${tx.json(item)}::jsonb)`;
-    });
-    const [row] = await root`select token from helpdesk.delivery join helpdesk.event using(seq)
-     where message_id=${messageId}`;
-    assert(row);
-    return String(row.token);
-  };
+  const enqueue = (expected: number) =>
+    queueReply(root, scope, String(desk.id), agent, ticket, expected);
   const answer = await inbox.capture(await enqueue(1));
   assert(answer?.language === "tr" && answer.subject.includes("destek"));
   assert(!answer.text.includes("#refund="));
@@ -103,6 +113,27 @@ async function freeCustomer(setup: Setup, inbox: Sink, other: Channel, agent: st
   await root`update identity.principal set email='mailfree-new@example.invalid' where id=${principal}`;
   assert.equal(await inbox.capture(changed), null);
   assert.equal(await inbox.receive({ ...reply(renewed), topic: "account" }), null);
+  const beforeRecovery = await channel(root, scope, principal);
+  const awaiting = await enqueue(5);
+  await root`update identity.member set recoveries=recoveries+1 where scope=${scope}`;
+  assert.equal(await inbox.capture(awaiting), null);
+  assert.equal(await inbox.receive({ ...reply(beforeRecovery), topic: "account" }), null);
+  // Leave both a captured alias and a distinct pending delivery on the current
+  // binding. The cold restore must invalidate both without retiring support.
+  const clean = await enqueue(6);
+  assert(await inbox.capture(clean));
+  const queued = await enqueue(7);
+  const [states] = await root`select
+    helpdesk.delivery_state((select seq from helpdesk.delivery where token=${clean})) as sent,
+    helpdesk.delivery_state((select seq from helpdesk.delivery where token=${queued})) as waiting,
+    helpdesk.delivery_state((select seq from helpdesk.delivery where token=${awaiting})) as denied,
+    helpdesk.delivery_state(-1) as missing`;
+  assert(
+    states?.sent === "captured" &&
+      states.waiting === "pending" &&
+      states.denied === "blocked" &&
+      states.missing === "blocked",
+  );
 }
 
 export async function mailSuite(setup: Setup, scope: string, ticket: string, principal: string) {
@@ -117,7 +148,7 @@ export async function mailSuite(setup: Setup, scope: string, ticket: string, pri
     });
     const box = await channel(root, scope, principal);
     await rejects(root, inbox, box);
-    const [row] = await root`select d.token,d.alias,e.author,e.body,t.payment
+    const [row] = await root`select d.token,d.alias,e.author,e.body,e.refund_order
       from helpdesk.event e join helpdesk.delivery d using(seq) join helpdesk.ticket t on t.id=e.ticket
       where t.id=${ticket} and t.scope=${scope} and e.refund order by e.seq desc limit 1`;
     assert(row);
@@ -139,7 +170,7 @@ export async function mailSuite(setup: Setup, scope: string, ticket: string, pri
     const answer = results.find(Boolean);
     assert(answer && results.includes(null));
     assert(answer.text.includes(String(row.body)));
-    assert(answer.text.includes(`https://portal.invalid/account#refund=${row.payment}`));
+    assert(answer.text.includes(`https://portal.invalid/account#refund=${row.refund_order}`));
     assert(notes.every((n) => !answer.text.includes(String(n.body))));
     assert.equal(await inbox.receive(answer), null);
     assert.equal(await inbox.receive({ ...reply(box), route: answer.replyTo }), ticket);

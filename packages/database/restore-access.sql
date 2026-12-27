@@ -41,9 +41,11 @@ BEGIN
         WHERE family=restored_family;
     END LOOP;
   END IF;
-  -- Invalidate local support routing before allowing a recovered reader.
+  -- Rotate both local proofs for every active recipient. Earlier aliases and
+  -- queued captures remain bound to the old proof and cannot be released.
   IF to_regclass('helpdesk.mailbox') IS NOT NULL THEN
     TRUNCATE TABLE helpdesk.mailbox RESTRICT;
+    INSERT INTO helpdesk.mailbox(scope,principal) SELECT scope,principal FROM identity.member WHERE active;
   ELSIF to_regrole('p_support') IS NOT NULL THEN
     RAISE EXCEPTION 'Missing support authority after restore';
   END IF;

@@ -243,10 +243,8 @@ function Conversation({
         <article key={m.ordinal}>
           <strong>{labels[m.source]}</strong> · <small>{when(m.at, tr)}</small>
           <p dir="auto">{m.body}</p>
-          {m.source === "staff" && m.refund && ticket.payment && (
-            <a href={`#refund=${ticket.payment}`}>
-              {localize(tr, "Review refund", "İadeyi incele")}
-            </a>
+          {m.source === "staff" && m.refund && m.order && (
+            <a href={`#refund=${m.order}`}>{localize(tr, "Review refund", "İadeyi incele")}</a>
           )}
         </article>
       ))}
@@ -350,12 +348,14 @@ export function Support({ user, busy, refresh }: Props) {
   }
   function send(task: Task) {
     if (locked) return;
+    const read = task.kind === "read" && task.ticket ? { ...task, offset } : task;
     void invoke({
       action: "support",
       scope: user.scope,
       revision: user.revision,
       messageId: crypto.randomUUID(),
-      task: task.kind === "read" && task.ticket ? { ...task, offset } : task,
+      task:
+        read.kind === "read" && read.offset && view ? { ...read, snapshot: view.snapshot } : read,
     });
   }
   return (

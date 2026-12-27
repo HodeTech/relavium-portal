@@ -19,6 +19,8 @@ BEGIN
  IF TG_TABLE_NAME='principal' THEN
    UPDATE helpdesk.mailbox SET proof=gen_random_uuid(),alias=gen_random_uuid() WHERE principal=OLD.id;
  ELSE
+   IF TG_OP='UPDATE' AND (NEW.scope,NEW.principal,NEW.active,NEW.recoveries)
+       IS NOT DISTINCT FROM (OLD.scope,OLD.principal,OLD.active,OLD.recoveries) THEN RETURN NULL; END IF;
    IF TG_OP<>'INSERT' THEN DELETE FROM helpdesk.mailbox WHERE scope=OLD.scope; END IF;
    IF TG_OP<>'DELETE' AND NEW.active THEN
      INSERT INTO helpdesk.mailbox(scope,principal) VALUES(NEW.scope,NEW.principal);
@@ -27,7 +29,7 @@ BEGIN
  RETURN NULL;
 END
 $$;
-CREATE TRIGGER replace_mailbox AFTER INSERT OR DELETE OR UPDATE OF active,scope,principal ON identity.member
+CREATE TRIGGER replace_mailbox AFTER INSERT OR DELETE OR UPDATE OF active,scope,principal,recoveries ON identity.member
  FOR EACH ROW EXECUTE FUNCTION helpdesk.rotate_mailbox();
 CREATE TRIGGER replace_address AFTER UPDATE OF email ON identity.principal
  FOR EACH ROW WHEN (OLD.email IS DISTINCT FROM NEW.email) EXECUTE FUNCTION helpdesk.rotate_mailbox();
@@ -51,6 +53,17 @@ CREATE TRIGGER immutable BEFORE DELETE OR UPDATE OR TRUNCATE ON helpdesk.inbound
  FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
 CREATE TRIGGER immutable BEFORE DELETE OR TRUNCATE ON helpdesk.delivery
  FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
+
+CREATE OR REPLACE FUNCTION helpdesk.delivery_state(n integer) RETURNS text LANGUAGE sql STABLE
+SET search_path=pg_catalog,pg_temp AS $$
+ SELECT coalesce((
+   SELECT CASE WHEN d.captured IS NOT NULL THEN 'captured'
+               WHEN d.blocked OR b.scope IS NULL THEN 'blocked' ELSE 'pending' END
+   FROM helpdesk.delivery d JOIN helpdesk.event e USING(seq)
+   LEFT JOIN helpdesk.mailbox b ON b.scope=e.scope AND sha256(uuid_send(b.proof))=d.binding
+   WHERE d.seq=n
+ ),'blocked')
+$$;
 
 CREATE FUNCTION helpdesk.queue_mail() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp AS $$
@@ -86,8 +99,9 @@ BEGIN
    ELSIF subject IS NULL THEN
      SELECT t.* INTO conversation FROM helpdesk.delivery d JOIN helpdesk.event e USING(seq)
        JOIN helpdesk.ticket t ON t.id=e.ticket WHERE d.alias=destination AND d.captured IS NOT NULL
-       AND t.scope=recipient.scope AND d.binding=sha256(uuid_send(sender));
-     IF FOUND AND helpdesk.linked(recipient.scope,conversation.payment,conversation.usage,false) THEN
+       AND t.scope=recipient.scope AND d.binding=sha256(uuid_send(sender))
+       AND (NOT e.refund OR helpdesk.linked(t.scope,e.refund_order,NULL,true,true));
+     IF FOUND AND helpdesk.linked(recipient.scope,conversation.payment,conversation.usage,false,true) THEN
        task=jsonb_build_object('kind','reply','ticket',conversation.id,'body',content);
      END IF;
    END IF;
@@ -127,16 +141,17 @@ BEGIN
  FOR SHARE OF m,b;
  IF (FOUND AND EXISTS(SELECT FROM workforce.resource WHERE id=reply.resource AND scope=thread.scope)
      AND helpdesk.eligible(reply.author,reply.resource)
-     AND helpdesk.linked(thread.scope,thread.payment,thread.usage,reply.refund)) IS NOT TRUE THEN
+     AND helpdesk.linked(thread.scope,thread.payment,thread.usage,false,true)
+     AND (NOT reply.refund OR helpdesk.linked(thread.scope,reply.refund_order,NULL,true,true))) IS NOT TRUE THEN
    UPDATE helpdesk.delivery SET blocked=true WHERE seq=queued.seq;
    RETURN NULL;
  END IF;
  UPDATE helpdesk.delivery SET captured=clock_timestamp() WHERE seq=queued.seq;
  RETURN jsonb_build_object('language',locale,'alias',queued.alias,'body',reply.body,
-   'refund',CASE WHEN reply.refund THEN thread.payment END);
+   'refund',CASE WHEN reply.refund THEN reply.refund_order END);
 END
 $$;
-REVOKE ALL ON FUNCTION helpdesk.rotate_mailbox(),helpdesk.queue_mail(),
+REVOKE ALL ON FUNCTION helpdesk.rotate_mailbox(),helpdesk.queue_mail(),helpdesk.delivery_state(integer),
  helpdesk.receive_mail(uuid,uuid,uuid,text,text),helpdesk.capture_mail(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION helpdesk.receive_mail(uuid,uuid,uuid,text,text),helpdesk.capture_mail(uuid) TO p_support;
 END

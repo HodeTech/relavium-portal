@@ -57,30 +57,92 @@ export async function supportJourney({ page, button, t, fits }) {
   assert.equal(await thread.count(), 0);
 }
 
-export async function inboxJourney({ page, button, fits }) {
+async function checkStaleNote(page, button, inbox, reopen) {
+  const path = "**/private/v1/staff";
+  const outdated = (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action === "inbox" && input.task.kind === "note")
+      return route.fulfill({ status: 409, json: { error: "conflict" } });
+    return route.fallback();
+  };
+  await page.route(path, outdated);
+  try {
+    await button("Add internal note").click();
+    await inbox.getByText(/Review access and reload/).waitFor();
+    assert.equal(await inbox.locator(".inbox-thread").count(), 0);
+  } finally {
+    await page.unroute(path, outdated);
+  }
+  await reopen();
+}
+
+async function checkLostReply({ page, button, delivery }, inbox) {
+  const ids = [];
+  const capture = (request) => {
+    if (!request.url().endsWith("/private/v1/staff")) return;
+    const input = request.postDataJSON();
+    if (input.action === "inbox" && input.task.kind === "reply") ids.push(input.messageId);
+  };
+  page.on("request", capture);
+  try {
+    // Discard a successful response only after the service saved the reply.
+    delivery.dropInbox = true;
+    await button("Send reply").click();
+    await button("Check inbox action").waitFor();
+    assert.equal(await inbox.locator(".inbox-thread").count(), 0);
+    await button("Check inbox action").click();
+    const answer = inbox.locator("article").filter({ hasText: "Example answer from support" });
+    await answer.getByText(/Email (pending|blocked|captured locally)/).waitFor();
+    assert.equal(await answer.count(), 1);
+    assert.equal(ids.length, 2);
+    assert.equal(ids[0], ids[1]);
+  } finally {
+    delivery.dropInbox = false;
+    page.off("request", capture);
+  }
+}
+
+export async function inboxJourney(owner) {
+  const { page, button, fits } = owner;
   const inbox = page.locator(".inbox");
   const choose = inbox.locator("select[name=customer]");
   const cases = inbox.locator(".inbox-cases");
-  await choose.selectOption({ label: "Billing example" });
-  await button("Load inbox").press("Enter");
-  await cases
-    .getByRole("button", { name: /Billing and payments/ })
-    .first()
-    .click();
-  await inbox.getByText("Example billing question").waitFor();
+  const open = async () => {
+    await button("Load inbox").press("Enter");
+    await cases
+      .getByRole("button", { name: /Billing and payments/ })
+      .first()
+      .click();
+    await inbox.getByText("Example billing question").waitFor();
+  };
+  const queue = inbox.locator(".inbox-queue").getByRole("button", { name: /Billing example/ });
+  await button("Refresh").click();
+  await queue.getByText(/Open · 1/).waitFor();
+  await queue.click();
+  assert.equal(await choose.locator("option:checked").innerText(), "Billing example");
+  await open();
   const agent = inbox.locator("select[name=agent]");
+  const note = inbox.locator("textarea[name=note]");
+  const reply = inbox.locator("textarea[name=reply]");
+  await note.fill("Staff-only observation");
+  await reply.fill("Example answer from support");
   await agent.selectOption({ index: 1 });
   await button("Save assignment").click();
   await inbox.getByText("Request updated.").waitFor();
   assert.notEqual(await agent.inputValue(), "");
-  await inbox.locator("textarea[name=note]").fill("Staff-only observation");
+  assert.equal(await note.inputValue(), "Staff-only observation");
+  assert.equal(await reply.inputValue(), "Example answer from support");
+  await checkStaleNote(page, button, inbox, open);
+  assert.equal(await note.inputValue(), "Staff-only observation");
   await button("Add internal note").click();
   await inbox.locator("article.inbox-note").getByText("Staff-only observation").waitFor();
-  assert.equal(await inbox.locator("textarea[name=reply]").inputValue(), "");
-  assert.equal(await inbox.locator("input[name=refund]").count(), 0);
-  await inbox.locator("textarea[name=reply]").fill("Example answer from support");
-  await button("Send reply").click();
-  await inbox.getByText("Example answer from support").waitFor();
+  assert.equal(await note.inputValue(), "");
+  assert.equal(await reply.inputValue(), "Example answer from support");
+  assert.equal(await inbox.locator("input[name=refund],select[name=order]").count(), 0);
+  await note.fill("Private follow-up");
+  await checkLostReply(owner, inbox);
+  assert.equal(await reply.inputValue(), "");
+  assert.equal(await note.inputValue(), "Private follow-up");
   const status = inbox.locator("select[name=status]");
   assert.equal(await status.inputValue(), "waiting");
   await status.selectOption("resolved");
@@ -89,6 +151,7 @@ export async function inboxJourney({ page, button, fits }) {
     .locator("h3")
     .filter({ hasText: /Resolved/ })
     .waitFor();
+  assert.equal(await note.inputValue(), "Private follow-up");
   await page.setViewportSize({ width: 320, height: 850 });
   await button("Türkçe").click();
   await inbox
@@ -97,6 +160,13 @@ export async function inboxJourney({ page, button, fits }) {
     .waitFor();
   await fits();
   await button("English").click();
+  await button("Refresh queue").click();
+  await queue.waitFor({ state: "hidden" });
+  assert.equal(await inbox.locator(".inbox-thread").count(), 0);
+  await choose.selectOption("");
+  await choose.selectOption({ label: "Billing example" });
+  await open();
+  assert.equal(await note.inputValue(), "");
   await choose.selectOption("");
   assert.equal(await inbox.locator("article").count(), 0);
   await page.setViewportSize({ width: 1180, height: 850 });

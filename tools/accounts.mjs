@@ -251,6 +251,10 @@ async function replyToRequest(route, action, delivery, res) {
   if (action === "signout" && delivery.signout === "after") return route.abort();
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
+  if (action === "inbox" && delivery.dropInbox && res.ok) {
+    delivery.dropInbox = false;
+    return route.fulfill({ status: 503, json: { error: "unavailable" } });
+  }
   return deliverResponse(route, action, delivery, res);
 }
 async function deliverResponse(route, action, delivery, res) {
