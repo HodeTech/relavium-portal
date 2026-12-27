@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { planName } from "@portal/contracts/access";
 import {
   type Inquiry,
@@ -8,7 +9,7 @@ import {
 } from "@portal/contracts/staff";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { debit } from "../ledger/activity.ts";
+import { debit, outcome } from "../ledger/activity.ts";
 import { replay } from "../ledger/journal.ts";
 import { type Book, exact, open, type Plan } from "../ledger/model.ts";
 import { type DB, refuse, reply } from "./common.ts";
@@ -71,7 +72,7 @@ export function aggregate(b: Book, sales: Sales) {
       model,
       operation,
       at: a.candidate,
-      outcome: a.settlement?.outcome ?? "pending",
+      outcome: outcome(a),
     });
     if (!a.actual) continue;
     const byPlan = plans.get(plan) ?? initial(plan);
@@ -115,6 +116,10 @@ export async function timelineView(db: DB, input: Inquiry, sid: string) {
   if (!record?.snapshot) return refuse();
   const { orders, active, entries, scope, sales } = snapshot.parse(record.snapshot);
   const rollup = entries && sales ? aggregate(replay(entries, scope).book, sales) : null;
+  const digest = createHash("sha256")
+    .update(JSON.stringify([actor, resource, revision, active, orders, rollup]))
+    .digest("hex");
+  if ((offset > 0 || input.snapshot) && input.snapshot !== digest) return refuse("conflict", 409);
   const end = offset + pageSize;
   const more =
     Math.max(orders?.length ?? 0, rollup?.models.length ?? 0, rollup?.calls.length ?? 0) > end;
@@ -131,6 +136,7 @@ export async function timelineView(db: DB, input: Inquiry, sid: string) {
       active,
       offset,
       more,
+      snapshot: digest,
       report,
       payments: orders?.slice(offset, end) ?? null,
     }),

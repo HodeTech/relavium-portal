@@ -71,7 +71,7 @@ DECLARE
  result text := 'conflict'; snapshot jsonb; proposal jsonb; recipients uuid[];
  ticket integer; m identity.member%ROWTYPE; s checkout.settings%ROWTYPE;
  hold bigint; active_contract boolean; cancelled boolean; busy boolean;
- instant_ms bigint;
+ instant_ms bigint; current_policy integer; deadline timestamptz;
 BEGIN
  permission:=CASE
   WHEN action IN ('access','suspend','restore') THEN 'suspension'
@@ -81,10 +81,10 @@ BEGIN
  SELECT r.scope, (p.owner OR (action<>'approve' AND EXISTS (
     SELECT FROM workforce.assignment a JOIN workforce.role g ON a.role=g.id
     WHERE a.resource=r.id AND a.staff=p.id AND g.permissions ? permission)))
- INTO subject_scope,allowed
+  ,pol.revision,ss."expiresAt" INTO subject_scope,allowed,current_policy,deadline
  FROM workforce.session ss JOIN workforce.principal p ON p.id=ss."userId"
  JOIN workforce.resource r ON r.id=selected
- JOIN workforce.policy pol ON pol.revision=(item->>'revision')::integer
+ CROSS JOIN workforce.policy pol
  WHERE ss.id=sid AND p.id=person AND p.active AND ss."expiresAt">clock_timestamp()
  FOR UPDATE OF pol;
  IF NOT FOUND OR permission IS NULL OR item->>'action' IS DISTINCT FROM 'manage' THEN RETURN NULL; END IF;
@@ -95,6 +95,11 @@ BEGIN
   IF seen.outcome='denied' THEN RETURN NULL; END IF;
   RETURN jsonb_build_object('kind','recorded','number',seen.number);
  END IF;
+ IF (item->>'revision')::integer IS DISTINCT FROM current_policy OR
+   EXISTS(SELECT FROM workforce.audit WHERE actor=person AND operation=op
+       UNION ALL SELECT FROM workforce.reviews WHERE actor=person AND operation=op
+       UNION ALL SELECT FROM workforce.interventions WHERE actor=person AND decision=op)
+ THEN RETURN '{"error":"conflict"}'; END IF;
  IF NOT allowed THEN result:='denied';
  ELSIF permission='plan.edit' THEN
   -- Shared portfolio designation, separate grant. No model changes.
@@ -104,6 +109,8 @@ BEGIN
   IF NOT mutation THEN RETURN snapshot; END IF;
   IF snapshot->'expected'=task->'expected' AND snapshot->>'scheduled' IS NULL THEN
    recipients:=workforce.affected(sku);
+   IF deadline<=clock_timestamp() THEN RETURN NULL; END IF;
+   instant_ms:=floor(extract(epoch FROM clock_timestamp())*1000);
    IF action='draft' AND (task->>'effective')::bigint>instant_ms THEN
      proposal:=task-'expected'-'kind'; result:='allowed';
    ELSIF action='approve' AND (snapshot#>>'{draft,effective}')::bigint>instant_ms
@@ -113,7 +120,7 @@ BEGIN
   END IF;
  ELSE
   SELECT * INTO m FROM identity.member WHERE scope=subject_scope FOR UPDATE;
-  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF NOT FOUND OR deadline<=clock_timestamp() THEN RETURN NULL; END IF;
   IF permission='suspension' THEN
    SELECT max(revision) INTO hold FROM identity.history WHERE identity.history.target=subject_scope::text
      AND reason='membership' AND NOT active;
@@ -137,7 +144,7 @@ BEGIN
       EXISTS(SELECT FROM checkout.merchants WHERE scope=subject_scope);
    snapshot:=jsonb_build_object('kind','subscription','member',m.revision,'active',m.active,
      'billing',coalesce(s.revision,0),'item',s.body#>'{contract,item}','end',s.body#>'{paidTerm,end}',
-     'next',s.body#>'{contract,next}','proposal',s.intent->'proposal','cancelled',cancelled,'blocked',busy);
+     'next',s.body#>'{contract,next}','proposal',s.body#>'{contract,proposal}','cancelled',cancelled,'blocked',busy);
    IF NOT mutation THEN RETURN snapshot; END IF;
    IF NOT busy AND task->'member'=snapshot->'member' AND task->'billing'=snapshot->'billing'
         AND instant_ms>=(s.body->>'effective')::bigint THEN
@@ -145,12 +152,12 @@ BEGIN
     s.body:=s.body||jsonb_build_object('effective',instant_ms,'revision',s.revision,'preview',NULL);
     s.intent:=jsonb_build_object('staffDecision',op);
     IF action='cancel' THEN
-     s.body:=jsonb_set(s.body,'{contract,reminders}','[]')||
+     s.body:=jsonb_set(s.body#-'{contract,proposal}','{contract,reminders}','[]')||
        jsonb_build_object('cancelled',s.body#>>'{contract,term}','mandate',NULL);
      result:='allowed';
     ELSIF action='propose' AND task->'item'<>s.body#>'{contract,item}'
        AND task->'item' IS DISTINCT FROM s.body#>'{contract,next}' THEN
-     s.intent:=s.intent||jsonb_build_object('proposal',task->'item'); result:='allowed';
+     s.body:=jsonb_set(s.body,'{contract,proposal}',task->'item'); result:='allowed';
     END IF;
     IF result='allowed' THEN
      INSERT INTO checkout.settings(scope,revision,body,actor,intent) VALUES(subject_scope,s.revision,s.body,person,s.intent);

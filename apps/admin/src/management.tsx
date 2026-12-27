@@ -328,8 +328,8 @@ function consequence(task: Task, tr: boolean) {
     case "restore":
       return localize(
         tr,
-        "Restore sign-in. Previous sessions and spending authorizations stay revoked.",
-        "Girişi yeniden açın. Önceki oturumlar ve harcama izinleri otomatik olarak açılmaz.",
+        "Restore sign-in. Sessions and automatic billing stay disabled. Extra Usage and Free paid fallback settings are retained.",
+        "Girişi yeniden açın. Önceki oturumlar ve otomatik tahsilat kapalı kalır. Ek kullanım ve Free ücretli yedek ayarları korunur.",
       );
     case "draft":
       return (

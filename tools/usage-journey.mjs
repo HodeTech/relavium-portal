@@ -50,7 +50,7 @@ function example(empty, query) {
   const row = {
     operation: "prior-request",
     plan: "One",
-    index: 1,
+    index: 2,
     at: edges.at(-1) - 1000,
     model,
     funding: "balance",
@@ -61,10 +61,22 @@ function example(empty, query) {
     purchased: 12,
     corrected: 3,
   };
+  const earlier = {
+    ...row,
+    at: row.at - 100,
+    index: 1,
+    funding: "included",
+    outcome: "failure",
+    goodwill: 0,
+    promotion: 0,
+    purchased: 0,
+    corrected: 0,
+  };
   const totals = {
     ...empty.totals,
     requests: 1,
-    attempts: 1,
+    attempts: 2,
+    included: 1,
     goodwill: 5,
     promotion: 7,
     purchased: 12,
@@ -81,12 +93,55 @@ function example(empty, query) {
     days: edges
       .slice(0, -1)
       .map((at, i) => ({ at, ...(i === edges.length - 2 ? totals : empty.totals) })),
-    rows: [row],
+    rows: [row, earlier],
     models: [{ model, ...totals }],
     ...(detail
-      ? { detail: { operation: detail, attempts: [{ ...row, tokens: { input: 17, output: 4 } }] } }
+      ? {
+          detail: {
+            operation: detail,
+            attempts: [earlier, { ...row, tokens: { input: 17, output: 4 } }],
+          },
+        }
       : {}),
   };
+}
+
+async function periods(page, button, t, days) {
+  const select = async (name) => {
+    const [request] = await Promise.all([
+      page.waitForRequest((r) => r.url().endsWith(path) && r.postDataJSON()?.action === "activity"),
+      button(name).click(),
+    ]);
+    return request.postDataJSON().edges;
+  };
+  const selected = await select(t(`Last ${days} days`, `Son ${days} gün`));
+  assert.equal(selected.length, days + 1);
+  const earlier = await select(t("Earlier", "Önceki dönem"));
+  assert.equal(earlier.at(-1), selected[0]);
+  assert.equal(earlier.length, selected.length);
+  const later = await select(t("Later", "Sonraki dönem"));
+  assert.deepEqual(later, selected);
+}
+async function funding(page, t) {
+  await page.locator(".activity summary").click();
+  const groups = page.locator(".activity-breakdown");
+  const labels = t(
+    ["Goodwill", "Promotional", "Purchased"],
+    ["Telafi", "Promosyon", "Satın alınan"],
+  );
+  for (const group of [groups.nth(29), groups.last()]) {
+    await group
+      .getByText(t("Requests · 1 / Attempts · 2", "İstekler · 1 / Denemeler · 2"))
+      .waitFor();
+    for (const [i, label] of labels.entries()) {
+      const charge = new Intl.NumberFormat(t("en-US", "tr-TR"), {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 7,
+      }).format([5, 7, 12][i] / 10000000);
+      await group.getByText(`${label} · ${charge}`, { exact: true }).waitFor();
+    }
+  }
 }
 
 export async function usageJourney({ page, button, t, fits }) {
@@ -99,9 +154,11 @@ export async function usageJourney({ page, button, t, fits }) {
   };
   await page.route(`**${path}`, render);
   try {
-    await button(t("Last 30 days", "Son 30 gün")).click();
-    const row = page.locator(".activity-line");
+    await periods(page, button, t, 7);
+    await periods(page, button, t, 30);
+    const row = page.locator(".activity-line").first();
     await row.waitFor();
+    await funding(page, t);
     assert.equal(await page.locator(".activity-bars > div").count(), 30);
     const tokens = t(/Input tokens · 17/, /Girdi belirteçleri · 17/);
     assert.equal(await page.getByText(tokens).count(), 0);
@@ -119,4 +176,93 @@ export async function usageJourney({ page, button, t, fits }) {
   } finally {
     await page.unroute(`**${path}`, render);
   }
+  await billingRefresh(page, button, t);
+}
+
+// The same owner and ledger can have different billing settings between
+// reads. This route is local to this tab and never performs a checkout.
+function bill(owner, configured) {
+  const {
+    scope,
+    usage: { sequence, asOf },
+  } = owner;
+  return {
+    version: "checkout-1",
+    scope,
+    revision: configured ? 2 : 1,
+    effective: asOf,
+    sequence,
+    armed: configured,
+    termPaused: false,
+    profileEligible: false,
+    canAddMethod: false,
+    profile: null,
+    currency: "USD",
+    rate: 10000,
+    taxBps: 0,
+    rates: { USD: 10000, EUR: 9500, GBP: 7900, TRY: 330000 },
+    methods: [],
+    primary: null,
+    backup: null,
+    renewal: null,
+    retryUntil: null,
+    recharge: configured ? { threshold: 500, cents: 500, cap: 1000 } : null,
+    reason: configured ? "method" : "disabled",
+    period: asOf,
+    reset: asOf + 86400000,
+    committed: 0,
+    pending: 0,
+    remaining: configured ? 1000 : null,
+    dispute: false,
+    inFlight: null,
+    history: [],
+    next: null,
+  };
+}
+
+async function billingRefresh(page, button, t) {
+  const owner = await page.evaluate(async (path) => {
+    const result = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "view" }),
+    });
+    return result.json();
+  }, path);
+  const refresh = button(t("Refresh", "Yenile"));
+  const snapshot = page.locator(".plan-overview");
+  const poll = () => page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+  let configured = false,
+    offline = false;
+  let reads = 0;
+  const render = (route) => {
+    const query = route.request().postDataJSON();
+    if (query.action === "view")
+      return route.fulfill({ json: { ...owner, checkoutEnabled: true, followCountry: true } });
+    if (query.command?.kind !== "read") return route.fallback();
+    reads++;
+    if (offline) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return route.fulfill({ json: bill(owner, configured) });
+  };
+  const off = snapshot.getByText(t(/Auto-recharge off/, /Otomatik yükleme kapalı/));
+  await page.route(`**${path}`, render);
+  try {
+    await refresh.click();
+    await off.waitFor();
+    configured = true;
+    await poll();
+    await snapshot.getByText(t(/Auto-recharge configured/, /Otomatik yükleme ayarlı/)).waitFor();
+    configured = false;
+    await refresh.click();
+    await off.waitFor();
+    offline = true;
+    await poll();
+    await snapshot.getByText(t(/Check current settings/, /Güncel ayarları/)).waitFor();
+    assert.equal(await off.count(), 0);
+    assert.equal(reads, 4);
+  } finally {
+    await page.unroute(`**${path}`, render);
+  }
+  await refresh.click();
+  await button(t("Manage auto-recharge", "Otomatik yüklemeyi yönet")).waitFor({ state: "hidden" });
 }

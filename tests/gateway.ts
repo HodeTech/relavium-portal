@@ -651,6 +651,7 @@ async function media(env: Setup) {
   assert.equal(lookups, 0);
   const result = await restarted.poll(g.token, id, false, g.host);
   assert.equal(result.state, "success");
+  assert.equal(view(result).delivery, "delivered");
   assert.equal(g.samples[1]?.result, "completed");
   assert(late);
   assert.throws(() => late?.(Uint8Array.of(88)));
@@ -664,6 +665,10 @@ async function media(env: Setup) {
   const book = await g.book();
   const images = activity(book, query(g, book));
   assert.equal(images.rows.length, 2);
+  assert(successful(book));
+  assert.equal(images.rows.find((row) => row.operation === "picture")?.outcome, "success");
+  assert.equal(book.operations.get("picture")?.settlement?.delivery, undefined);
+  await assert.rejects(g.access.mediaDelivered(id, "wrong-receipt"));
   assert(images.rows.every((row) => row.kind === "image"));
   assert.equal(images.rows.find((row) => row.operation === "cancel-job")?.outcome, "cancelled");
   assert.equal(g.samples.filter((s) => s.result === "completed").length, 1);
@@ -714,6 +719,9 @@ async function cacheAndInvoice(env: Setup) {
     const v = view(
       await g.run(operation, { cache: index === 0 ? "off" : "5m", reasoning: 1 }, 2048),
     );
+    const history = await g.book();
+    const detail = activity(history, { ...query(g, history), detail: operation }).detail;
+    assert.equal(detail?.attempts[0]?.tokens?.input, 2048);
     const providerMicroUSD = costs[index];
     assert.equal((await g.book()).operations.get(operation)?.actual?.provider, providerMicroUSD);
     lines.push({ ...base, operation, attempt: v.attempt, receipt, usage, providerMicroUSD });
@@ -1422,6 +1430,7 @@ async function mediaEvidence(env: Setup) {
     receipt,
   });
   const empty = await job("empty");
+  await assert.rejects(g.access.mediaDelivered(empty, "empty"));
   assert.equal((await g.gateway.poll(other.token, empty, true, other.host)).state, "denied");
   await assert.rejects(other.access.record(empty, complete("foreign")));
   g.actions.control = () => Promise.resolve(complete("empty"));
@@ -1430,6 +1439,23 @@ async function mediaEvidence(env: Setup) {
   assert.equal(billed.delivery, "interrupted");
   assert(!billed.pending);
   assert.equal((await g.book()).operations.get("empty")?.actual?.provider, 7);
+  await assert.rejects(g.access.mediaDelivered(empty, "empty"));
+
+  const dropped = await job("dropped");
+  g.actions.control = (_id, _cancel, write) => {
+    write(Uint8Array.of(1));
+    return Promise.resolve(complete("dropped"));
+  };
+  const broken = {
+    ...g.host,
+    emit(frame: Frame) {
+      if (frame.event === "progress") throw new Error("Disconnected");
+    },
+  };
+  assert.equal((await g.gateway.poll(g.token, dropped, false, broken)).state, "interrupted");
+  const recovered = view(await g.make().poll(g.token, dropped, false, g.host));
+  assert.equal(recovered.delivery, "interrupted");
+  assert(!recovered.pending);
 
   const conflict = await job("conflicting");
   g.actions.control = (_id, _cancel, write) => {
@@ -1468,7 +1494,13 @@ async function mediaEvidence(env: Setup) {
   assert.equal((await g.gateway.poll(g.token, revoke, false, g.host)).state, "denied");
   assert.equal(g.frames.filter((f) => f.event === "progress").length, 0);
   assert.equal(g.samples.filter((s) => s.result === "completed").length, 0);
-  assert.equal((await g.book()).operations.get("revoked")?.actual?.provider, 7);
+  const book = await g.book();
+  assert(!successful(book));
+  const history = activity(book, query(g, book));
+  for (const op of ["dropped", "revoked"]) {
+    assert.equal(book.operations.get(op)?.actual?.provider, 7);
+    assert.equal(history.rows.find((r) => r.operation === op)?.outcome, "interrupted");
+  }
 }
 async function controlAbort(env: Setup) {
   const g = await setup(env, "control");

@@ -268,6 +268,11 @@ function Console({
   elapsed: () => number;
   clearStatus: () => void;
 }>) {
+  const [changes, invalidate] = useState(0);
+  const update: typeof refresh = (body, message, read) => {
+    if (body?.action === "manage" || body?.action === "finance") invalidate((n) => n + 1);
+    return refresh(body, message, read);
+  };
   const [why, setWhy] = useState("");
   useEffect(() => {
     if (busy || !user.budget) return;
@@ -322,7 +327,7 @@ function Console({
         </select>
       </label>
       <Operations
-        key={`reports-${why}`}
+        key={`reports-${why}-${changes}`}
         user={user}
         tr={tr}
         busy={busy}
@@ -468,14 +473,14 @@ function Console({
         user={user}
         busy={busy}
         tr={tr}
-        refresh={refresh}
+        refresh={update}
         why={reason.safeParse(why).data}
       />
       <FinancialDesk
         user={user}
         tr={tr}
         busy={busy}
-        refresh={refresh}
+        refresh={update}
         why={reason.safeParse(why).data}
       />
       <h2>{localize(tr, "Check a permission", "İzin kontrolü")}</h2>

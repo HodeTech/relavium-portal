@@ -1190,9 +1190,14 @@ async function verifyFinance(owner) {
     await operations.getByText("Payments and refunds").waitFor();
     await operations.getByText("Unspent prepaid funds").waitFor();
     assert.equal(await operations.getByText("Provider cost").count(), 2);
-    assert.equal(await operations.getByText("USD 24.60").count(), 1);
+    // The approved $5 refund retired its lot. Goodwill is not prepaid.
+    assert.equal(book.lots.get(`paid-${q.id}`).refunded, `return-${q.id}`);
+    assert.equal(
+      (await operations.locator(".ops-overview strong").nth(1).innerText()).replaceAll(/\s/g, ""),
+      "USD19.60",
+    );
     await owner.fits();
-    await operations.getByRole("button", { name: "Close account history" }).click();
+    await operations.getByText(/Active · Page/).waitFor();
     await verifyManagement(owner);
   } finally {
     decide = undefined;

@@ -32,37 +32,43 @@ BEGIN
      FROM workforce.assignment a JOIN workforce.role w ON w.id=a.role
      WHERE a.staff=p.id AND a.resource=r.id
     ) g ON true
-    WHERE s.id=sid AND p.id=person AND p.active AND s."expiresAt">clock_timestamp() FOR SHARE OF s;
+    WHERE s.id=sid AND p.id=person AND p.active AND s."expiresAt">clock_timestamp() FOR SHARE OF s,m;
    IF NOT FOUND THEN RETURN NULL; END IF;
    INSERT INTO workforce.inspection(actor,resource,revision,reason,payments,reporting)
    VALUES(person,target,expected,why,payments,reporting);
    IF NOT (payments OR reporting) THEN RETURN NULL; END IF;
-   IF reporting THEN
-     SELECT coalesce(jsonb_agg(jsonb_build_object('sequence',sequence,'body',body,'result',result) ORDER BY sequence),'[]')
-     INTO entries FROM metering.journal WHERE scope=payer;
-   END IF;
    -- A report grant permits plan aggregates only. Never project a profile,
    -- payment method, processor reference or an individual receipt into it.
    WITH latest AS (
      SELECT body->'claims' AS claims FROM checkout.settings WHERE scope=payer ORDER BY revision DESC LIMIT 1
+   ), returns AS (
+     SELECT DISTINCT body::jsonb#>>'{input,lot}' AS lot FROM metering.journal
+     WHERE scope=payer AND payments AND body::jsonb#>>'{input,type}'='refund'
+       AND body::jsonb#>>'{input,release}' IS DISTINCT FROM 'true'
    ), history AS (
      SELECT o.id,o.sequence,o.state,o.authorized,o.captured,o.quote#>>'{item,plan}' AS plan,
       o.quote#>>'{item,kind}' AS kind,(o.quote->>'total')::bigint AS total,
-      (o.quote->>'principal')::bigint AS principal,latest.claims->o.id::text AS claim,
+      (o.quote->>'principal')::bigint AS principal,coalesce(latest.claims->o.id::text,
+       CASE WHEN r.lot IS NOT NULL THEN jsonb_build_object('state','posted','amount',o.quote->'total') END) AS claim,
       (o.disputed OR checkout.contested(o.scope,o.id)) AS disputed
-     FROM checkout.orders o LEFT JOIN latest ON true WHERE o.scope=payer
+     FROM checkout.orders o LEFT JOIN latest ON true LEFT JOIN returns r ON r.lot='paid-'||o.id WHERE o.scope=payer
    ), totals AS (
-     SELECT plan, sum(principal - CASE WHEN claim->>'state'='posted' THEN (claim->>'amount')::bigint ELSE 0 END) AS sales,
+     SELECT plan, sum(CASE WHEN claim->>'state'='posted' THEN
+       CASE WHEN (claim->>'amount')::bigint=total THEN 0 ELSE principal-(claim->>'amount')::bigint END
+       ELSE principal END) AS sales,
       bool_or(disputed OR coalesce(claim->>'state' IN ('filed','pending','approved','submitted','failed'),false)
-       OR (total<>principal AND coalesce(claim->>'state'='posted',false))) AS uncertain
+       OR (total<>principal AND (claim->>'amount')::bigint<>total AND coalesce(claim->>'state'='posted',false))) AS uncertain
      FROM history WHERE state='paid' AND plan IS NOT NULL GROUP BY plan
    )
-   SELECT CASE WHEN reporting THEN coalesce((SELECT jsonb_object_agg(plan,CASE WHEN uncertain THEN NULL ELSE sales END) FROM totals),'{}') END,
+   SELECT CASE WHEN reporting THEN (SELECT coalesce(jsonb_agg(jsonb_build_object(
+       'sequence',sequence,'body',body,'result',result) ORDER BY sequence),'[]')
+       FROM metering.journal WHERE scope=payer) END,
+    CASE WHEN reporting THEN coalesce((SELECT jsonb_object_agg(plan,CASE WHEN uncertain THEN NULL ELSE sales END) FROM totals),'{}') END,
     CASE WHEN payments THEN coalesce((SELECT jsonb_agg(jsonb_build_object(
       'order',id,'plan',plan,'kind',kind,'state',state,'disputed',disputed,'at',coalesce(captured,authorized),
       'total',total,'claim',claim->>'state','amount',claim->'amount') ORDER BY sequence DESC)
      FROM history),'[]') END
-    INTO revenue,orders;
+    INTO entries,revenue,orders;
    RETURN jsonb_build_object('scope',payer,'active',account_active,'entries',entries,'sales',revenue,'orders',orders);
  END
  $$;

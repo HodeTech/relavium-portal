@@ -113,6 +113,7 @@ export function scheduleChange(
     } = ctx,
     c = s.contract,
     t = book.paused?.term ?? current(book);
+  if (c) delete c.proposal;
   if (op.kind === "cancel" && c && t.plan === "Free" && !book.paused) {
     requireThat(
       !ctx.merchant &&

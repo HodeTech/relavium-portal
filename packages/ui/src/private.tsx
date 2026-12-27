@@ -107,6 +107,18 @@ export function notice(reason: string, lang: Language) {
   return pair[lang === "tr" ? 1 : 0];
 }
 type Action = CustomerAction | StaffAction;
+// Dashboard readback has its own lifetime and must not displace an interactive request.
+export function readBilling(scope: string, revision: number) {
+  return send("account", {
+    action: "checkout",
+    version: "checkout-1",
+    scope,
+    revision,
+    expected: 1,
+    operation: crypto.randomUUID(),
+    command: { kind: "read" },
+  });
+}
 async function send(path: "account" | "staff", body: Action) {
   const command = path === "account" ? customerAction.safeParse(body) : staffAction.safeParse(body);
   if (!command.success) throw new Error("invalid");

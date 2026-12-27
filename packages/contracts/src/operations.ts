@@ -7,12 +7,14 @@ const id = z.uuid().toLowerCase();
 const count = z.int().nonnegative();
 const o = z.strictObject;
 export const pageSize = 10;
+const snapshot = z.string().regex(/^[0-9a-f]{64}$/);
 export const timeline = o({
   action: z.literal("timeline"),
   actor: ref,
   revision: count.positive(),
   resource: id,
   offset: count,
+  snapshot: snapshot.optional(),
   reason: z.enum(["case-review", "access-review", "training"]),
 });
 
@@ -50,7 +52,7 @@ const report = o({
         at: count,
         plan: planName,
         model: ref,
-        outcome: z.enum(["success", "failure", "cancelled", "pending"]),
+        outcome: z.enum(["success", "failure", "cancelled", "pending", "interrupted", "timeout"]),
         operation: ref,
       }),
     )
@@ -61,6 +63,7 @@ export const timelineReply = o({
   resource: id,
   revision: count,
   offset: count,
+  snapshot,
   more: z.boolean(),
   active: z.boolean(),
   payments: z.array(paymentLine).max(pageSize).nullable(),

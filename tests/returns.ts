@@ -103,6 +103,10 @@ async function payout(l: Lab, order: string) {
   assert.equal((await review(l, order)).state, "posted");
   return { ...instruction, reference };
 }
+function expectedTransfer(annual: boolean, requests: number) {
+  if (annual) return { refund: 19667, price: 30333 };
+  return requests === 4 ? { refund: 1400, price: 3600 } : { refund: 1600, price: 3400 };
+}
 async function f14(l: Lab, source: string, result: string, support: boolean) {
   const { usage, scope, submit, clock } = l;
   l.advance(Date.UTC(2026, 3, 1) - clock());
@@ -128,7 +132,7 @@ async function f14(l: Lab, source: string, result: string, support: boolean) {
   await run(count, count === 4 ? 750000 : 500000);
   l.advance(3 * 3600000);
   const v = await review(l, order, support);
-  assert.equal(v.amount, annual ? 19667 : count === 4 ? 1400 : 1600);
+  assert.equal(v.amount, expectedTransfer(annual, count).refund);
   const cmd = l.action(file(v), (await l.read()).revision);
   await l.service.customer(l.sid, cmd);
   await l.service.customer(l.sid, cmd);
@@ -171,7 +175,7 @@ async function f14(l: Lab, source: string, result: string, support: boolean) {
   const change = () => submit({ kind: "change", item: { ...pro, months: annual ? 12 : 1 } });
   const q = (await change()).preview;
   assert(q);
-  assert.equal(q.total, annual ? 30333 : count === 4 ? 3600 : 3400);
+  assert.equal(q.total, expectedTransfer(annual, count).price);
   if (result === "later") {
     l.advance(day);
     await assert.rejects(submit({ kind: "confirm", order: q.id, consent: "pay-usd" }));
@@ -463,9 +467,17 @@ async function tracing(l: Lab, source: string, { root, connect }: Setup) {
     office.verify("owner");
     const cookie = sessionCookie(await office.request({ action: "signin" }), "staff");
     const { revision } = await (await office.request({ action: "view" }, cookie)).json();
-    const read = async (offset = 0) => {
+    const read = async (offset = 0, snapshot?: string) => {
       const response = await office.request(
-        { action: "timeline", actor: "owner", revision, resource, offset, reason: "case-review" },
+        {
+          action: "timeline",
+          actor: "owner",
+          revision,
+          resource,
+          offset,
+          snapshot,
+          reason: "case-review",
+        },
         cookie,
       );
       assert.equal(response.status, 200);
@@ -477,7 +489,9 @@ async function tracing(l: Lab, source: string, { root, connect }: Setup) {
     await usage.record(scope, "free-send", dispatch(r));
     assert.equal((await read()).report?.open, 1);
     await usage.record(scope, "free-settle", settle(r));
+    l.rates.taxBps = 2000;
     const q = await l.pay(plus);
+    assert.equal(q.total, 2400);
     const paid = await read();
     assert.equal(paid.report?.lastPlan, "Plus");
     assert.equal(paid.report?.calls[0]?.plan, "Free");
@@ -495,7 +509,37 @@ async function tracing(l: Lab, source: string, { root, connect }: Setup) {
     assert.equal(result.report?.plans.find((p) => p.plan === "Plus")?.salesCents, 0);
     assert.equal(result.report?.calls.length, 1);
     assert.equal(result.more, false);
-    assert.deepEqual((await read(10)).payments, []);
+    assert.deepEqual((await read(10, result.snapshot)).payments, []);
+    assert.equal(
+      (
+        await office.request(
+          {
+            action: "timeline",
+            actor: "owner",
+            revision,
+            resource,
+            offset: 10,
+            reason: "case-review",
+            snapshot: paid.snapshot,
+          },
+          cookie,
+        )
+      ).status,
+      409,
+    );
+    const topup = await l.pay({ kind: "manual", cents: 500 });
+    const lot = `paid-${topup.id}`;
+    await l.funds.record(scope, "open-return", { type: "file", lot, claim: "return" });
+    await l.funds.record(scope, "refund-lot", {
+      type: "refund",
+      lot,
+      claim: "return",
+      reference: "payment-return",
+    });
+    const reversed = await read();
+    assert.equal(reversed.payments?.[0]?.amount, 600);
+    assert.equal(reversed.payments?.[0]?.claim, "posted");
+    assert.equal(reversed.report?.prepaid, 0);
     assert.doesNotMatch(JSON.stringify(result), /profile|method|receipt|@|device|deployment/i);
   } finally {
     await staff.end();

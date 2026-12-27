@@ -18,6 +18,7 @@ export async function verifyManagement({ page, button, fits }) {
   await button("Suspend access").press("Enter");
   await confirm();
   await inspect.click();
+  await page.locator(".operations .ops-overview").waitFor({ state: "hidden" });
   await button("Restore access").click();
   await confirm();
   await inspect.click();

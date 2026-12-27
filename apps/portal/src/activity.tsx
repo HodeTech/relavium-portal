@@ -7,6 +7,7 @@ import {
 } from "@portal/contracts/access";
 import { type Billing, billing } from "@portal/contracts/checkout";
 import { localize } from "@portal/ui/localize";
+import { readBilling } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import { money } from "./limits.tsx";
 import { Sheet, when } from "./payments.tsx";
@@ -35,35 +36,48 @@ function renewal(v: Billing, tr: boolean) {
 }
 
 function BillingSnapshot({ user, data, refresh }: Props) {
-  const [snapshot, setSnapshot] = useState<Billing | null>();
+  const [peer, setPeer] = useState(0);
+  const [readback, setReadback] = useState<{
+    owner: AccountView;
+    peer: number;
+    value: Billing | null;
+  }>();
+  const checkingSession = useRef(false);
   const tr = user.language === "tr";
+  useEffect(() => {
+    const update = () => setPeer((n) => n + 1);
+    window.addEventListener("private-checkout", update);
+    return () => window.removeEventListener("private-checkout", update);
+  }, []);
+  // A method or renewal change can leave both the member revision and
+  // ledger sequence untouched. Never render an earlier view's snapshot.
+  const snapshot = readback?.owner === user && readback.peer === peer ? readback.value : undefined;
   useEffect(() => {
     let live = true;
     const read = async () => {
-      const value = await refresh(
-        {
-          action: "checkout",
-          version: "checkout-1",
-          scope: user.scope,
-          revision: user.revision,
-          expected: 1,
-          operation: crypto.randomUUID(),
-          command: { kind: "read" },
-        },
-        "",
-        false,
-      );
-      if (!live) return;
-      const result = billing.safeParse(value).data;
-      setSnapshot(
-        result?.scope === user.scope && result.sequence === data.sequence ? result : null,
-      );
+      try {
+        const result = billing.parse(await readBilling(user.scope, user.revision));
+        if (!live) return;
+        checkingSession.current = false;
+        const value =
+          result.scope === user.scope && result.sequence === data.sequence ? result : null;
+        setReadback({ owner: user, peer, value });
+      } catch (e) {
+        if (!live) return;
+        setReadback({ owner: user, peer, value: null });
+        // Only reconcile a session failure, once. A new account view
+        // itself requests a new billing snapshot.
+        if (e instanceof Error && e.message === "session" && !checkingSession.current) {
+          checkingSession.current = true;
+          void refresh(undefined, "", true, true);
+        }
+      }
     };
     void read();
     return () => {
       live = false;
     };
-  }, [refresh, user.scope, user.revision, data.sequence]);
+  }, [refresh, user, peer, data.sequence]);
   if (snapshot === undefined)
     return <small>{localize(tr, "Checking billing…", "Ödeme bilgileri kontrol ediliyor…")}</small>;
   if (!snapshot)
@@ -165,6 +179,10 @@ function Totals({ total, tr }: { readonly total: Summary; readonly tr: boolean }
         <b>{total.requests}</b>
       </div>
       <div>
+        {localize(tr, "Attempts", "Denemeler")}
+        <b>{total.attempts}</b>
+      </div>
+      <div>
         {localize(tr, "Included attempts", "Paket içi deneme")}
         <b>{total.included}</b>
       </div>
@@ -177,46 +195,67 @@ function Totals({ total, tr }: { readonly total: Summary; readonly tr: boolean }
     </div>
   );
 }
-function amounts(day: Summary, tr: boolean) {
+function Breakdown({ item, label, tr }: Readonly<{ item: Summary; label: string; tr: boolean }>) {
+  const labels = names(tr);
+  const debited = item.goodwill + item.promotion + item.purchased;
   return (
-    <>
-      {day.attempts} · {money(day.goodwill + day.promotion + day.purchased, tr)}
-    </>
+    <div className="activity-breakdown">
+      <div className="row between">
+        <strong>{label}</strong>
+        <span>
+          {localize(tr, "Net debit", "Net kesinti")} · {money(debited, tr)}
+        </span>
+      </div>
+      <small>
+        {localize(tr, "Requests", "İstekler")} · {item.requests}
+        {" / "}
+        {localize(tr, "Attempts", "Denemeler")} · {item.attempts}
+      </small>
+      {item.attempts > 0 && (
+        <small>
+          {localize(tr, "Included attempts", "Paket içi deneme")} · {item.included}
+          {sources.map((k) => (
+            <span key={k}>
+              {labels[k]} · {money(item[k], tr)}
+            </span>
+          ))}
+        </small>
+      )}
+    </div>
   );
 }
 
 function Trends({ view, tr }: Readonly<{ view: Activity; tr: boolean }>) {
   const fmt = new Intl.DateTimeFormat(tr ? "tr" : "en", { day: "numeric", month: "short" });
-  const max = Math.max(1, ...view.days.map((d) => d.attempts));
+  const max = Math.max(1, ...view.days.map((d) => d.requests));
   return (
     <div className="columns">
       <div>
-        <h3>{localize(tr, "Daily activity", "Günlük etkinlik")}</h3>
+        <h3>{localize(tr, "Daily requests", "Günlük istekler")}</h3>
         <div className="activity-bars" aria-hidden="true">
           {view.days.map((d) => (
-            <div key={d.at} style={{ height: `${(100 * d.attempts) / max}%` }} />
+            <div key={d.at} style={{ height: `${(100 * d.requests) / max}%` }} />
           ))}
         </div>
         <details>
-          <summary>
-            {localize(tr, "Daily attempts and net debits", "Günlük deneme ve net kesintiler")}
-          </summary>
+          <summary>{localize(tr, "Daily breakdown", "Günlük döküm")}</summary>
           {view.days.map((d) => (
-            <div className="row between" key={d.at}>
-              <span>{fmt.format(d.at)}</span>
-              <span>{amounts(d, tr)}</span>
-            </div>
+            <Breakdown key={d.at} item={d} label={fmt.format(d.at)} tr={tr} />
           ))}
         </details>
       </div>
       <div>
         <h3>{localize(tr, "By model", "Modele göre")}</h3>
-        <small>{localize(tr, "Attempts · net debits", "Deneme · net kesinti")}</small>
+        <small>
+          {localize(tr, "A request can use two models.", "Bir istekte iki model kullanılabilir.")}
+        </small>
         {view.models.map((m) => (
-          <div className="row between" key={m.model ?? ""}>
-            <strong>{m.model ?? localize(tr, "Other models", "Diğer modeller")}</strong>
-            <span>{amounts(m, tr)}</span>
-          </div>
+          <Breakdown
+            key={m.model ?? ""}
+            item={m}
+            label={m.model ?? localize(tr, "Other models", "Diğer modeller")}
+            tr={tr}
+          />
         ))}
       </div>
     </div>

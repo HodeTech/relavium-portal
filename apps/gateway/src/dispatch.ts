@@ -670,6 +670,7 @@ export class Dispatch {
     await this.authority.record(id, result, missing ? "interrupted" : undefined);
     this.#release(id);
     let outcome: Outcome = lookup(id);
+    let forwarded: View | undefined;
     try {
       await this.authority.withStatus(token, id, (raw) => {
         const value = checked(raw, id);
@@ -677,23 +678,29 @@ export class Dispatch {
           outcome = value;
           return;
         }
-        if (missing || !media.forward(host)) {
+        if (missing || value.state !== "success" || !media.forward(host)) {
           outcome = { state: "interrupted", id };
           return;
         }
-        this.#sample({
-          ...id,
-          kind: "image",
-          model: value.model,
-          result: "completed",
-          queueMs: 0,
-          durationMs: 0,
-          ended: this.time(),
-        });
-        outcome = value;
+        forwarded = value;
       });
     } catch {
       return { state: "denied" };
+    }
+    if (forwarded && proof.state === "settled") {
+      // Persist only after every chunk was accepted under the device lock.
+      // A lost acknowledgement leaves the bill intact and cannot replay bytes.
+      await this.authority.mediaDelivered(id, proof.receipt);
+      this.#sample({
+        ...id,
+        kind: "image",
+        model: forwarded.model,
+        result: "completed",
+        queueMs: 0,
+        durationMs: 0,
+        ended: this.time(),
+      });
+      outcome = { ...forwarded, delivery: "delivered" };
     }
     return delivery(host, outcome);
   }

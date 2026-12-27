@@ -7,7 +7,7 @@ import {
   timelineReply,
 } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import "./operations.css";
 
 type Props = Readonly<{
@@ -19,6 +19,8 @@ type Props = Readonly<{
 }>;
 type Report = NonNullable<Timeline["report"]>;
 const states = {
+  interrupted: "Kesildi",
+  timeout: "Zaman aşımı",
   cancelled: "İptal edildi",
   paid: "Ödendi",
   pending: "Bekliyor",
@@ -179,8 +181,12 @@ function Payments({
 export function Operations({ user, busy, why, refresh, tr }: Props) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<Timeline>();
+  const [limit, setLimit] = useState(8);
   const [failed, setFailed] = useState(false);
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
+  useEffect(() => {
+    if (user) setResult(undefined);
+  }, [user]);
   const records = user.resources.filter(
     (row) => row.permissions.includes("payment.read") || row.permissions.includes("report"),
   );
@@ -201,6 +207,7 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
           resource,
           reason: why,
           offset,
+          ...(result?.resource === resource ? { snapshot: result.snapshot } : {}),
         },
         "",
         false,
@@ -226,6 +233,7 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
           disabled={busy}
           onChange={(e) => {
             setQuery(e.target.value);
+            setLimit(8);
             setResult(undefined);
             setFailed(false);
           }}
@@ -243,7 +251,7 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
         <p role="status">{t("No matching accounts.", "Eşleşen hesap yok.")}</p>
       )}
       <div className="actions">
-        {matches.slice(0, 8).map((row) => (
+        {matches.slice(0, limit).map((row) => (
           <button
             key={row.id}
             aria-pressed={selected === row}
@@ -255,13 +263,10 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
           </button>
         ))}
       </div>
-      {matches.length > 8 && (
-        <small>
-          {t(
-            "Showing the first eight matches. Refine the search.",
-            "İlk sekiz sonuç gösteriliyor. Aramayı daraltın.",
-          )}
-        </small>
+      {matches.length > limit && (
+        <button type="button" disabled={busy} onClick={() => setLimit(limit + 8)}>
+          {t("Show more accounts", "Daha fazla hesap göster")}
+        </button>
       )}
       {failed && (
         <p role="alert">
@@ -273,7 +278,7 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
       )}
       {result && selected && (
         <>
-          <h3 role="status">
+          <h3 aria-live="polite">
             {selected.label} · {result.active ? t("Active", "Etkin") : t("Suspended", "Askıda")} ·{" "}
             {t("Page", "Sayfa")} {1 + result.offset / pageSize}
           </h3>

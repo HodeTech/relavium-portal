@@ -4,13 +4,13 @@ import {
   activityPage,
   activityView,
 } from "@portal/contracts/access";
-import { type Attempt, type Book, exact, requireThat } from "./model.ts";
+import { type Attempt, type Book, exact, requireThat, transferOf } from "./model.ts";
 
 type Line = Activity["rows"][number];
 type Summary = Activity["totals"];
 
-function outcome(a: Attempt) {
-  const delivery = a.settlement?.delivery;
+export function outcome(a: Attempt) {
+  const delivery = transferOf(a);
   if (delivery === "timeout" || delivery === "interrupted") return delivery;
   return a.settlement?.outcome ?? "pending";
 }
@@ -100,7 +100,14 @@ export function activity(b: Book, query: ActivityRequest): Activity {
       const units = a.settlement?.actual;
       attempts.push({
         ...line,
-        ...(units ? { tokens: { input: units.input, output: units.output } } : {}),
+        ...(units
+          ? {
+              tokens: {
+                input: exact(units.input + units.cacheRead + units.cacheWrite),
+                output: units.output,
+              },
+            }
+          : {}),
       });
     }
   }

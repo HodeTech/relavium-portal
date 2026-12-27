@@ -8,7 +8,6 @@ import {
   historyLine,
   quote,
   status,
-  subscription,
 } from "@portal/contracts/checkout";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -70,7 +69,6 @@ export type Context = {
   history: Awaited<ReturnType<typeof readBook>>;
   s: Settings;
   readonly lockedRevision: number;
-  readonly proposal?: NonNullable<Billing["subscription"]>["proposal"];
   prices: Schedule;
   merchant: Merchant | undefined;
 };
@@ -148,6 +146,7 @@ async function maintain(ctx: Context) {
   if (!retire && !disable && !taxChanged && !revoked) return;
   if (retire) s.contract = null;
   if (reset) {
+    if (s.contract) delete s.contract.proposal;
     s.epoch = member.epoch;
     s.backup = null;
   }
@@ -190,8 +189,8 @@ export function transactions(
       );
       const [row] =
         await db.execute(sql`select checkout.member_context(${scope},${sid},${mode === "inbox"}) as member,
-   saved.body,saved.intent->'proposal' as proposal from (select 1) anchor left join
-   (select body,intent from checkout.settings where scope=${scope} order by revision desc limit 1) saved on true`);
+   saved.body from (select 1) anchor left join
+   (select body from checkout.settings where scope=${scope} order by revision desc limit 1) saved on true`);
       requireThat(row?.member, "session");
       const member = owner.parse(row.member);
       const history = await readBook(db, scope);
@@ -206,7 +205,6 @@ export function transactions(
         now,
         s,
         lockedRevision: s.revision,
-        proposal: row.proposal ? subscription.parse(row.proposal) : undefined,
         actor: String(auth.actor),
         history,
         prices: prices(),
@@ -354,6 +352,22 @@ async function pendingReturn(ctx: Context) {
   if (selected) return offer(ctx, await find(ctx, selected));
 }
 
+function subscriptionView(ctx: Context) {
+  const { s } = ctx;
+  return s.contract && s.paidTerm
+    ? {
+        subscription: {
+          item: s.contract.item,
+          ...(s.contract.proposal ? { proposal: s.contract.proposal } : {}),
+          next: s.contract.next,
+          end: s.paidTerm.end,
+          cancelled: s.cancelled === s.contract.term,
+          active:
+            !!s.primary && s.contract.tax === ctx.prices.taxBps && s.contract.epoch === s.epoch,
+        },
+      }
+    : {};
+}
 export async function view(
   ctx: Context,
   opts: Pick<Billing, "request" | "preview" | "document" | "receipt"> = {},
@@ -411,19 +425,7 @@ export async function view(
     armed: s.armed,
     termPaused: !!ctx.history.book.paused,
     lifecycle: !ctx.merchant,
-    ...(s.contract && s.paidTerm
-      ? {
-          subscription: {
-            item: s.contract.item,
-            ...(ctx.proposal && revision === ctx.lockedRevision ? { proposal: ctx.proposal } : {}),
-            next: s.contract.next,
-            end: s.paidTerm.end,
-            cancelled: s.cancelled === s.contract.term,
-            active:
-              !!s.primary && s.contract.tax === ctx.prices.taxBps && s.contract.epoch === s.epoch,
-          },
-        }
-      : {}),
+    ...subscriptionView(ctx),
     sequence: ctx.history.book.seq,
     scope,
     revision,

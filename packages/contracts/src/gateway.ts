@@ -124,5 +124,6 @@ export type Authority = {
   status(token: string, id: Address): Promise<View>;
   recover(token: string, id: Omit<Address, "attempt">): Promise<View>;
   withStatus(token: string, id: Address, act: (view: View) => void): Promise<void>;
+  mediaDelivered(id: Address, receipt: string): Promise<void>;
   record(id: Address, result: Report, delivery?: Transfer): Promise<void>;
 };

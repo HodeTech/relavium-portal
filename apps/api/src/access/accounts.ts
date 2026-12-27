@@ -282,17 +282,8 @@ export async function customer(
         ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
         : refuse();
     if (input.revision !== member.revision) return refuse("conflict", 409);
-    if (input.action === "activity") {
-      if (!services.ledger) return refuse();
-      const { book } = await history(db, input.scope, login.session.id);
-      if (book.seq !== input.sequence) return refuse("conflict", 409);
-      try {
-        return reply(activity(book, input));
-      } catch (e) {
-        if (e instanceof Denied) return refuse();
-        throw e;
-      }
-    }
+    if (input.action === "activity")
+      return services.ledger ? readActivity(db, input, login.session.id) : refuse();
     if (input.action === "devices") return reply(await connected(db, id, input.after));
     if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
     if (input.action === "link") {
@@ -308,6 +299,17 @@ export async function customer(
     return reply({ saved: true });
   };
   return change();
+}
+
+async function readActivity(db: DB, input: Action<"activity">, session: string) {
+  const { book } = await history(db, input.scope, session);
+  if (book.seq !== input.sequence) return refuse("conflict", 409);
+  try {
+    return reply(activity(book, input));
+  } catch (e) {
+    if (e instanceof Denied) return refuse();
+    throw e;
+  }
 }
 
 async function checkoutRequest(

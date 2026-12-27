@@ -183,10 +183,9 @@ export async function staff(
  where p.id=${actor} and s.id=${login.session.id} and p.active and s."expiresAt">clock_timestamp() for share of s`);
   if (!person) return refuse("session", 401);
   const owner = person.owner === true;
-  if (input.action === "timeline" || input.action === "manage") {
+  if (input.action === "timeline") {
     if (input.actor !== actor || input.revision !== revision) return refuse("conflict", 409);
-    if (input.action === "timeline") return timelineView(db, input, login.session.id);
-    return management(db, input, login.session.id, owner);
+    return timelineView(db, input, login.session.id);
   }
   if (input.action === "view") {
     const view = async () => {
@@ -236,10 +235,10 @@ export async function staff(
   }
   type Mutation = Exclude<
     typeof parsed.data,
-    { action: "signin" | "view" | "signout" | "manage" | "timeline" }
+    { action: "signin" | "view" | "signout" | "timeline" }
   >;
   function operation(action: Mutation) {
-    if (action.action === "finance") return action.decisionId;
+    if (action.action === "finance" || action.action === "manage") return action.decisionId;
     if (action.action === "resolve") return action.decision;
     return action.operation;
   }
@@ -289,7 +288,7 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
       return reject("evidence");
     }
   };
-  const changeResource = async (request: Exclude<Mutation, Finance>) => {
+  const changeResource = async (request: Exclude<Mutation, Finance | { action: "manage" }>) => {
     if (request.action === "resolve") {
       if (!services.ledger) return refuse();
       if (
@@ -322,7 +321,7 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
     const op = operation(input);
     // The P04 authorization rehearsal also runs before expansion 018.
     const [schema] = await db.execute(
-      sql`select to_regclass('workforce.finance_refusals') is not null as expanded`,
+      sql`select to_regclass('workforce.finance_refusals') is not null as expanded, to_regclass('workforce.management') is not null as operations`,
     );
     if (finance && !schema?.expanded) return refuse();
     const [used] = !schema?.expanded
@@ -330,6 +329,19 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
       : await db.execute(sql`select workforce.finance_recorded(${actor},${op}) as recorded,
  exists(select from workforce.finance_refusals where actor=${actor} and operation=${op}) as denied`);
     if (used?.denied || (!finance && used?.recorded)) return refuse("conflict", 409);
+    if (input.action === "manage") {
+      if (!schema?.operations || input.actor !== actor) return refuse("conflict", 409);
+      return management(db, input, login.session.id);
+    }
+    if (
+      schema?.operations &&
+      (
+        await db.execute(
+          sql`select 1 from workforce.management where actor=${actor} and decision=${op}`,
+        )
+      ).length
+    )
+      return refuse("conflict", 409);
     if (input.action === "finance") return financeDecision(input, !!used?.recorded);
     return changeResource(input);
   };
