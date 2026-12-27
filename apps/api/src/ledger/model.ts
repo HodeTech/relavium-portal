@@ -168,8 +168,12 @@ export type Attempt = {
 };
 export function transferOf(a: Attempt) {
   const bill = a.settlement;
-  if (bill?.outcome === "success" && a.request.gateway?.request.format === "image")
-    return a.mediaDelivered ? "delivered" : (bill.delivery ?? "interrupted");
+  if (bill && a.request.gateway?.request.format === "image") {
+    // A legacy settlement could claim delivery before the host acknowledged the media.
+    if (a.mediaDelivered) return "delivered";
+    if (bill.delivery === "delivered") return "interrupted";
+    return bill.delivery ?? (bill.outcome === "success" ? "interrupted" : undefined);
+  }
   // A lookup can confirm the bill after the stream disconnects. Only
   // direct delivery proves that output reached the host.
   if (a.request.gateway && bill?.outcome === "success" && bill.actual.output > 0)

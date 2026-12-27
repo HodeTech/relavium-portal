@@ -38,7 +38,8 @@ async function save(
   // timestamps, but leave the newer revision's reconciliation schedule intact.
   const [result] = await tx`update mail.job set
     evidence_pending=case when current_view->>'revision'=${String(revision)}
-      then current_view->>'state' IS DISTINCT FROM ${proof.state} else evidence_pending end,
+      then evidence_pending or current_view->>'state' is distinct from ${proof.state}
+      else evidence_pending end,
     cancellation_requested=cancellation_requested or ${proof.cancellationRequested},
     stop=stop or ${proof.cancellationRequested},
     provider_accepted_at=least(provider_accepted_at,${provider}::timestamptz),

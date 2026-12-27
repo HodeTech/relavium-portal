@@ -688,6 +688,48 @@ async function commerce(setup: Setup) {
     await Promise.all([l.close(), db.end()]);
   }
 }
+async function checkCancellation(
+  { root, connect }: Setup,
+  scope: string,
+  f: ReturnType<typeof sink>["fixture"],
+  evidence: () => Promise<boolean>,
+) {
+  const [message] = f.messages.values();
+  assert(message && message.state === "cancelled");
+  const id = message.id;
+  const check = async () => {
+    await root`update mail.job set evidence_due=0 where message=${id}`;
+    assert.equal(await evidence(), true);
+  };
+  f.failStatus = true;
+  f.deliveries.set(id, { id, state: "unknown", cancellationRequested: true });
+  await check();
+  // A subsequent proof agrees with the stale view, but status is still offline.
+  f.deliveries.delete(id);
+  await check();
+  const account = connect("p_identity");
+  const staff = connect("p_staff");
+  try {
+    await root`insert into workforce.session values('proof-owner','owner','proof-fixture',now()+interval '1 hour',now(),now())`;
+    const [personal] = await account`select mail.summary('resumed-web',${scope}) as items`;
+    const [all] = await staff`select mail.summary('proof-owner',null) as items`;
+    for (const row of [personal, all])
+      assert(
+        mailRows
+          .parse(row?.items)
+          .some((r) => r.family === "billing" && r.cancelling && r.state === "unknown"),
+      );
+    f.failStatus = false;
+    await check();
+    const [updated] = await account`select mail.summary('resumed-web',${scope}) as items`;
+    assert.deepEqual(mailRows.parse(updated?.items), [
+      { family: "billing", state: "cancelled", count: 1, cancelling: false },
+    ]);
+  } finally {
+    await root`delete from workforce.session where id='proof-owner'`;
+    await Promise.all([account.end(), staff.end()]);
+  }
+}
 async function resumed(setup: Setup) {
   const { connect, root } = setup;
   const db = connect("p_mail_billing");
@@ -722,6 +764,7 @@ async function resumed(setup: Setup) {
       (await db`select current_view from mail.job where recipient=${scope}`)[0]?.current_view.state,
       "cancelled",
     );
+    await checkCancellation(setup, scope, f, mailJobs(s).evidence);
     assert.equal(await service.reminder(scope), true);
     assert.equal(await service.reminder(scope), false);
     f.lost = false;

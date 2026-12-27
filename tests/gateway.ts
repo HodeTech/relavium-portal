@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import type postgres from "postgres";
 import { activity, successful } from "../apps/api/src/ledger/activity.ts";
 import { gatewayAuthority, type Profile } from "../apps/api/src/ledger/admission.ts";
-import { type Book, open } from "../apps/api/src/ledger/model.ts";
+import { type Entry, event, replay } from "../apps/api/src/ledger/journal.ts";
+import { type Book, open, transferOf } from "../apps/api/src/ledger/model.ts";
 import { nightly } from "../apps/api/src/ledger/reconcile.ts";
 import type { meter } from "../apps/api/src/ledger/store.ts";
 import { windows } from "../apps/api/src/ledger/windows.ts";
@@ -1419,6 +1420,25 @@ async function outputEvidence(env: Setup) {
   g.access.status = async (...args) => ({ ...(await original(...args)), privateDetail: "invalid" });
   assert.equal((await g.gateway.status(g.token, target(bill))).state, "denied");
 }
+async function legacyImage(root: Setup["root"], g: Lab) {
+  const rows = await root<Entry[]>`select sequence,body,result from metering.journal
+    where scope=${g.scope} order by sequence`;
+  const last = rows.at(-1);
+  assert(last);
+  const entry = event.parse(JSON.parse(last.body));
+  assert(entry.input.type === "settle" && entry.input.operation === "empty");
+  for (const delivery of ["delivered", "interrupted", "timeout"] as const) {
+    entry.input.delivery = delivery;
+    last.body = JSON.stringify(event.parse(entry));
+    const { book } = replay(rows, g.scope);
+    const attempt = book.operations.get("empty");
+    assert(attempt && !attempt.mediaDelivered);
+    const expected = delivery === "timeout" ? "timeout" : "interrupted";
+    assert.equal(transferOf(attempt), expected);
+    assert.equal(activity(book, query(g, book)).rows[0]?.outcome, expected);
+    assert(!successful(book));
+  }
+}
 async function mediaEvidence(env: Setup) {
   const g = await setup(env, "billed-media");
   const other = await setup(env, "other-owner");
@@ -1446,6 +1466,7 @@ async function mediaEvidence(env: Setup) {
   assert.equal((await g.book()).operations.get("empty")?.actual?.provider, 7);
   await assert.rejects(g.access.mediaDelivered(empty, "empty"));
 
+  await legacyImage(env.root, g);
   const dropped = await job("dropped");
   g.actions.control = (_id, _cancel, write) => {
     write(Uint8Array.of(1));
