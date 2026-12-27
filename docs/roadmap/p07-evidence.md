@@ -55,6 +55,21 @@ The [Linux package check](https://github.com/HodeTech/relavium-portal/actions/ru
 
 At `ca8b7a8` repeat [the staff review](../../tests/returns.ts) after changing the tax rate on an active recharge. A stale decision fails. A decision on the inspected revision can proceed after rechecking current exposure and amount, even when the same transaction retires an old tax approval. The [browser](../../tools/accounts.mjs) rejects an unsupported correction, retires that decision ID and permits a new review. Preserve the same ID on an uncertain result. See [the delivery form](hodeconnect-delivery.md#verification) for the repeated checks.
 
+### Sonar review at `743e900`
+
+All 67 open PR findings were maintainability suggestions. At `33b215e` the TypeScript changes cover 27 nested conditionals, 16 complex functions, eight optional access checks and one state setter. Check the [refund decision](../../apps/api/src/checkout/finance.ts) against the revision locked before maintenance. The [staff desk](../../apps/admin/src/finance.tsx) must distinguish a definite refusal from an uncertain result. Both review regressions passed again in the local ledger and browser suites.
+
+The 15 PL/SQL S1192 findings concern PostgreSQL. Scope matters when replacing literals.
+
+| Source | Findings | Decision |
+| --- | ---: | --- |
+| [017](../../packages/database/migrations/017-subscriptions.sql) | 2 | Keep the cycle kind and source paths visible in the check, indexes and trigger. |
+| [018](../../packages/database/migrations/018-finance.sql) | 4 | Classify inspection and dismissal once for the account writer and refund permission. The task path, dismissal predicates and refund task also occur in independent indexes, checks or functions. |
+| [019](../../packages/database/migrations/019-hodeconnect.sql) | 8 | Share the billing family and renewal purpose inside the recheck trigger. Keep the three family names, role prefix, verification state, receipt purpose and recharge purpose explicit across the seed, policies, triggers and recipient checks. |
+| [Restore](../../packages/database/restore-access.sql) | 1 | Use the same local identity family constant to check stream completeness, stop proof delivery and clear sealed proofs. |
+
+These edits apply to fresh isolated databases. Do not replay migrations against an existing writer. No Sonar status, rule, scope or gate was changed. At `33b215e` the [paired rehearsal and coverage checks](hodeconnect-delivery.md#verification) passed. The Redis 7.2.17 exercise passed seed, restore and the 2,500-account check.
+
 The [workflow](../../.agents/skills/implement-task/SKILL.md) and its [alternate entry](../../.agents/skills/portal-implement-task/SKILL.md) still separate connected evidence from local checks. The [money](../../.agents/skills/portal-review-money/SKILL.md) and [access](../../.agents/skills/portal-review-access/SKILL.md) review checks now cover a filing during handoff and a cancellation refused before a retry. Use synthetic events under P00-08. A real mail route still stops at P00-07. For future lifecycle reviews, compare the first and last eligible instants, repeat a prior close after later evidence, and test both sides of a handoff interruption. A line coverage report does not measure branch coverage, SQL permissions or delivery.
 
 ## Connected acceptance
@@ -63,7 +78,7 @@ The [workflow](../../.agents/skills/implement-task/SKILL.md) and its [alternate 
 
 ## Local checks
 
-The original second review fixes are in `134ae11`. For [PR 8](#pr-8-review) repeat the local checks at `ca8b7a8`. The Redis portfolio timing below belongs to the earlier exercise. Run in the [private environment](../runbooks/development-environment.md#reproduce-locally) on a clean, stable checkout. Stop on an unexplained difference. No test approves a live order.
+The original second review fixes are in `134ae11`. For [PR 8](#pr-8-review) repeat the local checks at `33b215e`. The Redis portfolio timing below belongs to the earlier exercise. Run in the [private environment](../runbooks/development-environment.md#reproduce-locally) on a clean, stable checkout. Stop on an unexplained difference. No test approves a live order.
 
 | Evidence | Local result |
 | --- | --- |
