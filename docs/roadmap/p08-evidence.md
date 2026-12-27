@@ -2,6 +2,40 @@
 
 **2026-12-27 · Portal engineering · Isolated development** under [P00-08](entry-review.md#isolated-development). See the [task register](tracking.md#p08) for external dependencies. All input, identity, delivery and financial records are synthetic.
 
+## Scope and review
+
+**Baseline.** [Master `9a42318`](p07-evidence.md#pr-8-merge-verification) had a passing gate. The review identified 36 open `plsql:S1192` repeated-literal findings in historical PostgreSQL migrations, including 12 from PR 8. Retain already applied migration text to keep recovery reproducible. No issue suppression, historic rewrite or remote reclassification. New schema changes are additive. Local complexity and conditional checks provide limited feedback before a remote scan.
+
+**Plan.** Reuse [verified inputs](p07-evidence.md#p08-input-review), [ADR-0021](../decisions/0021-isolated-operations.md) and the [M4f amendment](../decisions/0013-hodemail.md#m4f-scope-amendment). Group the shared read model and management actions, then both sides of support, then the requested M4f upgrade. Every stage uses new independent readers after each implementation and first correction. Scope is Portal `development` only.
+
+## Customer history
+
+| Isolated check | Observable result | Verdict |
+| --- | --- | --- |
+| P08-01 · [browser](../../tools/accounts.mjs) and [usage](../../tools/usage-journey.mjs) | Setup, first success, devices, plan period, window and spending controls use the account readback. Off-list purchased usage can open the dashboard without starting an included window. Stale or cross-account results cannot replace a current view. Status navigation is independent. | PASS |
+| P08-02 · [historical reader](../../apps/api/src/ledger/activity.ts) and [gateway cases](../../tests/gateway.ts) | Local day boundaries, trends, model and funding totals, bounded pages, original plan and request details reconcile against the journal. Retries retain separate attempts. Forwarded media has an explicit delivery marker. No content, staff costs or margins in the customer contract. | PASS |
+| R5-11 and P05-07 · same account and term | Relavium owns the installed CLI. The owner restricted this work to Portal. Compare setup, warnings, reset times, pending spend, BYOK choice and the full first-run ledger after the [client handoff](p05-evidence.md#client-handoff). | BLOCKED |
+
+## Staff operations
+
+| Isolated check | Observable result | Verdict |
+| --- | --- | --- |
+| P08-03 · [timeline](../../apps/api/src/access/operations.ts), [staff tests](../../tests/staff.ts) and [operational journey](../../tools/accounts.mjs) | Scoped investigation, separate payment and report grants, plan history, net sales, unused obligations, provider expense, refunds and contribution. A public service projection carries no investigative data. No staff grant publishes an incident. | PASS |
+| P08-06 · [plan rehearsal](../../apps/api/src/access/plan-exercise.ts) and [management cases](../../tests/management.ts) | Scoped suspension, restoration and customer proposals preserve paid rights. Compare plan versions and local notice effects. New buyers, annual terms, pending quotes and submitted payments use the effective instant and pinned history. A corrective version preserves the old charges. | PASS |
+| Actual tariff activation | The controlled rehearsal does not replace the checkout, gateway or ledger rate sources. Require approved commercial prices, notice and renewal policy, customer consent and matching service revisions before activation. | NOT RUN |
+
+**Implementation** `e7415ee`. The first review led to `c9277e2` for delivery markers, retries, historical readback and plan changes. The second led to `840dfbe` for partial refunds, lookup results and current authority. Check monetary cases with the journal, checkout and return suites together.
+
+## Support and language
+
+| Isolated check | Observable result | Verdict |
+| --- | --- | --- |
+| P08-04 · [inbox](../../tests/support.ts), [local channel](../../tests/support-mail.ts) and [browser](../../tools/support-journey.mjs) | Free and paid threads, deduplication, recovery, staff-only notes, public replies, customer and worker grants, record links and delivery capture. The subscription link from either entry point opens the same voluntary refund flow. No staff confirmation or assignment substitutes for customer action. | PASS |
+| P08-05 · [Portal and staff](../../tools/accounts.mjs), [status](../../tests/status-profile.ts) and [copy](../../tests/hodeconnect-rest.ts) | English and Turkish, 320 and 1180 pixel journeys, keyboard actions, account switching, local totals, malformed responses, stale versions and isolated status fixtures. Hosted issuer localization remains an external qualification. | PASS |
+| Inbound and integrated acceptance | M4f has no verified inbound conversation API. The platform team owns Mail 3 and M8. Repeat with two test accounts and external status at P10-04. Human assistive technology and live checkout reviews remain separate. | BLOCKED |
+
+**Implementation** `918103d`. The first review led to `2bd8610` for scoped receipts, mailbox recovery, authorized payment links and unmatched delivery. The second led to `3ad3bb8` for unique account routing, current refund permissions and filing windows, latest-page editing, draft retention, device-entry navigation and safe reuse of a message ID after an unreadable acknowledgement.
+
 ## HodeConnect M4f
 
 The [delivery matrix](hodeconnect-delivery.md#m4f-delivery-matrix) identifies the producer, verified digests, isolated credentials, approval boundaries and rollback. Keep three applications. The support simulator has no M4f sender. No real delivery, private route, production configuration or CLI acceptance is implied.
@@ -9,4 +43,60 @@ The [delivery matrix](hodeconnect-delivery.md#m4f-delivery-matrix) identifies th
 | Local check | Evidence | Verdict |
 | --- | --- | --- |
 | Portal development based on `3ad3bb8` · targeted verification | Lint and types, the ledger including restore and scoped summary checks, and isolated account/browser exercises exited 0. | PASS |
-| [Paired fixture](../../tests/fixtures/hodeconnect-lab.mjs) · working changes | Seven synthetic tests passed. The [business test](../../tests/fixtures/hodeconnect-job.mjs) issued a code, lost the acceptance response, recovered by key, joined the early event and verified one submission and one sink message. | PASS |
+| [Paired fixture](../../tests/fixtures/hodeconnect-lab.mjs) · `6f59313` | Seven synthetic tests passed. The [business test](../../tests/fixtures/hodeconnect-job.mjs) issued a code, lost the acceptance response, recovered by key, joined the early event and verified one submission and one sink message. | PASS |
+
+**Implementation** `6f59313`. Three independent readers per round reviewed the queue, REST evidence and user-facing claims. Portal engineering verified the following changes.
+
+| Round and risk | Trigger and effect | Correction and repeatable check |
+| --- | --- | --- |
+| 1 · high · duplicate or invalid release | A lost acknowledgement crossed a policy rotation. A fresh policy could hide a valid old receipt. Recipient verification could begin during the last billing check. | `faf4f87` pins the original policy, checks billing authority at the attempt and keeps new sends separate from reconciliation. [Tests](../../tests/hodeconnect.ts) recover the old key and interrupt a notice at both reads. |
+| 1 · medium · delayed stops and misleading counts | A stalled read competed with an urgent stop. Long quota windows and late provider timestamps were inconsistent across retries. | `faf4f87` adds independent stop priority and preserves retry floors, uncertainty and earliest observed proofs. Tests include a two-day throttle and lost cancellation. |
+| 2 · high · delayed cancellation or lost receipt | A passive status check returned after a newer retry event, postponing a live stop. Verification could clear or language change between billing reads. | `328a219` keeps the event wake-up and the cancellation discovery floor. Capture the temporary billing hold under the checkout lock. The new cancellation test failed at `faf4f87` and passed after the fix. |
+| 2 · medium · incorrect proof after concurrent update or restore | An older proof could obscure a newer complaint. A new feed generation could clear a quota hold or report a previously delivered message as definitely delivered despite a restored queued state. | `328a219` keeps the newer revision and retry deadlines. Retain the original evidence, record the conflict and show uncertainty. Recheck complete proof pairs at bounded intervals. Verify through the [ledger restore](../../tests/hodeconnect.ts), owner counts and [paired mailbox](../../tests/fixtures/hodeconnect-job.mjs). |
+
+**Workflow review.** The [access review](../../.agents/skills/portal-review-access/SKILL.md) now checks policy rotation and evidence races. Use a lost 202 in the original scope as the positive case. A different environment cannot consume it. For changed worker code, keep the newer event authoritative when a delayed status or delivery request returns. The [general process](../../.agents/skills/implement-task/SKILL.md) still applies. Run the repository script with `pnpm run ci`.
+
+### M4f file inventory
+
+`git diff --name-only 3ad3bb8..328a219` contains these 47 files. The subsequent roadmap update records test results separately.
+
+| Directory | Files |
+| --- | --- |
+| `.agents/skills/portal-review-access` | [SKILL.md](../../.agents/skills/portal-review-access/SKILL.md) |
+| `apps/admin/src` | [staff.tsx](../../apps/admin/src/staff.tsx) |
+| `apps/api/src/access` | [accounts.ts](../../apps/api/src/access/accounts.ts), [common.ts](../../apps/api/src/access/common.ts), [staff.ts](../../apps/api/src/access/staff.ts) |
+| `apps/api/src/checkout` | [service.ts](../../apps/api/src/checkout/service.ts) |
+| `apps/api/src/mail` | [config.ts](../../apps/api/src/mail/config.ts), [content.ts](../../apps/api/src/mail/content.ts), [evidence.ts](../../apps/api/src/mail/evidence.ts), [inbox.ts](../../apps/api/src/mail/inbox.ts), [rest.ts](../../apps/api/src/mail/rest.ts), [transport.ts](../../apps/api/src/mail/transport.ts), [worker.ts](../../apps/api/src/mail/worker.ts) |
+| `apps/portal/src` | [account.tsx](../../apps/portal/src/account.tsx) |
+| `apps/worker/src` | [mail.ts](../../apps/worker/src/mail.ts) |
+| `docs/decisions` | [0013-hodemail.md](../decisions/0013-hodemail.md), [README.md](../decisions/README.md) |
+| `docs/reference` | [hodeconnect.md](../reference/hodeconnect.md) |
+| `docs/roadmap` | [handoffs.md](handoffs.md), [hodeconnect-delivery.md](hodeconnect-delivery.md), [p08-evidence.md](p08-evidence.md), [tracking.md](tracking.md), [verification.md](verification.md) |
+| `docs/runbooks` | [development-environment.md](../runbooks/development-environment.md) |
+| `packages/contracts/src` | [access.ts](../../packages/contracts/src/access.ts), [mail.ts](../../packages/contracts/src/mail.ts), [staff.ts](../../packages/contracts/src/staff.ts) |
+| `packages/database` | [restore-access.sql](../../packages/database/restore-access.sql) |
+| `packages/database/migrations` | [024-mail-evidence.sql](../../packages/database/migrations/024-mail-evidence.sql), [025-mail-summary.sql](../../packages/database/migrations/025-mail-summary.sql) |
+| `packages/ui` | [package.json](../../packages/ui/package.json) |
+| `packages/ui/src` | [mail.tsx](../../packages/ui/src/mail.tsx), [private.tsx](../../packages/ui/src/private.tsx) |
+| `tests` | [accounts.ts](../../tests/accounts.ts), [hodeconnect-rest.ts](../../tests/hodeconnect-rest.ts), [hodeconnect.ts](../../tests/hodeconnect.ts), [ledger.ts](../../tests/ledger.ts), [mail-transport.ts](../../tests/mail-transport.ts), [staff.ts](../../tests/staff.ts) |
+| `tests/fixtures` | [hodeconnect-job.mjs](../../tests/fixtures/hodeconnect-job.mjs), [hodeconnect-lab.mjs](../../tests/fixtures/hodeconnect-lab.mjs), [hodeconnect.ts](../../tests/fixtures/hodeconnect.ts), [owners.ts](../../tests/fixtures/owners.ts) |
+| `tools` | [accounts.mjs](../../tools/accounts.mjs), [coverage.test.mjs](../../tools/coverage.test.mjs), [hodeconnect.mjs](../../tools/hodeconnect.mjs), [isolated.mjs](../../tools/isolated.mjs) |
+
+## Verification
+
+**Test environment.** macOS arm64, Node 22.23.1, pnpm 10.34.10, Bun 1.5.0, disposable PostgreSQL, Playwright and a local mTLS sink. See [the producer checks](hodeconnect-delivery.md#m4f-local-qualification) and [reproduction instructions](../runbooks/development-environment.md). External secrets, customer data and service networks were absent.
+
+| Revision · command | Exit and observation |
+| --- | --- |
+| `6f59313` · `pnpm build` and `pnpm test:accounts` | 0 each. Private staff, recovery and four customer browser journeys. |
+| `faf4f87` · `pnpm ci` then `pnpm run ci` | 1 for the unsupported pnpm built-in. 0 for the actual workspace script, including storage, ledger and account replay. |
+| `328a219` · `node tools/hodeconnect.mjs ../HodeConnect` | 1 on a local producer database startup timeout before any case ran. Unchanged rerun exited 0, seven passed, no skips. One business intent produced one submission and one synthetic mailbox item, including a corrected timestamp after both proof fields were present. |
+| `328a219` · `pnpm run test:status` | 0 for four offline UptimeFinch revisions. The late receipt characterization remains version-specific. |
+| `328a219` · `pnpm test:ledger -- <Redis 7.2.17 src> --portfolio` | 0. Seed and restore on a disposable Unix socket. Verified 2,500 synthetic Free accounts, prior-month alert, enrollment and retained access. One owner portfolio read took 26 ms in this fixture. No live capacity or failover claim. |
+| `328a219` · `pnpm run coverage` | 0. This runs `pnpm run ci`. Lint, type and input checks, stack, builds, functional suites, storage, `pnpm test:ledger` and `pnpm test:accounts` all exited 0. EN/TR journeys passed at 320 and 1180 pixels. Measured 22,728 / 23,877 application and package lines (95.19%) across 125 files, plus 4,296 / 4,550 Node tool lines. |
+| `328a219` · `pnpm run check:preview` | 0. Six local static files verified and bilingual browser previews passed. Private features remain separate. |
+| Roadmap and reference review | 141 documents, 3,924 local links with no unresolved target, 64 changed-document tables, 116 task rows, 34 cross-project edges, 136 product questions and 48 scenarios. Both dependency graphs are acyclic. |
+
+**Reproduce for review.** Inspect `71242cf..328a219` on Portal development. Use the private fixtures. Follow a Free call through upgrade and refund from customer and staff views. Remove a grant while a ticket is open. Drop an acceptance, delay an older status behind a newer event and restore with a quota hold. Confirm that the owner sees the correct outcome, the customer's history retains its original plan, and retries cannot duplicate a charge or a letter. Apply Portal migrations 020–025 in order. For rollback pause new actions, drain active leases and reconcile receipts, pending stops and old-generation effects before enabling compatible readers.
+
+**Excluded.** No new remote Sonar analysis, installed CLI comparison, external identity or merchant sandbox, live status, inbound support, remote mail, real account, push or deployment. The paired lab validates synthetic transport and the offline assignment schema. Real network and credential binding still require P00-07 and the environment decisions in the delivery form.

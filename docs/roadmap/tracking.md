@@ -160,16 +160,16 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Customer experience, operations and support](p08-operations.md)** · 6 tasks
 
-**Codex · 2026-12-27 · [isolated P08](../decisions/0021-isolated-operations.md).** Start with shared history, operations and interventions. Follow with support and cross-journey verification. Keep external acceptance separate.
+**Codex · 2026-12-27 · [isolated P08](../decisions/0021-isolated-operations.md).** [Implementation and two review rounds](p08-evidence.md) on development. Full acceptance remains open.
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P08-01 Complete the customer dashboard](p08-operations.md#p08-01-complete-the-customer-dashboard) | P02-02, P04-06, P06-04, P06-06, R5-11 | In progress | [Input review](p07-evidence.md#p08-input-review) · Relavium to supply matching R5-11 output. |
-| [P08-02 Explain historical usage](p08-operations.md#p08-02-explain-historical-usage) | P08-01, P05-06, P05-07 | In progress | — |
-| [P08-03 Build operational views](p08-operations.md#p08-03-build-operational-views) | P02-05, P03-06, P07-07 | In progress | [Three isolated inputs](p07-evidence.md#p08-input-review) · Portal to replay before implementation. |
-| [P08-04 Unify customer support](p08-operations.md#p08-04-unify-customer-support) | P02-05, P06-07, P07-04, P08-02 | In progress | — |
-| [P08-05 Validate language, accessibility and privacy](p08-operations.md#p08-05-validate-language-accessibility-and-privacy) | P08-03, P08-04, P08-06 | In progress | — |
-| [P08-06 Manage plans and customer changes](p08-operations.md#p08-06-manage-plans-and-customer-changes) | P08-03, P07-02 | In progress | — |
+| [P08-01 Complete the customer dashboard](p08-operations.md#p08-01-complete-the-customer-dashboard) | P02-02, P04-06, P06-04, P06-06, R5-11 | In progress | [Portal checks](p08-evidence.md#customer-history) · Relavium to supply R5-11 output. |
+| [P08-02 Explain historical usage](p08-operations.md#p08-02-explain-historical-usage) | P08-01, P05-06, P05-07 | In progress | [Portal checks](p08-evidence.md#customer-history) · Compare with P05-07 and R5-11. |
+| [P08-03 Build operational views](p08-operations.md#p08-03-build-operational-views) | P02-05, P03-06, P07-07 | Review | [Portal checks](p08-evidence.md#staff-operations) · Review isolated reports and access. |
+| [P08-04 Unify customer support](p08-operations.md#p08-04-unify-customer-support) | P02-05, P06-07, P07-04, P08-02 | In progress | [Portal checks](p08-evidence.md#support-and-language) · HodeConnect inbound contract and P08-02 pending. |
+| [P08-05 Validate language, accessibility and privacy](p08-operations.md#p08-05-validate-language-accessibility-and-privacy) | P08-03, P08-04, P08-06 | In progress | [Portal checks](p08-evidence.md#support-and-language) · Repeat integrated P08 journeys at P10-04. |
+| [P08-06 Manage plans and customer changes](p08-operations.md#p08-06-manage-plans-and-customer-changes) | P08-03, P07-02 | Review | [Portal checks](p08-evidence.md#staff-operations) · Review isolated plan and consent exercises. |
 
 ## P09
 

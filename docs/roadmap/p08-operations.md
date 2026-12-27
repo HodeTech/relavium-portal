@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p08) · [Verification](verification.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p08) · [Verification](verification.md) · [Isolated evidence](p08-evidence.md)
 
 Connect the data already produced by the services to the two web applications. Reuse permissions at the service boundary and expose only the fields appropriate to each audience.
 
