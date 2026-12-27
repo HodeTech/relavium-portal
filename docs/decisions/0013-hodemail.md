@@ -1,4 +1,6 @@
-# Portal ADR-0013 — Use HodeMail for product email
+# Portal ADR-0013 — Use HodeConnect for product email
+
+Read the [current REST v2 amendment](#hodeconnect-rest-v2-amendment) after the original service decision below.
 
 **Accepted scope** Service choice and ownership · **Date** 2026-12-22
 
@@ -12,7 +14,7 @@ Relavium needs account codes, device alerts, customer documents, lifecycle notic
 
 ## Decision
 
-Use HodeMail as the sole email integration for Portal, including future inbound mail. Never connect Portal directly to a mail provider, SMTP relay, mailbox or inbound provider callback, including as a fallback. Use independently scoped server applications per product, purpose and environment. The [integration profile](../reference/hodemail.md) traces requirements, gaps, operational behavior and evidence to the producer. No application may reuse another product's credentials, recipient list or consent.
+Use HodeMail as the sole email integration for Portal, including future inbound mail. Never connect Portal directly to a mail provider, SMTP relay, mailbox or inbound provider callback, including as a fallback. Use independently scoped server applications per product, purpose and environment. The [integration profile](../reference/hodeconnect.md) traces requirements, gaps, operational behavior and evidence to the producer. No application may reuse another product's credentials, recipient list or consent.
 
 Portal owns business intent, eligible recipients, language, access, consent, deadlines and the authoritative support thread. HodeMail owns approved sender profiles, template rendering, queuing, supplier routing, suppression and delivery evidence. Only the originating service can authorize the action mentioned in a message. A failed or delayed message never grants access, alters a payment or justifies a second dispatch.
 
@@ -30,4 +32,16 @@ Portal owns business intent, eligible recipients, language, access, consent, dea
 
 The local account exercise continues to capture synthetic intents only. No new public API, supplier approval, allocation, credential, traffic or launch follows. HodeMail owns provider choices and provider cost. Track Portal's allocation once in [capacity review](../roadmap/p10-pilot-release.md#p10-02-measure-capacity-and-cost). Keep public status and independent non-email incident escalation available during mail outages.
 
-Pause the affected producer on incompatibility, reconcile admitted IDs and preserve suppression, deadlines and pending evidence. Resume only with a qualified compatible HodeMail revision. If no such path exists, keep the affected feature unavailable and hold any release that requires it. Revisit this decision if the owner changes service responsibility. See [delivery checks](../roadmap/verification.md#hodemail-acceptance).
+Pause the affected producer on incompatibility, reconcile admitted IDs and preserve suppression, deadlines and pending evidence. Resume only with a qualified compatible HodeMail revision. If no such path exists, keep the affected feature unavailable and hold any release that requires it. Revisit this decision if the owner changes service responsibility. See [delivery checks](../roadmap/verification.md#hodeconnect-acceptance).
+
+## HodeConnect REST v2 amendment
+
+**2026-12-27 · Isolated pilot**
+
+**Owner direction** HodeTech renamed HodeMail to HodeConnect and requested the [application standard](https://github.com/HodeTech/HodeConnect/blob/7937775cd39571388b7abdc15ee44fdae268b1ed/docs/integrations/README.md). This amends the service name, template responsibility and capture-only consequence above for the isolated individual pilot. The sole-provider decision and all approval boundaries stand.
+
+Use REST v2 direct plain text for existing identity, device and billing notices. Portal owns versioned EN/TR copy, amount, recipient, purpose and deadlines. A managed template would add a publication dependency and a second release schedule. Reconsider it when separate editorial control is needed. HodeConnect still owns routing, suppression, sender grants and delivery evidence. No automatic substitution between content modes or senders.
+
+Keep the existing local capture path for disabled families. Pin each new intent once in PostgreSQL. For codes, seal the request with the challenge. For existing durable device and commerce records, reserve a key with the event and freeze the authorized rendering before first dispatch. Retry only the same bytes. Resolve uncertainty by key and consume scoped, versioned events. Credentials, production addresses and external transports are outside this rehearsal. The first irreversible effect would be releasing a message to a provider. Invalidate stale proofs in Portal regardless of the cancellation outcome.
+
+The cost is a new migration, a bounded worker per scope and restore reconciliation. A synchronous sender inside the request risks both duplicate sends and lock contention. Roll back by stopping new selections, retaining the v2 reader and resolving outstanding keys before an older writer can run. Never replay a v2 intent through capture. See the [consumer profile](../reference/hodeconnect.md) and [qualification](../roadmap/verification.md#hodeconnect-acceptance).

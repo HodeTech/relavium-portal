@@ -5,6 +5,12 @@ BEGIN
   SET LOCAL lock_timeout='2s';
   LOCK TABLE identity.member, identity.session, identity.verification,
     identity."deviceCode", identity.connection, identity.notice, workforce.session IN ACCESS EXCLUSIVE MODE;
+  -- Reconcile a new feed generation before resuming. Never resurrect an old proof.
+  UPDATE mail.stream SET phase='scan',generation=generation+1,version=version+1,
+    cursor_token=NULL,retry=0,last_page=NULL,fault='restore';
+  UPDATE mail.job SET lease=NULL,until_ms=0,scan=(message IS NOT NULL OR attempts>0),current_view=NULL,
+    stop=(stop OR family='identity'),sealed=CASE WHEN family='identity' THEN NULL ELSE sealed END;
+  UPDATE identity.challenge SET invalidated=true WHERE NOT invalidated;
   -- These stores contain only transient proofs. Never cascade into the retained history.
   TRUNCATE TABLE identity.verification RESTRICT;
   TRUNCATE TABLE identity."deviceCode" RESTRICT;

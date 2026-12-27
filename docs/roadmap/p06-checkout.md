@@ -74,7 +74,7 @@ Implement the independent read, change and revocation actions for automatic rech
 
 **Depends on** [P06-04](p06-checkout.md#p06-04-activate-individual-subscriptions), [P06-05](p06-checkout.md#p06-05-accept-manual-top-ups).
 
-Show the original plan or purchase, payment state and amount with the appropriate invoice or receipt. Provide authorized view and download plus a [HodeMail](../reference/hodemail.md#coverage-and-producer-requests) link to the same protected document. Resolve duplicate ownership with the merchant before sending. Preserve the document issued for each historical profile.
+Show the original plan or purchase, payment state and amount with the appropriate invoice or receipt. Provide authorized view and download plus a [HodeConnect](../reference/hodeconnect.md#coverage-and-producer-requests) link to the same protected document. Resolve duplicate ownership with the merchant before sending. Preserve the document issued for each historical profile.
 
 **Acceptance.** A changed profile cannot rewrite a past invoice. Cross-account document access is denied. Use synthetic retry, refund and expiry histories for projection checks. For connected acceptance, match the original order, issued document, protected download and delivered link to the same payment and recipient.
 
@@ -82,6 +82,6 @@ Show the original plan or purchase, payment state and amount with the appropriat
 
 ## Phase exit
 
-For connected acceptance, repeat the [qualification checklist](../runbooks/merchant-qualification.md) on the approved merchant and client revisions. Record [mail delivery evidence](verification.md#hodemail-acceptance) for the checkout documents. Live verification still requires P10-05.
+For connected acceptance, repeat the [qualification checklist](../runbooks/merchant-qualification.md) on the approved merchant and client revisions. Record [mail delivery evidence](verification.md#hodeconnect-acceptance) for the checkout documents. Live verification still requires P10-05.
 
 A paid entitlement and a funded lot can each be traced to a distinct confirmed payment. Saving a method, spending a balance and authorizing automatic funding are independent actions.

@@ -5,6 +5,7 @@ import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type postgres from "postgres";
+import { queueCode, type Vault } from "../mail/content.ts";
 import { authority, codeMinutes, portal } from "./auth.ts";
 
 type Checkout = ReturnType<typeof import("../checkout/service.ts").checkout>;
@@ -21,11 +22,11 @@ export interface LocalServices {
   checkout?: (scope: string) => BrowserCheckout | undefined;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
+  codeProtection?: { vault: Pick<Vault, "seal">; authoritySecret: string };
   // Synchronous test capture only. Never substitute network I/O here.
   capture: (mail: LocalMail) => void;
 }
-// Business intents for the private rehearsal. HodeMail owns the eventual
-// template catalog. Recovery and device notices have no approved template yet.
+// Capture and HodeConnect REST v2 are mutually exclusive per intent.
 export type LocalMail = { to: string; language: Language } & (
   | { purpose: "sign-in" | "recovery"; code: string; validMinutes: typeof codeMinutes; id?: never }
   | {
@@ -99,7 +100,9 @@ export function endpoint(
 ) {
   const app = new Hono();
   const store = drizzle(services.database);
-  const secret = crypto.randomUUID() + crypto.randomUUID();
+  const protection = origin === portal ? services.codeProtection : undefined;
+  const secret = protection?.authoritySecret ?? crypto.randomUUID() + crypto.randomUUID();
+  if (secret.length < 43) throw new Error("Invalid identity configuration");
   app.onError((error) => {
     if (error instanceof InactiveMember) return refuse();
     if (error instanceof IdentityConflict) return refuse("conflict", 409);
@@ -168,6 +171,8 @@ export function endpoint(
         challenge,
       );
       const result = await handle(db, auth, headers, body, services, inventory);
+      if (result.ok && mail[0] && (await queueCode(db, mail[0], protection?.vault)))
+        mail.length = 0;
       // Commit a consumed failed attempt even when the caller stops waiting.
       if (req.signal.aborted && result.ok) throw new Error("cancelled");
       return result;

@@ -31,9 +31,9 @@ The owner can pursue company formation, merchant acceptance and written provider
 
 Apply the [real integration checklist](entry-review.md#real-integration) before building any real binding. [P00-07](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) requires its own evidence and decision. Follow P10-04, P10-05 and P10-06 for candidate review, controlled purchase and public release.
 
-## Parallel HodeMail work
+## Parallel HodeConnect work
 
-[ADR-0013](../decisions/0013-hodemail.md) selects HodeMail for all email. The service is now HodeConnect. Qualify [checkout templates and sender ownership](../reference/hodemail.md#checkout-notices) at M6-02 and verify the expected renewal amount at M6-06. Keep [P02 capture](p02-evidence.md#hodemail-preparation) local. Review the [proposed templates](handoffs.md#hodemail-in-parallel) for sign-in, recovery, device notices and renewal amounts before qualification. Inbound support and campaigns require separate capabilities.
+The [REST v2 delivery form](hodeconnect-delivery.md) covers nine existing purposes across three synthetic scopes. [ADR-0013](../decisions/0013-hodemail.md) keeps external delivery closed. After P00-07, qualify each approved environment, issuer ownership and release-time revocation with the [handoff owners](handoffs.md#hodeconnect-in-parallel). Inbound support and campaigns require separate contracts.
 
 ## Parallel UptimeFinch work
 

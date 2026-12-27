@@ -52,7 +52,7 @@ Freeze compatible client, publisher, service and rate versions. Run all 48 [pilo
 
 **UptimeFinch check.** Attach [supplement H](verification.md#uptimefinch-acceptance) to the candidate with both teams' revisions. Recheck the final published families, access boundary and EN/TR experience against P08 fixtures. A simulator alone cannot pass.
 
-Require the [HodeMail checks](verification.md#hodemail-acceptance) for required pilot email, including inbound support and independently authorized promotional mail. Keep the mail service rollout distinct from Portal release approval.
+Require the [HodeConnect checks](verification.md#hodeconnect-acceptance) for required pilot email, including inbound support and independently authorized promotional mail. Keep the mail service rollout distinct from Portal release approval.
 
 Before closing P10-04, trace every open simulation to its required integrated result. Recheck seller, agreements, permitted routes, exact revisions and all mandatory verdicts. Hold the candidate on missing evidence.
 

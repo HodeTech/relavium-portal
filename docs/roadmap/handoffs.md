@@ -78,23 +78,18 @@ Use the [latest isolated client pair](p01-evidence.md#relavium-account-reader) a
 | [P11-01](p11-teams.md#p11-01-separate-workspaces-and-billing-owners) | [R5-17](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-17-support-organization-contexts) | Individual, Team and Enterprise examples with explicit billing ownership, context switches and removal of access. |
 | [R5-17](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-17-support-organization-contexts) | [P11-05](p11-teams.md#p11-05-accept-the-team-workflow), [P12-07](p12-enterprise.md#p12-07-accept-the-first-commercial-release) | Separate host results for organization switching and refusal to spend personal funds on behalf of a workspace. |
 
-## HodeMail in parallel
+## HodeConnect in parallel
 
-Portal consumes the shared [HodeMail API and template catalog](../reference/hodemail.md). The [HodeMail team](https://github.com/HodeTech/HodeMail/blob/4e8769e141cc0029605d08d69b1ac1204ecb4c3f/docs/roadmap/README.md) owns provider qualification, sender controls, availability, suppression, template revisions and transport evidence. Portal owns the business event, recipient authority, language, deadlines, support thread and reconciliation. Review these handoffs by feature. HodeMail M phases are local to that repository.
+[Portal](../reference/hodeconnect.md) owns recipients, content, language, deadlines, permission and reconciliation. [HodeConnect](https://github.com/HodeTech/HodeConnect/blob/7937775cd39571388b7abdc15ee44fdae268b1ed/docs/integrations/README.md) owns sender controls, routing, suppression and transport evidence. The direct-content REST v2 choice replaces the earlier template proposals for the nine current purposes. Use the [paired evidence](hodeconnect-delivery.md), then record separate [acceptance](verification.md#hodeconnect-acceptance) for each real deployment.
 
-**2026-12-22 · Offline review.** HodeMail [recorded the Portal requirements](https://github.com/HodeTech/HodeMail/blob/2de3f3e19700cc260acfce1802d21773d3325bc5/docs/integrations/relavium.md) and [proposed five template revisions](https://github.com/HodeTech/HodeMail/blob/2de3f3e19700cc260acfce1802d21773d3325bc5/contracts/proposals/relavium.yaml). M6-01 covers sign-in, recovery and the two device events. M6-06 covers renewal with the expected USD amount. These examples sit outside the submission API. Require published revisions and [per-purpose checks](verification.md#hodemail-acceptance) before use.
-
-| Owner and trigger | Producer evidence to obtain | Portal consumer and stop condition |
-| --- | --- | --- |
-| HodeMail M0–M4 · before approved rollout | Scope, data controls, separate applications, quotas, supplier qualification, non-critical first class, pause and restore review. M4-05 covers login separately. | P00-04, P02-01/02, P10-02/03. Use local capture until P00-07 and controlled integration approval. Require separate critical-path qualification and release authority before real login traffic. |
-| Identity and HodeMail M6 | Recovery and device templates, EN/TR, expiry, ordering and protected device-list destination | P02-01/04 and P08-05. Refuse unrelated sign-in or alert templates. |
-| Commerce and HodeConnect M6-02 | Publish a template revision for each [local checkout purpose](../reference/hodemail.md#checkout-notices) and agree one sender per event with the merchant. | P06-06/07. [PR 6](p06-evidence.md#pr-6-merge-verification) covers local capture only. With the approved sender, verify recipient authority, deduplication after lost acknowledgement, protected links and separate PDF access. Hold delivery if any mapping is missing. |
-| Commerce and HodeConnect M6-06 | Publish a replacement for renewal v2 including the expected USD charge. | P07-03/04. Verify eligibility and cancellation before release. Keep other lifecycle messages on their own approved templates. |
-| Support and HodeMail M8 | Authorized outbound replies and separate verified inbound events, duplicate and loop handling, attachment policy and mailbox recovery | P08-04/05. A reply-to address alone cannot establish threading. |
-| Campaigns and HodeMail M7 | Independently enforced opt-in, withdrawal, suppressions and load isolation | P09-02. Keep campaigns off transactional endpoints. |
-| UptimeFinch and HodeMail | Independent notifier scope and subscriber controls. Verify escalation outside email. | P10-03/04. Keep status publishing usable without Portal or mail. |
-
-Record both revisions, the exact application, environment, sender, template and grant set, reviewer, outcome and remaining gaps at [acceptance](verification.md#hodemail-acceptance). Review examples offline before any authorized integration. The producer must confirm its own deliverables. A request listed here does not indicate a change in HodeMail.
+| Owners | Handoff and required proof |
+| --- | --- |
+| Platform and Portal operations | P00-04/07 and P10-02/03. Confirm data controls, exact scopes and grants, network, rotation, quotas, supplier, independent alerts, restore and first non-critical rollout. Qualify login separately. |
+| Identity and HodeConnect | P02-01/02/04. EN/TR login, recovery and device events. Verify expiry, replacement, access loss, ordering and protected destinations. |
+| Commerce, merchant and HodeConnect | P06-06/07 and P07-03/04. Confirm one sender per event, protected receipts and amounts, pending cancellation before release and refund holds. |
+| Support and HodeConnect | P08-04/05. Require authorized replies and separate verified inbound events, thread routing, duplicate and loop handling, attachment policy and mailbox recovery. |
+| Campaigns and HodeConnect | P09-02. Require opt-in, withdrawal, suppressions and load isolation. Keep campaigns off transactional scopes. |
+| UptimeFinch and HodeConnect | P10-03/04. Use independent notifier scope and subscriber controls. Verify escalation outside email. Keep status publishing available during mail outages. |
 
 ## UptimeFinch in parallel
 

@@ -26,6 +26,7 @@ import { mirror } from "./fixtures/mirror.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { directory } from "./fixtures/staff.ts";
 import { gatewaySuite, paidCapacity, restoredGateway } from "./gateway.ts";
+import { afterMailRestore, mailSuite } from "./hodeconnect.ts";
 import { individualSuite } from "./individual.ts";
 import { limitsSuite } from "./limits.ts";
 import { examples } from "./money.ts";
@@ -741,11 +742,15 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/018-finance.sql", "utf8"))
       .simple();
+    await root
+      .unsafe(readFileSync("packages/database/migrations/019-hodeconnect.sql", "utf8"))
+      .simple();
     await paidCapacity(gateway);
     await gateway.disconnect();
     await checkoutSuite({ root, seed, connect, cache });
     await subscriptions({ root, seed, connect, cache });
     await returnsSuite({ root, seed, connect, cache });
+    await mailSuite({ root, seed, connect, cache });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
   } else {
@@ -756,6 +761,7 @@ try {
     now = previousTime;
     await staffReview();
     await restoredCheckout({ root, connect });
+    await afterMailRestore({ root, connect });
   }
   console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");
 } finally {

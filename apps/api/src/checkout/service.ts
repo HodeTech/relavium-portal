@@ -11,6 +11,7 @@ import {
   type Intent,
   instruction,
   type Notice,
+  orderNotice,
   reconcile,
 } from "./outcomes.ts";
 import { compare } from "./period.ts";
@@ -364,13 +365,37 @@ export function checkout(
       if (id) await send(scope, id, null);
       return id;
     },
+    notice: (scope: string, key: string) =>
+      locked(
+        scope,
+        "term",
+        null,
+        async (ctx) => {
+          if (!ctx.member.active || ctx.member.verify) return;
+          const [owner, id, offset] = key.split("/");
+          if (owner !== ctx.scope || !id) return;
+          if (offset) {
+            if ((await exposure(ctx)).dispute) return;
+            const n = remind(ctx, true);
+            return n?.key === key ? n : undefined;
+          }
+          const r = await find(ctx, id);
+          if (!r.disputed && ["paid", "declined", "cancelled"].includes(r.state))
+            return orderNotice(ctx, id, r.state, r.quote.item.kind);
+        },
+        "compare",
+      ),
     reminder: (scope: string) =>
       locked(scope, "term", null, async (ctx) => {
         if ((await exposure(ctx)).dispute) return false;
         const n = remind(ctx);
         if (!n) return false;
-        rail.capture(n);
         await save(ctx);
+        const expiry = n.renewal.date - (Number(n.key.split("/").at(-1)) - 1) * 86400000;
+        const [route] = await ctx.db.execute(
+          sql`select mail.reminder(${ctx.scope},${n.key},${ctx.now},${expiry}) as queued`,
+        );
+        if (!route?.queued) rail.capture(n);
         return true;
       }),
     // Preserve the P06 rehearsal entry points. They cannot dispatch a payment.

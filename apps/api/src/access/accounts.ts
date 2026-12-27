@@ -10,7 +10,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { personal, spending } from "../ledger/desks.ts";
 import { Denied } from "../ledger/model.ts";
-import { codeMinutes, portal } from "./auth.ts";
+import { codeAttempts, codeMinutes, portal } from "./auth.ts";
 import {
   type Auth,
   claim,
@@ -74,14 +74,21 @@ async function emailAccess(db: DB, auth: Auth, input: Action<"send" | "verify">)
     body: { email, otp: input.otp },
     asResponse: true,
   });
-  if (result.status === 400 || result.status === 401 || result.status === 403)
+  if (result.status === 400 || result.status === 401 || result.status === 403) {
+    await db.execute(
+      sql`update identity.challenge set failures=failures+1,invalidated=failures+1>=${codeAttempts} where email=${email} and recovery=${recovery}`,
+    );
     return refuse("code", 400);
+  }
   if (!result.ok) throw new Error("unavailable");
   const { user, token } = z
     .object({ user: z.object({ id: z.string(), email: mailbox }), token: z.string() })
     .parse(await result.json());
   if (user.email !== email) throw new Error("unavailable");
   await enroll(db, user.id, input.language);
+  await db.execute(
+    sql`update identity.challenge set invalidated=true where email=${email} and recovery=${recovery}`,
+  );
   if (recovery) {
     await db.execute(
       sql`update identity.challenge set invalidated=true where email=${email} and not recovery`,

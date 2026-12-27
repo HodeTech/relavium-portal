@@ -291,7 +291,7 @@ export async function renewal(ctx: Context) {
   });
 }
 
-export function remind(ctx: Context) {
+export function remind(ctx: Context, recheck = false) {
   const c = ctx.s.contract,
     end = ctx.s.paidTerm?.end;
   if (!c || !end || !mayRenew(ctx)) return;
@@ -301,8 +301,8 @@ export function remind(ctx: Context) {
   );
   if (!offset) return;
   const key = `${ctx.scope}/${c.order}/${end}/${offset}`;
-  if (c.reminders.includes(key)) return;
-  c.reminders.push(key);
+  if (c.reminders.includes(key) !== recheck) return;
+  if (!recheck) c.reminders.push(key);
   const item = c.next ?? c.item;
   return {
     key,

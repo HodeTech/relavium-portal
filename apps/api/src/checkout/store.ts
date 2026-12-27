@@ -227,7 +227,9 @@ export async function cancelUnsent(ctx: Context, r: Order) {
     s.reapprove = true;
     await save(ctx);
   }
-  await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${id})`);
+  await db.execute(
+    sql`insert into checkout.notices(scope,id,created_ms) values(${scope},${id},${ctx.now})`,
+  );
 }
 export async function find({ db, scope }: Context, id: string) {
   const [row] = await db.execute(

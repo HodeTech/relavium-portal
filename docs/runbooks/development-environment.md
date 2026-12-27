@@ -31,7 +31,7 @@ This local CI entry point runs the checks below in order. The lock and applicati
 
 For the separate [Redis exercise](../decisions/0015-isolated-ledger.md) prepare trusted local `redis-server` and `redis-cli` binaries together. The tested [Redis 7.2.17 source](https://download.redis.io/releases/redis-7.2.17.tar.gz) has SHA-256 `07c679c013fd82513299733bddf91999bbbc830351ec9ea985a533b09a595d76` in the [upstream release hashes](https://github.com/redis/redis-hashes). Build the two targets in a disposable source tree from its root with `make -C src -j4 MALLOC=libc redis-server redis-cli`. Run `pnpm test:ledger -- /absolute/path/to/redis-7.2.17/src`. The [fixture](../../tests/fixtures/mirror.ts) checks both versions, starts its own memory-only Unix socket and closes it. Never point the test at a running service. Append `--portfolio` for the optional [2,500-account database rehearsal](../../tests/portfolio.ts) after restore. Keep the checkout stable through both seed and restore. Use [recovery checks](recovery.md#private-usage-recovery) on any retained scratch directory.
 
-The [HodeMail preparation](../reference/hodemail.md#current-implementation) requires no sibling checkout, mail server, external key or SDK for Portal CI. Use only the in-memory [sample renderer](../../tests/fixtures/identity.ts). A captured message proves local behavior only.
+Portal CI exercises [migration 019](../../packages/database/migrations/019-hodeconnect.sql) and the [REST v2 worker](../../tests/hodeconnect.ts) in `pnpm test:ledger` using an in-process peer. The [account fixture](../../tests/fixtures/identity.ts) retains private capture. Neither path requires a sibling checkout, external key or mail server. Run the separate [paired rehearsal](#hodeconnect-paired-rehearsal) for producer compatibility.
 
 For [private checkout](../reference/commerce.md#isolated-checkout), use both suites. The ledger suite provisions separate scoped account and receipts roles. The browser suite injects the scoped service only for the synthetic checkout users, then checks Turkish mobile and English desktop journeys offline. There is no checkout listener, API key, payment account or external test transport. Leave the service absent on static and unbound paths.
 
@@ -48,6 +48,17 @@ For the separate R5-01 input use `sh tools/client-baseline.sh` with the [pinned 
 Run `sh tools/client-baseline.sh ../Relavium accounts` for the [isolated reader pair](../roadmap/p01-evidence.md#relavium-account-reader). The command builds the internal reader in a disposable CLI checkout, verifies the two Portal file digests, checks the original account and error bytes and runs the client's independent tests. Expect 7 original accounts, 8 errors and 8 supplementary accounts. Missing Git objects or changed inputs invalidate the comparison. Keep the historical pins when qualifying a new release.
 
 Use `sh tools/client-baseline.sh ../Relavium prior-hosts` and then `sh tools/client-baseline.sh ../Relavium hosts` to compare the two pinned CLI revisions. These additional checks build SQLite from the dependency source with local Node headers, npm's node-gyp and a native build toolchain. On macOS they also require rustup, Rust 1.98.0 and cached locked crates for Relavium's filesystem adapter. A missing adapter prevents the test provider registry from verifying file permissions. Check the unmodified catalog verifier and installation tests, mock keychain, local Home and resume behavior, provider setup, scripted workflow and chat. The checks use disposable homes. Keep these source results separate from distributed builds and actual operating-system credential qualification.
+
+## HodeConnect paired rehearsal
+
+Use a clean sibling checkout at the exact [producer revision](../roadmap/hodeconnect-delivery.md#identity-and-ownership), its cached dependencies and local Docker with the producer's pinned PostgreSQL image. Use an OpenSSL-backed Python 3 first on PATH. The client requires a functioning local TLS stack. Preserve certificate verification. After checking isolation, run from Portal.
+
+```sh
+(cd ../HodeConnect && pnpm test:integration)
+node tools/hodeconnect.mjs ../HodeConnect
+```
+
+The [optional launcher](../../tools/hodeconnect.mjs) checks the producer revision and runs its lab harness in a disposable directory with the [Portal client and temporary credentials](../../tests/fixtures/hodeconnect-lab.mjs). It uses a local sink and binds only to loopback. It never mounts private network credentials. Require all three application scopes to pass and check both working trees. This is separate from [real integration entry](../roadmap/entry-review.md#real-integration). Do not point the test at an existing database or service.
 
 ## Coverage and Sonar
 

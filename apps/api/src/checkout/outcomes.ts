@@ -150,7 +150,9 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
     await closeOrder(ctx, q.id);
     if (s.reservedCrossing === q.id) s.reservedCrossing = null;
     if (result === "paid" || q.item.kind === "automatic" || q.cycle?.kind === "renewal")
-      await db.execute(sql`insert into checkout.notices(scope,id) values(${scope},${q.id})`);
+      await db.execute(
+        sql`insert into checkout.notices(scope,id,created_ms) values(${scope},${q.id},${now})`,
+      );
     s.preview = null;
     await save(ctx);
   }
@@ -165,25 +167,33 @@ export type Notice = {
   renewal?: { plan: string; date: number; totalUSD: number };
   link: string;
 };
+export function orderNotice(
+  { scope, member }: Context,
+  id: string,
+  state: unknown,
+  kind: unknown,
+): Notice {
+  const paid = state === "paid";
+  const recharge = paid ? "recharge-paid" : "recharge-failed";
+  return {
+    key: `${scope}/${id}`,
+    recipient: scope,
+    language: member.language,
+    purpose: kind === "automatic" ? recharge : paid ? "receipt" : "renewal-failed",
+    link: paid
+      ? `https://portal.invalid/account#receipt=${id}`
+      : "https://portal.invalid/account#billing",
+  };
+}
 export async function deliver(ctx: Context, capture: (notice: Notice) => void) {
   const { db, scope, member } = ctx;
   if (member.verify) return 0;
   const rows =
     await db.execute(sql`select n.id,o.state,o.quote#>>'{item,kind}' as kind from checkout.notices n join checkout.orders o using(scope,id)
- where n.scope=${scope} and not n.delivered and not o.disputed order by o.sequence limit 12`);
+ where n.scope=${scope} and not n.via_v2 and not n.delivered and not o.disputed order by o.sequence limit 12`);
   for (const r of rows) {
     const id = z.uuid().parse(r.id);
-    const paid = r.state === "paid";
-    const recharge = paid ? "recharge-paid" : "recharge-failed";
-    capture({
-      key: `${scope}/${id}`,
-      recipient: scope,
-      language: member.language,
-      purpose: r.kind === "automatic" ? recharge : paid ? "receipt" : "renewal-failed",
-      link: paid
-        ? `https://portal.invalid/account#receipt=${id}`
-        : "https://portal.invalid/account#billing",
-    });
+    capture(orderNotice(ctx, id, r.state, r.kind));
     await db.execute(
       sql`update checkout.notices set delivered=true where scope=${scope} and id=${id}`,
     );

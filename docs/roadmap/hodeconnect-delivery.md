@@ -1,0 +1,76 @@
+# HodeConnect integration delivery form
+
+**2026-12-27 · Portal engineering · Individual pilot · Synthetic development**
+
+This is the Portal copy of the [producer form](https://github.com/HodeTech/HodeConnect/blob/7937775cd39571388b7abdc15ee44fdae268b1ed/docs/integrations/template.md). Read it with the [consumer profile](../reference/hodeconnect.md) and [Mail 1–5 checks](verification.md#hodeconnect-acceptance). No real environment was configured.
+
+## Identity and ownership
+
+| Field | Development result or owner |
+| --- | --- |
+| Product and work | HodeTech/relavium-portal · P02-01/02/04, P06-06/07, P07-03 · Portal engineering owns product decisions and code. The platform team owns delivery controls. A primary and backup on-call contact and independent escalation channel are pending with operations. |
+| Revisions | Portal `development` on `f1b65e7` with reviewed inputs `9d0de27c2362`. HodeTech/HodeConnect `7937775cd39571388b7abdc15ee44fdae268b1ed`, package 0.7.0, OpenAPI 2.0.0. Migration 019. |
+| Application boundary | Three isolated test scopes under `hodetech/relavium/portal-<family>/development`. Families are `identity`, `device` and `billing`. One disposable server per family in the paired test. No other product shares its grants. |
+| Discovery and custody | Expected and observed one right per key. `messages.write` validates and submits, `messages.read` looks up keys and statuses, `messages.cancel` stops the intent and `events.read` polls. Messaging policy 1. Lab quota off, revision 0. The local harness holds four distinct single-right keys in one process. Each deployed worker must receive only its own grant. Only the writer discovers senders. No staff or template management identity. |
+| Network and credentials | Test harness only. The producer creates disposable server and client certificates, a CA, tokens and a local sink. Portal uses an injected peer and a reserved origin. No service DNS, private route, trust bundle, live keys or persistent credentials. See [environment decisions](#environment-decisions). |
+| Volume and cost | One recipient per intent, no copies. One active lease per family. No billable sends. Forecast volume, peak, budget, sender verification, technical capacity and alert routing are pending with Portal operations and the HodeConnect platform owner. |
+
+## Workflow decisions
+
+The table and common controls below together apply to **each** workflow. The previous path is private capture, with no external sender. Per-family `mail.stream.enabled` defaults to false. Select only new events. No customer-facing switch or automatic fallback exists.
+
+| Family and trigger | Business identity and authority | Copy revision 1 · validated fields and expiry |
+| --- | --- | --- |
+| Identity · sign-in | New challenge ticket for an explicit request. A new user may enroll. An existing disabled member may not receive a code. | Six digits as text, five minutes from issuance, CLI distinction and non-sharing guidance. |
+| Identity · recovery | Separate challenge ticket, active existing user, same non-disclosing public response. | Independent recovery copy includes session consequences. Same time and attempt limits. |
+| Device · connected | Immutable notice ID and active member owning the connection | Sanitized label of 1–48 characters, short reference and device link. 24 hours from the change. |
+| Device · disconnected | Distinct disconnect ID, same member and predecessor check | Same fields, explicit disconnection. Never include a proof. Same 24-hour bound. |
+| Billing · receipt | Personal scope and paid order. Verify ownership and dispute state. | Original document locator, no payment details or attachment. 24 hours from the decision. |
+| Billing · recharge paid | Personal scope and automatic order, one combined receipt | Authorized receipt destination and explicit automatic funding title. 24 hours. |
+| Billing · recharge failed | Personal scope and unsuccessful automatic order | Billing action link without instrument details. 24 hours. |
+| Billing · renewal failed | Personal scope and unsuccessful renewal order | Distinct failure copy and billing action link. 24 hours. |
+| Billing · renewal reminder | Scope, contract order, term end and 3/30/7-day offset. Recheck authority, automatic renewal, refund hold, schedule and price. | Paid plan enum, UTC date, positive USD cents formatted to two decimals, protected management link. Expire at the end of the applicable one-day window. |
+
+### Common controls
+
+- **Recipient and sender.** Only server-derived synthetic addresses. Read current language before freezing a notice. Use the requested EN/TR language for a challenge. No language or channel fallback. Each opaque recipient maps to `to[0]`. The fixed [sender pairs](../../apps/api/src/mail/content.ts) use `accounts` / identity, `devices` / notification and `billing` / transactional. No reply profile, copies, free-form sender, labels, external reference, asset or supplier scheduling. Transactional messages grant no marketing permission.
+- **Content and data.** Portal owns direct plain-text subject, copy, links and language. Managed template creation, versions, translation fallback and publishing are inapplicable. Match `direct`, effective locale, sender profile, policy, recipient count, role, index and expiry before accepting the receipt. A receipt cannot prove address or body content. The [synthetic samples](../../tests/fixtures/hodeconnect-lab.mjs) cover both languages. Addresses, codes, labels and order links are restricted. No card data, workflow content or staff notes.
+- **Storage.** [PostgreSQL](../../packages/database/migrations/019-hodeconnect.sql) holds event, API version, random key, recipient, absolute deadline, attempts, lease, receipt and state. Encrypt with the family vault before dispatch, binding the ciphertext to the event. Use an independent identity signing secret across participating API instances. Purge the envelope on acceptance, durable stop or expiry sweep. Restore clears all code envelopes. Keep late receipt checks possible through minimum metadata. Retain business deduplication through restore. Live retention and key rotation require approval.
+- **Transport.** Five seconds per call, 32 KiB request and 1 MiB response limits. No redirect or automatic HTTP retry. Up to four submission attempts within the original deadline. Wait exponentially with jitter and honor longer server delays. Park persistent failures for review. Use the same key for lookup and cancellation, never forward a body on lookup. Match any accepted cancellation result by submission and recipient ID. Learn final state independently. See [failure and recovery](../reference/hodeconnect.md#failure-and-recovery).
+- **Events.** One consumer per scope, 50 events per page, five-second empty-page delay. Store unmatched events, highest message revision and cursor atomically. A database restore starts a new generation. A cursor gap retains the generation. The only secondary effect is a review record keyed by family, event and reason. No customer-visible grant or financial mutation follows.
+
+## Operations and monitoring
+
+| Decision | Local policy and production owner |
+| --- | --- |
+| Health and alerts | [Worker health](../../apps/api/src/mail/worker.ts) groups pending age, ambiguous acceptance, cancellation, latency, state, issue, gaps, unmatched events and review counts. [Client discovery](../../apps/api/src/mail/rest.ts) reports the earliest credential horizon. Monitor the last committed event page separately from message volume. |
+| Initial response targets | Proposed for rehearsal review only. Investigate codes waiting 30 seconds, notices waiting five minutes, missing page progress for one minute, any unknown result, unresolved gap, scope error or lost telemetry immediately on detection. Confirm thresholds against real traffic with operations. |
+| Quota and reports | Lab quota off. Count accepted intents separately from recipient outcomes. Use UTC, acceptance time for volume and evidence time for delivery. Reconcile recipient totals and actual supplier cost with the platform owner before close. Never infer delivery from acceptance or zero failures from missing data. |
+| Recovery owner | Portal operations pauses new selection and reviews the existing keys. Platform investigates provider uncertainty, retention, suppression and identity drift. Start recovery within the seven-day event window and the discovered receipt retention of 32 days. Preserve unresolved evidence. Never reuse a key for a new decision. |
+| Logging | No raw client payload logging. Retain only bounded diagnostic categories and aggregate health outside restricted database evidence. Never log bodies, credentials, addresses, cursors, keys, customer IDs or private links. Restricted access, retention, deletion proof and independent paging require operational qualification. |
+
+## Verification
+
+**Darwin arm64 · 2026-12-27 · Portal engineering.** Run the [local procedure](../runbooks/development-environment.md#hodeconnect-paired-rehearsal). The producer and Portal checks use separate temporary writers.
+
+| Check and environment | Observed result | Verdict |
+| --- | --- | --- |
+| HodeConnect · `pnpm test:integration` with system Python | The second client's local TLS exercise failed under LibreSSL. No TLS checks were disabled. | FAIL |
+| HodeConnect · `PATH=/opt/homebrew/bin:$PATH pnpm test:integration` | OpenSSL-backed Python, Node 22.23.1, pnpm 12.18.0 and Docker. All seven tests passed, including unrelated trust rejection. | PASS |
+| Portal · `node tools/hodeconnect.mjs ../HodeConnect` | All three loopback mTLS suites passed against the producer server. Validated 18 purpose/language combinations. One synthetic submission per scope, identical retry, lookup, status, cancellation, pre-acceptance barrier and event readback. | PASS |
+| Portal · `pnpm test:ledger` | [Worker cases](../../tests/hodeconnect.ts) passed against private PostgreSQL. Includes rollback, unknown recovery, locale change during validation, duplicate requests, lease takeover, authority and locale changes, lost 202, 429/503, disabled writing, revoked or changed reminders, failed cancellation, expiry, grant renewal, pre-receipt events, page races, 410 and cold restore with a lower revision and missing status. | PASS |
+| Portal · `pnpm run coverage` on initial inputs `f3cb1535114b` | Lint, types, stack, five builds, synthetic services, storage, ledger and account suites including EN/TR browser runs at 320 and 1180 pixels passed. Measured 18,344 of 19,034 application and package lines (96.37%). | PASS |
+
+## Environment decisions
+
+| Stage | Evidence required and owner | Verdict |
+| --- | --- | --- |
+| Private network and account | Portal infrastructure and HodeConnect platform must provide a restricted record for each scope. Private peer, approved route, DNS, fixed HTTPS origin, sender, grant, certificate binding and panel audit remain pending. | BLOCKED |
+| Identity and recovery | Platform and Portal operations must rehearse certificate rotation and revocation, pause and rollback on that network. Proposed rotation margin two hours before expiry, subject to the platform runbook. Reconcile all subscribers before reopening. | NOT RUN |
+| Feedback and capacity | Platform must qualify actual route, sender approval, suppression, feedback, trace redaction, data retention, revocation before release and supplier recovery. Commerce must confirm mandatory merchant communication ownership. | NOT RUN |
+| Independent escalation | Operations must disconnect telemetry, verify an independent alert and recovery, and confirm the primary and backup responders. | NOT RUN |
+| First controlled delivery | Closed. Requires P00-07, environment approval and separate release owner authorization. Agree one non-critical flow, observation window and rollback owner before enabling anything. Login requires its own later qualification. | BLOCKED |
+
+The reserved configuration names for future private handoff are `HC_MAIL_ORIGIN`, `HC_EXPECTED_SCOPE`, `HC_TOKEN_FILE` and `HC_MAIL_TLS_DIR` per grant. No environment value is read by the Portal adapter. The platform owner must record trust bundle revision, maintenance window and expiry in a restricted record. A local pass provides no such record.
+
+**Review and handoff.** The [API modules](../../apps/api/src/mail), [access](../../apps/api/src/access), [checkout](../../apps/api/src/checkout), [migration](../../packages/database/migrations/019-hodeconnect.sql), [restore fence](../../packages/database/restore-access.sql) and [paired test](../../tools/hodeconnect.mjs) changed in Portal. Independent contract and implementation reviews led to tests for lease races, device order, paused receipts, API remount, cancellation after a plan change and a cancel/resume cycle. The workflow retains isolated checks and a separate connected gate. For the next review, lose a 202, change the recipient's authority and interrupt cancellation. Confirm the same key remains stopped, the evidence survives restore and no payment or account authority changes. An accepted message can leave the queue before cancellation arrives. Prove a release barrier at Mail 2 or hold that live flow.

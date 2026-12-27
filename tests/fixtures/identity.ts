@@ -39,10 +39,15 @@ function renderSample(mail: LocalMail) {
   const body = `${subject} · ${mail.label} · ${mail.deviceRef}\n${tr ? "Cihazlarınız" : "Your devices"}: ${portal}/device`;
   return { ...mail, locale, subject, body };
 }
-export function lab(database: postgres.Sql, factory = privateAccounts) {
+export function lab(
+  database: postgres.Sql,
+  factory = privateAccounts,
+  codeProtection?: LocalServices["codeProtection"],
+) {
   const messages: ReturnType<typeof renderSample>[] = [];
   let next: Record<string, unknown> | undefined;
   const services: LocalServices = {
+    ...(codeProtection ? { codeProtection } : {}),
     database,
     identify(issuer, nonce) {
       const claim = next;

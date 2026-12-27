@@ -37,7 +37,7 @@ A second independent review found that an on-time renewal can retain the origina
 
 ## Connected acceptance
 
-[Entry conditions](tracking.md#p00) and [merchant qualification](../runbooks/merchant-qualification.md) govern the remaining work. Verify written K1–K5 terms, processor consent, capture and settlement time, original-method returns, disputes, credit notes, tax and bank exports. Repeat live assignment and revocation, backup recovery, cache failover and operating-owner reconciliation with protected evidence. Qualify transactional delivery, recipient revocation and a reminder template carrying the expected charge. Repeat the support link through P08-04 and compare the installed client separately. Neither an isolated PASS nor an approved PR supplies any of these permissions.
+[Entry conditions](tracking.md#p00) and [merchant qualification](../runbooks/merchant-qualification.md) govern the remaining work. Verify written K1–K5 terms, processor consent, capture and settlement time, original-method returns, disputes, credit notes, tax and bank exports. Repeat live assignment and revocation, backup recovery, cache failover and operating-owner reconciliation with protected evidence. Qualify transactional delivery, recipient revocation and the [REST v2 reminder](hodeconnect-delivery.md) carrying the expected charge. Repeat the support link through P08-04 and compare the installed client separately. Neither an isolated PASS nor an approved PR supplies any of these permissions.
 
 ## Local checks
 
