@@ -125,6 +125,8 @@ async function send(path: "account" | "staff", body: Action) {
   if (input.action === "view") return data;
   const schema =
     input.action === "finance" ||
+    input.action === "manage" ||
+    input.action === "timeline" ||
     input.action === "resolve" ||
     input.action === "save" ||
     input.action === "assign" ||
@@ -136,7 +138,7 @@ async function send(path: "account" | "staff", body: Action) {
   const result = schema.safeParse(data);
   if (
     !result.success ||
-    (input.action === "checkout" &&
+    ((input.action === "checkout" || input.action === "activity") &&
       (!("scope" in result.data) || result.data.scope !== input.scope)) ||
     (input.action === "decide" &&
       !("approved" in result.data && result.data.approved === input.approve))
@@ -155,7 +157,9 @@ function focusTarget(unavailable: boolean, completed: boolean) {
   return completed ? "main .message" : "main h1";
 }
 function reportsFailure(action: Action | undefined) {
-  return action?.action === "checkout" || action?.action === "finance";
+  return (
+    action && ["checkout", "finance", "manage", "timeline", "activity"].includes(action.action)
+  );
 }
 function failureReason(e: unknown) {
   if (e instanceof TypeError || e instanceof DOMException) return "unavailable";

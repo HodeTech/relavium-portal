@@ -12,6 +12,8 @@ import { Frame, useWorkspace } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import { Catalog } from "./catalog.tsx";
 import { FinancialDesk } from "./finance.tsx";
+import { Management } from "./management.tsx";
+import { Operations } from "./operations.tsx";
 
 const alerts = {
   normal: ["Below target.", "Hedefin altında."],
@@ -319,6 +321,14 @@ function Console({
           ))}
         </select>
       </label>
+      <Operations
+        key={`reports-${why}`}
+        user={user}
+        tr={tr}
+        busy={busy}
+        refresh={refresh}
+        why={reason.safeParse(why).data}
+      />
       {budget && (
         <section>
           <h2>{localize(tr, "Provider costs", "Sağlayıcı maliyetleri")}</h2>
@@ -453,6 +463,14 @@ function Console({
         />
       )}
       {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}
+      <Management
+        key={`manage-${why}`}
+        user={user}
+        busy={busy}
+        tr={tr}
+        refresh={refresh}
+        why={reason.safeParse(why).data}
+      />
       <FinancialDesk
         user={user}
         tr={tr}

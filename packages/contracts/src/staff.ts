@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { decision, desk } from "./catalog.ts";
+import { manage, manageReply } from "./management.ts";
+import { timeline, timelineReply } from "./operations.ts";
+
+export * from "./management.ts";
+export * from "./operations.ts";
+
 import { planName } from "./limits.ts";
 export const capability = z.enum([
   "catalog.review",
@@ -138,6 +144,8 @@ export const financeReply = z.union([
 ]);
 export const staffAction = z.discriminatedUnion("action", [
   finance,
+  manage,
+  timeline,
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({
     action: z.literal("resolve"),
@@ -169,6 +177,7 @@ export const staffAction = z.discriminatedUnion("action", [
 ]);
 export const staffView = z.strictObject({
   finance: z.array(uuid).optional(),
+  planResource: uuid.optional(),
   budget: budget.optional(),
   catalog: desk.optional(),
   actor: principal,
@@ -193,6 +202,8 @@ const recorded = z.union([
 ]);
 export const staffReplies = {
   finance: financeReply,
+  manage: manageReply,
+  timeline: timelineReply,
   view: staffView,
   resolve: z.strictObject({ resolved: z.literal(true) }),
   signin: z.strictObject({ signedIn: z.literal(true) }),

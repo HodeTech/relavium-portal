@@ -4,7 +4,7 @@ import { billingImpact } from "../apps/api/src/checkout/period.ts";
 import { Denied, day } from "../apps/api/src/ledger/model.ts";
 import { windows } from "../apps/api/src/ledger/windows.ts";
 import type { ReturnView } from "../packages/contracts/src/checkout.ts";
-import { type Finance, staffAction } from "../packages/contracts/src/staff.ts";
+import { type Finance, staffAction, timelineReply } from "../packages/contracts/src/staff.ts";
 import { fixture, type Setup } from "./checkout.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
 import { dispatch, enable, request, settle, target } from "./fixtures/ledger.ts";
@@ -244,6 +244,7 @@ export async function returnsSuite(setup: Setup) {
       }
     }
   for (const test of [
+    tracing,
     delayed,
     lots,
     statement,
@@ -323,6 +324,15 @@ async function officeTest(setup: Setup) {
         { ...input(task), actor, resource, decisionId, revision },
         actor === "owner" ? a : b,
       );
+    const lookup = {
+      action: "timeline",
+      actor: "staff",
+      resource,
+      reason: "case-review",
+      revision,
+      offset: 0,
+    };
+    assert.equal((await office.request(lookup, b)).status, 403);
     const error = {
       kind: "correction",
       reason: "meter-error",
@@ -341,6 +351,12 @@ async function officeTest(setup: Setup) {
     assert.equal((await send({ ...error, amountUSD: "2.000001" }, "owner")).status, 409);
     for (let n = 0; n < 2; n++) assert.equal((await send(error, "owner", id)).status, 200);
     assert.equal((await send(error, "owner")).status, 409);
+    const data = timelineReply.parse(
+      await (await office.request({ ...lookup, actor: "owner" }, a)).json(),
+    );
+    assert.equal(data.report?.models[0]?.corrected, 20000000);
+    assert.equal(data.report?.models[0]?.purchased, 4000000);
+    assert.equal(data.report?.prepaid, 246000000);
     const exercise = (operation: string) =>
       office.request(
         {
@@ -437,6 +453,54 @@ async function officeTest(setup: Setup) {
   }
 }
 
+async function tracing(l: Lab, source: string, { root, connect }: Setup) {
+  const { scope, clock, usage } = l;
+  const resource = uuid();
+  await root`insert into workforce.resource(id,scope,label) values(${resource},${scope},'History example')`;
+  const staff = connect("p_staff");
+  try {
+    const office = directory(staff, undefined, false);
+    office.verify("owner");
+    const cookie = sessionCookie(await office.request({ action: "signin" }), "staff");
+    const { revision } = await (await office.request({ action: "view" }, cookie)).json();
+    const read = async (offset = 0) => {
+      const response = await office.request(
+        { action: "timeline", actor: "owner", revision, resource, offset, reason: "case-review" },
+        cookie,
+      );
+      assert.equal(response.status, 200);
+      return timelineReply.parse(await response.json());
+    };
+    await usage.repair(scope);
+    const r = request(source, "before-upgrade", 1, clock());
+    await usage.record(scope, "free-reserve", r);
+    await usage.record(scope, "free-send", dispatch(r));
+    assert.equal((await read()).report?.open, 1);
+    await usage.record(scope, "free-settle", settle(r));
+    const q = await l.pay(plus);
+    const paid = await read();
+    assert.equal(paid.report?.lastPlan, "Plus");
+    assert.equal(paid.report?.calls[0]?.plan, "Free");
+    assert.equal(paid.report?.models[0]?.providerMicroUSD, 1);
+    assert.equal(paid.report?.models[0]?.contribution, -10);
+    assert.equal(paid.report?.plans.find((p) => p.plan === "Plus")?.salesCents, 2000);
+    const v = await review(l, q.id);
+    await l.submit(file(v));
+    assert.equal((await read()).report?.plans.find((p) => p.plan === "Plus")?.salesCents, null);
+    await decide(l, v, "eligible");
+    await payout(l, q.id);
+    const result = await read();
+    assert.equal(result.payments?.[0]?.claim, "posted");
+    assert.equal(result.report?.lastPlan, "Free");
+    assert.equal(result.report?.plans.find((p) => p.plan === "Plus")?.salesCents, 0);
+    assert.equal(result.report?.calls.length, 1);
+    assert.equal(result.more, false);
+    assert.deepEqual((await read(10)).payments, []);
+    assert.doesNotMatch(JSON.stringify(result), /profile|method|receipt|@|device|deployment/i);
+  } finally {
+    await staff.end();
+  }
+}
 async function statement(l: Lab) {
   const { clock, service, scope, rail, advance, submit } = l,
     start = clock();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type postgres from "postgres";
-import { capability, staffView } from "../packages/contracts/src/staff.ts";
+import { capability, staffView, timelineReply } from "../packages/contracts/src/staff.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { directory } from "./fixtures/staff.ts";
 export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db: postgres.Sql) {
@@ -90,6 +90,14 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
     reason: "case-review",
     revision: authorized.revision,
   };
+  const inquiry = { ...check, action: "timeline", offset: 0 };
+  const payments = timelineReply.parse(await (await request(inquiry, worker)).json());
+  assert.equal(payments.report, null);
+  assert.deepEqual(payments.payments, []);
+  assert.equal((await request({ ...inquiry, resource: two.id }, worker)).status, 403);
+  assert.equal((await request({ ...inquiry, actor: "owner" }, worker)).status, 409);
+  assert.equal((await request({ ...inquiry, offset: -1 }, worker)).status, 400);
+  assert.equal((await request(inquiry, browser)).status, 401);
   const allowed = { ...check, permission: "support", operation: crypto.randomUUID() };
   for (const permission of capability.options) {
     const input =
@@ -124,6 +132,8 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   assert.equal((await request(stale, worker)).status, 409);
   const after = await read(worker);
   assert.deepEqual(after.resources, []);
+  assert.equal((await request(inquiry, worker)).status, 409);
+  assert.equal((await request({ ...inquiry, revision: after.revision }, worker)).status, 403);
   assert.equal(
     (await request({ ...stale, operation: crypto.randomUUID(), revision: after.revision }, worker))
       .status,

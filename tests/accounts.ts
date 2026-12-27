@@ -339,6 +339,8 @@ try {
       ["017-subscriptions", "checkout.orders", "checkout.renewal_once"],
       ["018-finance", "checkout.orders", "checkout.exceptions"],
       ["019-hodeconnect", "identity.challenge", "mail.job"],
+      ["020-operations", "workforce.resource", "workforce.inspection"],
+      ["021-management", "workforce.resource", "workforce.management"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;

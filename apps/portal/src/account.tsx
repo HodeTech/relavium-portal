@@ -1,5 +1,6 @@
 import { currency, issuer, type Language, mailbox } from "@portal/contracts/access";
 import { localize } from "@portal/ui/localize";
+import { StatusLink } from "@portal/ui/status";
 import { useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 import type { Workspace } from "./portal.tsx";
@@ -171,6 +172,7 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
             </button>
           </>
         )}
+        <StatusLink tr={tr} />
       </section>
     </div>
   );

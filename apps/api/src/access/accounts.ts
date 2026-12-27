@@ -8,7 +8,8 @@ import {
 } from "@portal/contracts";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { personal, spending } from "../ledger/desks.ts";
+import { activity } from "../ledger/activity.ts";
+import { history, personalView, spending } from "../ledger/desks.ts";
 import { Denied } from "../ledger/model.ts";
 import { codeAttempts, codeMinutes, portal } from "./auth.ts";
 import {
@@ -235,12 +236,13 @@ export async function customer(
     return refuse("session", 401);
   if (input.action === "view") {
     const view = async () => {
-      const usage = services.ledger
-        ? await personal(db, id, z.uuid().parse(member.scope), login.session.id)
+      const account = services.ledger
+        ? await personalView(db, id, z.uuid().parse(member.scope), login.session.id)
         : undefined;
       const links = await db.execute(
         sql`select "providerId" from identity.account where "userId"=${id} and active order by 1`,
       );
+      const usage = account?.usage;
       const { chosen_currency, ...identity } = member;
       const plan = usage?.plan ?? String(member.plan);
       const active = usage?.active ?? true;
@@ -256,7 +258,10 @@ export async function customer(
       return reply(
         accountView.parse({
           ...identity,
-          ...(enabled ? { checkoutEnabled: true, followCountry: !chosen_currency } : {}),
+          success: identity.success || !!account?.success,
+          ...(enabled
+            ? { checkoutEnabled: true, followCountry: !chosen_currency, period: account?.period }
+            : {}),
           usage,
           plan,
           catalogEnabled: services.catalog && showCatalog ? true : undefined,
@@ -277,6 +282,17 @@ export async function customer(
         ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
         : refuse();
     if (input.revision !== member.revision) return refuse("conflict", 409);
+    if (input.action === "activity") {
+      if (!services.ledger) return refuse();
+      const { book } = await history(db, input.scope, login.session.id);
+      if (book.seq !== input.sequence) return refuse("conflict", 409);
+      try {
+        return reply(activity(book, input));
+      } catch (e) {
+        if (e instanceof Denied) return refuse();
+        throw e;
+      }
+    }
     if (input.action === "devices") return reply(await connected(db, id, input.after));
     if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
     if (input.action === "link") {

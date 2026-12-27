@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { activityAction, activityView } from "./activity.ts";
+
+export { type Activity, type ActivityRequest, activityPage, activityView } from "./activity.ts";
+
 import { limits, planName, preference } from "./limits.ts";
 
 export { type Limits, limits, planName, preference, readLimits } from "./limits.ts";
@@ -37,6 +41,9 @@ export const accountView = z
     scope: z.uuid(),
     plan: planName,
     usage: limits.optional(),
+    period: z
+      .strictObject({ anchor: z.int().positive(), end: z.int().positive().nullable() })
+      .optional(),
     checkoutEnabled: z.literal(true).optional(),
     followCountry: z.boolean().optional(),
     catalogEnabled: z.literal(true).optional(),
@@ -68,6 +75,7 @@ const proposal = {
 };
 export const customerAction = z.discriminatedUnion("action", [
   checkoutAction,
+  activityAction,
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({ action: z.literal("send"), email: mailbox, language, recovery: z.boolean() }),
   z.strictObject({
@@ -148,6 +156,7 @@ const signedIn = z.strictObject({ signedIn: z.literal(true) });
 export const customerReplies = {
   view: accountView,
   checkout: billing,
+  activity: activityView,
   login: signedIn,
   verify: signedIn,
   send: z.strictObject({ sent: z.literal(true) }),

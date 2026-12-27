@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import type postgres from "postgres";
+import { activity, successful } from "../apps/api/src/ledger/activity.ts";
 import { gatewayAuthority, type Profile } from "../apps/api/src/ledger/admission.ts";
-import { open } from "../apps/api/src/ledger/model.ts";
+import { type Book, open } from "../apps/api/src/ledger/model.ts";
 import { nightly } from "../apps/api/src/ledger/reconcile.ts";
 import type { meter } from "../apps/api/src/ledger/store.ts";
 import { windows } from "../apps/api/src/ledger/windows.ts";
@@ -213,6 +214,48 @@ async function setup(env: Setup, name: string, plan: Intent["plan"] = "Free") {
   };
 }
 type Lab = Awaited<ReturnType<typeof setup>>;
+function query(g: Lab, book: Book) {
+  return {
+    action: "activity" as const,
+    scope: g.scope,
+    revision: 1,
+    sequence: book.seq,
+    offset: 0,
+    edges: [book.at - 86400000, book.at + 1],
+  };
+}
+function paidReport(g: Lab, book: Book) {
+  assert.equal(successful(book), true);
+  const q = query(g, book);
+  const first = activity(book, q);
+  assert.equal(first.totals.purchased, 96);
+  assert.equal(first.totals.included, 0);
+  assert.equal(first.rows[0]?.plan, "Free");
+  assert.equal(first.rows[0]?.funding, "balance");
+  const a = book.operations.get("manual");
+  const part = a?.actual?.parts[0];
+  assert(a && part);
+  // Project a later correction in an isolated replay copy only.
+  book.corrections.set(`${a.request.attempt}/${part.lot}`, { limit: part.amount, total: 6 });
+  const corrected = activity(book, q);
+  assert.equal(corrected.totals.purchased, 90);
+  assert.equal(corrected.totals.corrected, 6);
+  assert.equal(corrected.days[0]?.purchased, 90);
+  assert.equal(corrected.models[0]?.purchased, 90);
+}
+function replacementReport(g: Lab, book: Book) {
+  const view = activity(book, { ...query(g, book), detail: "safe-failure" });
+  assert.equal(view.totals.requests, 3);
+  assert.equal(view.totals.attempts, 4);
+  assert.equal(view.totals.purchased, 192);
+  assert.deepEqual(
+    view.detail?.attempts.map((a) => [a.index, a.funding, a.outcome]),
+    [
+      [1, "included", "failure"],
+      [2, "balance", "success"],
+    ],
+  );
+}
 async function lifecycle(env: Setup) {
   const g = await setup(env, "basic");
   const { run, token, frames, host, actions, profile, sends } = g;
@@ -396,6 +439,7 @@ async function fallback(env: Setup) {
   await funding(g, env.time());
   const manual = { ...opts, offer: "sonnet", access: "extra" } as const;
   assert.equal(view(await g.run("manual", manual)).customerTenths, 96);
+  paidReport(g, await g.book());
   assert.equal(windows(await g.book(), env.time()).five?.reset, null);
   env.advance(295 * 60000 - 1000);
   g.profile.checked = env.time();
@@ -447,6 +491,7 @@ async function fallback(env: Setup) {
   const paid = view(await g.run("safe-failure", fallback));
   assert.equal(paid.model, "sonnet");
   assert.equal(paid.customerTenths, 96);
+  replacementReport(g, await g.book());
   assert.equal(windows(await g.book(), env.time()).monthly.used, 5);
   g.profile.available = (r) => !r.economical;
   await g.receipts.record(g.scope, "topup", purchase("topup", "2.000000", env.time()));
@@ -616,6 +661,11 @@ async function media(env: Setup) {
   const cancelled = await g.gateway.poll(g.token, target(two), true, g.host);
   assert.equal(cancelled.state, "cancelled");
   assert.equal((await g.book()).operations.get("cancel-job")?.actual?.provider, 7);
+  const book = await g.book();
+  const images = activity(book, query(g, book));
+  assert.equal(images.rows.length, 2);
+  assert(images.rows.every((row) => row.kind === "image"));
+  assert.equal(images.rows.find((row) => row.operation === "cancel-job")?.outcome, "cancelled");
   assert.equal(g.samples.filter((s) => s.result === "completed").length, 1);
   assert.equal(g.sends.length, 2);
   const monitor = observations(Math.floor(env.time() / 60000) * 60000, () => true);
@@ -867,6 +917,23 @@ async function hostSequence(g: Lab, profile: string) {
   assert.equal(local.profile, profile === "new" ? "temporary" : "existing");
   assert.match(notice, profile === "new" ? /Tekrar göndermeyin/ : /Do not resend/);
 }
+function clientReport(g: Lab, book: Book) {
+  const request = query(g, book);
+  const view = activity(book, request);
+  assert.equal(successful(book), true);
+  assert.equal(view.totals.requests, 3);
+  assert.equal(view.totals.included, 2);
+  assert.equal(view.totals.pending, 1);
+  assert.equal(view.rows.find((r) => r.operation === "interrupt")?.outcome, "pending");
+  assert.equal(view.days[0]?.requests, 3);
+  assert.equal(view.models[0]?.model, "haiku");
+  assert.doesNotMatch(JSON.stringify(view), /tokens|provider|receipt|vault|bytes|route|cache/i);
+  const detail = activity(book, { ...request, detail: "agent" });
+  assert.deepEqual(detail.detail?.attempts[0]?.tokens, { input: 1, output: 1 });
+  assert.throws(() => activity(book, { ...request, sequence: book.seq + 1 }));
+  assert.throws(() => activity(book, { ...request, detail: "refuse" }));
+  assert.throws(() => activity(book, { ...request, offset: 8, detail: "agent" }));
+}
 async function localClient(env: Setup) {
   for (const enabled of [true, false])
     for (const profile of ["new", "personal"]) {
@@ -878,6 +945,7 @@ async function localClient(env: Setup) {
       };
       await hostSequence(g, profile);
       const book = await g.book();
+      clientReport(g, book);
       assert.equal(book.attempts.size, 3);
       assert.equal(book.operations.get("agent")?.actual?.provider, 4);
       assert.equal(book.operations.get("workflow")?.actual?.provider, 4);
@@ -915,6 +983,9 @@ async function interruption(env: Setup) {
     receipt: "no-usage",
   });
   assert.equal((await g.gateway.poll(g.token, empty.id, false, g.host)).state, "failure");
+  const failed = await g.book();
+  assert.equal(successful(failed), false);
+  assert.equal(activity(failed, query(g, failed)).rows[0]?.outcome, "failure");
   const resolved = windows(await g.book(), first).five;
   assert.equal(resolved?.reset, reset);
   assert.equal(resolved.used, 0);

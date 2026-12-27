@@ -1,6 +1,8 @@
 import type { AccountView } from "@portal/contracts/access";
 import { localize } from "@portal/ui/localize";
+import { Status } from "@portal/ui/status";
 import { type ReactNode, useRef, useState } from "react";
+import { PlanOverview } from "./activity.tsx";
 import { Icon } from "./art.tsx";
 import { notices } from "./fonts.ts";
 import type { Area, Workspace } from "./portal.tsx";
@@ -142,6 +144,7 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
               <Icon name="arrow" />
             </button>
           </section>
+          <Status tr={tr} />
           <p className="aside-note">
             {localize(
               tr,
@@ -185,6 +188,16 @@ export function Usage({
             <Icon name="arrow" size={16} />
           </button>
         </div>
+        {user.usage && (
+          <PlanOverview
+            key={`${user.scope}/${user.revision}/${user.usage.sequence}`}
+            user={user}
+            data={user.usage}
+            busy={busy}
+            refresh={refresh}
+            navigate={navigate}
+          />
+        )}
         {summary ?? (
           <>
             <h3>
@@ -270,6 +283,7 @@ export function Usage({
           </button>
         </section>
       </div>
+      <Status tr={tr} />
     </div>
   );
 }

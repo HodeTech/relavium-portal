@@ -8,6 +8,7 @@ import {
   historyLine,
   quote,
   status,
+  subscription,
 } from "@portal/contracts/checkout";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -69,6 +70,7 @@ export type Context = {
   history: Awaited<ReturnType<typeof readBook>>;
   s: Settings;
   readonly lockedRevision: number;
+  readonly proposal?: NonNullable<Billing["subscription"]>["proposal"];
   prices: Schedule;
   merchant: Merchant | undefined;
 };
@@ -188,7 +190,8 @@ export function transactions(
       );
       const [row] =
         await db.execute(sql`select checkout.member_context(${scope},${sid},${mode === "inbox"}) as member,
-   (select body from checkout.settings where scope=${scope} order by revision desc limit 1) as body`);
+   saved.body,saved.intent->'proposal' as proposal from (select 1) anchor left join
+   (select body,intent from checkout.settings where scope=${scope} order by revision desc limit 1) saved on true`);
       requireThat(row?.member, "session");
       const member = owner.parse(row.member);
       const history = await readBook(db, scope);
@@ -203,6 +206,7 @@ export function transactions(
         now,
         s,
         lockedRevision: s.revision,
+        proposal: row.proposal ? subscription.parse(row.proposal) : undefined,
         actor: String(auth.actor),
         history,
         prices: prices(),
@@ -411,6 +415,7 @@ export async function view(
       ? {
           subscription: {
             item: s.contract.item,
+            ...(ctx.proposal && revision === ctx.lockedRevision ? { proposal: ctx.proposal } : {}),
             next: s.contract.next,
             end: s.paidTerm.end,
             cancelled: s.cancelled === s.contract.term,

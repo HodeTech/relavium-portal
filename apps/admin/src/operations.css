@@ -1,0 +1,37 @@
+.workspace .operations {
+  margin-block: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+.workspace .operations article.ops-group {
+  border-top: 1px solid #cddad9;
+  padding-block: 1rem;
+}
+.workspace .operations .ops-overview,
+.workspace .operations .ops-group dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 1rem;
+  margin: 1rem 0 0;
+}
+.workspace .operations .ops-overview > div {
+  background: #e7f4f0;
+  color: #164539;
+  padding: 1rem;
+  border-radius: 0.7rem;
+}
+.workspace .operations .ops-overview strong {
+  display: block;
+  font-size: 1.25rem;
+}
+.workspace .operations .ops-group dt {
+  color: #455955;
+  font-size: 0.875rem;
+}
+.workspace .operations .ops-group dd {
+  margin: 0;
+  font-weight: 600;
+}
+.workspace .operations button[aria-pressed="true"] {
+  background: #12493f;
+  color: white;
+}

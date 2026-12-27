@@ -12,6 +12,8 @@ Connect the data already produced by the services to the two web applications. R
 
 **[Isolated development](entry-review.md#isolated-development).** Build the customer and staff interfaces from synthetic histories and local signals. Capture messages locally. Keep real customer records, production controls and external UptimeFinch delivery inaccessible.
 
+[ADR-0021](../decisions/0021-isolated-operations.md) sets the local authority, visibility, plan and recovery rules. Reproduce the [P08 inputs](p07-evidence.md#p08-input-review) and verify actual CLI, inbound email and public status separately. Use only the [HodeConnect support substitute](../reference/hodeconnect.md#inbound-support) until the conversation contract is qualified.
+
 ## Work and acceptance
 
 ### P08-01 Complete the customer dashboard

@@ -13,6 +13,8 @@ import { Denied } from "../ledger/model.ts";
 import { catalogView, moderate } from "../publication/store.ts";
 import { admin } from "./auth.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
+import { management } from "./management.ts";
+import { timelineView } from "./operations.ts";
 
 const proof = z.strictObject({
   issuer: z.literal("staff"),
@@ -172,7 +174,8 @@ export async function staff(
   if (!login)
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
-  const lock = input.action === "view" ? sql`for share` : sql`for update`;
+  const lock =
+    input.action === "view" || input.action === "timeline" ? sql`for share` : sql`for update`;
   const [policy] = await db.execute(sql`select revision from workforce.policy ${lock}`);
   const revision = z.int().parse(policy?.revision);
   const [person] =
@@ -180,12 +183,23 @@ export async function staff(
  where p.id=${actor} and s.id=${login.session.id} and p.active and s."expiresAt">clock_timestamp() for share of s`);
   if (!person) return refuse("session", 401);
   const owner = person.owner === true;
+  if (input.action === "timeline" || input.action === "manage") {
+    if (input.actor !== actor || input.revision !== revision) return refuse("conflict", 409);
+    if (input.action === "timeline") return timelineView(db, input, login.session.id);
+    return management(db, input, login.session.id, owner);
+  }
   if (input.action === "view") {
     const view = async () => {
       const list = await resources(db, actor, owner);
+      const [plans] = services.catalogDesk
+        ? await db.execute(sql`select c.resource from workforce.catalog_scope c
+         where ${owner} or exists(select from workforce.assignment a join workforce.role r on r.id=a.role
+         where a.resource=c.resource and a.staff=${actor} and r.permissions ? 'plan.edit')`)
+        : [];
       return reply(
         staffView.parse({
           actor,
+          planResource: plans?.resource,
           finance: services.finance
             ? list.map((x) => String(x.id)).filter((id) => services.financialResource?.(id) ?? true)
             : [],
@@ -220,7 +234,10 @@ export async function staff(
     };
     return view();
   }
-  type Mutation = Exclude<typeof parsed.data, { action: "signin" | "view" | "signout" }>;
+  type Mutation = Exclude<
+    typeof parsed.data,
+    { action: "signin" | "view" | "signout" | "manage" | "timeline" }
+  >;
   function operation(action: Mutation) {
     if (action.action === "finance") return action.decisionId;
     if (action.action === "resolve") return action.decision;

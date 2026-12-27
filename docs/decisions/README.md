@@ -26,6 +26,7 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0018 | [Settle private checkout in the personal journal transaction](0018-isolated-checkout.md) | Accepted · isolated P06 only |
 | Portal ADR-0019 | [Start with Dodo Payments and retain the original merchant](0019-merchant-boundary.md) | Accepted · direction and isolated P06 only |
 | Portal ADR-0020 | [Preserve paid value across the private subscription lifecycle](0020-isolated-lifecycle.md) | Accepted · isolated P07 only |
+| Portal ADR-0021 | [Read personal history and operate the isolated pilot](0021-isolated-operations.md) | Accepted · isolated P08 only |
 
 ## Approved product amendments
 

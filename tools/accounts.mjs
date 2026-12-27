@@ -37,6 +37,9 @@ import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
 import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
+import { verifyManagement } from "./management-journey.mjs";
+import { checkStatusLink, statusJourney } from "./status-journey.mjs";
+import { usageJourney } from "./usage-journey.mjs";
 
 const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, NODE_V8_COVERAGE, ...isolated } = process.env;
 const { socket } = environment(isolated);
@@ -431,6 +434,7 @@ async function customer(browser, tr, width) {
   const usage = copy("Usage", "Kullanım");
   await page.goto(`${portal}/account${copy("", "?lang=tr")}`);
   await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
+  await checkStatusLink(page, tr);
   assert.equal(await page.locator("header .wordmark").textContent(), "Relavium Access");
   assert.equal(await page.locator("header .portal-mark").count(), 1);
   assert.equal(
@@ -733,6 +737,8 @@ async function customer(browser, tr, width) {
     );
   await reload(page);
   await heading(usage);
+  await statusJourney(page, tr);
+  await usageJourney({ page, button, t: copy, fits });
   await page
     .getByText(copy("First request completed", "İlk istek tamamlandı"), { exact: true })
     .waitFor();
@@ -1178,6 +1184,16 @@ async function verifyFinance(owner) {
     assert.equal(book.lots.get(`paid-${first.id}`).restored, 20000000);
     assert.equal(book.lots.get(`case-${gift}`).amount, 50000000);
     await owner.fits();
+    const operations = page.locator(".operations");
+    await operations.getByRole("searchbox").fill("Billing example");
+    await operations.getByRole("button", { name: "Billing example" }).click();
+    await operations.getByText("Payments and refunds").waitFor();
+    await operations.getByText("Unspent prepaid funds").waitFor();
+    assert.equal(await operations.getByText("Provider cost").count(), 2);
+    assert.equal(await operations.getByText("USD 24.60").count(), 1);
+    await owner.fits();
+    await operations.getByRole("button", { name: "Close account history" }).click();
+    await verifyManagement(owner);
   } finally {
     decide = undefined;
     financeResource = undefined;

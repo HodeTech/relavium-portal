@@ -3,6 +3,7 @@ import { localize } from "@portal/ui/localize";
 import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Account, SignIn } from "./account.tsx";
+import { ActivityPanel } from "./activity.tsx";
 import { Brand, Icon } from "./art.tsx";
 import { Commerce } from "./commerce.tsx";
 import { Devices, Warning } from "./devices.tsx";
@@ -48,6 +49,8 @@ function displayChoice(code?: string) {
 }
 function decode(data: unknown, prev?: AccountView) {
   const v = accountView.parse(data);
+  if (prev?.scope === v.scope && (v.revision < prev.revision || (prev.success && !v.success)))
+    throw new Error("unavailable");
   if (
     prev?.scope === v.scope &&
     prev.usage &&
@@ -403,13 +406,22 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       activity={
                         sample?.activity ??
                         (user.usage && (
-                          <Spending
-                            key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
-                            user={user}
-                            data={user.usage}
-                            busy={busy}
-                            refresh={refresh}
-                          />
+                          <>
+                            <ActivityPanel
+                              key={`${user.scope}/${user.usage.sequence}/${user.revision}`}
+                              user={user}
+                              data={user.usage}
+                              busy={busy}
+                              refresh={refresh}
+                            />
+                            <Spending
+                              key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
+                              user={user}
+                              data={user.usage}
+                              busy={busy}
+                              refresh={refresh}
+                            />
+                          </>
                         ))
                       }
                     />
