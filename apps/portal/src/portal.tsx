@@ -105,7 +105,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       setSupport(undefined);
       receipt.current = null;
       setPage(undefined);
-      if (prior.current && /^#(?:receipt|refund)=/.test(link)) {
+      if (prior.current && link) {
         setLink("");
         history.replaceState(null, "", location.pathname + location.search);
       }
@@ -412,7 +412,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                         (user.usage && (
                           <>
                             <ActivityPanel
-                              key={`${user.scope}/${user.usage.sequence}/${user.revision}`}
+                              key={`${user.scope}/${user.usage.sequence}`}
                               user={user}
                               data={user.usage}
                               busy={busy}
@@ -432,7 +432,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   )}
                   {area === "support" && !sample && (
                     <Support
-                      key={`${user.scope}/${user.revision}`}
+                      key={user.scope}
                       {...controls}
                       submitted={support}
                       setRetry={setSupport}

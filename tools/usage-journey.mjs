@@ -38,7 +38,7 @@ async function emptyReport(page, button, t) {
     },
     { path, query },
   );
-  assert.deepEqual(statuses, [409, 409, 409, 403, 400]);
+  assert.deepEqual(statuses, [409, 409, 409, 409, 400]);
   return res.json();
 }
 
@@ -72,11 +72,21 @@ function example(empty, query) {
     purchased: 0,
     corrected: 0,
   };
+  const history = [
+    row,
+    earlier,
+    ...Array.from({ length: 7 }, (_, i) => ({
+      ...earlier,
+      at: earlier.at - i - 1,
+      operation: `older-${i}`,
+    })),
+  ];
+  const entry = history.find((r) => r.operation === detail);
   const totals = {
     ...empty.totals,
-    requests: 1,
-    attempts: 2,
-    included: 1,
+    requests: 8,
+    attempts: 9,
+    included: 8,
     goodwill: 5,
     promotion: 7,
     purchased: 12,
@@ -93,13 +103,16 @@ function example(empty, query) {
     days: edges
       .slice(0, -1)
       .map((at, i) => ({ at, ...(i === edges.length - 2 ? totals : empty.totals) })),
-    rows: [row, earlier],
+    rows: history.slice(offset, offset + 8),
     models: [{ model, ...totals }],
     ...(detail
       ? {
           detail: {
             operation: detail,
-            attempts: [earlier, { ...row, tokens: { input: 17, output: 4 } }],
+            attempts:
+              detail === row.operation
+                ? [earlier, { ...row, tokens: { input: 17123, output: 4 } }]
+                : [entry],
           },
         }
       : {}),
@@ -131,7 +144,7 @@ async function funding(page, t) {
   );
   for (const group of [groups.nth(29), groups.last()]) {
     await group
-      .getByText(t("Requests · 1 / Attempts · 2", "İstekler · 1 / Denemeler · 2"))
+      .getByText(t("Requests · 8 / Attempts · 9", "İstekler · 8 / Denemeler · 9"))
       .waitFor();
     for (const [i, label] of labels.entries()) {
       const charge = new Intl.NumberFormat(t("en-US", "tr-TR"), {
@@ -160,7 +173,7 @@ export async function usageJourney({ page, button, t, fits }) {
     await row.waitFor();
     await funding(page, t);
     assert.equal(await page.locator(".activity-bars > div").count(), 30);
-    const tokens = t(/Input tokens · 17/, /Girdi belirteçleri · 17/);
+    const tokens = t(/Input tokens · 17,123/, /Girdi belirteçleri · 17\.123/);
     assert.equal(await page.getByText(tokens).count(), 0);
     await fits();
     await row.focus();
@@ -168,11 +181,26 @@ export async function usageJourney({ page, button, t, fits }) {
     const sheet = page.getByRole("dialog", { name: t("Request details", "İstek ayrıntıları") });
     await sheet.getByText(tokens).waitFor();
     await sheet.getByText(/prior-request/).waitFor();
-    await sheet.getByText(t(/Correction applied/, /Uygulanan düzeltme/)).waitFor();
+    await sheet
+      .getByText(t(/Debit reduced by correction/, /Kesintiden düşülen düzeltme/))
+      .waitFor();
     await fits();
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.classList.contains("activity-line"));
+    const next = button(t("Next page", "Sonraki sayfa"));
+    await next.click();
+    await page.getByText("9–9 / 9", { exact: true }).waitFor();
+    assert(await next.isDisabled());
+    await row.getByText(t(/Failed/, /Başarısız/)).waitFor();
+    await row.press("Enter");
+    await sheet.getByText("older-6", { exact: false }).waitFor();
+    await sheet
+      .getByText(t("Token counts unavailable", "Belirteç sayıları mevcut değil"))
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await button(t("Previous page", "Önceki sayfa")).click();
+    await page.getByText("1–8 / 9", { exact: true }).waitFor();
   } finally {
     await page.unroute(`**${path}`, render);
   }
@@ -236,6 +264,7 @@ async function billingRefresh(page, button, t) {
     offline = false;
   let reads = 0;
   let advanced = false;
+  let paused = false;
   const view = Promise.withResolvers();
   const recovery = Promise.withResolvers();
   const render = async (route) => {
@@ -248,21 +277,26 @@ async function billingRefresh(page, button, t) {
     reads++;
     if (offline) return route.fulfill({ status: 503, json: { error: "unavailable" } });
     const value = bill(owner, configured);
+    if (paused) value.reason = "paused";
     if (advanced) {
       value.sequence++;
       if (reads === 7) await recovery.promise;
     }
     return route.fulfill({ json: value });
   };
-  const untrusted = snapshot.getByText(t(/Check current settings/, /Güncel ayarları/));
-  const off = snapshot.getByText(t(/Auto-recharge off/, /Otomatik yükleme kapalı/));
+  const untrusted = snapshot.getByText(
+    t(/Could not verify billing/, /Ödeme ayarları doğrulanamadı/),
+  );
+  const off = snapshot.getByText(t(/Auto-recharge Off/, /Otomatik yükleme Kapalı/));
   await page.route(`**${path}`, render);
   try {
     await refresh.click();
     await off.waitFor();
     configured = true;
     await poll();
-    await snapshot.getByText(t(/Auto-recharge configured/, /Otomatik yükleme ayarlı/)).waitFor();
+    await snapshot
+      .getByText(t(/Auto-recharge Method required/, /Otomatik yükleme Yöntem gerekli/))
+      .waitFor();
     configured = false;
     await refresh.click();
     await off.waitFor();
@@ -272,7 +306,7 @@ async function billingRefresh(page, button, t) {
     assert.equal(await off.count(), 0);
     assert.equal(reads, 4);
     offline = false;
-    await poll();
+    await button(t("Retry billing check", "Ödeme kontrolünü tekrarla")).click();
     await off.waitFor();
     assert.equal(reads, 5);
 
@@ -295,6 +329,11 @@ async function billingRefresh(page, button, t) {
     await untrusted.waitFor();
     assert.equal(await off.count(), 0);
     assert.equal(reads, 7);
+    advanced = false;
+    configured = true;
+    paused = true;
+    await poll();
+    await snapshot.getByText(t(/Auto-recharge Paused/, /Otomatik yükleme Duraklatıldı/)).waitFor();
   } finally {
     view.resolve();
     recovery.resolve();

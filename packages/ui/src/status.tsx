@@ -43,8 +43,8 @@ function AlertPreferences({ tr }: Copy) {
       <p>
         {localize(
           tr,
-          "Clear a selection to stop its alerts. This example resets when you leave. No email is sent.",
-          "Bildirimleri durdurmak için ilgili seçimi kaldırın. Bu örnek sayfadan ayrıldığınızda sıfırlanır. E-posta gönderilmez.",
+          "Clear a selection to stop its alerts. This example sends no email and resets when you leave.",
+          "Bildirimleri durdurmak için ilgili seçimi kaldırın. Bu örnek e-posta göndermez ve sayfadan ayrıldığınızda sıfırlanır.",
         )}
       </p>
       {components.map((key) => (

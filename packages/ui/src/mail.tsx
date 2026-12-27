@@ -12,6 +12,7 @@ type Props = Readonly<{
 export function MailSummary({ tr, busy, read, owner }: Props) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
   const [rows, setRows] = useState<Rows | null>();
+  const [loading, setLoading] = useState(false);
   const state = {
     accepted: t("Accepted by HodeConnect", "HodeConnect kabul etti"),
     provider: t("Accepted by provider", "Sağlayıcı kabul etti"),
@@ -28,13 +29,20 @@ export function MailSummary({ tr, busy, read, owner }: Props) {
     device: t("Devices", "Cihazlar"),
   };
   async function load() {
+    setLoading(true);
     setRows(undefined);
-    const result = await read();
-    setRows(
-      result && typeof result === "object" && "rows" in result
-        ? (mailRows.safeParse(result.rows).data ?? null)
-        : null,
-    );
+    try {
+      const result = await read();
+      setRows(
+        result && typeof result === "object" && "rows" in result
+          ? (mailRows.safeParse(result.rows).data ?? null)
+          : null,
+      );
+    } catch {
+      setRows(null);
+    } finally {
+      setLoading(false);
+    }
   }
   return (
     <section className="panel stack" aria-label={t("Email activity", "E-posta etkinliği")}>
@@ -51,11 +59,12 @@ export function MailSummary({ tr, busy, read, owner }: Props) {
             )}
       </p>
       <div>
-        <button type="button" disabled={busy} onClick={load}>
+        <button type="button" disabled={busy || loading} onClick={load}>
           {t("Check email status", "E-posta durumunu kontrol et")}
         </button>
       </div>
       <div aria-live="polite">
+        {loading && <p>{t("Checking email status…", "E-posta durumu kontrol ediliyor…")}</p>}
         {rows === null && (
           <p>{t("Could not load email activity.", "E-posta etkinliği yüklenemedi.")}</p>
         )}

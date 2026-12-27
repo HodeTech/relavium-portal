@@ -16,12 +16,21 @@ type Props = Readonly<{
   busy: boolean;
   tr: boolean;
   why: InboxAction["reason"] | undefined;
+  changes: number;
+  retry: InboxAction | undefined;
+  setRetry: (action: InboxAction | undefined) => void;
   refresh: (input?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
 }>;
 type Ticket = InboxReply["tickets"][number];
 type Task = InboxAction["task"];
 type Send = (task: Task) => void;
-type Draft = { reply: string; note: string; order: string };
+type Draft = {
+  reply: string;
+  note: string;
+  order: string;
+  agent?: string | undefined;
+  state?: Ticket["state"] | undefined;
+};
 const blank: Draft = { reply: "", note: "", order: "" };
 const stateLabels = {
   open: ["Open", "Açık"],
@@ -40,6 +49,7 @@ function date(at: number, tr: boolean) {
   return new Date(at).toLocaleString(tr ? "tr-TR" : "en-US", {
     dateStyle: "medium",
     timeStyle: "long",
+    timeZone: "UTC",
   });
 }
 function label(ticket: Ticket, tr: boolean) {
@@ -59,10 +69,10 @@ type ThreadProps = Readonly<{
   draft: Draft;
   edit: (draft: Draft) => void;
 }>;
-function Handling({ ticket, view, busy, tr, send }: ThreadProps) {
+function Handling({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
-  const [state, setState] = useState(ticket.state);
-  const [agent, setAgent] = useState(ticket.assignee ?? "");
+  const state = draft.state ?? ticket.state;
+  const agent = draft.agent ?? ticket.assignee ?? "";
   const target = { ticket: ticket.id, expected: ticket.version };
   return (
     <div className="inbox-actions">
@@ -72,13 +82,13 @@ function Handling({ ticket, view, busy, tr, send }: ThreadProps) {
           <select
             name="agent"
             value={agent}
-            onChange={(e) => setAgent(e.target.value)}
+            onChange={(e) => edit({ ...draft, agent: e.target.value })}
             disabled={busy}
           >
             <option value="">{t("Unassigned", "Atanmamış")}</option>
             {ticket.assignee && !view.agents.includes(ticket.assignee) && (
               <option value={ticket.assignee} disabled>
-                {ticket.assignee}
+                {t("Previous assignee", "Önceki görevli")} · {ticket.assignee}
               </option>
             )}
             {view.agents.map((a) => (
@@ -102,7 +112,7 @@ function Handling({ ticket, view, busy, tr, send }: ThreadProps) {
           <select
             name="status"
             value={state}
-            onChange={(e) => setState(e.target.value as Ticket["state"])}
+            onChange={(e) => edit({ ...draft, state: e.target.value as Ticket["state"] })}
             disabled={busy}
           >
             {Object.entries(stateLabels).map(([key, labels]) => (
@@ -126,7 +136,7 @@ function Handling({ ticket, view, busy, tr, send }: ThreadProps) {
 function Compose({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
   const target = { ticket: ticket.id, expected: ticket.version };
-  const order = view.orders.includes(draft.order) ? draft.order : "";
+  const order = view.orders.some((o) => o.id === draft.order) ? draft.order : "";
   return (
     <>
       <p id="inbox-guidance">
@@ -160,7 +170,7 @@ function Compose({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
             required
           />
         </label>
-        {ticket.payment && view.orders.includes(ticket.payment) && (
+        {ticket.payment && view.orders.some((o) => o.id === ticket.payment) && (
           <label className="permission">
             <input
               type="checkbox"
@@ -187,8 +197,16 @@ function Compose({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
               onChange={(e) => edit({ ...draft, order: e.target.value })}
             >
               <option value="">{t("No refund link", "İade bağlantısı yok")}</option>
-              {view.orders.map((id) => (
-                <option key={id}>{id}</option>
+              {view.orders.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.plan} · {date(o.at, tr)} ·{" "}
+                  {(o.cents / 100).toLocaleString(tr ? "tr-TR" : "en-US", {
+                    style: "currency",
+                    currency: "USD",
+                    currencyDisplay: "code",
+                  })}{" "}
+                  · {t("Paid", "Ödendi")} · {o.id.slice(0, 8)}
+                </option>
               ))}
             </select>
           </label>
@@ -233,8 +251,8 @@ function Thread(props: ThreadProps) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (view.selected) heading.current?.focus();
-  }, [view]);
+    heading.current?.focus();
+  }, []);
   const labels = {
     staff: t("Staff", "Personel"),
     email: t("Customer · email", "Müşteri · e-posta"),
@@ -260,7 +278,7 @@ function Thread(props: ThreadProps) {
           {t("Usage reference", "Kullanım kodu")} · {ticket.usage}
         </p>
       )}
-      {!view.historical && <Handling key={`assignment-${ticket.version}`} {...props} />}
+      {!view.historical && <Handling {...props} />}
       <div className="actions">
         {view.before && (
           <button
@@ -283,8 +301,8 @@ function Thread(props: ThreadProps) {
       </div>
       {view.messages.map((m) => (
         <article key={m.ordinal} className={m.note ? "inbox-note" : undefined}>
-          <strong>{m.note ? t("Internal note", "İç not") : labels[m.source]}</strong> {m.author} ·{" "}
-          <small>{date(m.at, tr)}</small>
+          <strong>{m.note ? t("Internal note", "İç not") : labels[m.source]}</strong>
+          {m.author && ` · ${m.author}`} · <small>{date(m.at, tr)}</small>
           <p dir="auto">{m.body}</p>
           {m.refund && (
             <small>
@@ -346,40 +364,99 @@ function Tickets({
 }
 function checkedResult(result: unknown, input: InboxAction) {
   const data = inboxReply.safeParse(result).data;
-  if (!data || data.resource !== input.resource) return;
+  if (data?.resource !== input.resource) return;
   const { task } = input;
-  if (task.ticket && task.ticket !== data.selected?.id) return;
+  if (task.ticket && data.selected?.id !== task.ticket) return;
   if (task.kind === "read" && task.snapshot && task.snapshot !== data.snapshot) return;
+  if (task.kind === "reply" && !data.delivery) return;
   return data;
 }
-function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: string }) {
+function Saved({ delivery, tr }: Readonly<{ delivery: InboxReply["delivery"]; tr: boolean }>) {
+  if (delivery === "blocked")
+    return (
+      <p role="alert">
+        {localize(
+          tr,
+          "Reply saved. Email blocked. Check delivery before continuing.",
+          "Yanıt kaydedildi. E-posta engellendi. Devam etmeden önce teslimatı kontrol edin.",
+        )}
+      </p>
+    );
+  if (delivery === "pending")
+    return (
+      <output>
+        {localize(
+          tr,
+          "Reply saved. Email pending in the local queue. No email was sent.",
+          "Yanıt kaydedildi. E-posta yerel sırada bekliyor. E-posta gönderilmedi.",
+        )}
+      </output>
+    );
+  if (delivery === "captured")
+    return (
+      <output>
+        {localize(
+          tr,
+          "Reply saved. Email captured locally. No email was sent.",
+          "Yanıt kaydedildi. E-posta yerel olarak kaydedildi. E-posta gönderilmedi.",
+        )}
+      </output>
+    );
+  return <output>{localize(tr, "Request updated.", "Talep güncellendi.")}</output>;
+}
+function Desk({
+  user,
+  busy,
+  tr,
+  why,
+  refresh,
+  resource,
+  changes,
+  retry,
+  setRetry,
+}: Props & { resource: string }) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
-  // A successful staff refresh invalidates this conversation, even when
-  // actor and policy revision stay the same. Never display a past result.
+  // Explicit reload, a changed purpose or a related mutation invalidates the readback.
   const [readback, setReadback] = useState<{
-    owner: StaffView;
+    changes: number;
     data: InboxReply;
     offset: number;
     saved: boolean;
   }>();
-  const current = readback?.owner === user ? readback : undefined;
+  const current = readback?.changes === changes ? readback : undefined;
   const view = current?.data;
   const offset = current?.offset ?? 0;
   const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
-  const [retry, setRetry] = useState<InboxAction>();
   const [error, setError] = useState("");
-  const locked = busy || !!retry;
+  const locked = busy || !!retry || !why;
+  const alert = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (!busy && (error || retry)) alert.current?.focus();
+  }, [busy, error, retry]);
   function edit(ticket: string, update: Partial<Draft>) {
     setDrafts((previous) => {
       const copy = new Map(previous);
       const next = { ...(previous.get(ticket) ?? blank), ...update };
-      if (next.note || next.reply || next.order) copy.set(ticket, next);
+      if (next.note || next.reply || next.order || next.state || next.agent !== undefined)
+        copy.set(ticket, next);
       else copy.delete(ticket);
       return copy;
     });
   }
+  function reconcileDraft(task: Task, data: InboxReply) {
+    if (task.kind === "assign") edit(task.ticket, { agent: undefined });
+    if (task.kind === "status") edit(task.ticket, { state: undefined });
+    // A private note, status or assignment must not discard a public
+    // draft or carry its contents into the other form.
+    if (task.kind === "reply") edit(task.ticket, { reply: "", order: "" });
+    if (task.kind === "note") edit(task.ticket, { note: "" });
+    if (data.selected) {
+      const order = drafts.get(data.selected.id)?.order;
+      if (order && !data.orders.some((o) => o.id === order)) edit(data.selected.id, { order: "" });
+    }
+  }
   async function invoke(input: InboxAction) {
-    if (busy || !why) return;
+    if (busy || input.resource !== resource || input.actor !== user.actor) return;
     setError("");
     const parsed = inboxAction.safeParse(input);
     if (!parsed.success) {
@@ -391,40 +468,27 @@ function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: st
       );
       return;
     }
+    if (input.task.kind !== "read") setRetry(parsed.data);
     const result = await refresh(parsed.data, "", false);
     const data = checkedResult(result, input);
     const task = input.task;
-    setRetry(undefined);
     if (!data) {
       setReadback(undefined);
       const reason = workspaceError.safeParse(result).data?.error;
-      if (task.kind !== "read" && (!reason || reason === "unavailable")) {
-        setRetry(input);
-        setError(
-          t(
-            "Result unconfirmed. Check this action before continuing.",
-            "Sonuç doğrulanmadı. Devam etmeden önce işlemi kontrol edin.",
-          ),
-        );
-      } else
-        setError(
-          t(
-            "Review access and reload the latest request.",
-            "Erişimi kontrol edin ve talebi yeniden yükleyin.",
-          ),
-        );
+      if (task.kind !== "read" && (!reason || reason === "unavailable")) return;
+      setRetry(undefined);
+      setError(
+        t(
+          "Review access and reload the latest request.",
+          "Erişimi kontrol edin ve talebi yeniden yükleyin.",
+        ),
+      );
       return;
     }
-    // A private note, status or assignment must not discard a public
-    // draft or carry its contents into the other form.
-    if (task.kind === "reply") edit(task.ticket, { reply: "", order: "" });
-    if (task.kind === "note") edit(task.ticket, { note: "" });
-    if (data.selected) {
-      const order = drafts.get(data.selected.id)?.order;
-      if (order && !data.orders.includes(order)) edit(data.selected.id, { order: "" });
-    }
+    setRetry(undefined);
+    reconcileDraft(task, data);
     setReadback({
-      owner: user,
+      changes,
       data,
       offset: task.kind === "read" ? (task.offset ?? 0) : 0,
       saved: task.kind !== "read",
@@ -449,18 +513,34 @@ function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: st
   }
   return (
     <>
-      <button type="button" disabled={locked || !why} onClick={() => send({ kind: "read" })}>
+      <button type="button" disabled={locked} onClick={() => send({ kind: "read" })}>
         {t("Load inbox", "Gelen kutusunu yükle")}
       </button>
-      {error && <p role="alert">{error}</p>}
-      {retry && (
-        <button type="button" disabled={busy} onClick={() => void invoke(retry)}>
-          {t("Check inbox action", "Destek işlemini kontrol et")}
-        </button>
+      {(error || (retry && !busy)) && (
+        <p role="alert" ref={alert} tabIndex={-1}>
+          {error ||
+            t(
+              "Result unconfirmed. Check this action before continuing.",
+              "Sonuç doğrulanmadı. Devam etmeden önce işlemi kontrol edin.",
+            )}
+        </p>
       )}
-      {current?.saved && !error && !busy && (
-        <p role="status">{t("Request updated.", "Talep güncellendi.")}</p>
+      {retry && !busy && (
+        <>
+          {why !== retry.reason && (
+            <small>
+              {t(
+                "Select the original reason to check this reply.",
+                "Yanıtı kontrol etmek için ilk gerekçeyi seçin.",
+              )}
+            </small>
+          )}
+          <button type="button" disabled={why !== retry.reason} onClick={() => void invoke(retry)}>
+            {t("Check inbox action", "Destek işlemini kontrol et")}
+          </button>
+        </>
       )}
+      {current?.saved && !error && !busy && <Saved delivery={current.data.delivery} tr={tr} />}
       {view && <Tickets view={view} offset={offset} locked={locked} tr={tr} send={send} />}
       {view?.selected && (
         <Thread
@@ -481,7 +561,7 @@ function Desk({ user, busy, tr, why, refresh, resource }: Props & { resource: st
 }
 export function Inbox(props: Props) {
   const { user, busy, tr, why } = props;
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState(props.retry?.resource ?? "");
   const [limit, setLimit] = useState(8);
   const accounts = new Set(user.accounts);
   const allowed = user.resources.filter(
@@ -492,7 +572,7 @@ export function Inbox(props: Props) {
   const active = new Set(queue.map((item) => item.resource));
   const candidates = allowed.filter((row) => active.has(row.id));
   if (!candidates.length) return null;
-  const row = candidates.find((r) => r.id === selection);
+  const row = candidates.find((r) => r.id === (props.retry?.resource ?? selection));
   const pending = queue.filter((item) => item.open > 0 || item.waiting > 0);
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
   return (
@@ -513,7 +593,7 @@ export function Inbox(props: Props) {
           <button
             type="button"
             key={item.resource}
-            disabled={busy || !why}
+            disabled={busy || !why || !!props.retry}
             aria-pressed={item.resource === row?.id}
             onClick={() => setSelection(item.resource)}
           >
@@ -537,7 +617,7 @@ export function Inbox(props: Props) {
         {localize(tr, "Support account", "Destek hesabı")}
         <select
           name="customer"
-          disabled={busy || !why}
+          disabled={busy || !why || !!props.retry}
           value={row?.id ?? ""}
           onChange={(e) => setSelection(e.target.value)}
         >
@@ -554,15 +634,9 @@ export function Inbox(props: Props) {
           {localize(tr, "Select a reason above first.", "Önce yukarıdan bir gerekçe seçin.")}
         </small>
       )}
-      {row && (
-        <Desk
-          {...props}
-          key={[row.id, user.actor, user.revision, why].join("/")}
-          resource={row.id}
-        />
-      )}
+      {row && <Desk {...props} key={row.id} resource={row.id} />}
       {row && (row.permissions.includes("payment.read") || row.permissions.includes("report")) && (
-        <Operations key={`ops-${row.id}`} only={row.id} {...props} />
+        <Operations key={`ops-${row.id}-${props.changes}`} only={row.id} {...props} />
       )}
     </section>
   );

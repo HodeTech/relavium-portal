@@ -58,7 +58,11 @@ function References({
   records: Records | undefined;
 }>) {
   const [reference, setReference] = useState("");
+  const chooser = useRef<HTMLSelectElement>(null);
   const rows = link === "payment" ? records?.payment : records?.usage;
+  useLayoutEffect(() => {
+    if (rows?.length) chooser.current?.focus();
+  }, [rows]);
   const currency = new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
     style: "currency",
     currency: "USD",
@@ -79,6 +83,7 @@ function References({
             {localize(tr, "Choose a recent record", "Son kayıtlardan seçin")}
             <select
               disabled={busy}
+              ref={chooser}
               name="recent"
               value={rows.some((r) => r.reference === reference) ? reference : ""}
               onChange={(e) => setReference(e.target.value)}
@@ -113,6 +118,7 @@ function References({
           type="text"
           autoComplete="off"
           name="reference"
+          aria-describedby="safe-support"
           maxLength={64}
           disabled={busy}
           value={reference}
@@ -121,6 +127,10 @@ function References({
       </label>
     </div>
   );
+}
+function field(data: FormData, key: string) {
+  const value = data.get(key);
+  return typeof value === "string" ? value : "";
 }
 function NewRequest({
   busy,
@@ -135,11 +145,13 @@ function NewRequest({
       onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
-        const reference = String(form.get("reference") ?? "").trim();
+        const reference = field(form, "reference").trim();
+        const subject = topic.safeParse(form.get("topic"));
+        if (!subject.success) return;
         send({
           kind: "open",
-          topic: topic.parse(form.get("topic")),
-          body: String(form.get("body")),
+          topic: subject.data,
+          body: field(form, "body"),
           ...(link === "payment" ? { payment: reference } : {}),
           ...(link === "usage" ? { usage: reference } : {}),
         });
@@ -215,8 +227,8 @@ function Conversation({
 }>) {
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (view.selected) heading.current?.focus();
-  }, [view]);
+    heading.current?.focus();
+  }, []);
   const labels = {
     portal: localize(tr, "You", "Siz"),
     staff: localize(tr, "Support", "Destek"),
@@ -263,8 +275,7 @@ function Conversation({
           <p dir="auto">{m.body}</p>
           {m.source === "staff" &&
             m.refund &&
-            m.order &&
-            (checkout ? (
+            (checkout && m.order ? (
               <a href={`#refund=${m.order}`}>{localize(tr, "Review refund", "İadeyi incele")}</a>
             ) : (
               <small>
@@ -277,7 +288,15 @@ function Conversation({
             ))}
         </article>
       ))}
-      {!view.historical && (
+      {view.historical ? (
+        <p>
+          {localize(
+            tr,
+            "Viewing older messages. Select Latest messages to reply.",
+            "Önceki mesajlar gösteriliyor. Yanıtlamak için Son mesajlar’ı seçin.",
+          )}
+        </p>
+      ) : (
         <form
           key={ticket.version}
           className="stack"
@@ -287,7 +306,7 @@ function Conversation({
               kind: "reply",
               ticket: ticket.id,
               expected: ticket.version,
-              body: String(new FormData(e.currentTarget).get("reply")),
+              body: field(new FormData(e.currentTarget), "reply"),
             });
           }}
         >
@@ -330,12 +349,37 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
   }
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
+  const [failedRead, setFailedRead] = useState<SupportAction>();
   const [saved, setSaved] = useState("");
   const [records, setRecords] = useState<Records>();
   const [formKey, setFormKey] = useState("");
   const locked = busy || !!retry;
+  function handleFailure(command: SupportAction, result: unknown) {
+    const task = command.task;
+    const reason = workspaceError.safeParse(result).data?.error;
+    if (task.kind === "read" && reason === "unavailable") {
+      setFailedRead(command);
+      return true;
+    }
+    setView(undefined);
+    if (task.kind === "read") {
+      setRecords(undefined);
+      setError(
+        localize(
+          tr,
+          "Requests changed or access expired. Reload requests.",
+          "Talepler değişti veya erişim süresi doldu. Talepleri yeniden yükleyin.",
+        ),
+      );
+      return true;
+    }
+    if (!reason || reason === "unavailable") return true;
+
+    return false;
+  }
   async function invoke(input: SupportAction) {
     if (busy || input.scope !== user.scope) return;
+    setFailedRead(undefined);
     setSaved("");
     setError("");
     // The server checks the live membership revision on every attempt. The
@@ -358,13 +402,10 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
     const clear = () =>
       setRetry((held) => (held?.messageId === input.messageId ? undefined : held));
     if (
-      !data ||
-      data.scope !== user.scope ||
+      data?.scope !== user.scope ||
       ("ticket" in task && task.ticket && task.ticket !== data.selected?.id)
     ) {
-      setView(undefined);
-      const reason = workspaceError.safeParse(result).data?.error;
-      if (task.kind !== "read" && (!reason || reason === "unavailable")) return;
+      if (handleFailure(command.data, result)) return;
       clear();
       setError(
         localize(
@@ -405,6 +446,11 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
           tr,
           "Local rehearsal only. Messages stay here. Never include keys, codes, prompts, responses or payment details.",
           "Yalnızca yerel deneme. Mesajlar burada kalır. Anahtar, kod, istem, model yanıtı veya ödeme bilgisi paylaşmayın.",
+        )}{" "}
+        {localize(
+          tr,
+          "Up to 1,200 characters and 3,600 UTF-8 bytes.",
+          "En fazla 1.200 karakter ve 3.600 UTF-8 bayt.",
         )}
       </p>
       <div className="panel stack">
@@ -452,6 +498,20 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
         )}
       </div>
       {error && <p role="alert">{error}</p>}
+      {failedRead && (
+        <div>
+          <p role="alert">
+            {localize(
+              tr,
+              "Could not refresh requests. Any messages shown may be out of date.",
+              "Talepler yenilenemedi. Görünen mesajlar güncel olmayabilir.",
+            )}
+          </p>
+          <button type="button" disabled={locked} onClick={() => void invoke(failedRead)}>
+            {localize(tr, "Retry loading", "Yeniden yükle")}
+          </button>
+        </div>
+      )}
       {retry && !busy && (
         <>
           <p role="alert">
@@ -466,7 +526,7 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
           </button>
         </>
       )}
-      {saved && <p role="status">{saved}</p>}
+      {saved && <output>{saved}</output>}
       {view?.selected && (
         <Conversation
           key={view.selected.id}

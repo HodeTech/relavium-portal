@@ -259,11 +259,10 @@ async function finishReply(route, action, delivery, res) {
     return route.abort();
   }
   if (action === "timeline" && delivery.timeline && res.ok) {
-    // Exercise pagination with a short fixture. Keep the server's actual snapshot checks.
     const input = route.request().postDataJSON();
     const value = await res.json();
-    delivery.timeline.push({ input, snapshot: value.snapshot });
-    return route.fulfill({ json: { ...value, more: input.offset === 0 } });
+    delivery.timeline.push({ input, ...value });
+    return route.fulfill({ json: value });
   }
   if (action === "support" && delivery.dropSupport && res.ok) {
     delivery.dropSupport = false;
@@ -443,10 +442,48 @@ async function readiness(probe, expected) {
   assert.deepEqual(await response.json(), { ready: expected });
 }
 const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+async function verifyMailReadback(page, button, t, staff = false) {
+  const path = staff ? "**/private/v1/staff" : "**/private/v1/account";
+  const area = page.getByRole("region", { name: t("Email activity", "E-posta etkinliği") });
+  const inspect = button(t("Check email status", "E-posta durumunu kontrol et"));
+  const rows = [
+    { family: "device", state: "delivered", count: 4, cancelling: false },
+    { family: "billing", state: "pending", count: 2, cancelling: true },
+  ];
+  if (staff) rows.push({ family: "identity", state: "unknown", count: 1, cancelling: false });
+  let offline = true;
+  const render = (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action !== (staff ? "mail-summary" : "notices")) return route.fallback();
+    if (offline) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return route.fulfill({
+      json: staff ? { actor: body.actor, rows } : { scope: body.scope, rows },
+    });
+  };
+  await page.route(path, render);
+  try {
+    await inspect.click();
+    await area
+      .getByText(t("Could not load email activity.", "E-posta etkinliği yüklenemedi."))
+      .waitFor();
+    offline = false;
+    await inspect.click();
+    await area.getByText(t(/Cancellation requested · 2/, /İptal istendi · 2/)).waitFor();
+    assert.deepEqual(
+      await area.locator("strong").allTextContents(),
+      rows.map((r) => String(r.count)),
+    );
+    assert.doesNotMatch(await area.innerText(), /@|[a-f0-9]{8}-[a-f0-9]{4}-|\d{6}/i);
+  } finally {
+    await page.unroute(path, render);
+  }
+}
+
 async function checkAccountMessages(name, page, button, copy) {
   if (name === copy("Account", "Hesap")) {
     await button(copy("Check email status", "E-posta durumunu kontrol et")).click();
     await page.getByText(copy("No messages to show.", "Gösterilecek ileti yok.")).waitFor();
+    await verifyMailReadback(page, button, copy);
   }
 }
 async function customer(browser, tr, width) {
@@ -1229,14 +1266,21 @@ async function verifyFinance(owner) {
     );
     await owner.fits();
     await operations.getByText(/Active · Page/).waitFor();
-    await verifyManagement(owner);
+    for (let i = 0; i < 9; i++) await lab.pay({ kind: "manual", cents: 500 + i });
+    const subscription = await verifyManagement(owner, async () => {
+      const [row] =
+        await root`select floor(extract(epoch from clock_timestamp())*1000)::float8 as now`;
+      lab.advance(Math.max(0, Number(row.now) - lab.clock() - 60000));
+      return lab.pay({ kind: "subscription", plan: "Plus", months: 1 });
+    });
     await root`select helpdesk.append(${scope},'browserlab','portal',${root.json({
       messageId: crypto.randomUUID(),
       task: { kind: "open", topic: "billing", body: "Example billing question" },
     })}::jsonb)`;
     await owner.button("Check email status").click();
     await owner.page.getByText("No messages to show.").waitFor();
-    await inboxJourney(owner);
+    await verifyMailReadback(owner.page, owner.button, (en) => en, true);
+    await inboxJourney(owner, subscription.id);
   } finally {
     decide = undefined;
     financeResource = undefined;

@@ -182,9 +182,17 @@ function focusTarget(unavailable: boolean, completed: boolean) {
 function reportsFailure(action: Action | undefined) {
   return (
     action &&
-    ["checkout", "finance", "manage", "timeline", "activity", "support", "inbox"].includes(
-      action.action,
-    )
+    [
+      "checkout",
+      "finance",
+      "manage",
+      "timeline",
+      "activity",
+      "support",
+      "inbox",
+      "notices",
+      "mail-summary",
+    ].includes(action.action)
   );
 }
 function failureReason(e: unknown) {
@@ -330,7 +338,11 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         // request would tear down the only in-memory copy of that retry.
         if (
           reason === "unavailable" &&
-          (body?.action === "inbox" || body?.action === "support" || body?.action === "manage")
+          (body?.action === "notices" ||
+            body?.action === "mail-summary" ||
+            body?.action === "inbox" ||
+            body?.action === "support" ||
+            body?.action === "manage")
         )
           return;
         if (background && !body && reason === "unavailable") return false;

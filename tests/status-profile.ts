@@ -146,6 +146,10 @@ const readAt = start + 3 * step;
 const begins = Date.UTC(2026, 11, 2, 3);
 const ends = begins + 30 * step;
 assert.equal(office.inspect(responder)?.[0].first.totals.supplier, 20);
+const sampled = office.inspect(responder);
+assert.ok(sampled);
+Object.assign(sampled[0].first.totals, { supplier: 1 });
+assert.equal(office.inspect(responder)?.[0].first.totals.supplier, 20);
 assert.equal(office.inspect(editor), undefined);
 assert.equal(office.inspect(staff), undefined);
 for (const seat of [staff, responder]) {
@@ -164,6 +168,7 @@ active = true;
 assert.equal(office.schedule(editor, ends, begins), false);
 assert.equal(office.schedule(editor, begins, ends), true);
 assert.deepEqual(office.read(readAt), example);
+assert.equal(office.read(start + 5 * step - 1).components.first, "down");
 const expired = office.read(start + 5 * step);
 assert.deepEqual(Object.values(expired.components), Array(4).fill("unknown"));
 assert.equal(expired.incident, undefined);

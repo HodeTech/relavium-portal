@@ -7,7 +7,7 @@ import {
   timelineReply,
 } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import "./operations.css";
 
 type Props = Readonly<{
@@ -20,22 +20,22 @@ type Props = Readonly<{
 }>;
 type Report = NonNullable<Timeline["report"]>;
 const states = {
-  interrupted: "Kesildi",
-  timeout: "Zaman aşımı",
-  cancelled: "İptal edildi",
-  paid: "Ödendi",
-  pending: "Bekliyor",
-  review: "İnceleniyor",
-  declined: "Reddedildi",
-  filed: "Başvuru alındı",
-  approved: "Onaylandı",
-  submitted: "İletildi",
-  failed: "Başarısız",
-  posted: "İade edildi",
-  withdrawn: "Geri çekildi",
-  denied: "Reddedildi",
-  failure: "Başarısız",
-  success: "Başarılı",
+  interrupted: ["Interrupted", "Kesildi"],
+  timeout: ["Timed out", "Zaman aşımı"],
+  cancelled: ["Cancelled", "İptal edildi"],
+  paid: ["Paid", "Ödendi"],
+  pending: ["Pending", "Bekliyor"],
+  review: ["Under review", "İnceleniyor"],
+  declined: ["Declined", "Reddedildi"],
+  filed: ["Filed", "Başvuru alındı"],
+  approved: ["Approved", "Onaylandı"],
+  submitted: ["Submitted", "İletildi"],
+  failed: ["Failed", "Başarısız"],
+  posted: ["Refunded", "İade edildi"],
+  withdrawn: ["Withdrawn", "Geri çekildi"],
+  denied: ["Denied", "Reddedildi"],
+  failure: ["Failed", "Başarısız"],
+  success: ["Successful", "Başarılı"],
 };
 function displays(tr: boolean) {
   const locale = tr ? "tr-TR" : "en-US";
@@ -45,12 +45,16 @@ function displays(tr: boolean) {
     currencyDisplay: "code",
     maximumFractionDigits: 7,
   });
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const date = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  });
   return {
-    at: (v: number) => date.format(v),
+    at: (v: number) => `${date.format(v)} UTC`,
     money: (v: number | null, scale = 10_000_000) =>
       v === null ? localize(tr, "Under review", "İnceleniyor") : usd.format(v / scale),
-    state: (v: keyof typeof states) => (tr ? states[v] : v),
+    state: (v: keyof typeof states) => states[v][tr ? 1 : 0],
   };
 }
 function Results({ report, tr }: { readonly report: Report; readonly tr: boolean }) {
@@ -82,64 +86,76 @@ function Results({ report, tr }: { readonly report: Report; readonly tr: boolean
       {report.plans.length === 0 && (
         <p>{t("No settled activity yet.", "Henüz kesinleşmiş işlem yok.")}</p>
       )}
-      {[...report.plans, ...report.models].map((row) => (
-        <article
-          className="ops-group"
-          key={JSON.stringify([row.plan, "model" in row && row.model])}
-        >
-          <b>
-            {row.plan}
-            {"model" in row && <> · {row.model}</>}
-          </b>
-          <dl>
-            {"salesCents" in row && (
-              <div>
-                <dt>{t("Subscriptions", "Abonelikler")}</dt>
-                <dd>{money(row.salesCents, 100)}</dd>
-              </div>
-            )}
-            <div>
-              <dt>{t("Billed usage", "Ücretli kullanım")}</dt>
-              <dd>{money(row.purchased)}</dd>
-            </div>
-            <div>
-              <dt>{t("Promotions", "Promosyon")}</dt>
-              <dd>{money(row.promotion)}</dd>
-            </div>
-            <div>
-              <dt>{t("Goodwill", "Hediye")}</dt>
-              <dd>{money(row.goodwill)}</dd>
-            </div>
-            <div>
-              <dt>{t("Corrections applied", "Düşülen düzeltme")}</dt>
-              <dd>{money(row.corrected)}</dd>
-            </div>
-            <div>
-              <dt>{t("Provider cost", "Sağlayıcı maliyeti")}</dt>
-              <dd>{money(row.providerMicroUSD, 1_000_000)}</dd>
-            </div>
-            <div>
-              <dt>{t("Net contribution", "Net katkı")}</dt>
-              <dd>{money(row.contribution)}</dd>
-            </div>
-            <div>
-              <dt>{t("Settled attempts", "Kesinleşen deneme")}</dt>
-              <dd>{row.attempts}</dd>
-            </div>
-          </dl>
-        </article>
-      ))}
-      {report.calls.length > 0 && (
-        <>
-          <h3>{t("Dispatch history", "İstek geçmişi")}</h3>
-          <ul>
-            {report.calls.map((row, i) => (
-              <li key={JSON.stringify([row.operation, row.at, i])}>
-                {at(row.at)} · {row.plan} · {row.model} · {state(row.outcome)} · {row.operation}
-              </li>
-            ))}
-          </ul>
-        </>
+      {[report.plans, report.models].map(
+        (rows, index) =>
+          rows.length > 0 && (
+            <section key={index === 0 ? "plans" : "models"}>
+              <h4>
+                {index === 0
+                  ? t("Plan totals · all pages", "Plan toplamları · tüm sayfalar")
+                  : t("By model · this page", "Model bazında · bu sayfa")}
+              </h4>
+              {rows.map((row) => (
+                <article
+                  className="ops-group"
+                  key={JSON.stringify([row.plan, "model" in row && row.model])}
+                >
+                  <b>
+                    {row.plan}
+                    {"model" in row && <> · {row.model}</>}
+                  </b>
+                  <dl>
+                    {"salesCents" in row && (
+                      <div>
+                        <dt>{t("Subscriptions", "Abonelikler")}</dt>
+                        <dd>{money(row.salesCents, 100)}</dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>{t("Billed usage", "Ücretli kullanım")}</dt>
+                      <dd>{money(row.purchased)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Promotions", "Promosyon")}</dt>
+                      <dd>{money(row.promotion)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Goodwill", "Hediye")}</dt>
+                      <dd>{money(row.goodwill)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Corrections applied", "Düşülen düzeltme")}</dt>
+                      <dd>{money(row.corrected)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Provider cost", "Sağlayıcı maliyeti")}</dt>
+                      <dd>{money(row.providerMicroUSD, 1_000_000)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Net contribution", "Net katkı")}</dt>
+                      <dd>{money(row.contribution)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Settled attempts", "Kesinleşen deneme")}</dt>
+                      <dd>{row.attempts}</dd>
+                    </div>
+                  </dl>
+                </article>
+              ))}
+            </section>
+          ),
+      )}
+      <h3>{t("Dispatch history", "İstek geçmişi")}</h3>
+      {report.calls.length === 0 ? (
+        <p>{t("No dispatches on this page.", "Bu sayfada istek yok.")}</p>
+      ) : (
+        <ul>
+          {report.calls.map((row, i) => (
+            <li key={JSON.stringify([row.operation, row.at, i])}>
+              {at(row.at)} · {row.plan} · {row.model} · {state(row.outcome)} · {row.operation}
+            </li>
+          ))}
+        </ul>
       )}
     </>
   );
@@ -194,9 +210,24 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
   const [limit, setLimit] = useState(8);
   const [failed, setFailed] = useState(false);
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
-  useEffect(() => {
-    if (user) setResult(undefined);
-  }, [user]);
+  const pageTitle = useRef<HTMLHeadingElement>(null);
+  const scope = JSON.stringify([
+    user.actor,
+    user.revision,
+    why,
+    only,
+    user.accounts,
+    user.resources.map((r) => [r.id, r.permissions]),
+  ]);
+  const context = useRef({ scope });
+  useLayoutEffect(() => {
+    context.current = { scope };
+    setFailed(false);
+    setResult(undefined);
+  }, [scope]);
+  useLayoutEffect(() => {
+    if (result) pageTitle.current?.focus();
+  }, [result]);
   const accounts = new Set(user.accounts);
   const records = user.resources.filter(
     (row) =>
@@ -213,6 +244,7 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
     if (!why || busy) return;
     setFailed(false);
     setResult(undefined);
+    const active = context.current;
     const parsed = timelineReply.safeParse(
       await refresh(
         {
@@ -228,11 +260,13 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
         false,
       ),
     );
+    if (active !== context.current) return;
     if (
       parsed.success &&
       parsed.data.resource === resource &&
       parsed.data.revision === user.revision &&
-      parsed.data.offset === offset
+      parsed.data.offset === offset &&
+      (!snapshot || parsed.data.snapshot === snapshot)
     )
       setResult(parsed.data);
     else setFailed(true);
@@ -264,9 +298,7 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
           )}
         </small>
       )}
-      {matches.length === 0 && (
-        <p role="status">{t("No matching accounts.", "Eşleşen hesap yok.")}</p>
-      )}
+      {matches.length === 0 && <output>{t("No matching accounts.", "Eşleşen hesap yok.")}</output>}
       <div className="actions">
         {matches.slice(0, limit).map((row) => (
           <button
@@ -295,7 +327,7 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
       )}
       {result && selected && (
         <>
-          <h3 aria-live="polite">
+          <h3 ref={pageTitle} tabIndex={-1} aria-live="polite">
             {selected.label} · {result.active ? t("Active", "Etkin") : t("Suspended", "Askıda")} ·{" "}
             {t("Page", "Sayfa")} {1 + result.offset / pageSize}
           </h3>

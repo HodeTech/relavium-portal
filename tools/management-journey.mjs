@@ -7,11 +7,20 @@ async function verifyPages(page, delivery) {
   delivery.timeline = requests;
   try {
     await select.click();
-    await area.getByRole("button", { name: "Next page" }).click();
+    const advance = area.getByRole("button", { name: "Next page" });
+    await advance.press("Enter");
     await area.getByText(/Active · Page 2/).waitFor();
+    assert(await advance.isDisabled());
+    assert(await area.locator("h3[tabindex]").evaluate((el) => el === document.activeElement));
+    await area.getByText(requests[1].payments[0].order, { exact: false }).waitFor();
+    assert.equal(await area.getByText(requests[0].payments[0].order, { exact: false }).count(), 0);
     await area.getByRole("button", { name: "Previous page" }).click();
     await area.getByText(/Active · Page 1/).waitFor();
     const [fresh, next, back] = requests;
+    assert.equal(fresh.payments.length, 10);
+    assert.equal(next.payments.length, 1);
+    assert.deepEqual(fresh.payments, back.payments);
+    assert.equal(new Set([...fresh.payments, ...next.payments].map((p) => p.order)).size, 11);
     assert.equal(fresh.input.snapshot, undefined);
     assert.equal(next.input.snapshot, fresh.snapshot);
     assert.equal(back.input.snapshot, fresh.snapshot);
@@ -52,7 +61,25 @@ async function reconcile(page, button, delivery, target) {
   }
 }
 
-export async function verifyManagement({ page, button, fits, delivery }) {
+async function exerciseSubscription(area, button, confirm, prepare) {
+  const order = await prepare();
+  await button("Review subscription").click();
+  const propose = button("Review suggestion");
+  await propose.waitFor();
+  assert(await propose.isDisabled());
+  await area.getByLabel("Suggested plan").selectOption("Pro");
+  await propose.click();
+  await area.getByText(/Pro · Monthly · .*50.00 before tax/).waitFor();
+  await confirm();
+  await button("Review subscription").click();
+  await area.getByText(/Awaiting customer consent · Pro/).waitFor();
+  await button("Review cancellation").click();
+  await confirm();
+  await button("Review subscription").click();
+  await area.getByText("Renewal cancelled.").waitFor();
+  return order;
+}
+export async function verifyManagement({ page, button, fits, delivery }, prepare) {
   await verifyPages(page, delivery);
   const area = page.locator(".manage");
   const target = area.getByLabel("Change target");
@@ -62,14 +89,29 @@ export async function verifyManagement({ page, button, fits, delivery }) {
     await area.getByRole("status").filter({ hasText: "Action recorded." }).waitFor();
   };
   await target.selectOption({ label: "Billing example" });
-  await button("Review subscription").click();
+  const path = "**/private/v1/staff";
+  const failure = (route) =>
+    route.request().postDataJSON()?.action === "manage"
+      ? route.fulfill({ status: 503, json: { error: "unavailable" } })
+      : route.fallback();
+  await page.route(path, failure);
+  try {
+    await button("Review subscription").click();
+    await button("Retry review").waitFor();
+  } finally {
+    await page.unroute(path, failure);
+  }
+  await button("Retry review").click();
   await area.getByText("No paid subscription.").waitFor();
   await inspect.click();
   await button("Suspend access").waitFor();
   assert(await page.locator(".operations .ops-overview").isVisible());
+  const order = await exerciseSubscription(area, button, confirm, prepare);
+  await inspect.click();
   await button("Suspend access").click();
   await area.getByText(/Sign out all devices/).waitFor();
   await button("Go back").click();
+  assert(await button("Suspend access").evaluate((el) => el === document.activeElement));
   await button("Suspend access").press("Enter");
   await reconcile(page, button, delivery, target);
   await inspect.click();
@@ -85,11 +127,17 @@ export async function verifyManagement({ page, button, fits, delivery }) {
   await area
     .getByLabel("Effective from (UTC)")
     .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
+  await area.getByLabel("Annual USD").fill("300");
+  await button("Review draft").click();
+  await area.locator("input[name=annual][aria-invalid=true]").waitFor();
+  await area.getByLabel("Annual USD").fill("240");
   await button("Review draft").click();
   await confirm();
   await button("Compare terms").click();
   await area.getByText(/Affected accounts/).waitFor();
   await button("Review activation").click();
+  await area.getByText("Local notice preview").waitFor();
+  await area.getByText(/requires your confirmation/).waitFor();
   await page.setViewportSize({ width: 320, height: 850 });
   await fits();
   await confirm();
@@ -101,4 +149,5 @@ export async function verifyManagement({ page, button, fits, delivery }) {
   await fits();
   await button("English").click();
   await page.setViewportSize({ width: 1180, height: 850 });
+  return order;
 }

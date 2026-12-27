@@ -42,7 +42,7 @@ export async function checkStatusLink(page, tr) {
   assert.equal(await link.getAttribute("target"), "_blank");
   assert.equal(await link.getAttribute("referrerpolicy"), "no-referrer");
   assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
-  if (!tr && page.viewportSize().width === 320)
+  if (page.viewportSize().width === 320)
     await unreachable(
       page.context().browser(),
       await link.evaluate((element) => element.outerHTML),
@@ -71,6 +71,13 @@ export async function statusJourney(page, tr) {
     exact: true,
   });
   assert.equal(await family.isChecked(), true);
+  await panel
+    .getByText(tr ? /Bu örnek.*e-posta göndermez/ : /This example.*sends no email/)
+    .waitFor();
+  assert.equal(
+    await panel.locator("time").first().getAttribute("datetime"),
+    "2026-12-01T10:02:00Z",
+  );
   await family.press("Space");
   await open.press("Enter");
   await open.press("Space");

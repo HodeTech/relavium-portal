@@ -7,6 +7,7 @@ import {
   manageReply,
   type PlanRelease,
   type PlanTerms,
+  planNotice,
   planTerms,
   type StaffView,
   type TermsReview,
@@ -30,6 +31,7 @@ export function useDecisions() {
 }
 type Props = Readonly<{
   decisions: ReturnType<typeof useDecisions>;
+  reviewVersion: number;
   user: StaffView;
   tr: boolean;
   busy: boolean;
@@ -60,8 +62,32 @@ function PlanOptions() {
   return plans.map((p) => <option key={p}>{p}</option>);
 }
 
+function estimate(item: Subscription, tr: boolean) {
+  return (
+    price(prices[item.plan] * (item.months === 12 ? 10 : 1), tr) +
+    localize(tr, " before tax", " (vergi hariç)")
+  );
+}
+function blockedReason(view: Account, tr: boolean) {
+  if (!view.active)
+    return localize(
+      tr,
+      "Restore access before changing this subscription.",
+      "Aboneliği değiştirmeden önce erişimi geri yükleyin.",
+    );
+  if (view.cancelled) return localize(tr, "Renewal cancelled.", "Yenileme iptal edildi.");
+  return localize(
+    tr,
+    "Review term dates, payment authority and open payments or refund claims before making changes.",
+    "Değişiklik yapmadan önce dönem tarihlerini, ödeme yetkisini ve açık ödeme veya iade taleplerini inceleyin.",
+  );
+}
 function SubscriptionReview({ view, tr, stage }: Readonly<{ view: Account }> & Review) {
   const { member, billing, item, end, next, proposal } = view;
+  const [plan, setPlan] = useState(item?.plan ?? "Plus");
+  const [months, setMonths] = useState(item?.months ?? 1);
+  const proposed: Subscription = { kind: "subscription", plan, months };
+  const unchanged = [item, next, proposal].some((p) => p?.plan === plan && p.months === months);
   if (!item || !end) return <p>{localize(tr, "No paid subscription.", "Ücretli abonelik yok.")}</p>;
   return (
     <>
@@ -80,48 +106,52 @@ function SubscriptionReview({ view, tr, stage }: Readonly<{ view: Account }> & R
         </p>
       )}
       {view.blocked ? (
-        <p>
-          {view.cancelled
-            ? localize(tr, "Renewal cancelled.", "Yenileme iptal edildi.")
-            : localize(
-                tr,
-                "Check access, term dates and pending payments first.",
-                "Önce erişimi, dönem tarihlerini ve bekleyen ödemeleri inceleyin.",
-              )}
-        </p>
+        <p>{blockedReason(view, tr)}</p>
       ) : (
         <>
           <form
             className="stack"
             onSubmit={(e) => {
               e.preventDefault();
-              const d = new FormData(e.currentTarget);
+              if (unchanged) return;
               stage({
                 kind: "propose",
                 member,
                 billing,
-                item: {
-                  kind: "subscription",
-                  plan: d.get("plan") as Plan,
-                  months: d.get("months") === "12" ? 12 : 1,
-                },
+                item: proposed,
               });
             }}
           >
             <label>
               {localize(tr, "Suggested plan", "Önerilen plan")}
-              <select name="plan" defaultValue={item.plan}>
+              <select name="plan" value={plan} onChange={(e) => setPlan(e.target.value as Plan)}>
                 <PlanOptions />
               </select>
             </label>
             <label>
               {localize(tr, "Billing cycle", "Ödeme dönemi")}
-              <select name="months" defaultValue={item.months}>
+              <select
+                name="months"
+                value={months}
+                onChange={(e) => setMonths(e.target.value === "12" ? 12 : 1)}
+              >
                 <option value="1">{localize(tr, "Monthly", "Aylık")}</option>
                 <option value="12">{localize(tr, "Annual", "Yıllık")}</option>
               </select>
             </label>
-            <button type="submit">{localize(tr, "Review suggestion", "Öneriyi incele")}</button>
+            <p>{estimate(proposed, tr)}</p>
+            {unchanged && (
+              <small>
+                {localize(
+                  tr,
+                  "Choose a different plan or cycle.",
+                  "Farklı bir plan veya dönem seçin.",
+                )}
+              </small>
+            )}
+            <button type="submit" disabled={unchanged}>
+              {localize(tr, "Review suggestion", "Öneriyi incele")}
+            </button>
           </form>
           <button type="button" onClick={() => stage({ kind: "cancel", member, billing })}>
             {localize(tr, "Review cancellation", "İptali incele")}
@@ -140,7 +170,8 @@ function price(cents: number, tr: boolean) {
   }).format(cents / 100);
 }
 function summary(t: PlanTerms, tr: boolean) {
-  const percent = (n: number | null) => (n === null ? "—" : `${String(n)}%`);
+  const fmt = new Intl.NumberFormat(tr ? "tr" : "en", { style: "percent" });
+  const percent = (n: number | null) => (n === null ? "—" : fmt.format(n / 100));
   return (
     <dl className="term-grid">
       <dt>{localize(tr, "Month / year", "Ay / yıl")}</dt>
@@ -173,14 +204,27 @@ function Revision({
     </article>
   );
 }
+function input(d: FormData, key: string) {
+  const value = d.get(key);
+  return typeof value === "string" ? value : "";
+}
 function cents(d: FormData, key: string) {
-  const text = String(d.get(key));
+  const text = input(d, key);
   return /^\d{1,6}([.,]\d{1,2})?$/.test(text)
     ? Math.round(Number(text.replace(",", ".")) * 100)
     : 0;
 }
 function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
-  const [invalid, setInvalid] = useState(false);
+  const [invalid, setInvalid] = useState<string[]>([]);
+  const decimal = new Intl.NumberFormat(tr ? "tr" : "en", {
+    useGrouping: false,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const field = (key: string) => ({
+    "aria-invalid": invalid.includes(key),
+    "aria-describedby": invalid.includes(key) ? "term-errors" : undefined,
+  });
   const t = view.draft?.terms ?? termsAt(view, view.asOf).terms;
   return (
     <form
@@ -196,12 +240,17 @@ function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
           normal: Number(d.get("normal")),
           peak: Number(d.get("peak")),
         });
-        const effective = Date.parse(`${String(d.get("effective"))}Z`);
-        if (!terms.success || !(effective > view.asOf)) {
-          setInvalid(true);
+        const effective = Date.parse(`${input(d, "effective")}Z`);
+        if (!terms.success || !Number.isFinite(effective) || effective <= view.asOf) {
+          const fields =
+            terms.error?.issues.flatMap((i) =>
+              i.path.length ? [String(i.path[0])] : Object.keys(t),
+            ) ?? [];
+          if (!Number.isFinite(effective) || effective <= view.asOf) fields.push("effective");
+          setInvalid(fields);
           return;
         }
-        setInvalid(false);
+        setInvalid([]);
         stage({
           kind: "draft",
           plan: view.plan,
@@ -217,8 +266,9 @@ function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
           {localize(tr, "Monthly USD", "Aylık USD")}
           <input
             name="monthly"
+            {...field("monthly")}
             inputMode="decimal"
-            defaultValue={(t.monthly / 100).toFixed(2)}
+            defaultValue={decimal.format(t.monthly / 100)}
             required
           />
         </label>
@@ -226,26 +276,57 @@ function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
           {localize(tr, "Annual USD", "Yıllık USD")}
           <input
             name="annual"
+            {...field("annual")}
             inputMode="decimal"
-            defaultValue={(t.annual / 100).toFixed(2)}
+            defaultValue={decimal.format(t.annual / 100)}
             required
           />
         </label>
         <label>
           {localize(tr, "Week (% of month)", "Hafta (ayın %’si)")}
-          <input name="week" type="number" min="1" max="100" defaultValue={t.week ?? ""} />
+          <input
+            name="week"
+            {...field("week")}
+            type="number"
+            min="1"
+            max="100"
+            defaultValue={t.week ?? ""}
+          />
         </label>
         <label>
           {localize(tr, "5 hours (% of week)", "5 saat (haftanın %’si)")}
-          <input name="short" type="number" min="1" max="100" defaultValue={t.short ?? ""} />
+          <input
+            name="short"
+            {...field("short")}
+            type="number"
+            min="1"
+            max="100"
+            defaultValue={t.short ?? ""}
+          />
         </label>
         <label>
           {localize(tr, "Normal concurrency", "Normal eşzamanlılık")}
-          <input name="normal" type="number" min="1" max="1000" required defaultValue={t.normal} />
+          <input
+            name="normal"
+            {...field("normal")}
+            type="number"
+            min="1"
+            max="1000"
+            required
+            defaultValue={t.normal}
+          />
         </label>
         <label>
           {localize(tr, "Peak concurrency", "Yoğun eşzamanlılık")}
-          <input name="peak" type="number" min="1" max="1000" required defaultValue={t.peak} />
+          <input
+            name="peak"
+            {...field("peak")}
+            type="number"
+            min="1"
+            max="1000"
+            required
+            defaultValue={t.peak}
+          />
         </label>
       </div>
       <small>
@@ -257,14 +338,17 @@ function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
       </small>
       <label>
         {localize(tr, "Effective from (UTC)", "Geçerlilik başlangıcı (UTC)")}
-        <input name="effective" type="datetime-local" required />
+        <input name="effective" {...field("effective")} type="datetime-local" required />
       </label>
-      {invalid && (
-        <p role="alert">
+      <small>
+        {localize(tr, "Server time", "Sunucu saati")} · {when(view.asOf, tr)}
+      </small>
+      {invalid.length > 0 && (
+        <p id="term-errors" role="alert">
           {localize(
             tr,
-            "Check prices, window shares, peak capacity and the future start time.",
-            "Fiyatları, dönem oranlarını, yoğun kapasiteyi ve gelecekteki başlangıç saatini kontrol edin.",
+            "Annual price must be between one and twelve monthly payments. Check window shares, peak capacity and the future start time.",
+            "Yıllık fiyat bir ila on iki aylık ödeme arasında olmalıdır. Dönem oranlarını, yoğun kapasiteyi ve gelecekteki başlangıç saatini kontrol edin.",
           )}
         </p>
       )}
@@ -328,6 +412,8 @@ function consequence(task: Task, tr: boolean) {
       return (
         itemText(task.item, tr) +
         " · " +
+        estimate(task.item, tr) +
+        " · " +
         localize(
           tr,
           "The current renewal stays in place until the customer confirms the change.",
@@ -364,7 +450,44 @@ function consequence(task: Task, tr: boolean) {
         "Schedule this revision and capture notices locally. Preserve paid rights and submitted prices. Require fresh renewal consent.",
         "Bu sürümü planlayıp bildirimleri yerel olarak kaydedin. Ödenmiş haklar ve iletilmiş fiyatlar korunur. Yenileme için tekrar onay gerekir.",
       );
+    case "subscription":
+    case "terms":
+    case "access":
+      return null;
+    default:
+      return task satisfies never;
   }
+}
+function Confirmation({
+  task,
+  view,
+  tr,
+}: Readonly<{ task: Task; view: ManageReply | undefined; tr: boolean }>) {
+  if (view?.kind !== "terms" || (task.kind !== "approve" && task.kind !== "draft")) return null;
+  const future = task.kind === "approve" ? view.draft : { ...task, number: task.expected + 1 };
+  if (!future) return null;
+  return (
+    <>
+      <div className="term-fields">
+        <Revision
+          release={termsAt(view, view.asOf)}
+          title={localize(tr, "Active", "Etkin")}
+          tr={tr}
+        />
+        <Revision release={future} title={localize(tr, "Proposed", "Önerilen")} tr={tr} />
+      </div>
+      {task.kind === "approve" && (
+        <>
+          <p>
+            {localize(tr, "Affected accounts at review", "İnceleme anında etkilenen hesaplar")} ·{" "}
+            {view.affected}
+          </p>
+          <b>{localize(tr, "Local notice preview", "Yerel bildirim önizlemesi")}</b>
+          <p>{planNotice(future, tr ? "tr" : "en")}</p>
+        </>
+      )}
+    </>
+  );
 }
 function Panel({
   resource,
@@ -379,14 +502,24 @@ function Panel({
   const [draft, setDraft] = useState<Manage>();
   const submitted = decisions.items.find((item) => item.resource === resource.id);
   const pending = submitted ?? draft;
+  const origin = useRef<HTMLElement | null>(null);
+  const [retry, setRetry] = useState<Read>();
   const [plan, setPlan] = useState<Plan>("Plus");
   const [error, setError] = useState(false);
   const uncertain = !!submitted;
+  const receipt = useRef<HTMLOutputElement>(null);
   const prompt = useRef<HTMLParagraphElement>(null);
   const canPlan = user.planResource === resource.id;
   useLayoutEffect(() => {
     if (pending) prompt.current?.focus();
+    else if (origin.current) {
+      if (origin.current.isConnected) origin.current.focus();
+      origin.current = null;
+    }
   }, [pending]);
+  useLayoutEffect(() => {
+    if (view?.kind === "recorded") receipt.current?.focus();
+  }, [view]);
   function create(task: Task) {
     return manage.parse({
       action: "manage",
@@ -401,15 +534,23 @@ function Panel({
   function stage(task: Task) {
     if (busy || !why || pending) return;
     setError(false);
+    origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setDraft(create(task));
   }
   async function invoke(item: Manage) {
+    setRetry(undefined);
     if (pending && !submitted) decisions.remember(item, true);
     const result = await refresh(item, "", false);
     const data = manageReply.safeParse(result);
     if (!data.success) {
       const reason = workspaceError.safeParse(result).data?.error;
       if (pending && !["denied", "invalid", "conflict"].includes(reason ?? "")) return;
+      const task = item.task;
+      if (
+        !pending &&
+        (task.kind === "terms" || task.kind === "subscription" || task.kind === "access")
+      )
+        setRetry(task);
       setError(true);
       setView(undefined);
     } else {
@@ -434,6 +575,8 @@ function Panel({
               <select
                 value={plan}
                 onChange={(e) => {
+                  setRetry(undefined);
+                  setError(false);
                   setPlan(e.target.value as Plan);
                   setView(undefined);
                 }}
@@ -493,7 +636,7 @@ function Panel({
           <p ref={prompt} tabIndex={-1}>
             {resource.label} · {consequence(pending.task, tr)}
           </p>
-          {pending.task.kind === "draft" && summary(pending.task.terms, tr)}
+          <Confirmation task={pending.task} view={view} tr={tr} />
           {uncertain && !busy && (
             <p role="alert">
               {pending.reason === why
@@ -527,7 +670,21 @@ function Panel({
           </div>
         </div>
       )}
-      {error && (
+      {retry && (
+        <>
+          <p role="alert">
+            {localize(
+              tr,
+              "Could not load this review. Check access and try again.",
+              "İnceleme yüklenemedi. Yetkileri kontrol edip tekrar deneyin.",
+            )}
+          </p>
+          <button type="button" disabled={busy || !why} onClick={() => inspect(retry)}>
+            {localize(tr, "Retry review", "İncelemeyi yeniden yükle")}
+          </button>
+        </>
+      )}
+      {error && !retry && (
         <p role="alert">
           {localize(
             tr,
@@ -537,14 +694,14 @@ function Panel({
         </p>
       )}
       {view?.kind === "recorded" && (
-        <p role="status">
+        <output ref={receipt} tabIndex={-1}>
           {localize(
             tr,
             "Action recorded. Review the latest state before continuing.",
             "İşlem kaydedildi. Devam etmeden önce güncel durumu inceleyin.",
           )}{" "}
           #{view.number}
-        </p>
+        </output>
       )}
     </>
   );
@@ -583,9 +740,18 @@ export function Management(props: Props) {
           ))}
         </select>
       </label>
+      {!props.why && (
+        <small>
+          {localize(
+            tr,
+            "Select a reason above to review changes.",
+            "Değişiklikleri incelemek için yukarıdan bir gerekçe seçin.",
+          )}
+        </small>
+      )}
       {resource && (
         <Panel
-          key={[resource.id, user.actor, user.revision, props.why].join("/")}
+          key={[resource.id, user.actor, user.revision, props.why, props.reviewVersion].join("/")}
           {...props}
           resource={resource}
         />

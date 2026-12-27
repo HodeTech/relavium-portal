@@ -676,15 +676,7 @@ function Profile({ tr, busy, data, ask, restricted }: Controls) {
     </section>
   );
 }
-function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
-  const [error, setError] = useState<string[]>([]);
-  const rule = data.recharge;
-  const locale = tr ? "tr-TR" : "en-US";
-  const [amount, setAmount] = useState(rule?.cents ?? 0);
-  const gross =
-    amount >= 500 && amount <= 20000
-      ? charge({ kind: "automatic", cents: amount }, data.taxBps).total
-      : 0;
+export function rechargeStatus(data: Billing, tr: boolean) {
   const reasons = {
     allowed: data.armed
       ? localize(tr, "Enabled", "Açık")
@@ -702,13 +694,24 @@ function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
     paused: localize(tr, "Paused", "Duraklatıldı"),
     disabled: localize(tr, "Off", "Kapalı"),
   };
+  return reasons[data.reason];
+}
+function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
+  const [error, setError] = useState<string[]>([]);
+  const rule = data.recharge;
+  const locale = tr ? "tr-TR" : "en-US";
+  const [amount, setAmount] = useState(rule?.cents ?? 0);
+  const gross =
+    amount >= 500 && amount <= 20000
+      ? charge({ kind: "automatic", cents: amount }, data.taxBps).total
+      : 0;
   return (
     <section className="panel stack" data-return-id="billing-auto">
       <div className="row between">
         <h2 id="billing-auto" tabIndex={-1}>
           {localize(tr, "Auto-recharge", "Otomatik yükleme")}
         </h2>
-        <b>{reasons[data.reason]}</b>
+        <b>{rechargeStatus(data, tr)}</b>
       </div>
       <p>
         {localize(

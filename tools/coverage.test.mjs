@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 
 // Only the isolated launcher supplies this entry. Bun adds its own test worker keys.
-const [file, ...args] = JSON.parse(process.env.PORTAL_SUITE);
+const { file, args, limit } = JSON.parse(process.env.PORTAL_SUITE);
 test(
   [file, ...args].join(" "),
   async () => {
@@ -13,5 +13,5 @@ test(
     process.argv.splice(1, process.argv.length, resolve(file), ...args);
     await import(resolve(file));
   },
-  ["tests/accounts.ts", "tests/ledger.ts"].includes(file) ? 115000 : 60000,
+  limit - 10000,
 );

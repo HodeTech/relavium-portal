@@ -10,7 +10,7 @@ import { localize } from "@portal/ui/localize";
 import { readBilling } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import { money } from "./limits.tsx";
-import { Sheet, when } from "./payments.tsx";
+import { rechargeStatus, Sheet, when } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
 import "./activity.css";
 
@@ -42,7 +42,7 @@ function BillingSnapshot({ user, data, refresh }: Props) {
     peer: number;
     value: Billing | null;
   }>();
-  const checkingSession = useRef(false);
+  const checkingSession = useRef<number | undefined>(undefined);
   const catchingUp = useRef(false);
   const tr = user.language === "tr";
   useEffect(() => {
@@ -65,7 +65,7 @@ function BillingSnapshot({ user, data, refresh }: Props) {
       try {
         const result = billing.parse(await readBilling(user.scope, user.revision));
         if (!live) return;
-        checkingSession.current = false;
+        checkingSession.current = undefined;
         if (result.sequence === data.sequence) catchingUp.current = false;
         if (result.scope === user.scope && result.sequence > data.sequence && !catchingUp.current) {
           catchingUp.current = true;
@@ -79,8 +79,8 @@ function BillingSnapshot({ user, data, refresh }: Props) {
         setReadback({ owner: user, peer, value: null });
         // Only reconcile a session failure, once. A new account view
         // itself requests a new billing snapshot.
-        if (e instanceof Error && e.message === "session" && !checkingSession.current) {
-          checkingSession.current = true;
+        if (e instanceof Error && e.message === "session" && checkingSession.current !== peer) {
+          checkingSession.current = peer;
           void refresh(undefined, "", true, true);
         }
       }
@@ -96,17 +96,23 @@ function BillingSnapshot({ user, data, refresh }: Props) {
   if (!snapshot)
     return (
       <small>
-        {localize(
-          tr,
-          "Check current settings in Billing.",
-          "Güncel ayarları Faturalandırma’da kontrol edin.",
-        )}
+        {localize(tr, "Could not verify billing settings.", "Ödeme ayarları doğrulanamadı.")}{" "}
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => {
+            catchingUp.current = false;
+            setPeer((n) => n + 1);
+          }}
+        >
+          {localize(tr, "Retry billing check", "Ödeme kontrolünü tekrarla")}
+        </button>
       </small>
     );
   return (
     <small>
       {renewal(snapshot, tr)} · {localize(tr, "Auto-recharge", "Otomatik yükleme")}{" "}
-      {snapshot.recharge ? localize(tr, "configured", "ayarlı") : localize(tr, "off", "kapalı")}
+      {rechargeStatus(snapshot, tr)}
     </small>
   );
 }
@@ -120,7 +126,7 @@ export function PlanOverview(props: Props & Readonly<{ navigate: (id: Area) => v
         <strong>{user.plan}</strong>
         {user.period && (
           <small>
-            {when(user.period.anchor, tr)}
+            {localize(tr, "Plan period", "Plan dönemi")} · {when(user.period.anchor, tr)}
             {user.period.end && <> – {when(user.period.end, tr)}</>}
           </small>
         )}
@@ -183,6 +189,9 @@ function charges(x: Row, tr: boolean) {
   );
 }
 
+function correction(tr: boolean) {
+  return localize(tr, "Debit reduced by correction", "Kesintiden düşülen düzeltme");
+}
 function Totals({ total, tr }: { readonly total: Summary; readonly tr: boolean }) {
   const labels = names(tr);
   return (
@@ -196,9 +205,15 @@ function Totals({ total, tr }: { readonly total: Summary; readonly tr: boolean }
         <b>{total.attempts}</b>
       </div>
       <div>
-        {localize(tr, "Included attempts", "Paket içi deneme")}
+        {localize(tr, "Included attempts", "Plana dâhil denemeler")}
         <b>{total.included}</b>
       </div>
+      {total.corrected > 0 && (
+        <div>
+          {correction(tr)}
+          <b>{money(total.corrected, tr)}</b>
+        </div>
+      )}
       {sources.map((key) => (
         <div key={key}>
           {labels[key]}
@@ -226,7 +241,12 @@ function Breakdown({ item, label, tr }: Readonly<{ item: Summary; label: string;
       </small>
       {item.attempts > 0 && (
         <small>
-          {localize(tr, "Included attempts", "Paket içi deneme")} · {item.included}
+          {localize(tr, "Included attempts", "Plana dâhil denemeler")} · {item.included}
+          {item.corrected > 0 && (
+            <span>
+              {correction(tr)} · {money(item.corrected, tr)}
+            </span>
+          )}
           {sources.map((k) => (
             <span key={k}>
               {labels[k]} · {money(item[k], tr)}
@@ -245,9 +265,20 @@ function Trends({ view, tr }: Readonly<{ view: Activity; tr: boolean }>) {
     <div className="columns">
       <div>
         <h3>{localize(tr, "Daily requests", "Günlük istekler")}</h3>
+        <small>
+          {localize(
+            tr,
+            "Local time · day length may vary",
+            "Yerel saat · gün uzunluğu değişebilir",
+          )}
+        </small>
         <div className="activity-bars" aria-hidden="true">
           {view.days.map((d) => (
-            <div key={d.at} style={{ height: `${(100 * d.requests) / max}%` }} />
+            <div
+              key={d.at}
+              title={`${fmt.format(d.at)} · ${d.requests}`}
+              style={{ height: `${(100 * d.requests) / max}%` }}
+            />
           ))}
         </div>
         <details>
@@ -301,7 +332,7 @@ function Detail({
           <p>{charges(r, tr)}</p>
           {r.corrected > 0 && (
             <p>
-              {localize(tr, "Correction applied", "Uygulanan düzeltme")} · {money(r.corrected, tr)}
+              {correction(tr)} · {money(r.corrected, tr)}
             </p>
           )}
           {r.kind === "image" && (
@@ -312,6 +343,9 @@ function Detail({
                 "Görsel üretimi. Medya saklanmaz.",
               )}
             </p>
+          )}
+          {!r.tokens && (
+            <p>{localize(tr, "Token counts unavailable", "Belirteç sayıları mevcut değil")}</p>
           )}
           {r.tokens && (
             <p>
@@ -353,7 +387,10 @@ function PeriodControls({
         <div className="row">
           <button
             type="button"
-            disabled={busy}
+            disabled={
+              busy ||
+              (localDays(period.anchor ?? view.edges.at(-1) ?? 0, days, skip + days)[0] ?? -1) < 0
+            }
             onClick={() => browse({ ...period, skip: skip + days, offset: 0 })}
           >
             {localize(tr, "Earlier", "Önceki dönem")}
