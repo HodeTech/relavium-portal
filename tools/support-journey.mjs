@@ -21,7 +21,7 @@ async function retryOpen(page, button, t, delivery, visit) {
     const task = route.request().postDataJSON();
     if (task.action === "support" && task.task.kind === "open") {
       attempts.push(task);
-      if (attempts.length === 1) delivery.dropSupport = true;
+      if (attempts.length === 1) delivery.dropSupport = "open";
     }
     return route.fallback();
   };
@@ -112,8 +112,8 @@ export async function supportJourney({ page, button, t, fits, delivery }) {
   await area.locator(".support-cases button").first().click();
   assert.equal(await thread.locator("textarea[name=reply]").inputValue(), "Follow-up from portal");
   await button(t("Send reply", "Yanıt gönder")).click();
-  await thread.getByText("Follow-up from portal").waitFor();
-  delivery.dropSupport = true;
+  await thread.locator("article").getByText("Follow-up from portal").waitFor();
+  delivery.dropSupport = "read";
   await load.click();
   const retry = button(t("Retry loading", "Yeniden yükle"));
   await retry.waitFor();
@@ -121,7 +121,7 @@ export async function supportJourney({ page, button, t, fits, delivery }) {
   await retry.click();
   await thread.waitFor({ state: "hidden" });
   await area.locator(".support-cases button").first().click();
-  await thread.getByText("Follow-up from portal").waitFor();
+  await thread.locator("article").getByText("Follow-up from portal").waitFor();
   assert.equal(await thread.locator("article").count(), 2);
   await fits();
   await visit(t("Usage", "Kullanım"));

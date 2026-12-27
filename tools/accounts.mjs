@@ -264,7 +264,11 @@ async function finishReply(route, action, delivery, res) {
     delivery.timeline.push({ input, ...value });
     return route.fulfill({ json: value });
   }
-  if (action === "support" && delivery.dropSupport && res.ok) {
+  if (
+    action === "support" &&
+    res.ok &&
+    delivery.dropSupport === route.request().postDataJSON().task.kind
+  ) {
     delivery.dropSupport = false;
     return route.fulfill({ status: 503, body: "<html></html>" });
   }

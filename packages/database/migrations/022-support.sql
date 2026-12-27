@@ -283,6 +283,7 @@ CREATE FUNCTION helpdesk.act(item jsonb,sid text) RETURNS jsonb LANGUAGE plpgsql
 DECLARE
  accepted CONSTANT text:='allowed'; refused CONSTANT text:='denied'; stale CONSTANT text:='conflict';
  snapshot_key CONSTANT text:='snapshot';
+ conflict_reply CONSTANT jsonb:=jsonb_build_object('error',stale);
  requested_revision bigint:=(item->>'revision')::bigint;
  staff boolean:=session_user='p_staff'; channel text:=CASE WHEN staff THEN 'staff' ELSE 'portal' END;
  target uuid; person text; desk uuid; why text; policy integer; allowed boolean; deadline timestamptz;
@@ -307,7 +308,7 @@ BEGIN
      UNION ALL SELECT FROM workforce.interventions WHERE actor=person AND decision=msg
      UNION ALL SELECT FROM workforce.management WHERE actor=person AND decision=msg
      UNION ALL SELECT FROM workforce.finance_refusals WHERE actor=person AND operation=msg)
-   THEN RETURN jsonb_build_object('error',stale); END IF;
+   THEN RETURN conflict_reply; END IF;
    allowed:=helpdesk.eligible(person,desk);
    IF allowed THEN
      PERFORM FROM identity.member WHERE scope=target AND active FOR UPDATE;
@@ -330,11 +331,11 @@ BEGIN
    -- after policy rotation, but a stale revision cannot start new work.
    IF FOUND AND (seen.fingerprint<>intent OR seen.outcome<>accepted
         OR seen.scope IS DISTINCT FROM target OR seen.resource IS DISTINCT FROM desk) THEN
-     RETURN jsonb_build_object('error',stale);
+     RETURN conflict_reply;
    ELSIF FOUND AND op<>'read' AND (staff OR requested_revision=policy) THEN
      RETURN helpdesk.page(target,desk,seen.ticket,task,person,msg);
    ELSIF requested_revision IS DISTINCT FROM policy THEN
-     RETURN jsonb_build_object('error',stale);
+     RETURN conflict_reply;
    ELSIF ref IS NULL OR EXISTS(SELECT FROM helpdesk.ticket WHERE id=ref AND scope=target) THEN
      IF op='read' THEN result:=accepted;
      ELSE
@@ -361,7 +362,7 @@ BEGIN
     CASE WHEN result=accepted THEN ref END,result,policy,old_version,new_version)
  ON CONFLICT (source,actor,message_id) DO NOTHING;
  IF result=refused THEN RETURN NULL; END IF;
- IF result=stale THEN RETURN jsonb_build_object('error',stale); END IF;
+ IF result=stale THEN RETURN conflict_reply; END IF;
  RETURN answer;
 END
 $$;

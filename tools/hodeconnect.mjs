@@ -30,6 +30,7 @@ const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest(
 assert.equal(git(root, "rev-parse", "HEAD").trim(), producer);
 assert.ok(!git(root, "status", "--porcelain"), "Expected a clean producer checkout");
 const portal = sourceState();
+assert.equal(portal.metadata.dirty, false, "Expected a clean Portal checkout");
 const lab = mkdtempSync(join(tmpdir(), "portal-pair-"));
 try {
   const env = { HOME: process.env.HOME, PATH: process.env.PATH, COREPACK_ENABLE_NETWORK: "0" };
