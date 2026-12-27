@@ -23,6 +23,7 @@ import {
   reply,
 } from "./common.ts";
 import { connected, decide, expireDevices } from "./devices.ts";
+import { conversation } from "./support.ts";
 
 const assertion = z.strictObject({
   issuer,
@@ -282,8 +283,8 @@ export async function customer(
         ? spending(db, id, login.session.id, z.int().parse(member.revision), input)
         : refuse();
     if (input.revision !== member.revision) return refuse("conflict", 409);
-    if (input.action === "activity")
-      return services.ledger ? readActivity(db, input, login.session.id) : refuse();
+    if (input.action === "support") return conversation(db, input, login.session.id);
+    if (input.action === "activity") return readActivity(db, input, login.session.id, services);
     if (input.action === "devices") return reply(await connected(db, id, input.after));
     if (input.action === "decide" && input.approve && member.sharing === "verify") return refuse();
     if (input.action === "link") {
@@ -301,7 +302,13 @@ export async function customer(
   return change();
 }
 
-async function readActivity(db: DB, input: Action<"activity">, session: string) {
+async function readActivity(
+  db: DB,
+  input: Action<"activity">,
+  session: string,
+  services: LocalServices,
+) {
+  if (!services.ledger) return refuse();
   const { book } = await history(db, input.scope, session);
   if (book.seq !== input.sequence) return refuse("conflict", 409);
   try {

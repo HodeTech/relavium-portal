@@ -14,6 +14,7 @@ type Props = Readonly<{
   user: StaffView;
   busy: boolean;
   tr: boolean;
+  only?: string;
   why: Inquiry["reason"] | undefined;
   refresh: (body: StaffAction, message: string, read: boolean) => Promise<unknown>;
 }>;
@@ -187,7 +188,7 @@ function Payments({
   );
 }
 
-export function Operations({ user, busy, why, refresh, tr }: Props) {
+export function Operations({ user, busy, why, refresh, tr, only }: Props) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<Timeline>();
   const [limit, setLimit] = useState(8);
@@ -199,10 +200,12 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
   const accounts = new Set(user.accounts);
   const records = user.resources.filter(
     (row) =>
+      (!only || row.id === only) &&
       accounts.has(row.id) &&
       (row.permissions.includes("payment.read") || row.permissions.includes("report")),
   );
   if (!records.length) return null;
+  const heading = only ? "ops-thread-title" : "ops-title";
   const normalize = (text: string) => text.trim().toLocaleLowerCase(tr ? "tr-TR" : "en-US");
   const matches = records.filter((row) => normalize(row.label).includes(normalize(query)));
   const selected = records.find((row) => row.id === result?.resource);
@@ -235,22 +238,24 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
     else setFailed(true);
   }
   return (
-    <section className="operations" aria-labelledby="ops-title">
-      <h2 id="ops-title">{t("Account activity", "Hesap hareketleri")}</h2>
-      <label>
-        {t("Search by account label", "Hesap adına göre ara")}
-        <input
-          type="search"
-          value={query}
-          disabled={busy}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setLimit(8);
-            setResult(undefined);
-            setFailed(false);
-          }}
-        />
-      </label>
+    <section className="operations" aria-labelledby={heading}>
+      <h2 id={heading}>{t("Account activity", "Hesap hareketleri")}</h2>
+      {!only && (
+        <label>
+          {t("Search by account label", "Hesap adına göre ara")}
+          <input
+            type="search"
+            value={query}
+            disabled={busy}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(8);
+              setResult(undefined);
+              setFailed(false);
+            }}
+          />
+        </label>
+      )}
       {!why && (
         <small>
           {t(
@@ -271,7 +276,7 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
             disabled={busy || !why}
             onClick={() => void load(row.id)}
           >
-            {row.label}
+            {only ? t("View account activity", "Hesap hareketlerini görüntüle") : row.label}
           </button>
         ))}
       </div>

@@ -1,0 +1,42 @@
+.customer .support {
+  overflow-wrap: anywhere;
+  & .support-cases button[aria-pressed] {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    text-align: start;
+  }
+  & .support-cases button[aria-pressed="true"] {
+    background: var(--selected);
+  }
+  & textarea,
+  & select {
+    display: block;
+    width: 100%;
+    margin-top: 0.45rem;
+    font-weight: 400;
+  }
+  & textarea {
+    font: inherit;
+    font-weight: 400;
+    color: var(--ink);
+    background: var(--sheet);
+    border: 1px solid var(--muted);
+    border-radius: 0.5rem;
+    padding: 0.75rem;
+    resize: vertical;
+  }
+  & article {
+    padding-block: 0.75rem;
+    border-top: 1px solid var(--border);
+    & p {
+      white-space: pre-wrap;
+    }
+  }
+  & .support-thread h2 {
+    scroll-margin-top: 5rem;
+  }
+  & a {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+}

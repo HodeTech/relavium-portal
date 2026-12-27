@@ -10,6 +10,7 @@ import { Devices, Warning } from "./devices.tsx";
 import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
 import { Guide, Info, Usage } from "./pages.tsx";
+import { Support } from "./support.tsx";
 import "./customer.css";
 
 const titles = {
@@ -426,10 +427,14 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       }
                     />
                   )}
+                  {area === "support" && !sample && (
+                    <Support key={`${user.scope}/${user.revision}`} {...controls} />
+                  )}
                   {(area === "privacy" ||
                     area === "support" ||
                     ((area === "billing" || area === "plans") && !user.checkoutEnabled)) && (
                     <Info
+                      sample={Boolean(sample)}
                       plan={user.plan}
                       active={user.usage?.active ?? true}
                       area={area}

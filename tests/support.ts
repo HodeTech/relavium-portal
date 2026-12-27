@@ -1,0 +1,230 @@
+import assert from "node:assert/strict";
+import {
+  type InboxAction,
+  inboxReply,
+  type SupportAction,
+  supportReply,
+} from "../packages/contracts/src/support.ts";
+import { fixture, type Setup } from "./checkout.ts";
+import { lab, sessionCookie } from "./fixtures/identity.ts";
+import { dispatch, request, settle } from "./fixtures/ledger.ts";
+import { directory } from "./fixtures/staff.ts";
+import { mailSuite } from "./support-mail.ts";
+
+const uuid = () => crypto.randomUUID();
+const privateNote = "Private review pending";
+const name = "helpuser";
+const caseText = "Can you explain this payment?";
+type Task = SupportAction["task"];
+type Work = InboxAction["task"];
+
+async function client(portal: ReturnType<typeof lab>, principal: string) {
+  const email = `${principal}@example.invalid`;
+  const options = { email, language: "en", recovery: false };
+  assert.equal((await portal.request({ ...options, action: "send" })).status, 200);
+  const otp = portal.messages.at(-1)?.code;
+  assert(otp);
+  const cookie = sessionCookie(
+    await portal.request({ ...options, action: "verify", otp }),
+    "customer",
+  );
+  const read = async () => {
+    const view = await portal.request({ action: "view" }, cookie);
+    assert.equal(view.status, 200);
+    const { scope, revision } = await view.json();
+    return { scope: String(scope), revision: Number(revision) };
+  };
+  const post = async (task: Task, messageId = uuid(), status = 200) => {
+    const response = await portal.request(
+      { action: "support", ...(await read()), messageId, task },
+      cookie,
+    );
+    assert.equal(response.status, status);
+    if (status !== 200) return;
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const answer = await response.json();
+    assert.doesNotMatch(
+      JSON.stringify(answer),
+      /Private review pending|assignee|author|public_version|@example/,
+    );
+    return supportReply.parse(answer);
+  };
+  return { post, read, cookie };
+}
+async function operators(desk: ReturnType<typeof directory>, resource: string) {
+  const sign = async (actor: string) => {
+    desk.verify(actor);
+    return sessionCookie(await desk.request({ action: "signin" }), "staff");
+  };
+  const cookies = { owner: await sign("owner"), staff: await sign("staff") };
+  const post = async (
+    task: Work,
+    status = 200,
+    actor: "staff" | "owner" = "owner",
+    messageId = uuid(),
+  ) => {
+    const cookie = cookies[actor];
+    const { revision } = await (await desk.request({ action: "view" }, cookie)).json();
+    const response = await desk.request(
+      { action: "inbox", actor, revision, resource, task, reason: "case-review", messageId },
+      cookie,
+    );
+    assert.equal(response.status, status);
+    if (status !== 200) return;
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    return inboxReply.parse(await response.json());
+  };
+  return post;
+}
+type User = Awaited<ReturnType<typeof client>>;
+type Staff = Awaited<ReturnType<typeof operators>>;
+
+async function assignments(
+  setup: Setup,
+  resource: string,
+  staff: Staff,
+  personal: User,
+  ticket: string,
+) {
+  const { root } = setup;
+  const task = { kind: "read", ticket } as const;
+  const initial = await staff(task);
+  assert(initial?.selected);
+  const expected = initial.selected.version;
+  await staff(task, 403, "staff");
+  const id = uuid();
+  await root`insert into workforce.role values(${id},'Inbox only','["support"]')`;
+  await root`insert into workforce.assignment values(${id},'staff',${resource})`;
+  const assigned = await staff({ kind: "assign", ticket, expected, assignee: "staff" });
+  assert.equal(assigned?.selected?.assignee, "staff");
+  const view = await staff(task, 200, "staff");
+  assert(view?.selected);
+  const note = {
+    kind: "note",
+    ticket,
+    expected: view.selected.version,
+    body: privateNote,
+  } as const;
+  const internal = await staff(note, 200, "staff");
+  assert.equal(internal?.messages.at(-1)?.note, true);
+  const customer = await personal.post(task);
+  assert.equal(customer?.messages.length, 1);
+  assert.equal(customer?.selected?.version, 1);
+  await root`delete from workforce.assignment where role=${id}`;
+  await staff(task, 403, "staff");
+  await staff(note, 403, "staff");
+}
+async function records(
+  setup: Setup,
+  customer: User,
+  other: User,
+  l: Awaited<ReturnType<typeof fixture>>,
+) {
+  const { scope, usage, clock } = l;
+  const [row] =
+    await setup.root`select device from identity.connection where principal=${name} limit 1`;
+  assert(row);
+  const r = request(String(row.device), "support-usage", 1, clock());
+  await usage.repair(scope);
+  await usage.record(scope, "reserve", r);
+  await usage.record(scope, "send", dispatch(r));
+  await usage.record(scope, "capture", settle(r));
+  const message = {
+    kind: "open",
+    topic: "usage",
+    usage: r.operation,
+    body: "Usage question",
+  } as const;
+  const records = await customer.post({ kind: "read", pick: true });
+  assert.equal(records?.recent?.usage[0]?.reference, r.operation);
+  const free = await customer.post(message);
+  assert.equal(free?.selected?.usage, r.operation);
+  assert(free?.selected);
+  await other.post(message, uuid(), 409);
+  await other.post({ kind: "read", ticket: free.selected.id }, uuid(), 403);
+  const first = {
+    kind: "reply",
+    ticket: free.selected.id,
+    expected: 1,
+    body: "Follow-up",
+  } as const;
+  const messageId = uuid();
+  const [a, b] = await Promise.all([
+    customer.post(first, messageId),
+    customer.post(first, messageId),
+  ]);
+  assert.equal(a?.messages.length, 2);
+  assert.deepEqual(a, b);
+  await customer.post(first, uuid(), 409);
+  await customer.post({ ...first, body: "Changed" }, messageId, 409);
+  return free.selected.id;
+}
+
+async function paid(customer: User, other: User, order: string, staff: Staff, free: string) {
+  const make = { kind: "open", topic: "subscription", payment: order, body: caseText } as const;
+  await other.post(make, uuid(), 409);
+  await customer.post({ ...make, usage: "support-usage" }, uuid(), 400);
+  await customer.post({ ...make, body: " " }, uuid(), 400);
+  await customer.post({ ...make, body: "a".repeat(1201) }, uuid(), 400);
+  const opened = await customer.post(make);
+  assert.equal(opened?.selected?.payment, order);
+  const ticket = opened?.selected?.id;
+  assert(ticket);
+  const work = { kind: "reply", body: "Please review the payment", refund: true } as const;
+  await staff({ ...work, ticket: free, expected: 2 }, 409);
+  const privateView = await staff({ kind: "note", ticket, body: privateNote, expected: 1 });
+  assert(privateView?.selected);
+  const decision = uuid();
+  const reply = { ...work, ticket, expected: privateView.selected.version };
+  const answered = await staff(reply, 200, "owner", decision);
+  assert.equal(answered?.selected?.state, "waiting");
+  assert.equal((await staff(reply, 200, "owner", decision))?.messages.length, 3);
+  await staff({ ...reply, body: "Changed" }, 409, "owner", decision);
+  const visible = await customer.post({ kind: "read", ticket });
+  assert.equal(visible?.messages.length, 2);
+  assert(visible?.messages[1]?.refund);
+  assert.equal(visible.selected?.state, "waiting");
+  await customer.post({ kind: "reply", ticket, expected: 1, body: "Late" }, uuid(), 409);
+  return ticket;
+}
+
+export async function supportSuite(setup: Setup) {
+  const { root, connect } = setup;
+  const account = connect("p_identity"),
+    admin = connect("p_staff");
+  const l = await fixture(setup, name);
+  const resource = uuid();
+  try {
+    const { scope } = l;
+    await root`insert into workforce.resource(id,scope,label) values(${resource},${scope},'Support example')`;
+    const portal = lab(account);
+    const customer = await client(portal, name);
+    assert.equal((await customer.read()).scope, scope);
+    const other = await client(portal, "neighbor");
+    const staff = await operators(directory(admin, undefined, false), resource);
+    const free = await records(setup, customer, other, l);
+    const payment = await l.pay({ kind: "subscription", plan: "Plus", months: 1 });
+    const ticket = await paid(customer, other, payment.id, staff, free);
+    assert.equal((await l.read()).pendingCase, undefined);
+    await mailSuite(setup, scope, ticket, name);
+    const independent = await customer.post({
+      kind: "open",
+      body: "Where is my plan?",
+      topic: "account",
+    });
+    assert(independent?.selected);
+    await assignments(setup, resource, staff, customer, independent.selected.id);
+    assert.equal(
+      (
+        await root`select from helpdesk.audit where scope=${scope} and to_jsonb(audit)::text like ${`%${privateNote}%`}`
+      ).length,
+      0,
+    );
+    for (const db of [account, admin])
+      await assert.rejects(db`select * from helpdesk.event`, { code: "42501" });
+    await assert.rejects(root`delete from helpdesk.event`, { code: "55000" });
+    console.log("Private support ownership, retries, staff notes and assignment checks passed");
+  } finally {
+    await Promise.all([account.end(), admin.end(), l.close()]);
+  }
+}

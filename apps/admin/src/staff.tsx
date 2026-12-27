@@ -12,6 +12,7 @@ import { Frame, useWorkspace } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import { Catalog } from "./catalog.tsx";
 import { FinancialDesk } from "./finance.tsx";
+import { Inbox } from "./inbox.tsx";
 import { Management } from "./management.tsx";
 import { Operations } from "./operations.tsx";
 
@@ -326,6 +327,14 @@ function Console({
           ))}
         </select>
       </label>
+      <Inbox
+        key={`inbox-${why}-${changes}`}
+        user={user}
+        tr={tr}
+        busy={busy}
+        refresh={refresh}
+        why={reason.safeParse(why).data}
+      />
       <Operations
         key={`reports-${why}-${changes}`}
         user={user}

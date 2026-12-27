@@ -41,6 +41,12 @@ BEGIN
         WHERE family=restored_family;
     END LOOP;
   END IF;
+  -- Invalidate local support routing before allowing a recovered reader.
+  IF to_regclass('helpdesk.mailbox') IS NOT NULL THEN
+    TRUNCATE TABLE helpdesk.mailbox RESTRICT;
+  ELSIF to_regrole('p_support') IS NOT NULL THEN
+    RAISE EXCEPTION 'Missing support authority after restore';
+  END IF;
   IF EXISTS (SELECT FROM identity.session) OR EXISTS (SELECT FROM identity.verification)
      OR EXISTS (SELECT FROM workforce.session) OR EXISTS (SELECT FROM identity."deviceCode")
      OR EXISTS (SELECT FROM identity.connection WHERE session_id IS NOT NULL) THEN

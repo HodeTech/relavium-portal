@@ -1,0 +1,434 @@
+import { type AccountView, workspaceError } from "@portal/contracts/access";
+import {
+  type SupportAction,
+  type SupportReply,
+  supportAction,
+  supportReply,
+  topic,
+} from "@portal/contracts/support";
+import { localize } from "@portal/ui/localize";
+import { useLayoutEffect, useRef, useState } from "react";
+import { when } from "./payments.tsx";
+import type { Workspace } from "./portal.tsx";
+import "./support.css";
+
+type Props = Readonly<{ user: AccountView; busy: boolean; refresh: Workspace["refresh"] }>;
+type Ticket = SupportReply["tickets"][number];
+type Task = SupportAction["task"];
+type Submit = (task: Task) => void;
+const topics = {
+  account: ["Account access", "Hesap erişimi"],
+  billing: ["Billing and payments", "Faturalar ve ödemeler"],
+  subscription: ["Subscription and refunds", "Abonelik ve iadeler"],
+  usage: ["Usage limits", "Kullanım limitleri"],
+  technical: ["Technical issue", "Teknik sorun"],
+  feedback: ["Feedback", "Geri bildirim"],
+};
+const states = {
+  open: ["Open", "Açık"],
+  waiting: ["Waiting for your reply", "Yanıtınız bekleniyor"],
+  resolved: ["Resolved", "Çözüldü"],
+};
+function title(ticket: Ticket, tr: boolean) {
+  return [
+    topics[ticket.topic][tr ? 1 : 0],
+    states[ticket.state][tr ? 1 : 0],
+    ticket.id.slice(0, 8),
+  ].join(" · ");
+}
+
+type Records = NonNullable<SupportReply["recent"]>;
+function References({
+  busy,
+  tr,
+  send,
+  link,
+  records,
+}: Readonly<{
+  busy: boolean;
+  tr: boolean;
+  send: Submit;
+  link: string;
+  records: Records | undefined;
+}>) {
+  const [reference, setReference] = useState("");
+  const rows = link === "payment" ? records?.payment : records?.usage;
+  const currency = new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "code",
+  });
+  return (
+    <div className="stack">
+      {!rows && (
+        <div>
+          <button type="button" disabled={busy} onClick={() => send({ kind: "read", pick: true })}>
+            {localize(tr, "Find recent records", "Son kayıtları bul")}
+          </button>
+        </div>
+      )}
+      {rows &&
+        (rows.length ? (
+          <label>
+            {localize(tr, "Choose a recent record", "Son kayıtlardan seçin")}
+            <select
+              disabled={busy}
+              name="recent"
+              value={rows.some((r) => r.reference === reference) ? reference : ""}
+              onChange={(e) => setReference(e.target.value)}
+            >
+              <option value="">
+                {localize(tr, "Enter a reference manually", "Referansı kendim gireceğim")}
+              </option>
+              {rows.map((r) => (
+                <option key={r.reference} value={r.reference}>
+                  {when(r.at, tr)} ·{" "}
+                  {"cents" in r &&
+                    typeof r.cents === "number" &&
+                    `${currency.format(r.cents / 100)} · `}
+                  {r.reference.slice(0, 12)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <small>{localize(tr, "No recent records.", "Yakın tarihli kayıt yok.")}</small>
+        ))}
+      <label>
+        {link === "payment"
+          ? localize(tr, "Order ID", "Sipariş kimliği")
+          : localize(
+              tr,
+              "Support reference from request details",
+              "İstek ayrıntılarındaki destek kodu",
+            )}
+        <input
+          required
+          type="text"
+          autoComplete="off"
+          name="reference"
+          maxLength={64}
+          disabled={busy}
+          value={reference}
+          onChange={(e) => setReference(e.target.value)}
+        />
+      </label>
+    </div>
+  );
+}
+function NewRequest({
+  busy,
+  tr,
+  send,
+  records,
+}: Readonly<{ busy: boolean; tr: boolean; send: Submit; records: Records | undefined }>) {
+  const [link, setLink] = useState("");
+  return (
+    <form
+      className="panel stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const form = new FormData(e.currentTarget);
+        const reference = String(form.get("reference") ?? "").trim();
+        send({
+          kind: "open",
+          topic: topic.parse(form.get("topic")),
+          body: String(form.get("body")),
+          ...(link === "payment" ? { payment: reference } : {}),
+          ...(link === "usage" ? { usage: reference } : {}),
+        });
+      }}
+    >
+      <h2>{localize(tr, "New request", "Yeni talep")}</h2>
+      <div className="columns">
+        <label>
+          {localize(tr, "Topic", "Konu")}
+          <select name="topic" disabled={busy}>
+            {topic.options.map((value) => (
+              <option value={value} key={value}>
+                {topics[value][tr ? 1 : 0]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {localize(tr, "Link a record (optional)", "Kayıt bağla (isteğe bağlı)")}
+          <select
+            name="link"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            disabled={busy}
+          >
+            <option value="">{localize(tr, "No record", "Kayıt yok")}</option>
+            <option value="payment">{localize(tr, "Payment", "Ödeme")}</option>
+            <option value="usage">{localize(tr, "Usage", "Kullanım")}</option>
+          </select>
+        </label>
+      </div>
+      {link && (
+        <References key={link} link={link} records={records} send={send} busy={busy} tr={tr} />
+      )}
+      <label>
+        {localize(tr, "Message", "Mesaj")}
+        <textarea
+          aria-describedby="safe-support"
+          name="body"
+          rows={4}
+          maxLength={1200}
+          required
+          disabled={busy}
+        />
+      </label>
+      <div>
+        <button type="submit" disabled={busy} className="primary">
+          {localize(tr, "Send request", "Talep gönder")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Conversation({
+  ticket,
+  view,
+  tr,
+  busy,
+  send,
+}: Readonly<{ ticket: Ticket; view: SupportReply; tr: boolean; busy: boolean; send: Submit }>) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (view.selected) heading.current?.focus();
+  }, [view]);
+  const labels = {
+    portal: localize(tr, "You", "Siz"),
+    staff: localize(tr, "Support", "Destek"),
+    email: localize(tr, "You · email", "Siz · e-posta"),
+  };
+  return (
+    <section className="panel stack support-thread">
+      <h2 ref={heading} tabIndex={-1}>
+        {title(ticket, tr)}
+      </h2>
+      {ticket.payment && (
+        <small>
+          {localize(tr, "Order", "Sipariş")} · {ticket.payment}
+        </small>
+      )}
+      {ticket.usage && (
+        <small>
+          {localize(tr, "Request", "İstek")} · {ticket.usage}
+        </small>
+      )}
+      <div className="row">
+        {view.before && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              send({ kind: "read", ticket: ticket.id, before: view.before ?? undefined })
+            }
+          >
+            {localize(tr, "Earlier messages", "Önceki mesajlar")}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => send({ kind: "read", ticket: ticket.id })}
+        >
+          {localize(tr, "Latest messages", "Son mesajlar")}
+        </button>
+      </div>
+      {view.messages.map((m) => (
+        <article key={m.ordinal}>
+          <strong>{labels[m.source]}</strong> · <small>{when(m.at, tr)}</small>
+          <p dir="auto">{m.body}</p>
+          {m.source === "staff" && m.refund && ticket.payment && (
+            <a href={`#refund=${ticket.payment}`}>
+              {localize(tr, "Review refund", "İadeyi incele")}
+            </a>
+          )}
+        </article>
+      ))}
+      <form
+        key={ticket.version}
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send({
+            kind: "reply",
+            ticket: ticket.id,
+            expected: ticket.version,
+            body: String(new FormData(e.currentTarget).get("reply")),
+          });
+        }}
+      >
+        <label>
+          {localize(tr, "Your reply", "Yanıtınız")}
+          <textarea
+            aria-describedby="safe-support"
+            name="reply"
+            rows={3}
+            maxLength={1200}
+            required
+            disabled={busy}
+          />
+        </label>
+        <div>
+          <button type="submit" disabled={busy}>
+            {localize(tr, "Send reply", "Yanıt gönder")}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+export function Support({ user, busy, refresh }: Props) {
+  const tr = user.language === "tr";
+  const [view, setView] = useState<SupportReply>();
+  const [offset, setOffset] = useState(0);
+  const [retry, setRetry] = useState<SupportAction>();
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const [records, setRecords] = useState<Records>();
+  const [formKey, setFormKey] = useState("");
+  const locked = busy || !!retry;
+  async function invoke(input: SupportAction) {
+    if (busy) return;
+    setSaved("");
+    setError("");
+    const command = supportAction.safeParse(input);
+    if (!command.success) {
+      setError(
+        localize(
+          tr,
+          "Check the reference and enter a short message without hidden characters.",
+          "Referansı kontrol edin ve gizli karakterler içermeyen kısa bir mesaj yazın.",
+        ),
+      );
+      return;
+    }
+    const result = await refresh(command.data, "", false);
+    const data = supportReply.safeParse(result).data;
+    const task = input.task;
+    setRetry(undefined);
+    if (
+      !data ||
+      data.scope !== user.scope ||
+      ("ticket" in task && task.ticket && task.ticket !== data.selected?.id)
+    ) {
+      setView(undefined);
+      const reason = workspaceError.safeParse(result).data?.error;
+      if (task.kind !== "read" && (!reason || reason === "unavailable")) {
+        setRetry(input);
+        setError(
+          localize(
+            tr,
+            "Delivery is unconfirmed. Check the same message before writing another.",
+            "Mesaj doğrulanamadı. Başka bir mesaj yazmadan önce aynı mesajı kontrol edin.",
+          ),
+        );
+      } else
+        setError(
+          localize(
+            tr,
+            "Check your reference and reload requests for the latest status.",
+            "Referansı kontrol edin ve son durumu görmek için talepleri yeniden yükleyin.",
+          ),
+        );
+      return;
+    }
+    if (data.recent) {
+      setRecords(data.recent);
+      return;
+    }
+    setView(data);
+    setOffset(task.kind === "read" ? (task.offset ?? 0) : 0);
+    if (task.kind !== "read") setSaved(localize(tr, "Message saved.", "Mesaj kaydedildi."));
+    if (task.kind === "open") setFormKey(input.messageId);
+  }
+  function send(task: Task) {
+    if (locked) return;
+    void invoke({
+      action: "support",
+      scope: user.scope,
+      revision: user.revision,
+      messageId: crypto.randomUUID(),
+      task: task.kind === "read" && task.ticket ? { ...task, offset } : task,
+    });
+  }
+  return (
+    <div className="support stack">
+      <p id="safe-support">
+        {localize(
+          tr,
+          "Local rehearsal only. Messages stay here. Never include keys, codes, prompts, responses or payment details.",
+          "Yalnızca yerel deneme. Mesajlar burada kalır. Anahtar, kod, istem, model yanıtı veya ödeme bilgisi paylaşmayın.",
+        )}
+      </p>
+      <div className="panel stack">
+        <div className="row between">
+          <h2>{localize(tr, "Your requests", "Talepleriniz")}</h2>
+          <button type="button" disabled={locked} onClick={() => send({ kind: "read" })}>
+            {localize(tr, "Load requests", "Talepleri yükle")}
+          </button>
+        </div>
+        {view && (
+          <div className="stack support-cases">
+            {!view.tickets.length && <p>{localize(tr, "No requests yet.", "Henüz talep yok.")}</p>}
+            {view.tickets.map((ticket) => (
+              <button
+                type="button"
+                key={ticket.id}
+                disabled={locked}
+                aria-pressed={ticket.id === view.selected?.id}
+                onClick={() => send({ kind: "read", ticket: ticket.id })}
+              >
+                {title(ticket, tr)} <small>{when(ticket.updated, tr)}</small>
+              </button>
+            ))}
+            <div className="row">
+              {offset > 0 && (
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() => send({ kind: "read", offset: offset - 10 })}
+                >
+                  {localize(tr, "Newer requests", "Daha yeni talepler")}
+                </button>
+              )}
+              {view.more && (
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() => send({ kind: "read", offset: offset + 10 })}
+                >
+                  {localize(tr, "Older requests", "Daha eski talepler")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {retry && (
+        <button type="button" disabled={busy} onClick={() => void invoke(retry)}>
+          {localize(tr, "Check message", "Mesajı kontrol et")}
+        </button>
+      )}
+      {saved && <p role="status">{saved}</p>}
+      {view?.selected && (
+        <Conversation
+          key={view.selected.id}
+          ticket={view.selected}
+          view={view}
+          send={send}
+          tr={tr}
+          busy={locked}
+        />
+      )}
+      <NewRequest records={records} key={formKey} send={send} tr={tr} busy={locked} />
+    </div>
+  );
+}

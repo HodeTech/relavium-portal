@@ -137,6 +137,7 @@ async function send(path: "account" | "staff", body: Action) {
   if (input.action === "view") return data;
   const schema =
     input.action === "finance" ||
+    input.action === "inbox" ||
     input.action === "manage" ||
     input.action === "timeline" ||
     input.action === "resolve" ||
@@ -150,7 +151,9 @@ async function send(path: "account" | "staff", body: Action) {
   const result = schema.safeParse(data);
   if (
     !result.success ||
-    ((input.action === "checkout" || input.action === "activity") &&
+    (input.action === "inbox" &&
+      (!("resource" in result.data) || result.data.resource !== input.resource)) ||
+    ((input.action === "checkout" || input.action === "activity" || input.action === "support") &&
       (!("scope" in result.data) || result.data.scope !== input.scope)) ||
     (input.action === "decide" &&
       !("approved" in result.data && result.data.approved === input.approve))
@@ -170,7 +173,10 @@ function focusTarget(unavailable: boolean, completed: boolean) {
 }
 function reportsFailure(action: Action | undefined) {
   return (
-    action && ["checkout", "finance", "manage", "timeline", "activity"].includes(action.action)
+    action &&
+    ["checkout", "finance", "manage", "timeline", "activity", "support", "inbox"].includes(
+      action.action,
+    )
   );
 }
 function failureReason(e: unknown) {

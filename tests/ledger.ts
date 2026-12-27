@@ -33,6 +33,7 @@ import { managementSuite } from "./management.ts";
 import { examples } from "./money.ts";
 import { returnsSuite } from "./returns.ts";
 import { subscriptions } from "./subscriptions.ts";
+import { supportSuite } from "./support.ts";
 
 const { socket } = environment();
 const redis = process.argv.slice(3).find((x) => x !== "--portfolio");
@@ -745,7 +746,7 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/019-hodeconnect.sql", "utf8"))
       .simple();
-    for (const file of ["020-operations", "021-management"]) {
+    for (const file of ["020-operations", "021-management", "022-support", "023-support-mail"]) {
       await root.unsafe(readFileSync(`packages/database/migrations/${file}.sql`, "utf8")).simple();
     }
     // Read the old fixture only after expanding all dependencies of the new reader.
@@ -756,6 +757,7 @@ try {
     await subscriptions({ root, seed, connect, cache });
     await returnsSuite({ root, seed, connect, cache });
     await managementSuite({ root, seed, connect, cache });
+    await supportSuite({ root, seed, connect, cache });
     await mailSuite({ root, seed, connect, cache });
     await verifySnapshot(root, true);
     await verifyOwners(root, true);
@@ -768,6 +770,8 @@ try {
     await staffReview();
     await restoredCheckout({ root, connect });
     await afterMailRestore({ root, connect });
+    assert.equal((await root`select from helpdesk.mailbox where principal='helpuser'`).length, 0);
+    assert((await root`select from helpdesk.event where author='helpuser'`).length > 0);
   }
   console.log("Private usage journal passed", process.argv[2], redis ? "Redis" : "memory");
 } finally {

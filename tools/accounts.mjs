@@ -20,7 +20,7 @@ import { environment } from "../tests/environment.ts";
 import { priorView } from "../tests/fixtures/account-ca505b8.ts";
 import { row } from "../tests/fixtures/catalog.ts";
 import { DodoFixture } from "../tests/fixtures/dodo.ts";
-import { admin, lab, portal } from "../tests/fixtures/identity.ts";
+import { admin, lab, portal, sessionCookie } from "../tests/fixtures/identity.ts";
 import { rehearsal } from "../tests/fixtures/lab.ts";
 import {
   dispatch,
@@ -39,6 +39,7 @@ import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
 import { verifyManagement } from "./management-journey.mjs";
 import { checkStatusLink, statusJourney } from "./status-journey.mjs";
+import { inboxJourney, supportJourney } from "./support-journey.mjs";
 import { usageJourney } from "./usage-journey.mjs";
 
 const { PLAYWRIGHT_BROWSERS_PATH, PORTAL_BROWSER, NODE_V8_COVERAGE, ...isolated } = process.env;
@@ -739,6 +740,7 @@ async function customer(browser, tr, width) {
   await heading(usage);
   await statusJourney(page, tr);
   await usageJourney({ page, button, t: copy, fits });
+  await supportJourney({ page, button, t: copy, fits });
   await page
     .getByText(copy("First request completed", "İlk istek tamamlandı"), { exact: true })
     .waitFor();
@@ -1199,6 +1201,11 @@ async function verifyFinance(owner) {
     await owner.fits();
     await operations.getByText(/Active · Page/).waitFor();
     await verifyManagement(owner);
+    await root`select helpdesk.append(${scope},'browserlab','portal',${root.json({
+      messageId: crypto.randomUUID(),
+      task: { kind: "open", topic: "billing", body: "Example billing question" },
+    })}::jsonb)`;
+    await inboxJourney(owner);
   } finally {
     decide = undefined;
     financeResource = undefined;
@@ -1457,6 +1464,59 @@ async function verifyPaidInventory(readAccount) {
   );
 }
 
+// Follow one real private staff reply back to the exact P07 payment preview.
+async function reviewFromSupport({ page, button, t, width, root, scope, order, fits }) {
+  if (width === 320) await button(t("Menu", "Menü")).click();
+  await button(t("Support", "Destek")).click();
+  const form = page.locator(".support");
+  await form.locator("select[name=topic]").selectOption("subscription");
+  await form.locator("select[name=link]").selectOption("payment");
+  await button(t("Find recent records", "Son kayıtları bul")).click();
+  await form.locator("select[name=recent]").selectOption(order);
+  assert.equal(await form.locator("input[name=reference]").inputValue(), order);
+  await form
+    .locator("textarea[name=body]")
+    .fill(t("Review my subscription", "Aboneliğimi inceleyin"));
+  const saved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/private/v1/account") && r.request().postDataJSON()?.task?.kind === "open",
+  );
+  await button(t("Send request", "Talep gönder")).click();
+  const opened = await (await saved).json();
+  assert.equal(opened.selected?.payment, order);
+  await fits();
+  const [{ id: resource }] =
+    await root`select id from workforce.resource where scope=${scope} limit 1`;
+  office.verify("owner");
+  const cookie = sessionCookie(await office.request({ action: "signin" }), "staff");
+  const { revision } = await (await office.request({ action: "view" }, cookie)).json();
+  const answer = await office.request(
+    {
+      action: "inbox",
+      reason: "case-review",
+      actor: "owner",
+      messageId: crypto.randomUUID(),
+      revision,
+      resource,
+      task: {
+        kind: "reply",
+        ticket: opened.selected.id,
+        expected: 1,
+        refund: true,
+        body: t("Review your options", "Seçeneklerinizi inceleyin"),
+      },
+    },
+    cookie,
+  );
+  assert.equal(answer.status, 200);
+  await button(t("Load requests", "Talepleri yükle")).click();
+  await form.locator(".support-cases button").first().click();
+  const link = form.getByRole("link", { name: t("Review refund", "İadeyi incele") });
+  await link.waitFor();
+  assert.equal(await link.getAttribute("href"), `#refund=${order}`);
+  await fits();
+  await link.press("Enter");
+}
 async function checkoutBrowser(browser, width, routed, tr) {
   const t = (en, local) => (tr ? local : en);
   const { page, button, heading, fits, close, delivery } = await workspace(
@@ -1880,7 +1940,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     {
       await navigate(page, `${portal}/account#refund=invalid`);
       await page.getByText(t(/Could not open this refund/, /Bu iade talebi açılamadı/)).waitFor();
-      await navigate(page, `${portal}/account#refund=${order}`);
+      await reviewFromSupport({ page, button, t, width, root, scope, order, fits });
       await dialog.getByText(t("Refund preview", "İade önizlemesi")).waitFor();
       await dialog.getByText(email, { exact: false }).waitFor();
       await dialog.getByText(t(/Current plan · Plus/, /Mevcut plan · Plus/)).waitFor();

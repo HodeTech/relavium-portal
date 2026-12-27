@@ -2,6 +2,7 @@ import { z } from "zod";
 import { decision, desk } from "./catalog.ts";
 import { manage, manageReply } from "./management.ts";
 import { timeline, timelineReply } from "./operations.ts";
+import { inboxAction, inboxReply } from "./support.ts";
 
 export * from "./management.ts";
 export * from "./operations.ts";
@@ -145,6 +146,7 @@ export const financeReply = z.union([
 export const staffAction = z.discriminatedUnion("action", [
   finance,
   manage,
+  inboxAction,
   timeline,
   z.strictObject({ action: z.literal("view") }),
   z.strictObject({
@@ -205,6 +207,7 @@ export const staffReplies = {
   finance: financeReply,
   manage: manageReply,
   timeline: timelineReply,
+  inbox: inboxReply,
   view: staffView,
   resolve: z.strictObject({ resolved: z.literal(true) }),
   signin: z.strictObject({ signedIn: z.literal(true) }),

@@ -1,6 +1,6 @@
 import type { AccountView } from "@portal/contracts/access";
 import { localize } from "@portal/ui/localize";
-import { Status } from "@portal/ui/status";
+import { Status, StatusLink } from "@portal/ui/status";
 import { type ReactNode, useRef, useState } from "react";
 import { PlanOverview } from "./activity.tsx";
 import { Icon } from "./art.tsx";
@@ -402,13 +402,14 @@ const questions = [
   ],
 ] as const;
 export function Info({
+  sample,
   area,
   plan,
   active,
   tr,
   busy,
   navigate,
-}: Page & { area: keyof typeof topics | "plans" | "support" }) {
+}: Page & { sample: boolean; area: keyof typeof topics | "plans" | "support" }) {
   const i = tr ? 1 : 0;
   if (area === "plans") return <PersonalPlan {...{ tr, busy, navigate, plan, active }} />;
   if (area === "support")
@@ -429,13 +430,16 @@ export function Info({
             </pre>
           ))}
         </details>
-        <p>
-          {localize(
-            tr,
-            "Support messages are disabled in this rehearsal.",
-            "Bu denemede destek mesajları kapalı.",
-          )}
-        </p>
+        <StatusLink tr={tr} />
+        {sample && (
+          <p>
+            {localize(
+              tr,
+              "Support messages are disabled in this rehearsal.",
+              "Bu denemede destek mesajları kapalı.",
+            )}
+          </p>
+        )}
       </section>
     );
   const [title, body, note] = topics[area];

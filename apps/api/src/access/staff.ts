@@ -15,6 +15,7 @@ import { admin } from "./auth.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
 import { management } from "./management.ts";
 import { timelineView } from "./operations.ts";
+import { conversation } from "./support.ts";
 
 const proof = z.strictObject({
   issuer: z.literal("staff"),
@@ -174,8 +175,9 @@ export async function staff(
   if (!login)
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
-  const lock =
-    input.action === "view" || input.action === "timeline" ? sql`for share` : sql`for update`;
+  const lock = ["view", "timeline", "inbox"].includes(input.action)
+    ? sql`for share`
+    : sql`for update`;
   const [policy] = await db.execute(sql`select revision from workforce.policy ${lock}`);
   const revision = z.int().parse(policy?.revision);
   const [person] =
@@ -183,9 +185,11 @@ export async function staff(
  where p.id=${actor} and s.id=${login.session.id} and p.active and s."expiresAt">clock_timestamp() for share of s`);
   if (!person) return refuse("session", 401);
   const owner = person.owner === true;
-  if (input.action === "timeline") {
+  if (input.action === "inbox" || input.action === "timeline") {
     if (input.actor !== actor || input.revision !== revision) return refuse("conflict", 409);
-    return timelineView(db, input, login.session.id);
+    return input.action === "inbox"
+      ? conversation(db, input, login.session.id)
+      : timelineView(db, input, login.session.id);
   }
   if (input.action === "view") {
     const view = async () => {
@@ -244,7 +248,7 @@ export async function staff(
   }
   type Mutation = Exclude<
     typeof parsed.data,
-    { action: "signin" | "view" | "signout" | "timeline" }
+    { action: "signin" | "view" | "signout" | "timeline" | "inbox" }
   >;
   function operation(action: Mutation) {
     if (action.action === "finance" || action.action === "manage") return action.decisionId;
