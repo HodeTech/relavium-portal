@@ -91,6 +91,11 @@ async function freeCustomer(setup: Setup, inbox: Sink, other: Channel, agent: st
   const [desk] = await root`insert into workforce.resource(scope,label)
     values(${scope},'Inbox exercise') returning id`;
   assert(desk);
+  const [queue] =
+    await root`select count(*)::int as routes from jsonb_array_elements(helpdesk.queue(
+    (select id from workforce.session where "userId"=${agent} and "expiresAt">now() limit 1))) item
+     join workforce.resource r on r.id=(item->>'resource')::uuid where r.scope=${scope} and item->>'open'='1'`;
+  assert.equal(queue?.routes, 1);
   await root`update identity.member set language='tr' where scope=${scope}`;
   const enqueue = (expected: number) =>
     queueReply(root, scope, String(desk.id), agent, ticket, expected);

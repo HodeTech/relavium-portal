@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { supportMail } from "../apps/api/src/access/support-mail.ts";
 import {
   type InboxAction,
   inboxReply,
@@ -115,6 +116,33 @@ async function assignments(
   assert.equal(customer?.messages.length, 1);
   assert.deepEqual(before, customer);
   assert.equal(customer?.selected?.version, 1);
+  await root`update workforce.role set permissions='["support","payment.read"]' where id=${id}`;
+  const choice = await staff(task, 200, "staff");
+  assert(choice?.selected && choice.orders[0]);
+  const mid = uuid();
+  await staff(
+    {
+      kind: "reply",
+      expected: choice.selected.version,
+      body: "Options",
+      ticket,
+      refund: true,
+      order: choice.orders[0],
+    },
+    200,
+    "staff",
+    mid,
+  );
+  await root`update workforce.role set permissions='["support"]' where id=${id}`;
+  const [queued] =
+    await root`select token from helpdesk.delivery join helpdesk.event using(seq) where message_id=${mid}`;
+  assert(queued);
+  const mail = setup.connect("p_support");
+  try {
+    assert.equal(await supportMail(mail).capture(String(queued.token)), null);
+  } finally {
+    await mail.end();
+  }
   await root`delete from workforce.assignment where role=${id}`;
   await staff(task, 403, "staff");
   await staff(note, 403, "staff");
@@ -252,11 +280,44 @@ async function listChanges(user: User, staff: Staff, order: string) {
   await user.post({ kind: "reply", ticket, expected: 2, body: "New reply" });
   await user.post(next, uuid(), 409);
 }
+async function pagination(user: User, staff: Staff, ticket: string) {
+  for (let expected = 1; expected <= 20; expected++)
+    await user.post({ kind: "reply", ticket, expected, body: "Page" });
+  const task = { kind: "read", ticket } as const;
+  const latest = await user.post(task);
+  assert(latest?.before && !latest.historical);
+  await user.post({ kind: "reply", ticket, expected: 21, body: "Concurrent" });
+  const old = { ...task, before: latest.before };
+  assert((await user.post(old))?.historical);
+  assert((await staff(old))?.historical);
+  assert.equal((await staff(task))?.messages.at(-1)?.body, "Concurrent");
+}
+async function expired(
+  { root }: Setup,
+  l: Awaited<ReturnType<typeof fixture>>,
+  desk: string,
+  ticket: string,
+  order: string,
+) {
+  const v = (await l.submit({ kind: "return", order })).request;
+  assert(v);
+  const options = () =>
+    root`select * from helpdesk.options(${l.scope},${desk},'owner',${ticket},${v.deadline})`;
+  assert.equal((await options()).length, 0);
+  await l.submit({
+    kind: "file",
+    order,
+    amount: v.amount,
+    sequence: v.sequence,
+    consent: "request-return",
+  });
+  assert.equal((await options()).length, 1);
+}
 export async function supportSuite(setup: Setup) {
   const { root, connect } = setup;
   const account = connect("p_identity"),
     admin = connect("p_staff");
-  const l = await fixture(setup, name);
+  const l = await fixture(setup, name, undefined, Date.now());
   const resource = uuid();
   try {
     const { scope } = l;
@@ -283,6 +344,8 @@ export async function supportSuite(setup: Setup) {
     const race = await customer.post({ kind: "open", body: "Distinct actions", topic: "billing" });
     assert(race?.selected);
     await staffReceipts(desk, resource, race.selected.id);
+    await pagination(customer, staff, race.selected.id);
+    await expired(setup, l, resource, ticket, payment.id);
     assert.equal(
       (
         await root`select from helpdesk.audit where scope=${scope} and to_jsonb(audit)::text like ${`%${privateNote}%`}`

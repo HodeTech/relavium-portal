@@ -37,11 +37,11 @@ function selectedArea(
 ): Area {
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
   if (currentPage) return currentPage;
-  if (location.pathname === "/device") return "devices";
   if (user?.checkoutEnabled) {
     if (link === "#subscription") return "plans";
     if (link === "#billing" || /^#(?:receipt|refund)=/.test(link)) return "billing";
   }
+  if (location.pathname === "/device") return "devices";
   return user?.success ? "usage" : "setup";
 }
 function displayChoice(code?: string) {

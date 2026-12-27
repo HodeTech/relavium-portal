@@ -194,7 +194,19 @@ function Conversation({
   tr,
   busy,
   send,
-}: Readonly<{ ticket: Ticket; view: SupportReply; tr: boolean; busy: boolean; send: Submit }>) {
+  checkout,
+  draft,
+  edit,
+}: Readonly<{
+  checkout: boolean;
+  draft: string;
+  edit: (value: string) => void;
+  ticket: Ticket;
+  view: SupportReply;
+  tr: boolean;
+  busy: boolean;
+  send: Submit;
+}>) {
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     if (view.selected) heading.current?.focus();
@@ -243,41 +255,56 @@ function Conversation({
         <article key={m.ordinal}>
           <strong>{labels[m.source]}</strong> · <small>{when(m.at, tr)}</small>
           <p dir="auto">{m.body}</p>
-          {m.source === "staff" && m.refund && m.order && (
-            <a href={`#refund=${m.order}`}>{localize(tr, "Review refund", "İadeyi incele")}</a>
-          )}
+          {m.source === "staff" &&
+            m.refund &&
+            m.order &&
+            (checkout ? (
+              <a href={`#refund=${m.order}`}>{localize(tr, "Review refund", "İadeyi incele")}</a>
+            ) : (
+              <small>
+                {localize(
+                  tr,
+                  "Refund review is unavailable.",
+                  "İade incelemesi şu anda kullanılamıyor.",
+                )}
+              </small>
+            ))}
         </article>
       ))}
-      <form
-        key={ticket.version}
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send({
-            kind: "reply",
-            ticket: ticket.id,
-            expected: ticket.version,
-            body: String(new FormData(e.currentTarget).get("reply")),
-          });
-        }}
-      >
-        <label>
-          {localize(tr, "Your reply", "Yanıtınız")}
-          <textarea
-            aria-describedby="safe-support"
-            name="reply"
-            rows={3}
-            maxLength={1200}
-            required
-            disabled={busy}
-          />
-        </label>
-        <div>
-          <button type="submit" disabled={busy}>
-            {localize(tr, "Send reply", "Yanıt gönder")}
-          </button>
-        </div>
-      </form>
+      {!view.historical && (
+        <form
+          key={ticket.version}
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send({
+              kind: "reply",
+              ticket: ticket.id,
+              expected: ticket.version,
+              body: String(new FormData(e.currentTarget).get("reply")),
+            });
+          }}
+        >
+          <label>
+            {localize(tr, "Your reply", "Yanıtınız")}
+            <textarea
+              aria-describedby="safe-support"
+              name="reply"
+              value={draft}
+              onChange={(e) => edit(e.target.value)}
+              rows={3}
+              maxLength={1200}
+              required
+              disabled={busy}
+            />
+          </label>
+          <div>
+            <button type="submit" disabled={busy}>
+              {localize(tr, "Send reply", "Yanıt gönder")}
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }
@@ -285,6 +312,15 @@ function Conversation({
 export function Support({ user, busy, refresh }: Props) {
   const tr = user.language === "tr";
   const [view, setView] = useState<SupportReply>();
+  const [drafts, setDrafts] = useState(() => new Map<string, string>());
+  function edit(id: string, value: string) {
+    setDrafts((previous) => {
+      const next = new Map(previous);
+      if (value) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
+  }
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState<SupportAction>();
   const [error, setError] = useState("");
@@ -341,6 +377,7 @@ export function Support({ user, busy, refresh }: Props) {
       setRecords(data.recent);
       return;
     }
+    if (task.kind === "reply") edit(task.ticket, "");
     setView(data);
     setOffset(task.kind === "read" ? (task.offset ?? 0) : 0);
     if (task.kind !== "read") setSaved(localize(tr, "Message saved.", "Mesaj kaydedildi."));
@@ -421,6 +458,11 @@ export function Support({ user, busy, refresh }: Props) {
       {view?.selected && (
         <Conversation
           key={view.selected.id}
+          checkout={!!user.checkoutEnabled}
+          draft={drafts.get(view.selected.id) ?? ""}
+          edit={(value) => {
+            if (view.selected) edit(view.selected.id, value);
+          }}
           ticket={view.selected}
           view={view}
           send={send}

@@ -131,7 +131,9 @@ async function send(path: "account" | "staff", body: Action) {
     body: JSON.stringify(command.data),
     signal: AbortSignal.timeout(8000),
   });
-  const data: unknown = await response.json();
+  const data: unknown = await response.json().catch(() => {
+    throw new Error("unavailable");
+  });
   if (!response.ok) throw new Error(workspaceError.safeParse(data).data?.error ?? "unavailable");
   const input = command.data;
   if (input.action === "view") return data;

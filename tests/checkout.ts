@@ -40,8 +40,9 @@ export async function fixture(
   { root, connect, seed, cache }: Setup,
   name: string,
   routed?: "saved" | "hosted" | ((scope: string) => Merchant),
+  start = Date.UTC(2026, 0, 31, 9),
 ) {
-  let now = Date.UTC(2026, 0, 31, 9);
+  let now = start;
   const clock = () => now;
   const scope = await seed(name),
     sid = `${name}-web`;

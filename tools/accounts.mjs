@@ -251,6 +251,10 @@ async function replyToRequest(route, action, delivery, res) {
   if (action === "signout" && delivery.signout === "after") return route.abort();
   if (action === "revoke" && delivery.revoke) return route.abort();
   if (action === "send" && delivery.drop) return route.abort();
+  if (action === "support" && delivery.dropSupport && res.ok) {
+    delivery.dropSupport = false;
+    return route.fulfill({ status: 503, body: "<html></html>" });
+  }
   if (action === "inbox" && delivery.dropInbox && res.ok) {
     delivery.dropInbox = false;
     return route.fulfill({ status: 503, json: { error: "unavailable" } });
@@ -744,7 +748,7 @@ async function customer(browser, tr, width) {
   await heading(usage);
   await statusJourney(page, tr);
   await usageJourney({ page, button, t: copy, fits });
-  await supportJourney({ page, button, t: copy, fits });
+  await supportJourney({ page, button, t: copy, fits, delivery });
   await page
     .getByText(copy("First request completed", "İlk istek tamamlandı"), { exact: true })
     .waitFor();
@@ -1472,6 +1476,7 @@ async function verifyPaidInventory(readAccount) {
 async function reviewFromSupport({ page, button, t, width, root, scope, order, fits }) {
   if (width === 320) await button(t("Menu", "Menü")).click();
   await button(t("Support", "Destek")).click();
+  await page.evaluate(() => history.replaceState(null, "", `/device${location.search}`));
   const form = page.locator(".support");
   await form.locator("select[name=topic]").selectOption("subscription");
   await form.locator("select[name=link]").selectOption("payment");

@@ -142,7 +142,8 @@ BEGIN
  IF (FOUND AND EXISTS(SELECT FROM workforce.resource WHERE id=reply.resource AND scope=thread.scope)
      AND helpdesk.eligible(reply.author,reply.resource)
      AND helpdesk.linked(thread.scope,thread.payment,thread.usage,false,true)
-     AND (NOT reply.refund OR helpdesk.linked(thread.scope,reply.refund_order,NULL,true,true))) IS NOT TRUE THEN
+     AND (NOT reply.refund OR EXISTS(
+       SELECT FROM helpdesk.options(thread.scope,reply.resource,reply.author,thread.id) x WHERE x=reply.refund_order))) IS NOT TRUE THEN
    UPDATE helpdesk.delivery SET blocked=true WHERE seq=queued.seq;
    RETURN NULL;
  END IF;

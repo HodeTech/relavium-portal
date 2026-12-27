@@ -80,10 +80,17 @@ $$;
 
 -- Called after authentication and the member lock. Only the separate
 -- verified inbound adapter can append an email without a browser version.
-CREATE FUNCTION helpdesk.options(target uuid,desk uuid,person text,ref uuid)
+CREATE FUNCTION helpdesk.options(target uuid,desk uuid,person text,ref uuid,
+ instant bigint DEFAULT floor(extract(epoch FROM statement_timestamp())*1000)::bigint)
  RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT o.id FROM helpdesk.ticket t JOIN checkout.orders o ON o.scope=t.scope
+ CROSS JOIN LATERAL (SELECT body FROM checkout.settings WHERE scope=target ORDER BY revision DESC LIMIT 1) s
  WHERE t.id=ref AND t.scope=target AND desk IS NOT NULL
+   -- Existing cases remain reviewable after the filing window. Checkout
+   -- alone computes the current refundable balance and accepts a filing.
+   AND o.captured IS NOT NULL AND (s.body->'claims' ? o.id::text OR
+     (instant<o.captured+604800000 AND NOT o.disputed AND NOT checkout.contested(o.scope,o.id)
+       AND s.body#>>'{contract,order}'=o.id::text AND s.body#>>'{contract,eligible}'='true'))
    AND o.state='paid' AND o.quote#>>'{item,kind}'='subscription'
    AND (t.payment=o.id OR (t.payment IS NULL AND EXISTS(
        SELECT FROM workforce.principal p WHERE p.id=person AND p.active AND (p.owner OR EXISTS(
@@ -212,6 +219,7 @@ CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb,person t
   'more',(SELECT count(*)>10 FROM page),
   'selected',(SELECT summary FROM summaries WHERE id=ref),
   'messages',coalesce((SELECT jsonb_agg(line ORDER BY ordinal) FROM lines),'[]'),
+  'historical',task ? 'before',
   'before',CASE WHEN (SELECT count(*) FROM history)>20 THEN (SELECT min(ordinal) FROM lines) END)
   || CASE WHEN desk IS NULL AND task ? 'pick' THEN jsonb_build_object('recent',helpdesk.recent(target))
           ELSE '{}'::jsonb END
@@ -228,9 +236,10 @@ $$;
 CREATE FUNCTION helpdesk.queue(sid text) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER
  SET search_path=pg_catalog,pg_temp AS $$
   WITH visible AS (
-   SELECT r.id,r.scope,s."userId" AS agent FROM workforce.session s CROSS JOIN workforce.resource r
+   SELECT DISTINCT ON (r.scope) r.id,r.scope,s."userId" AS agent FROM workforce.session s CROSS JOIN workforce.resource r
     JOIN identity.member m ON m.scope=r.scope AND m.active
    WHERE s.id=sid AND s."expiresAt">clock_timestamp() AND helpdesk.eligible(s."userId",r.id)
+   ORDER BY r.scope,r.id
   ), summary AS (
    SELECT v.id,count(*) FILTER(WHERE e.state='open') AS open,count(*) FILTER(WHERE e.state='waiting') AS waiting,
     count(*) FILTER(WHERE e.assignee=v.agent AND e.state<>'resolved') AS assigned,

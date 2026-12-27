@@ -103,6 +103,7 @@ export const supportReply = o({
   more: z.boolean(),
   selected: ticket.nullable(),
   messages: z.array(message).max(20),
+  historical: z.boolean(),
   before: positive.nullable(),
 });
 export const inboxReply = o({
@@ -113,6 +114,7 @@ export const inboxReply = o({
   more: z.boolean(),
   selected: review.nullable(),
   messages: z.array(internal).max(20),
+  historical: z.boolean(),
   before: positive.nullable(),
   agents: z.array(actor),
 });

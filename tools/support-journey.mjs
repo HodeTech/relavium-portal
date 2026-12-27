@@ -1,29 +1,30 @@
 import assert from "node:assert/strict";
 
-async function retryOpen(page, button, t) {
+async function retryOpen(page, button, t, delivery) {
   const path = "**/private/v1/account";
   const attempts = [];
   const drop = (route) => {
     const task = route.request().postDataJSON();
     if (task.action === "support" && task.task.kind === "open") {
       attempts.push(task.messageId);
-      if (attempts.length === 1)
-        return route.fulfill({ status: 503, json: { error: "unavailable" } });
+      if (attempts.length === 1) delivery.dropSupport = true;
     }
     return route.fallback();
   };
   await page.route(path, drop);
   try {
+    delivery.readFailure = true;
     await button(t("Send request", "Talep gönder")).press("Enter");
     await button(t("Check message", "Mesajı kontrol et")).click();
     await page.locator(".support-thread").getByText("Example technical question").waitFor();
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0], attempts[1]);
   } finally {
+    delivery.readFailure = false;
     await page.unroute(path, drop);
   }
 }
-export async function supportJourney({ page, button, t, fits }) {
+export async function supportJourney({ page, button, t, fits, delivery }) {
   const visit = async (name) => {
     const menu = button(t("Menu", "Menü"));
     if (await menu.isVisible()) await menu.click();
@@ -43,8 +44,23 @@ export async function supportJourney({ page, button, t, fits }) {
   await button(t("Send request", "Talep gönder")).click();
   await area.getByRole("alert").waitFor();
   await area.locator("select[name=link]").selectOption("");
-  await retryOpen(page, button, t);
+  await retryOpen(page, button, t, delivery);
   await thread.locator("textarea[name=reply]").fill("Follow-up from portal");
+  const path = "**/private/v1/account";
+  const conflict = (route) =>
+    route.request().postDataJSON()?.task?.kind === "reply"
+      ? route.fulfill({ status: 409, json: { error: "conflict" } })
+      : route.fallback();
+  await page.route(path, conflict);
+  try {
+    await button(t("Send reply", "Yanıt gönder")).click();
+    await thread.waitFor({ state: "hidden" });
+  } finally {
+    await page.unroute(path, conflict);
+  }
+  await load.click();
+  await area.locator(".support-cases button").first().click();
+  assert.equal(await thread.locator("textarea[name=reply]").inputValue(), "Follow-up from portal");
   await button(t("Send reply", "Yanıt gönder")).click();
   await thread.getByText("Follow-up from portal").waitFor();
   await load.click();

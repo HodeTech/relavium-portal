@@ -260,7 +260,7 @@ function Thread(props: ThreadProps) {
           {t("Usage reference", "Kullanım kodu")} · {ticket.usage}
         </p>
       )}
-      <Handling key={`assignment-${ticket.version}`} {...props} />
+      {!view.historical && <Handling key={`assignment-${ticket.version}`} {...props} />}
       <div className="actions">
         {view.before && (
           <button
@@ -294,7 +294,7 @@ function Thread(props: ThreadProps) {
           {m.mail && <small>{delivery[m.mail]}</small>}
         </article>
       ))}
-      <Compose {...props} />
+      {!view.historical && <Compose {...props} />}
     </div>
   );
 }

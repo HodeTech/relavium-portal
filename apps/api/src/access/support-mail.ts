@@ -40,8 +40,8 @@ function render(value: z.infer<typeof captured>) {
   }
   lines.push(
     tr
-      ? "Bu iletiyi yanıtlayabilir veya talebinizi portalda takip edebilirsiniz."
-      : "Reply to this email or follow your request in the portal.",
+      ? "Yerel deneme. Talebinizi portalda takip edin."
+      : "Local rehearsal. Follow your request in the portal.",
   );
   return {
     kind: "support-reply",
