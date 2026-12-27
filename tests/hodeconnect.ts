@@ -994,7 +994,9 @@ async function assertMailCounts(
 }
 export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" | "root">) {
   const streams = await root`select family from mail.stream where phase='scan' and generation>1
-    and fault='restore' and cursor_token is null and last_page is null and retry=0 order by family`;
+    and fault='restore' and cursor_token is null and last_page is null and retry=0
+    and reader is null and reader_until=0 and cardinality(recent_cursors)=0
+    and evidence_reader is null and evidence_until=0 and feed_lag_ms is null order by family`;
   assert.deepEqual(
     streams.map((row) => row.family),
     ["billing", "device", "identity"],
@@ -1102,5 +1104,9 @@ export async function mailSuite(setup: Setup) {
   for (const outcome of ["paid", "declined", "renewal"] as const)
     await billingOutcomes(setup, outcome);
   await devices(setup);
+  // A backup may include live readers, or only a stale cursor and lag sample.
+  await setup.root`update mail.stream set reader=gen_random_uuid(),reader_until=60000 where family='identity'`;
+  await setup.root`update mail.stream set evidence_reader=gen_random_uuid(),evidence_until=60000 where family='billing'`;
+  await setup.root`update mail.stream set recent_cursors='{previous}',feed_lag_ms=0 where family='device'`;
   console.log("HodeConnect v2 outbox, authority, retry, receipt and event checks passed");
 }

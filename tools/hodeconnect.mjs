@@ -3,7 +3,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,18 +43,25 @@ try {
   });
   assert.equal(sha256(join(lab, "contracts/v2.openapi.json")), schemaDigest, "Unexpected OpenAPI");
   // Require the producer's pinned PostgreSQL image locally before Docker can attempt a pull.
+  // Match the pinned producer's CLI selection for preflight and execution.
+  const dockerBinary = [
+    "/usr/bin/docker",
+    "/bin/docker",
+    "/usr/local/bin/docker",
+    "/opt/homebrew/bin/docker",
+  ].find(existsSync);
+  assert.ok(dockerBinary, "A local Docker installation is required");
   const docker = (...args) =>
-    execFileSync("docker", args, {
+    execFileSync(dockerBinary, args, {
       encoding: "utf8",
       timeout: 10000,
-      env: { HOME: env.HOME, PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin" },
+      env: { HOME: env.HOME, PATH: "/usr/bin:/bin" },
     });
   assert.ok(
     docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}").startsWith("unix://"),
   );
-  const [image] =
-    readFileSync(join(lab, "scripts/local.mjs"), "utf8").match(/postgres@sha256:[a-f0-9]{64}/) ??
-    [];
+  const script = readFileSync(join(lab, "scripts/local.mjs"), "utf8");
+  const image = /postgres@sha256:[a-f0-9]{64}/.exec(script)?.[0];
   assert.ok(
     image && docker("image", "inspect", "--format", "{{.Id}}", image).startsWith("sha256:"),
   );

@@ -16,7 +16,9 @@ BEGIN
       LOCK TABLE mail.review_completion IN ACCESS EXCLUSIVE MODE;
       -- Retain pending reviews, durable acknowledgements and original evidence.
       -- No pre-restore HTTP request may commit under the replacement reader.
-      UPDATE mail.stream SET reader=NULL,reader_until=0,recent_cursors='{}',evidence_reader=NULL,evidence_until=0,feed_lag_ms=NULL;
+      UPDATE mail.stream SET reader=NULL,reader_until=0,recent_cursors='{}',evidence_reader=NULL,evidence_until=0,feed_lag_ms=NULL
+        WHERE reader IS NOT NULL OR reader_until<>0 OR cardinality(recent_cursors)>0
+           OR evidence_reader IS NOT NULL OR evidence_until<>0 OR feed_lag_ms IS NOT NULL;
       -- A new generation invalidates leases, not the producer's retry floors.
       UPDATE mail.job SET evidence_due=NULL,evidence_checks=0,evidence_failures=0,evidence_fault=NULL
         WHERE evidence_fault IS DISTINCT FROM 'retry';
