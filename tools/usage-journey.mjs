@@ -236,17 +236,25 @@ async function billingRefresh(page, button, t) {
     offline = false;
   let reads = 0;
   let advanced = false;
-  const render = (route) => {
+  const view = Promise.withResolvers();
+  const recovery = Promise.withResolvers();
+  const render = async (route) => {
     const query = route.request().postDataJSON();
-    if (query.action === "view")
+    if (query.action === "view") {
+      if (advanced) await view.promise;
       return route.fulfill({ json: { ...owner, checkoutEnabled: true, followCountry: true } });
+    }
     if (query.command?.kind !== "read") return route.fallback();
     reads++;
     if (offline) return route.fulfill({ status: 503, json: { error: "unavailable" } });
     const value = bill(owner, configured);
-    if (advanced) value.sequence++;
+    if (advanced) {
+      value.sequence++;
+      if (reads === 7) await recovery.promise;
+    }
     return route.fulfill({ json: value });
   };
+  const untrusted = snapshot.getByText(t(/Check current settings/, /Güncel ayarları/));
   const off = snapshot.getByText(t(/Auto-recharge off/, /Otomatik yükleme kapalı/));
   await page.route(`**${path}`, render);
   try {
@@ -260,18 +268,36 @@ async function billingRefresh(page, button, t) {
     await off.waitFor();
     offline = true;
     await poll();
-    await snapshot.getByText(t(/Check current settings/, /Güncel ayarları/)).waitFor();
+    await untrusted.waitFor();
     assert.equal(await off.count(), 0);
     assert.equal(reads, 4);
     offline = false;
+    await poll();
+    await off.waitFor();
+    assert.equal(reads, 5);
+
+    // Observe both mismatches separately. The account refresh must trigger
+    // a new checkout read before the second warning can count as recovery.
     advanced = true;
-    const reread = page.waitForResponse(
-      (r) => r.url().endsWith(path) && r.request().postDataJSON()?.action === "view",
+    const reread = page.waitForRequest(
+      (r) => r.url().endsWith(path) && r.postDataJSON()?.action === "view",
     );
     await poll();
     await reread;
-    await snapshot.getByText(t(/Check current settings/, /Güncel ayarları/)).waitFor();
+    await untrusted.waitFor();
+    const checkout = page.waitForRequest(
+      (r) => r.url().endsWith(path) && r.postDataJSON()?.command?.kind === "read",
+    );
+    view.resolve();
+    await checkout;
+    await snapshot.getByText(t("Checking billing…", "Ödeme bilgileri kontrol ediliyor…")).waitFor();
+    recovery.resolve();
+    await untrusted.waitFor();
+    assert.equal(await off.count(), 0);
+    assert.equal(reads, 7);
   } finally {
+    view.resolve();
+    recovery.resolve();
     await page.unroute(`**${path}`, render);
   }
   await refresh.click();

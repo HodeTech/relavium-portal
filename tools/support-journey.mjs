@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 
-async function retryOpen(page, button, t, delivery) {
+async function retryOpen(page, button, t, delivery, visit) {
   const path = "**/private/v1/account";
   const attempts = [];
   const drop = (route) => {
     const task = route.request().postDataJSON();
     if (task.action === "support" && task.task.kind === "open") {
-      attempts.push(task.messageId);
+      attempts.push(task);
       if (attempts.length === 1) delivery.dropSupport = true;
     }
     return route.fallback();
@@ -15,10 +15,20 @@ async function retryOpen(page, button, t, delivery) {
   try {
     delivery.readFailure = true;
     await button(t("Send request", "Talep gönder")).press("Enter");
-    await button(t("Check message", "Mesajı kontrol et")).click();
+    const check = button(t("Check message", "Mesajı kontrol et"));
+    await check.waitFor();
+    delivery.readFailure = false;
+    await visit(t("Usage", "Kullanım"));
+    await visit(t("Support", "Destek"));
+    assert(await button(t("Send request", "Talep gönder")).isDisabled());
+    await button(t("Türkçe", "English")).click();
+    await button(t("Mesajı kontrol et", "Check message")).waitFor();
+    await button(t("English", "Türkçe")).click();
+    await check.click();
     await page.locator(".support-thread").getByText("Example technical question").waitFor();
     assert.equal(attempts.length, 2);
-    assert.equal(attempts[0], attempts[1]);
+    assert(attempts[1].revision > attempts[0].revision);
+    assert.deepEqual(attempts[1], { ...attempts[0], revision: attempts[1].revision });
   } finally {
     delivery.readFailure = false;
     await page.unroute(path, drop);
@@ -44,7 +54,7 @@ export async function supportJourney({ page, button, t, fits, delivery }) {
   await button(t("Send request", "Talep gönder")).click();
   await area.getByRole("alert").waitFor();
   await area.locator("select[name=link]").selectOption("");
-  await retryOpen(page, button, t, delivery);
+  await retryOpen(page, button, t, delivery, visit);
   await thread.locator("textarea[name=reply]").fill("Follow-up from portal");
   const path = "**/private/v1/account";
   const conflict = (route) =>
@@ -141,6 +151,12 @@ export async function inboxJourney(owner) {
   const note = inbox.locator("textarea[name=note]");
   const reply = inbox.locator("textarea[name=reply]");
   await note.fill("Staff-only observation");
+  await button("Compare terms").click();
+  await page
+    .locator(".manage")
+    .getByText(/Scheduled · Plus/)
+    .waitFor();
+  assert.equal(await note.inputValue(), "Staff-only observation");
   await reply.fill("Example answer from support");
   await agent.selectOption({ index: 1 });
   await button("Save assignment").click();

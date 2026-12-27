@@ -16,7 +16,20 @@ import { localize } from "@portal/ui/localize";
 import { useLayoutEffect, useRef, useState } from "react";
 import "./management.css";
 
+// Keep only submitted actions across panel changes. Each check replays the
+// original intent, including its reason and access revision, under live authority.
+export function useDecisions() {
+  const [items, setItems] = useState<Manage[]>([]);
+  function remember(item: Manage, unresolved: boolean) {
+    setItems((prior) => {
+      const others = prior.filter((p) => p.decisionId !== item.decisionId);
+      return unresolved ? [...others, item] : others;
+    });
+  }
+  return { items, remember };
+}
 type Props = Readonly<{
+  decisions: ReturnType<typeof useDecisions>;
   user: StaffView;
   tr: boolean;
   busy: boolean;
@@ -355,6 +368,7 @@ function consequence(task: Task, tr: boolean) {
 }
 function Panel({
   resource,
+  decisions,
   tr,
   why,
   user,
@@ -362,10 +376,12 @@ function Panel({
   busy,
 }: Props & Readonly<{ resource: StaffView["resources"][number] }>) {
   const [view, setView] = useState<ManageReply>();
-  const [pending, setPending] = useState<Manage>();
+  const [draft, setDraft] = useState<Manage>();
+  const submitted = decisions.items.find((item) => item.resource === resource.id);
+  const pending = submitted ?? draft;
   const [plan, setPlan] = useState<Plan>("Plus");
   const [error, setError] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
+  const uncertain = !!submitted;
   const prompt = useRef<HTMLParagraphElement>(null);
   const canPlan = user.planResource === resource.id;
   useLayoutEffect(() => {
@@ -385,25 +401,23 @@ function Panel({
   function stage(task: Task) {
     if (busy || !why || pending) return;
     setError(false);
-    setPending(create(task));
+    setDraft(create(task));
   }
   async function invoke(item: Manage) {
+    if (pending && !submitted) decisions.remember(item, true);
     const result = await refresh(item, "", false);
     const data = manageReply.safeParse(result);
     if (!data.success) {
       const reason = workspaceError.safeParse(result).data?.error;
-      if (pending && !["denied", "invalid", "conflict"].includes(reason ?? "")) {
-        setUncertain(true);
-        return;
-      }
+      if (pending && !["denied", "invalid", "conflict"].includes(reason ?? "")) return;
       setError(true);
       setView(undefined);
     } else {
       setError(false);
       setView(data.data);
     }
-    setUncertain(false);
-    setPending(undefined);
+    if (pending) decisions.remember(item, false);
+    setDraft(undefined);
   }
   const inspect = (task: Read) => {
     if (why && !busy && !pending) void invoke(create(task));
@@ -480,22 +494,32 @@ function Panel({
             {resource.label} · {consequence(pending.task, tr)}
           </p>
           {pending.task.kind === "draft" && summary(pending.task.terms, tr)}
-          {uncertain && (
+          {uncertain && !busy && (
             <p role="alert">
-              {localize(
-                tr,
-                "No confirmation received. Check the same action.",
-                "Onay alınamadı. Aynı işlemi kontrol edin.",
-              )}
+              {pending.reason === why
+                ? localize(
+                    tr,
+                    "No confirmation received. Check the same action.",
+                    "Onay alınamadı. Aynı işlemi kontrol edin.",
+                  )
+                : localize(
+                    tr,
+                    "Select the original reason to check this action.",
+                    "Bu işlemi kontrol etmek için ilk gerekçeyi seçin.",
+                  )}
             </p>
           )}
           <div className="row">
             {!uncertain && (
-              <button type="button" disabled={busy} onClick={() => setPending(undefined)}>
+              <button type="button" disabled={busy} onClick={() => setDraft(undefined)}>
                 {localize(tr, "Go back", "Geri dön")}
               </button>
             )}
-            <button type="button" disabled={busy} onClick={() => void invoke(pending)}>
+            <button
+              type="button"
+              disabled={busy || pending.reason !== why}
+              onClick={() => void invoke(pending)}
+            >
               {uncertain
                 ? localize(tr, "Check action", "İşlemi kontrol et")
                 : localize(tr, "Confirm action", "İşlemi onayla")}

@@ -310,9 +310,12 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           setError("delivery");
           return { unconfirmed: true };
         }
-        // A lost reply needs the original message ID. A second unavailable
+        // A lost reply needs the original message or decision ID. A second unavailable
         // request would tear down the only in-memory copy of that retry.
-        if (reason === "unavailable" && (body?.action === "inbox" || body?.action === "support"))
+        if (
+          reason === "unavailable" &&
+          (body?.action === "inbox" || body?.action === "support" || body?.action === "manage")
+        )
           return;
         if (background && !body && reason === "unavailable") return false;
         if (reason === "session") {

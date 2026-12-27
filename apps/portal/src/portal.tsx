@@ -1,4 +1,5 @@
 import { type AccountView, accountView, currency, readLimits } from "@portal/contracts/access";
+import type { SupportAction } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
 import { notice, useWorkspace } from "@portal/ui/private";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
@@ -78,6 +79,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const otherLanguage = tr ? "en" : "tr";
   const index = tr ? 1 : 0;
   const scope = user?.scope;
+  const [support, setSupport] = useState<SupportAction>();
   const [link, setLink] = useState(() => location.hash);
   // A receipt hash changes the Commerce key. Hand it to the billing mount once.
   const receipt = useRef<{ kind: "return" | "document"; order: string } | null>(null);
@@ -100,6 +102,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const prior = useRef(scope);
   useLayoutEffect(() => {
     if (prior.current !== scope) {
+      setSupport(undefined);
       receipt.current = null;
       setPage(undefined);
       if (prior.current && /^#(?:receipt|refund)=/.test(link)) {
@@ -428,7 +431,12 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                     />
                   )}
                   {area === "support" && !sample && (
-                    <Support key={`${user.scope}/${user.revision}`} {...controls} />
+                    <Support
+                      key={`${user.scope}/${user.revision}`}
+                      {...controls}
+                      submitted={support}
+                      setRetry={setSupport}
+                    />
                   )}
                   {(area === "privacy" ||
                     area === "support" ||

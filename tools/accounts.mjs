@@ -253,7 +253,18 @@ async function replyToRequest(route, action, delivery, res) {
   if (action === "send" && delivery.drop) return route.abort();
   return finishReply(route, action, delivery, res);
 }
-function finishReply(route, action, delivery, res) {
+async function finishReply(route, action, delivery, res) {
+  if (action === "manage" && delivery.dropManage && res.ok) {
+    delivery.dropManage = false;
+    return route.abort();
+  }
+  if (action === "timeline" && delivery.timeline && res.ok) {
+    // Exercise pagination with a short fixture. Keep the server's actual snapshot checks.
+    const input = route.request().postDataJSON();
+    const value = await res.json();
+    delivery.timeline.push({ input, snapshot: value.snapshot });
+    return route.fulfill({ json: { ...value, more: input.offset === 0 } });
+  }
   if (action === "support" && delivery.dropSupport && res.ok) {
     delivery.dropSupport = false;
     return route.fulfill({ status: 503, body: "<html></html>" });

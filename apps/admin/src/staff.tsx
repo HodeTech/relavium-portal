@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { Catalog } from "./catalog.tsx";
 import { FinancialDesk } from "./finance.tsx";
 import { Inbox } from "./inbox.tsx";
-import { Management } from "./management.tsx";
+import { Management, useDecisions } from "./management.tsx";
 import { Operations } from "./operations.tsx";
 
 const alerts = {
@@ -255,6 +255,18 @@ function Editor({ user, busy, tr, send }: Props) {
 function decode(data: unknown) {
   return staffView.parse(data);
 }
+type ConsoleProps = Readonly<{
+  user: StaffView;
+  tr: boolean;
+  busy: boolean;
+  refresh: (body?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
+  elapsed: () => number;
+  clearStatus: () => void;
+}>;
+function StaffSession(props: ConsoleProps) {
+  const decisions = useDecisions();
+  return <Console key={props.user.revision} {...props} decisions={decisions} />;
+}
 function Console({
   user,
   elapsed,
@@ -262,17 +274,15 @@ function Console({
   busy,
   refresh,
   clearStatus,
-}: Readonly<{
-  user: StaffView;
-  tr: boolean;
-  busy: boolean;
-  refresh: (body?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
-  elapsed: () => number;
-  clearStatus: () => void;
-}>) {
+  decisions,
+}: ConsoleProps & Readonly<{ decisions: ReturnType<typeof useDecisions> }>) {
   const [changes, invalidate] = useState(0);
   const update: typeof refresh = (body, message, read) => {
-    if (body?.action === "manage" || body?.action === "finance") invalidate((n) => n + 1);
+    if (
+      body?.action === "finance" ||
+      (body?.action === "manage" && !["subscription", "terms", "access"].includes(body.task.kind))
+    )
+      invalidate((n) => n + 1);
     return refresh(body, message, read);
   };
   const [why, setWhy] = useState("");
@@ -494,7 +504,7 @@ function Console({
       )}
       {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}
       <Management
-        key={`manage-${why}`}
+        decisions={decisions}
         user={user}
         busy={busy}
         tr={tr}
@@ -574,9 +584,9 @@ export function Admin() {
         </section>
       )}
       {user && (
-        <Console
+        <StaffSession
           elapsed={state.elapsed}
-          key={`${user.actor}-${user.revision}`}
+          key={user.actor}
           user={user}
           tr={tr}
           busy={busy}

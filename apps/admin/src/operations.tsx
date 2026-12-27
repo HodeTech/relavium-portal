@@ -209,7 +209,7 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
   const normalize = (text: string) => text.trim().toLocaleLowerCase(tr ? "tr-TR" : "en-US");
   const matches = records.filter((row) => normalize(row.label).includes(normalize(query)));
   const selected = records.find((row) => row.id === result?.resource);
-  async function load(resource: string, offset = 0) {
+  async function load(resource: string, offset = 0, snapshot?: string) {
     if (!why || busy) return;
     setFailed(false);
     setResult(undefined);
@@ -222,7 +222,7 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
           resource,
           reason: why,
           offset,
-          ...(result?.resource === resource ? { snapshot: result.snapshot } : {}),
+          ...(snapshot ? { snapshot } : {}),
         },
         "",
         false,
@@ -305,14 +305,14 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
             <button
               disabled={busy || !result.offset}
               type="button"
-              onClick={() => void load(selected.id, result.offset - pageSize)}
+              onClick={() => void load(selected.id, result.offset - pageSize, result.snapshot)}
             >
               {t("Previous page", "Önceki sayfa")}
             </button>
             <button
               disabled={busy || !result.more}
               type="button"
-              onClick={() => void load(selected.id, result.offset + pageSize)}
+              onClick={() => void load(selected.id, result.offset + pageSize, result.snapshot)}
             >
               {t("Next page", "Sonraki sayfa")}
             </button>

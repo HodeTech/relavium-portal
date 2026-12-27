@@ -7,12 +7,18 @@ import {
   topic,
 } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { when } from "./payments.tsx";
 import type { Workspace } from "./portal.tsx";
 import "./support.css";
 
-type Props = Readonly<{ user: AccountView; busy: boolean; refresh: Workspace["refresh"] }>;
+type Props = Readonly<{
+  user: AccountView;
+  busy: boolean;
+  refresh: Workspace["refresh"];
+  submitted: SupportAction | undefined;
+  setRetry: Dispatch<SetStateAction<SupportAction | undefined>>;
+}>;
 type Ticket = SupportReply["tickets"][number];
 type Task = SupportAction["task"];
 type Submit = (task: Task) => void;
@@ -309,7 +315,8 @@ function Conversation({
   );
 }
 
-export function Support({ user, busy, refresh }: Props) {
+export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
+  const retry = submitted?.scope === user.scope ? submitted : undefined;
   const tr = user.language === "tr";
   const [view, setView] = useState<SupportReply>();
   const [drafts, setDrafts] = useState(() => new Map<string, string>());
@@ -322,17 +329,18 @@ export function Support({ user, busy, refresh }: Props) {
     });
   }
   const [offset, setOffset] = useState(0);
-  const [retry, setRetry] = useState<SupportAction>();
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const [records, setRecords] = useState<Records>();
   const [formKey, setFormKey] = useState("");
   const locked = busy || !!retry;
   async function invoke(input: SupportAction) {
-    if (busy) return;
+    if (busy || input.scope !== user.scope) return;
     setSaved("");
     setError("");
-    const command = supportAction.safeParse(input);
+    // The server checks the live membership revision on every attempt. The
+    // message identity and payload must stay unchanged across that check.
+    const command = supportAction.safeParse({ ...input, revision: user.revision });
     if (!command.success) {
       setError(
         localize(
@@ -343,10 +351,12 @@ export function Support({ user, busy, refresh }: Props) {
       );
       return;
     }
+    const task = input.task;
+    if (task.kind !== "read" && !retry) setRetry(command.data);
     const result = await refresh(command.data, "", false);
     const data = supportReply.safeParse(result).data;
-    const task = input.task;
-    setRetry(undefined);
+    const clear = () =>
+      setRetry((held) => (held?.messageId === input.messageId ? undefined : held));
     if (
       !data ||
       data.scope !== user.scope ||
@@ -354,25 +364,18 @@ export function Support({ user, busy, refresh }: Props) {
     ) {
       setView(undefined);
       const reason = workspaceError.safeParse(result).data?.error;
-      if (task.kind !== "read" && (!reason || reason === "unavailable")) {
-        setRetry(input);
-        setError(
-          localize(
-            tr,
-            "Delivery is unconfirmed. Check the same message before writing another.",
-            "Mesaj doğrulanamadı. Başka bir mesaj yazmadan önce aynı mesajı kontrol edin.",
-          ),
-        );
-      } else
-        setError(
-          localize(
-            tr,
-            "Check your reference and reload requests for the latest status.",
-            "Referansı kontrol edin ve son durumu görmek için talepleri yeniden yükleyin.",
-          ),
-        );
+      if (task.kind !== "read" && (!reason || reason === "unavailable")) return;
+      clear();
+      setError(
+        localize(
+          tr,
+          "Check your reference and reload requests for the latest status.",
+          "Referansı kontrol edin ve son durumu görmek için talepleri yeniden yükleyin.",
+        ),
+      );
       return;
     }
+    clear();
     if (data.recent) {
       setRecords(data.recent);
       return;
@@ -449,10 +452,19 @@ export function Support({ user, busy, refresh }: Props) {
         )}
       </div>
       {error && <p role="alert">{error}</p>}
-      {retry && (
-        <button type="button" disabled={busy} onClick={() => void invoke(retry)}>
-          {localize(tr, "Check message", "Mesajı kontrol et")}
-        </button>
+      {retry && !busy && (
+        <>
+          <p role="alert">
+            {localize(
+              tr,
+              "Delivery is unconfirmed. Check the same message before writing another.",
+              "Mesaj doğrulanamadı. Başka bir mesaj yazmadan önce aynı mesajı kontrol edin.",
+            )}
+          </p>
+          <button type="button" onClick={() => void invoke(retry)}>
+            {localize(tr, "Check message", "Mesajı kontrol et")}
+          </button>
+        </>
       )}
       {saved && <p role="status">{saved}</p>}
       {view?.selected && (

@@ -159,7 +159,8 @@ function collectReports(...names) {
   }
 }
 function browser(file, ...args) {
-  // The account suite runs staff and four customer journeys sequentially on one restored writer.
+  // Six checkout journeys, staff and four customer journeys share one restored writer.
+  // Allow for hosted Chrome with coverage. Each Playwright action keeps its own deadline.
   const accounts = file === "tools/accounts.mjs";
   const browsers =
     process.env.PLAYWRIGHT_BROWSERS_PATH ||
@@ -188,7 +189,7 @@ function browser(file, ...args) {
       },
       stdio: "inherit",
     },
-    accounts ? 240000 : 30000,
+    accounts ? 480000 : 30000,
   );
 }
 async function testArtifacts() {
