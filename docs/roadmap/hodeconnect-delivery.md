@@ -70,11 +70,25 @@ The table and common controls below together apply to **each** workflow. The pre
 
 ## Verification
 
+### PR 7 product contract verification
+
+**2026-12-27 · Portal engineering · Isolated**. Consumer `5457a35527fb73b0497a5e92982c0619f15242e1` against [the exact candidate and both verified digests](#m4f-delivery-matrix). The existing HodeConnect checkout at `99c036a` had the same product schema and a different source revision. It remained untouched. Two clean physical siblings supplied the pair. Node 22.23.1, Portal pnpm 10.34.10, producer pnpm 12.18.0, Python 3.12, offline dependencies, local Docker, disposable PostgreSQL, loopback mTLS and a synthetic mailbox.
+
+| Check | Observation | Verdict |
+| --- | --- | --- |
+| Previous Portal `d462d90` against `5380b20` | Exit 1 as expected. The old [launcher](../../tools/hodeconnect.mjs) refused the commit mismatch before setup. | PASS |
+| Direct contract regression | The previous reader allowed a 65-character local part, hidden header controls and an ambiguous case variant. [REST checks](../../tests/hodeconnect-rest.ts) now reject these before submission. The single-recipient and EN/TR constraints remain. | PASS |
+| `node tools/hodeconnect.mjs ../HodeConnect` | Exit 0, 7/7. Identity had no default lifetime. Lost 202 and early events produced one sink item. Tested exact scope and mTLS rejection, device and billing, same key across scopes, pause isolation, lost cancellation, quota changes and late proof without a new status revision. | PASS |
+| Producer in a separate verified archive | `pnpm verify` and `pnpm test:integration` exited 0. 295 tests, 10 additional checks and seven integration tests passed. Producer migrations stayed in its own lab. | PASS |
+| `pnpm ci` | Exit 1. The pnpm built-in is unimplemented in this toolchain. | FAIL |
+| `pnpm run ci` and `pnpm run check:preview` | Exit 0 each. Includes storage, ledger, device revocation, billing deduplication, per-scope recovery, account and EN/TR browser tests. | PASS |
+| Connected operation | Real grants, routes, provider delivery and inbound support remain outside this qualification. | NOT RUN |
+
+**Review and rollback.** Inspect `d462d90..5457a35` across the launcher, [route](../../apps/api/src/mail/config.ts), [rendering](../../apps/api/src/mail/content.ts), [reader](../../apps/api/src/mail/rest.ts) and [paired fixture](../../tests/fixtures/hodeconnect-lab.mjs). Try a valid alternate profile, a duplicate case variant and a missing deadline. An uncertain request must retain its key, bytes and original scope. For rollback Portal operations pauses new selections, reconciles existing keys with compatible readers and restores the previous matched client, commit and both pins together. Recheck the old pair before reopening. No database change or replay through another sender is required. The existing contract review workflow covers these checks.
+
 ### M4f local qualification
 
-Previous qualification only. The candidate for the following results was pinned as follows.
-
-**Candidate** HodeConnect `3d318314961e6823193362546b8082c391443c13`, REST v2. Verify the SHA-256 of the producer Git tar archive `0f118f6f382d2460241e241d1b288afbc5eaf1a36381fbec14faba083b251736` and extracted `contracts/v2.openapi.json` `12be93e7d30f95e460d43f186c764a755900e35f1edeb3140cd13913e61318eb`. Run against a local clean sibling only. Compare contract and implementation and repeat the pair on any merge SHA.
+**Previous candidate** HodeConnect `3d318314961e6823193362546b8082c391443c13`, REST v2. Verify the SHA-256 of the producer Git tar archive `0f118f6f382d2460241e241d1b288afbc5eaf1a36381fbec14faba083b251736` and extracted `contracts/v2.openapi.json` `12be93e7d30f95e460d43f186c764a755900e35f1edeb3140cd13913e61318eb`. Run against a local clean sibling only. Compare contract and implementation and repeat the pair on any merge SHA.
 
 | Revision and environment | Observation | Verdict |
 | --- | --- | --- |
@@ -116,6 +130,8 @@ Previous qualification only. The candidate for the following results was pinned 
 | Feedback and capacity | Platform must qualify actual route, sender approval, suppression, feedback, trace redaction, data retention, revocation before release and supplier recovery. Commerce must confirm mandatory merchant communication ownership. | NOT RUN |
 | Independent escalation | Operations must disconnect telemetry, verify an independent alert and recovery, and confirm the primary and backup responders. | NOT RUN |
 | First controlled delivery | Closed. Requires P00-07, environment approval and separate release owner authorization. Agree one non-critical flow, observation window and rollback owner before enabling anything. Login requires its own later qualification. | BLOCKED |
+
+After P00-07, have the platform team check each machine identity against its single assigned operation per the [network guide](https://github.com/HodeTech/HodeConnect/blob/5380b20ad756aad5bf9e99445b99a0d989e9ae8f/docs/integrations/network.md). A connection probe alone cannot establish the active grant. Compare `HC_EXPECTED_RIGHT` after activation for each identity before releasing a job.
 
 The reserved configuration names for future private handoff are `HC_MAIL_ORIGIN`, `HC_EXPECTED_SCOPE`, `HC_TOKEN_FILE` and `HC_MAIL_TLS_DIR` per grant. No environment value is read by the Portal adapter. The platform owner must record trust bundle revision, maintenance window and expiry in a restricted record. A local pass provides no such record.
 
