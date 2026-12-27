@@ -144,7 +144,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Plan changes, renewals and refunds](p07-subscription-lifecycle.md)** · 7 tasks
 
-**Isolated implementation complete · 7 of 7 · 2026-12-27.** [Local evidence](p07-evidence.md) on `development` through `134ae11`. Pending PR review. The [connected checks](p07-evidence.md#connected-acceptance) still apply.
+**Isolated implementation complete · 7 of 7 · 2026-12-27.** [Local evidence](p07-evidence.md) on `development` through `9af6551`. [PR 8 review and reproduction](p07-evidence.md#pr-8-review) include REST v2 and late evidence. The [connected checks](p07-evidence.md#connected-acceptance) still apply.
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |

@@ -6,7 +6,7 @@
 
 ## Paid value and changes
 
-- **P07-01.** [Rational calculations](../../packages/contracts/src/transfer.ts) reproduce $40, $46 and $396.67. A discounted $16 basis with half left yields $42. Reusing the full $50 basis leaves $50 to pay on a $100 upgrade. Compare the entire book before and after preview. Discount inputs are fixtures. Campaign redemption belongs to P09.
+- **P07-01.** [Rational calculations](../../packages/contracts/src/transfer.ts) reproduce $40, $46 and $396.67. A discounted $16 basis with half left yields $42. Reusing the full $50 basis leaves $50 to pay on a $100 upgrade. Compare the entire book before and after preview. Discount inputs are fixtures. The private checkout sells only at the full untaxed price. Transferred value plus the new consideration funds the whole replacement term. Preserve the signed rounding residual and divisor on the order for settlement. Applying that residual again to the replacement term would change the basis. Campaign redemption and a verified discounted basis belong to P09.
 - **P07-02.** [Controlled changes](../../tests/subscriptions.ts) check a competing reservation, changed tax, declined charge, independent balance, second upgrade, annual switch, scheduled change, cancellation and withdrawal. A duplicate capture applies once. [Browser checks](../../tools/accounts.mjs) cover EN and TR, keyboard and touch. Unsupported simultaneous changes and nonpositive charges stay unavailable.
 
 ## Renewals
@@ -35,13 +35,29 @@ A second independent review found that an on-time renewal can retain the origina
 
 [Money review](../../.agents/skills/portal-review-money/SKILL.md) now includes the missed renewal and cutoff cases. Both skill entry points still route to [implement-task](../../.agents/skills/implement-task/SKILL.md). Use the local scripts for controlled events. An otherwise identical run against merchant test credentials still stops at P00-07.
 
+## PR 8 review
+
+**2026-12-27 · Portal engineering · Darwin arm64 · development.** Reproduce with [the isolated suite](../runbooks/development-environment.md#reproduce-locally). The two general reports started from `3f0c3e5`. Recheck against `c1a5db5`, including the earlier launcher and receipt corrections. `9a74247` contains the lifecycle, access and mail changes. `4bad070` distinguishes an unsent renewal from a processor cancellation. `9af6551` also verifies the corresponding failure notice.
+
+| Path | Reproduction and expected result | Verdict |
+| --- | --- | --- |
+| Filing versus plan change | [Interrupt an upgrade](../../tests/subscriptions.ts) before handoff, then file during an uncertain handoff. Preserve the timely filing and quarantine late success. Check the same payment after denial or withdrawal. Expire only unclaimed protection. | PASS |
+| Term and job recovery | Exercise [the private timer](../../apps/worker/src/subscriptions.ts) with a scoped registry, abandoned lease, stage failure, unknown outcome and recovery. Check expiry, mandate and price drift, reminders, three-day stop and backup. Skip only provably unsent cancellations when applying the 24-hour wait. | PASS |
+| Refunds and decisions | [Repeat the decision](../../tests/returns.ts), change the assignment, test concurrent withdrawal and approval, exact deadline, top-up use, restoration and a deactivated member. Settled use already consumes the lot claim. The regression checks the resulting balance. Denial or restoration must not arm an unintended automatic charge. | PASS |
+| Close and replay | Compare adjacent intervals and replay the original cutoff after late proof. Only the period that first observes settlement takes the movement. Require independent proof for a non-effective external signal. Retain unresolved competing evidence and unmatched legacy returns for investigation. | PASS |
+| Customer and staff | [Exercise both languages](../../tools/accounts.mjs) at 320 and 1180 pixels. Check account, consequences, read-only estimates, re-confirmation after changed use and explicit staff reasons. In a separate English desktop rehearsal a profile edit in another tab invalidated the open preview and a staff denial appeared in about 15 seconds. | PASS |
+| Restore and mail | Exercise pre-019 access fencing, restricted roles, family separation, interrupted receipts, complaint joins, cursor progress and renewal authority. See the [delivery form](hodeconnect-delivery.md#verification) for the independent producer check. | PASS |
+| Real merchant, installed workers, delivery and support inbox | No operator registry, release barrier, production credentials or live evidence. See [connected acceptance](#connected-acceptance). | BLOCKED |
+
+The [workflow](../../.agents/skills/implement-task/SKILL.md) and its [alternate entry](../../.agents/skills/portal-implement-task/SKILL.md) still separate connected evidence from local checks. The [money](../../.agents/skills/portal-review-money/SKILL.md) and [access](../../.agents/skills/portal-review-access/SKILL.md) review checks now cover a filing during handoff and a cancellation refused before a retry. Use synthetic events under P00-08. A real mail route still stops at P00-07. For future lifecycle reviews, compare the first and last eligible instants, repeat a prior close after later evidence, and test both sides of a handoff interruption. A line coverage report does not measure branch coverage, SQL permissions or delivery.
+
 ## Connected acceptance
 
 [Entry conditions](tracking.md#p00) and [merchant qualification](../runbooks/merchant-qualification.md) govern the remaining work. Verify written K1–K5 terms, processor consent, capture and settlement time, original-method returns, disputes, credit notes, tax and bank exports. Repeat live assignment and revocation, backup recovery, cache failover and operating-owner reconciliation with protected evidence. Qualify transactional delivery, recipient revocation and the [REST v2 reminder](hodeconnect-delivery.md) carrying the expected charge. Repeat the support link through P08-04 and compare the installed client separately. Neither an isolated PASS nor an approved PR supplies any of these permissions.
 
 ## Local checks
 
-The second review fixes are in `134ae11`. Run in the [private environment](../runbooks/development-environment.md#reproduce-locally) on a clean, stable checkout. Stop on an unexplained difference. No test approves a live order.
+The original second review fixes are in `134ae11`. For [PR 8](#pr-8-review) repeat the local checks at `9af6551`. The Redis portfolio timing below belongs to the earlier exercise. Run in the [private environment](../runbooks/development-environment.md#reproduce-locally) on a clean, stable checkout. Stop on an unexplained difference. No test approves a live order.
 
 | Evidence | Local result |
 | --- | --- |

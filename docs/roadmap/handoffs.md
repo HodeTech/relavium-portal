@@ -78,6 +78,10 @@ Use the [latest isolated client pair](p01-evidence.md#relavium-account-reader) a
 | [P11-01](p11-teams.md#p11-01-separate-workspaces-and-billing-owners) | [R5-17](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-17-support-organization-contexts) | Individual, Team and Enterprise examples with explicit billing ownership, context switches and removal of access. |
 | [R5-17](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-17-support-organization-contexts) | [P11-05](p11-teams.md#p11-05-accept-the-team-workflow), [P12-07](p12-enterprise.md#p12-07-accept-the-first-commercial-release) | Separate host results for organization switching and refusal to spend personal funds on behalf of a workspace. |
 
+## HodeMail in parallel
+
+The 2026-12-22 service choice now uses the name [HodeConnect](#hodeconnect-in-parallel). This heading preserves incoming links to the original handoff.
+
 ## HodeConnect in parallel
 
 [Portal](../reference/hodeconnect.md) owns recipients, content, language, deadlines, permission and reconciliation. [HodeConnect](https://github.com/HodeTech/HodeConnect/blob/7937775cd39571388b7abdc15ee44fdae268b1ed/docs/integrations/README.md) owns sender controls, routing, suppression and transport evidence. The direct-content REST v2 choice replaces the earlier template proposals for the nine current purposes. Use the [paired evidence](hodeconnect-delivery.md), then record separate [acceptance](verification.md#hodeconnect-acceptance) for each real deployment.

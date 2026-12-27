@@ -1,6 +1,6 @@
 # Portal ADR-0013 — Use HodeConnect for product email
 
-Read the [current REST v2 amendment](#hodeconnect-rest-v2-amendment) after the original service decision below.
+**Historical record.** The original 2026-12-22 sections through Consequences retain the former HodeMail name and template model. The [2026-12-27 amendment](#hodeconnect-rest-v2-amendment) governs current HodeConnect REST v2 behavior. Portal renders direct content for the isolated flows.
 
 **Accepted scope** Service choice and ownership · **Date** 2026-12-22
 
