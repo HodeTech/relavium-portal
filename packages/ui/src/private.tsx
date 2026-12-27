@@ -202,21 +202,14 @@ function updatesUsage(body: Action | undefined, value: unknown) {
     );
   return body?.action === "checkout" && !["read", "document", "return"].includes(body.command.kind);
 }
-// A membership conflict precedes support replay. A newer view can authorize
-// another check, but cannot say whether the original message was saved.
-function actionFailure(body: Action | undefined, view: object | undefined, reason: string) {
-  if (
-    reason === "conflict" &&
-    body?.action === "support" &&
-    body.task.kind !== "read" &&
+function sameMembership(action: Extract<Action, { action: "support" }>, view: object | undefined) {
+  return (
     view &&
     "scope" in view &&
-    view.scope === body.scope &&
+    view.scope === action.scope &&
     "revision" in view &&
-    view.revision !== body.revision
-  )
-    return { error: "unavailable" };
-  return { error: reason };
+    view.revision === action.revision
+  );
 }
 function isSignIn(result: unknown) {
   return !!result && typeof result === "object" && "signedIn" in result && result.signedIn === true;
@@ -310,13 +303,20 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (current()) setError(reason);
       }
       async function reconcile(action: Action, reason: string) {
+        // A membership conflict precedes support replay. Only a fresh view
+        // of the same revision can distinguish a rejected ticket change.
+        const message =
+          reason === "conflict" && action.action === "support" && action.task.kind !== "read";
         try {
           await apply();
+          if (message && !sameMembership(action, last.current)) return { error: "unavailable" };
           if (current() && ["login", "verify", "signin"].includes(action.action)) {
             if (!signedIn) peers.current?.postMessage("reset");
             return;
           }
         } catch (readError) {
+          if (message && failureReason(readError) === "unavailable")
+            return { error: "unavailable" };
           return failedReadback(action, reason, readError);
         }
         if (current() && !reportsFailure(action)) setError(reason);
@@ -366,7 +366,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         const reason = failureReason(e);
         const outcome = await handleFailure(reason);
         // The invoking screen knows which read or decision can safely be retried.
-        if (current() && reportsFailure(body)) return actionFailure(body, last.current, reason);
+        if (current() && reportsFailure(body)) return outcome ?? { error: reason };
         return outcome;
       } finally {
         if (current()) {

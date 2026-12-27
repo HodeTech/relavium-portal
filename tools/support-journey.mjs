@@ -40,16 +40,28 @@ async function retryOpen(page, button, t, delivery, visit) {
     await button(t("English", "Türkçe")).click();
     await check.waitFor();
     await advanceMembership(page);
-    const conflict = page.waitForResponse(
-      (r) => r.request().postDataJSON()?.action === "support" && r.status() === 409,
-    );
-    await check.click();
-    await conflict;
+    const stale = async () => {
+      const conflict = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/private/v1/account") &&
+          r.request().postDataJSON()?.action === "support" &&
+          r.status() === 409,
+      );
+      await check.click();
+      await conflict;
+      await check.waitFor();
+      assert(await button(t("Send request", "Talep gönder")).isDisabled());
+    };
+    delivery.readFailure = true;
+    await stale();
+    delivery.readFailure = false;
+    await stale();
     await check.click();
     await page.locator(".support-thread").getByText("Example technical question").waitFor();
-    assert.equal(attempts.length, 3);
+    assert.equal(attempts.length, 4);
     assert(attempts[1].revision > attempts[0].revision);
-    assert.equal(attempts[2].revision, attempts[1].revision + 1);
+    assert.deepEqual(attempts[2], attempts[1]);
+    assert.equal(attempts[3].revision, attempts[1].revision + 1);
     for (const attempt of attempts.slice(1))
       assert.deepEqual(attempt, { ...attempts[0], revision: attempt.revision });
   } finally {
