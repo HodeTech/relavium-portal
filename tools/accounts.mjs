@@ -1709,7 +1709,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       assert.equal(secondDownload, false);
     };
-    const offers = routed ? undefined : await offersBeforeBilling(page, tr, root, scope);
+    const offers = routed ? undefined : await offersBeforeBilling(page, tr, root, scope, delivery);
     await page.locator("select[name=kind]").selectOption("business");
     await page.locator("input[name=recipient]").fill("Sample Company");
     await page.locator("select[name=country]").selectOption("DE");

@@ -755,7 +755,7 @@ export function Commerce({
         if (command.kind !== "read") setInvalidated(true);
         return;
       }
-      const changedOffer = !dismissed && data && offerChanged(data, next);
+      const changedOffer = data && (!dismissed || data.grantPreview) && offerChanged(data, next);
       const same =
         data &&
         !changedOffer &&

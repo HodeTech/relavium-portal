@@ -511,6 +511,7 @@ export function Frame({
   lang,
   checking,
   staff = false,
+  retryView,
   user,
   busy,
   error,
@@ -522,6 +523,7 @@ export function Frame({
   lang: Language;
   checking: boolean;
   staff?: boolean;
+  retryView?: (() => void) | undefined;
   user: unknown;
   busy: boolean;
   error: string;
@@ -577,7 +579,7 @@ export function Frame({
           </p>
         )}
         {error && !busy && user === undefined && (
-          <button data-retry type="button" onClick={() => location.reload()}>
+          <button data-retry type="button" onClick={retryView ?? (() => location.reload())}>
             {localize(tr, "Check status", "Durumu kontrol et")}
           </button>
         )}

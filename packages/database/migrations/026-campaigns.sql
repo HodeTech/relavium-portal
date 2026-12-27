@@ -83,7 +83,10 @@ CREATE FUNCTION campaigns.available(target uuid,at_ms bigint,plan_name text)
  WITH person AS (
    SELECT m.scope, floor(extract(epoch FROM p."createdAt")*1000)::bigint AS registered,
      EXISTS (SELECT FROM checkout.orders o WHERE o.scope=m.scope AND o.state='paid'
-       AND o.quote#>>'{item,kind}'='subscription') AS subscribed
+       AND o.quote#>>'{item,kind}'='subscription') AS subscribed,
+     NOT EXISTS (SELECT FROM checkout.orders o WHERE o.scope=m.scope
+       AND o.quote#>>'{item,kind}'='subscription'
+       AND (o.deferred OR o.disputed OR checkout.contested(o.scope,o.id))) AS settled_history
    FROM identity.member m JOIN identity.principal p ON p.id=m.principal
    WHERE m.scope=target AND pilot.authorized(target,'p_account') AND m.active AND m.sharing<>'verify'
  ), latest AS (
@@ -112,10 +115,10 @@ CREATE FUNCTION campaigns.available(target uuid,at_ms bigint,plan_name text)
    WHEN 'all' THEN true
    WHEN 'named' THEN audience->'accounts' ? target::text
    WHEN 'new' THEN registered>=(audience->>'since')::bigint AND registered<=at_ms
-   WHEN 'never' THEN NOT subscribed
+   WHEN 'never' THEN settled_history AND NOT subscribed
    -- A refund pause or renewal retry can temporarily show Free. Checkout
    -- retires the paid term only after the contract has actually ended.
-   WHEN 'former' THEN subscribed AND plan_name='Free' AND
+   WHEN 'former' THEN settled_history AND subscribed AND plan_name='Free' AND
      (SELECT body->>'paidTerm' FROM checkout.settings
         WHERE scope=target ORDER BY revision DESC LIMIT 1) IS NULL
    WHEN 'plans' THEN audience->'plans' ? plan_name

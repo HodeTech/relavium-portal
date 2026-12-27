@@ -386,6 +386,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
     if (writes) setSelected([]);
     reset();
     if (ok) setResponse(reply);
+    else if (action.task.kind === "report" && reason === "cap") setError("range");
     else setError(uncertain ? "unavailable" : "conflict");
   }
   const run = (task: Task) => {
@@ -434,7 +435,15 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
         </>
       ) : (
         <>
-          {error && (
+          {error === "range" && (
+            <p role="alert">
+              {t(
+                "Report total exceeds the exact amount limit. Review the campaign records separately.",
+                "Toplam, raporun kesin tutar sınırını aşıyor. Kampanya kayıtlarını ayrı ayrı inceleyin.",
+              )}
+            </p>
+          )}
+          {error && error !== "range" && (
             <p role="alert">
               {error === "conflict"
                 ? t(

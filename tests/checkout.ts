@@ -21,6 +21,7 @@ import {
   quote as readQuote,
   shortcuts,
 } from "../packages/contracts/src/checkout.ts";
+import { campaign } from "./fixtures/campaigns.ts";
 import { DodoFixture } from "./fixtures/dodo.ts";
 import { dispatch, enable, request, settle, term } from "./fixtures/ledger.ts";
 import { fixturePrices, Rail } from "./fixtures/rail.ts";
@@ -1111,6 +1112,13 @@ export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "
 }
 async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   const { scope, usage, rail, clock, service } = l;
+  const first = await campaign(root, "FIRSTONLY", {
+    distribution: "email",
+    audience: { kind: "never" },
+  });
+  const listed = async () => (await l.read()).campaigns?.offers.some((o) => o.id === first);
+  await l.submit({ kind: "optIn", enabled: true });
+  assert.equal(await listed(), true);
   const q = await l.order(item);
   await assert.rejects(l.submit({ kind: "remove", method: q.method }));
   const [row] = await root`select device from identity.connection where principal='plan0' limit 1`;
@@ -1122,6 +1130,9 @@ async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   await usage.record(scope, "hold", r);
   const paid = rail.event(q.id, "paid", clock(), 3);
   assert.equal(await service.poll(scope, q.id), "review");
+  // A verified capture waiting on usage is no longer a never-paid account.
+  assert.equal(await listed(), false);
+  assert.equal(await service.captureCampaign(scope, first), false);
   rail.event(q.id, "declined", clock(), 2);
   assert.equal(await service.poll(scope, q.id), "review");
   rail.event(q.id, "unknown", clock(), 4);

@@ -137,6 +137,7 @@ export async function hold(ctx: Context, q: Quote) {
   );
   requireThat(JSON.stringify(selected) === JSON.stringify(q.benefits), "stale");
   await record(ctx, q.id, now, selected, false);
+  return now;
 }
 
 async function credit(ctx: Context, id: string, b: Benefit, at: number) {
@@ -178,5 +179,6 @@ export async function redeem(ctx: Context, code: string, operation: string, expe
   return async () => {
     await record(ctx, operation, at, [b], true);
     await credit(ctx, operation, b, at);
+    ctx.now = at;
   };
 }

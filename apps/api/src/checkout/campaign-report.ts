@@ -84,6 +84,9 @@ export function contribution(raw: unknown, selected: number, now: number): Campa
 
   const partsPerCent = BigInt(partsPerDollar / 100);
   const before = BigInt(collected - refunds - fees) * partsPerCent - BigInt(s.costParts);
+  const after = before - BigInt(s.expenses) * partsPerCent;
+  // Even valid individual expenses can exceed the exact report wire range together.
+  requireThat(Number.isSafeInteger(Number(before)) && Number.isSafeInteger(Number(after)), "cap");
   return campaignReportSchema.parse({
     ...s,
     remainingCount: count - s.redemptions - s.held,
@@ -97,7 +100,7 @@ export function contribution(raw: unknown, selected: number, now: number): Campa
     refunds,
     fees,
     beforeParts: Number(before),
-    afterParts: Number(before - BigInt(s.expenses) * partsPerCent),
+    afterParts: Number(after),
     uncertain,
   });
 }

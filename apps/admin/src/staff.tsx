@@ -268,16 +268,17 @@ type ConsoleProps = Readonly<{
   elapsed: () => number;
   clearStatus: () => void;
 }>;
-type PendingInbox = Readonly<{
+type PendingCampaign = Readonly<{
   pendingCampaign: CampaignAction | undefined;
   setCampaign: (value: CampaignAction | undefined) => void;
+}>;
+type PendingInbox = Readonly<{
   retry: InboxAction | undefined;
   setRetry: (action: InboxAction | undefined) => void;
 }>;
-function StaffSession(props: ConsoleProps) {
+function StaffSession(props: ConsoleProps & PendingCampaign) {
   const decisions = useDecisions();
   const { user, tr } = props;
-  const [pendingCampaign, setCampaign] = useState<CampaignAction>();
   const [retry, setRetry] = useState<InboxAction>();
   const [acknowledged, setAcknowledged] = useState(user.revision);
   const permitted = retry && user.queue?.some((q) => q.resource === retry.resource);
@@ -303,8 +304,6 @@ function StaffSession(props: ConsoleProps) {
       <Console
         key={user.revision}
         {...props}
-        pendingCampaign={pendingCampaign}
-        setCampaign={setCampaign}
         decisions={decisions}
         retry={permitted ? retry : undefined}
         setRetry={setRetry}
@@ -324,7 +323,10 @@ function Console({
   setRetry,
   pendingCampaign,
   setCampaign,
-}: ConsoleProps & PendingInbox & Readonly<{ decisions: ReturnType<typeof useDecisions> }>) {
+}: ConsoleProps &
+  PendingCampaign &
+  PendingInbox &
+  Readonly<{ decisions: ReturnType<typeof useDecisions> }>) {
   const [changes, setChanges] = useState(0);
   const [reviewVersion, setReviewVersion] = useState(0);
   const update: typeof refresh = (body, message, read) => {
@@ -626,6 +628,13 @@ export function Admin() {
   const state = useWorkspace("staff", decode);
   const { user, lang, busy, setLang, refresh, signout, setDone } = state;
   const tr = lang === "tr";
+  // A failed visibility refresh temporarily unmounts the staff workspace.
+  // Keep the original decision only while recovering the same operator.
+  const [pendingCampaign, setCampaign] = useState<CampaignAction>();
+  const retain = state.recovering && user === undefined && !!pendingCampaign;
+  useEffect(() => {
+    if (!retain && pendingCampaign && pendingCampaign.actor !== user?.actor) setCampaign(undefined);
+  }, [retain, pendingCampaign, user?.actor]);
   // Revocation can come from a different operator on a different device.
   // Revalidate quietly while a delegated support grant is in use.
   const delegated = user && !user.owner && (!!user.queue?.length || !!user.campaignResource);
@@ -640,6 +649,7 @@ export function Admin() {
     <Frame
       {...state}
       staff
+      retryView={retain ? () => void refresh() : undefined}
       toggle={() => {
         setDone("");
         setLang(tr ? "en" : "tr");
@@ -670,6 +680,8 @@ export function Admin() {
         <StaffSession
           elapsed={state.elapsed}
           key={user.actor}
+          pendingCampaign={pendingCampaign?.actor === user.actor ? pendingCampaign : undefined}
+          setCampaign={setCampaign}
           user={user}
           tr={tr}
           busy={busy}

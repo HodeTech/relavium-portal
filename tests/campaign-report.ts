@@ -152,6 +152,7 @@ function examples() {
     due,
   );
   assert.equal(credit.beforeParts, -1);
+  assert.throws(() => contribution({ ...combined, expenses: 18 * 2147483647 }, 2, due), /cap/);
   assert.equal(credit.fees, 0);
   assert.equal(credit.uncertain, false);
 

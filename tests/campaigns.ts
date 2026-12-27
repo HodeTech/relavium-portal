@@ -346,6 +346,17 @@ async function waits(root: postgres.Sql, l: Lab) {
   assert.deepEqual(await status(root, id), []);
   await assert.rejects(collect(l, "FORMER"), /ineligible/);
   const free = await campaign(root, "ONFREE", { audience: { kind: "plans", plans: ["Free"] } });
+  const posted = await campaign(root, "POSTWAIT");
+  const action = await direct(l, "POSTWAIT");
+  await whileBlocked(
+    root,
+    (tx) => tx`select campaigns.lock(${posted})`,
+    () => l.service.customer(l.sid, action),
+    async () => l.advance(500),
+  );
+  const [receipt] = await root`select body->>'effective' as effective from checkout.settings
+    where scope=${l.scope} and operation=${action.operation}`;
+  assert.equal(Number(receipt?.effective), l.clock());
   const directRequest = await direct(l, "ONFREE");
   // Let the real session expire while waiting on the last-slot lock.
   await root`update identity.session set "expiresAt"=clock_timestamp()+interval '1 second' where id=${l.sid}`;
@@ -364,10 +375,25 @@ async function waits(root: postgres.Sql, l: Lab) {
 
 const proof = () => join(environment().socket, "campaign-proof");
 async function keepPending(root: postgres.Sql, l: Lab) {
-  await campaign(root, "RESTORE4", { benefit: discount });
+  const saved = await campaign(root, "RESTORE4", { benefit: discount });
   await campaign(root, "RESTORE5");
+  // Cross a UTC period while waiting. The quote predates the hold, but
+  // authorization, decision and reservation must agree on the later cutoff.
   const q = await preview(l, "RESTORE4", "RESTORE5");
-  await confirm(l, q.id);
+  await whileBlocked(
+    root,
+    (tx) => tx`select campaigns.lock(${saved})`,
+    () => confirm(l, q.id),
+    async () => l.advance(200),
+  );
+  const [times] = await root`select o.authorized, r.created, s.body->>'effective' as effective
+   from checkout.orders o join checkout.settings s on s.scope=o.scope and s.revision=o.sequence
+   join campaigns.redemption r on r.scope=o.scope and r.id=o.id
+   where o.scope=${l.scope} and o.id=${q.id} and r.campaign=${saved}`;
+  assert(times);
+  assert.deepEqual([times.authorized, times.created, times.effective].map(Number), [at, at, at]);
+  l.rail.event(q.id, "paid", at - 1);
+  await assert.rejects(l.service.poll(l.scope, q.id), /time/);
   l.rail.event(q.id, "unknown", l.clock());
   assert.equal(await l.service.poll(l.scope, q.id), "review");
   writeFileSync(proof(), JSON.stringify(l.rail.event(q.id, "paid", l.clock(), 2)), {
@@ -467,7 +493,7 @@ export async function campaignSuite(setup: Setup) {
     await Promise.all([left.close(), right.close()]);
   }
   const suspended = await make("boundaryoffers"),
-    restore = await make("restoreoffers");
+    restore = await fixture(setup, "restoreoffers", undefined, at - 200);
   try {
     await waits(root, suspended);
     await keepPending(root, restore);

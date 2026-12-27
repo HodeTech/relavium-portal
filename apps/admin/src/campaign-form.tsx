@@ -177,7 +177,7 @@ export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr:
           <>
             {t("Usage credit", "Kullanım kredisi")} · {money(b.cents)}
             {t(
-              ` · valid for ${b.days} days from issue`,
+              ` · valid for ${b.days} ${b.days === 1 ? "day" : "days"} from issue`,
               ` · verildiği tarihten itibaren ${b.days} gün geçerli`,
             )}
             <br />

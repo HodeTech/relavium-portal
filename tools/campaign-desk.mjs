@@ -75,14 +75,26 @@ export async function verifyCampaignDesk({ page, button, delivery, fits }) {
   };
   await page.route(path, denyOnce);
   try {
+    delivery.readFailure = true;
     await check.click();
+    await button("Check status").waitFor();
+    delivery.readFailure = false;
+    await button("Check status").click();
+    await check.waitFor();
+    delivery.readFailure = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await button("Check status").waitFor();
+    delivery.readFailure = false;
+    await button("Check status").click();
     await check.click();
     await area.getByText(/Campaign action recorded/).waitFor();
     assert.equal(attempts.length, 2);
     assert.deepEqual(attempts[0], attempts[1]);
   } finally {
+    delivery.readFailure = false;
     await page.unroute(path, denyOnce);
   }
+  await reason.selectOption("case-review");
   await act("List campaigns").tap();
   await act("Add expense · SPRING50").tap();
   await area.getByLabel("Expense (USD)").fill("500");

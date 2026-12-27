@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { campaignReport } from "../checkout/campaign-report.ts";
 import { Denied } from "../ledger/model.ts";
+import { instant } from "../ledger/store.ts";
 import { type DB, refuse, reply } from "./common.ts";
 
 type Task = CampaignAction["task"];
@@ -160,7 +161,7 @@ async function write(
   if (
     t.kind === "publish" &&
     (current?.state !== "draft" ||
-      next.ends <= Date.now() ||
+      next.ends <= (await instant(db)) ||
       !(await reviewed(db, input, t, current)))
   )
     return;
@@ -191,7 +192,7 @@ async function perform(
     );
     if (count.length !== task.ids.length) return;
     try {
-      return { kind: "report", report: await campaignReport(db, task.ids, Date.now(), sid) };
+      return { kind: "report", report: await campaignReport(db, task.ids, await instant(db), sid) };
     } catch (error) {
       if (error instanceof Denied && error.message === "authority") return;
       throw error;
@@ -258,8 +259,15 @@ export async function campaignDesk(
     const prior = z.object({ kind: z.string() }).parse(old.result);
     return old.same && prior.kind === "recorded" ? answer(old.result) : refuse("conflict", 409);
   }
-  const result =
-    revision === input.revision ? await perform(db, input, scope.allowed, sid) : undefined;
+  let result: Result | undefined;
+  try {
+    if (revision === input.revision) result = await perform(db, input, scope.allowed, sid);
+  } catch (err) {
+    if (input.task.kind !== "report" || !(err instanceof Denied) || err.message !== "cap")
+      throw err;
+    await record({ kind: "cap" });
+    return refuse("cap", 422);
+  }
   await record(result?.kind === "recorded" ? result : { kind: result?.kind ?? "conflict" });
   return result ? answer(result) : refuse("conflict", 409);
 }

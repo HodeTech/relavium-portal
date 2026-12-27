@@ -7,7 +7,7 @@ function offerFailure(page, tr) {
     .filter({ hasText: tr ? "Bu seçimde kodlar" : "These codes are unavailable" });
 }
 
-export async function offersBeforeBilling(page, tr, root, scope) {
+export async function offersBeforeBilling(page, tr, root, scope, delivery) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const audience = { kind: "named", accounts: [scope] };
   const suffix = scope.slice(0, 8).toUpperCase();
@@ -25,6 +25,11 @@ export async function offersBeforeBilling(page, tr, root, scope) {
   await button(tr ? "Plan almadan krediyi incele" : "Review credit without a plan").click();
   const dialog = page.getByRole("dialog");
   await dialog.waitFor();
+  // A failed read temporarily hides the sheet. Recovery must still recheck its terms.
+  delivery.checkoutOffline = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+  await page.getByText(tr ? /Son bilgiler gösteriliyor/ : /Showing the last details/).waitFor();
+  delivery.checkoutOffline = false;
   // Editing the offer leaves the customer's checkout revision unchanged.
   await root`insert into campaigns.revision(id,revision,terms,state)
     select id,2,jsonb_set(terms,'{benefit,cents}','400'::jsonb),'live'

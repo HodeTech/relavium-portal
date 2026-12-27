@@ -249,7 +249,9 @@ export function Promotions({
         <div className="row">
           {!retry && values.codes.length === 1 && !values.invalid && !values.plans.length && (
             <button type="button" disabled={locked} onClick={() => void check()}>
-              {tr ? "Plan almadan krediyi incele" : "Review credit without a plan"}
+              {data.subscription
+                ? localize(tr, "Review credit separately", "Krediyi ayrı incele")
+                : localize(tr, "Review credit without a plan", "Plan almadan krediyi incele")}
             </button>
           )}
           <button type="button" disabled={busy} onClick={values.clear}>

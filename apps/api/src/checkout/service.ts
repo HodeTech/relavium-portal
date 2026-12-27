@@ -101,7 +101,7 @@ async function preparePurchase(
   if (q.benefits) {
     requireThat(!ctx.merchant, "ineligible");
     // A recorded refusal must not commit a partial hold.
-    await ctx.db.transaction((db) => hold({ ...ctx, db }, q));
+    ctx.now = await ctx.db.transaction((db) => hold({ ...ctx, db }, q));
   }
   return q;
 }
