@@ -43,6 +43,7 @@ function BillingSnapshot({ user, data, refresh }: Props) {
     value: Billing | null;
   }>();
   const checkingSession = useRef(false);
+  const catchingUp = useRef(false);
   const tr = user.language === "tr";
   useEffect(() => {
     const update = () => setPeer((n) => n + 1);
@@ -54,11 +55,22 @@ function BillingSnapshot({ user, data, refresh }: Props) {
   const snapshot = readback?.owner === user && readback.peer === peer ? readback.value : undefined;
   useEffect(() => {
     let live = true;
+    let retry: number | undefined;
+    async function sync() {
+      const ok = await refresh(undefined, "", true, true);
+      if (live && ok === false)
+        retry = window.setTimeout(() => void refresh(undefined, "", true, true), 1000);
+    }
     const read = async () => {
       try {
         const result = billing.parse(await readBilling(user.scope, user.revision));
         if (!live) return;
         checkingSession.current = false;
+        if (result.sequence === data.sequence) catchingUp.current = false;
+        if (result.scope === user.scope && result.sequence > data.sequence && !catchingUp.current) {
+          catchingUp.current = true;
+          void sync();
+        }
         const value =
           result.scope === user.scope && result.sequence === data.sequence ? result : null;
         setReadback({ owner: user, peer, value });
@@ -76,6 +88,7 @@ function BillingSnapshot({ user, data, refresh }: Props) {
     void read();
     return () => {
       live = false;
+      window.clearTimeout(retry);
     };
   }, [refresh, user, peer, data.sequence]);
   if (snapshot === undefined)
@@ -153,7 +166,7 @@ function title(x: Row, tr: boolean) {
 const sources = ["goodwill", "promotion", "purchased"] as const;
 function names(tr: boolean) {
   return {
-    goodwill: localize(tr, "Goodwill", "Telafi"),
+    goodwill: localize(tr, "Goodwill", "Hediye"),
     promotion: localize(tr, "Promotional", "Promosyon"),
     purchased: localize(tr, "Purchased", "Satın alınan"),
   };
@@ -315,7 +328,7 @@ function Detail({
   );
 }
 
-type Period = { days: number; skip: number; offset: number };
+type Period = { anchor?: number; days: number; skip: number; offset: number };
 type Browse = (query: Period, detail?: string) => void;
 function dateRange(edges: number[], tr: boolean) {
   const start = edges[0],
@@ -341,14 +354,14 @@ function PeriodControls({
           <button
             type="button"
             disabled={busy}
-            onClick={() => browse({ days, skip: skip + days, offset: 0 })}
+            onClick={() => browse({ ...period, skip: skip + days, offset: 0 })}
           >
             {localize(tr, "Earlier", "Önceki dönem")}
           </button>
           <button
             type="button"
             disabled={busy || !skip}
-            onClick={() => browse({ days, skip: skip - days, offset: 0 })}
+            onClick={() => browse({ ...period, skip: skip - days, offset: 0 })}
           >
             {localize(tr, "Later", "Sonraki dönem")}
           </button>
@@ -463,7 +476,7 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
       scope: user.scope,
       revision: user.revision,
       sequence: data.sequence,
-      edges: localDays(data.asOf, period.days, period.skip),
+      edges: localDays(period.anchor ?? data.asOf, period.days, period.skip),
       offset: period.offset,
       ...(id ? { detail: id } : {}),
     };
@@ -474,7 +487,7 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
       return;
     }
     if (view.detail) setDetail(view.detail);
-    else setReport({ period, view });
+    else setReport({ period: { ...period, anchor: period.anchor ?? data.asOf }, view });
   }
   function close() {
     setDetail(undefined);

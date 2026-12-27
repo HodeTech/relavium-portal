@@ -527,6 +527,15 @@ async function tracing(l: Lab, source: string, { root, connect }: Setup) {
       ).status,
       409,
     );
+    l.advance(Date.UTC(2026, 3, 1) - clock());
+    const second = await l.pay(plus);
+    l.advance(6 * day);
+    const partial = await review(l, second.id);
+    assert.equal(partial.amount, 1920);
+    await l.submit(file(partial));
+    await decide(l, partial, "eligible");
+    await payout(l, second.id);
+    assert.equal((await read()).report?.plans.find((p) => p.plan === "Plus")?.salesCents, 400);
     const topup = await l.pay({ kind: "manual", cents: 500 });
     const lot = `paid-${topup.id}`;
     await l.funds.record(scope, "open-return", { type: "file", lot, claim: "return" });
@@ -537,8 +546,9 @@ async function tracing(l: Lab, source: string, { root, connect }: Setup) {
       reference: "payment-return",
     });
     const reversed = await read();
-    assert.equal(reversed.payments?.[0]?.amount, 600);
-    assert.equal(reversed.payments?.[0]?.claim, "posted");
+    assert.equal(reversed.payments?.[0]?.amount, null);
+    assert.equal(reversed.payments?.[0]?.claim, null);
+    assert.equal(reversed.payments?.[0]?.unmatched, true);
     assert.equal(reversed.report?.prepaid, 0);
     assert.doesNotMatch(JSON.stringify(result), /profile|method|receipt|@|device|deployment/i);
   } finally {

@@ -72,6 +72,12 @@ async function planSuite(setup: Setup, run: Run, scope: string) {
   const [notice] =
     await root`select language from workforce.plan_notice where scope=${scope} and number=${approved.number}`;
   assert(notice && review.scheduled);
+  const limitsChange = {
+    ...review.scheduled,
+    terms: { ...baseline(plan).terms, peak: 23, week: null, short: null },
+  };
+  assert.match(planNotice(limitsChange, "tr"), /yok.*23/);
+  assert.match(planNotice(limitsChange, "en"), /none.*23/);
   const copy = planNotice(review.scheduled, notice.language);
   assert(copy.includes(new Date(effective).toISOString()));
   assert.match(copy, /USD.*24/);
@@ -262,9 +268,11 @@ export async function managementSuite(setup: Setup) {
     await run({ kind: "restore", member: after.member }, { ...hold, error: 409 });
     await root`update workforce.policy set revision=revision+1`;
     assert.deepEqual(await run(suspend, hold), a);
-    await run({ kind: "restore", member: after.member }, { error: 409 });
+    const staleId = uuid();
+    await run({ kind: "restore", member: after.member }, { decision: staleId, error: 409 });
     assert(policy);
     policy.revision++;
+    await run({ kind: "restore", member: after.member }, { decision: staleId, error: 409 });
     await root`delete from workforce.assignment where role=${role}`;
     await run(suspend, { ...hold, error: 403 });
     await run({ kind: "restore", member: after.member });

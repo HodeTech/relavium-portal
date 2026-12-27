@@ -177,6 +177,7 @@ export const staffAction = z.discriminatedUnion("action", [
 ]);
 export const staffView = z.strictObject({
   finance: z.array(uuid).optional(),
+  accounts: z.array(uuid).optional(),
   planResource: uuid.optional(),
   budget: budget.optional(),
   catalog: desk.optional(),

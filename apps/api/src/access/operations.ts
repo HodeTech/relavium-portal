@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { planName } from "@portal/contracts/access";
+import { basis, transfer } from "@portal/contracts/checkout";
 import {
   type Inquiry,
   pageSize,
@@ -14,13 +15,28 @@ import { replay } from "../ledger/journal.ts";
 import { type Book, exact, open, type Plan } from "../ledger/model.ts";
 import { type DB, refuse, reply } from "./common.ts";
 
+const sale = z
+  .strictObject({ gross: z.int().nonnegative(), posted: z.array(z.unknown()) })
+  .transform(({ gross, posted }) => {
+    let net = gross;
+    for (const raw of posted) {
+      const item = z
+        .strictObject({ basis, tax: z.int().nonnegative(), amount: z.int().positive() })
+        .safeParse(raw);
+      if (!item.success) return null;
+      const { credit, refund } = transfer(item.data.basis, 0, item.data.tax);
+      if (refund !== item.data.amount || credit > net) return null;
+      net -= credit;
+    }
+    return net;
+  });
 const snapshot = z.strictObject({
   scope: z.uuid(),
   active: z.boolean(),
   entries: z
     .array(z.strictObject({ sequence: z.int(), body: z.string(), result: z.string() }))
     .nullable(),
-  sales: z.partialRecord(planName, z.int().nonnegative().nullable()).nullable(),
+  sales: z.partialRecord(planName, sale.nullable()).nullable(),
   orders: z.array(paymentLine).nullable(),
 });
 type Sales = NonNullable<z.infer<typeof snapshot>["sales"]>;

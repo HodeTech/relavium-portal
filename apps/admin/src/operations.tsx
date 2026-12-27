@@ -106,7 +106,7 @@ function Results({ report, tr }: { readonly report: Report; readonly tr: boolean
               <dd>{money(row.promotion)}</dd>
             </div>
             <div>
-              <dt>{t("Goodwill", "Telafi")}</dt>
+              <dt>{t("Goodwill", "Hediye")}</dt>
               <dd>{money(row.goodwill)}</dd>
             </div>
             <div>
@@ -167,6 +167,15 @@ function Payments({
             {at(r.at)} · {r.order}
           </div>
           {r.disputed && <p>{localize(tr, "Disputed", "İtiraz edildi")}</p>}
+          {r.unmatched && (
+            <p>
+              {localize(
+                tr,
+                "Balance reversed · payout not reconciled",
+                "Bakiye geri alındı · ödeme mutabakatı bekleniyor",
+              )}
+            </p>
+          )}
           {r.claim && (
             <p>
               {localize(tr, "Refund", "İade")} · {state(r.claim)} · {money(r.amount, 100)}
@@ -187,8 +196,11 @@ export function Operations({ user, busy, why, refresh, tr }: Props) {
   useEffect(() => {
     if (user) setResult(undefined);
   }, [user]);
+  const accounts = new Set(user.accounts);
   const records = user.resources.filter(
-    (row) => row.permissions.includes("payment.read") || row.permissions.includes("report"),
+    (row) =>
+      accounts.has(row.id) &&
+      (row.permissions.includes("payment.read") || row.permissions.includes("report")),
   );
   if (!records.length) return null;
   const normalize = (text: string) => text.trim().toLocaleLowerCase(tr ? "tr-TR" : "en-US");

@@ -297,7 +297,9 @@ function Terms({
           {localize(tr, "Review activation", "Etkinleştirmeyi incele")}
         </button>
       )}
-      {!view.scheduled && <Draft view={view} tr={tr} stage={stage} />}
+      {!view.scheduled && (
+        <Draft key={`${view.plan}-${view.expected}`} view={view} tr={tr} stage={stage} />
+      )}
     </>
   );
 }
@@ -443,7 +445,14 @@ function Panel({
             )}
           </div>
         )}
-        {view?.kind === "subscription" && <SubscriptionReview view={view} tr={tr} stage={stage} />}
+        {view?.kind === "subscription" && (
+          <SubscriptionReview
+            key={`${view.member}-${view.billing}`}
+            view={view}
+            tr={tr}
+            stage={stage}
+          />
+        )}
         {view?.kind === "access" && (
           <>
             <p>
@@ -519,11 +528,12 @@ function Panel({
 export function Management(props: Props) {
   const { user, tr, busy } = props;
   const [selection, setSelection] = useState("");
+  const accounts = new Set(user.accounts);
   const rows = user.resources.filter(
     (row) =>
       row.id === user.planResource ||
-      row.permissions.includes("suspension") ||
-      row.permissions.includes("subscription.edit"),
+      (accounts.has(row.id) &&
+        (row.permissions.includes("suspension") || row.permissions.includes("subscription.edit"))),
   );
   if (!rows.length) return null;
   const resource = rows.find((r) => r.id === selection);

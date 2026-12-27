@@ -189,6 +189,14 @@ export async function staff(
   }
   if (input.action === "view") {
     const view = async () => {
+      const [available] = await db.execute(
+        sql`select to_regprocedure('workforce.accounts(text)') is not null as ready`,
+      );
+      const accounts = available?.ready
+        ? (await db.execute(sql`select workforce.accounts(${login.session.id}) as id`)).map(
+            (row) => row.id,
+          )
+        : undefined;
       const list = await resources(db, actor, owner);
       const [plans] = services.catalogDesk
         ? await db.execute(sql`select c.resource from workforce.catalog_scope c
@@ -198,6 +206,7 @@ export async function staff(
       return reply(
         staffView.parse({
           actor,
+          accounts,
           planResource: plans?.resource,
           finance: services.finance
             ? list.map((x) => String(x.id)).filter((id) => services.financialResource?.(id) ?? true)

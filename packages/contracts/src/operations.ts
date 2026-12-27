@@ -24,6 +24,7 @@ export const paymentLine = o({
   kind: z.enum(["manual", "automatic", "subscription"]),
   at: count,
   state: status,
+  unmatched: z.boolean(),
   disputed: z.boolean(),
   total: count,
   claim: caseState.nullable(),

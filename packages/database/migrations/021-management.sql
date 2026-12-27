@@ -95,12 +95,12 @@ BEGIN
   IF seen.outcome='denied' THEN RETURN NULL; END IF;
   RETURN jsonb_build_object('kind','recorded','number',seen.number);
  END IF;
- IF (item->>'revision')::integer IS DISTINCT FROM current_policy OR
-   EXISTS(SELECT FROM workforce.audit WHERE actor=person AND operation=op
+ IF EXISTS(SELECT FROM workforce.audit WHERE actor=person AND operation=op
        UNION ALL SELECT FROM workforce.reviews WHERE actor=person AND operation=op
        UNION ALL SELECT FROM workforce.interventions WHERE actor=person AND decision=op)
  THEN RETURN '{"error":"conflict"}'; END IF;
- IF NOT allowed THEN result:='denied';
+ IF (item->>'revision')::integer IS DISTINCT FROM current_policy THEN result:='conflict';
+ ELSIF NOT allowed THEN result:='denied';
  ELSIF permission='plan.edit' THEN
   -- Shared portfolio designation, separate grant. No model changes.
   IF NOT EXISTS(SELECT FROM workforce.catalog_scope WHERE resource=selected) THEN RETURN NULL; END IF;
@@ -137,7 +137,10 @@ BEGIN
    instant_ms:=floor(extract(epoch FROM clock_timestamp())*1000);
    active_contract:=coalesce(s.body#>>'{contract,term}'=s.body#>>'{paidTerm,id}',false);
    cancelled:=coalesce(s.body->>'cancelled'=s.body#>>'{contract,term}',false);
-   busy:=NOT m.active OR NOT active_contract OR cancelled OR m.sharing='verify' OR
+   -- Wait for checkout to drop authorizations from a previous access epoch.
+   SELECT coalesce(max(revision),0) INTO hold FROM identity.history WHERE target=subject_scope::text
+     AND (reason='recover' OR (reason='membership' AND NOT active));
+   busy:=(s.body->>'epoch')::bigint IS DISTINCT FROM hold OR NOT m.active OR NOT active_contract OR cancelled OR m.sharing='verify' OR
       s.body#>>'{claims}' IS NULL OR (s.body#>>'{paidTerm,end}')::bigint<=instant_ms OR
       EXISTS(SELECT FROM jsonb_each(s.body->'claims') WHERE value->>'state' IN ('pending','filed')) OR
       EXISTS(SELECT FROM checkout.orders WHERE scope=subject_scope AND (state IN ('pending','review') OR disputed OR checkout.contested(scope,id))) OR

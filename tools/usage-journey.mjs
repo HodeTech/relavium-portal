@@ -127,7 +127,7 @@ async function funding(page, t) {
   const groups = page.locator(".activity-breakdown");
   const labels = t(
     ["Goodwill", "Promotional", "Purchased"],
-    ["Telafi", "Promosyon", "Satın alınan"],
+    ["Hediye", "Promosyon", "Satın alınan"],
   );
   for (const group of [groups.nth(29), groups.last()]) {
     await group
@@ -235,6 +235,7 @@ async function billingRefresh(page, button, t) {
   let configured = false,
     offline = false;
   let reads = 0;
+  let advanced = false;
   const render = (route) => {
     const query = route.request().postDataJSON();
     if (query.action === "view")
@@ -242,7 +243,9 @@ async function billingRefresh(page, button, t) {
     if (query.command?.kind !== "read") return route.fallback();
     reads++;
     if (offline) return route.fulfill({ status: 503, json: { error: "unavailable" } });
-    return route.fulfill({ json: bill(owner, configured) });
+    const value = bill(owner, configured);
+    if (advanced) value.sequence++;
+    return route.fulfill({ json: value });
   };
   const off = snapshot.getByText(t(/Auto-recharge off/, /Otomatik yükleme kapalı/));
   await page.route(`**${path}`, render);
@@ -260,6 +263,14 @@ async function billingRefresh(page, button, t) {
     await snapshot.getByText(t(/Check current settings/, /Güncel ayarları/)).waitFor();
     assert.equal(await off.count(), 0);
     assert.equal(reads, 4);
+    offline = false;
+    advanced = true;
+    const reread = page.waitForResponse(
+      (r) => r.url().endsWith(path) && r.request().postDataJSON()?.action === "view",
+    );
+    await poll();
+    await reread;
+    await snapshot.getByText(t(/Check current settings/, /Güncel ayarları/)).waitFor();
   } finally {
     await page.unroute(`**${path}`, render);
   }

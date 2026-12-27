@@ -244,7 +244,13 @@ function handedOff(b: Book, c: Extract<Event["input"], { type: "sent" }>) {
   a.mediaDelivered = true;
   return { mediaDelivered: true };
 }
-export function apply(b: Book, { input: c, at, id, rules, guards }: Event) {
+function advance(
+  b: Book,
+  c: Event["input"],
+  at: number,
+  rules: Event["rules"],
+  guards: Event["guards"],
+) {
   requireThat((!b.individual || rules) && (!b.guards || guards) && (!guards || rules), "rules");
   b.guards = guards === 2;
   if (c.type === "adopt") requireThat(rules && !b.individual && b.term, "rules");
@@ -252,6 +258,9 @@ export function apply(b: Book, { input: c, at, id, rules, guards }: Event) {
   requireThat(at >= b.at, "clock");
   b.at = at;
   b.seq++;
+}
+export function apply(b: Book, { input: c, at, id, rules, guards }: Event) {
+  advance(b, c, at, rules, guards);
   const duplicate = priorEffect(b, c, id);
   if (duplicate) return duplicate;
   if (c.type === "sent" && c.mediaReceipt) return handedOff(b, c);

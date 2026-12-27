@@ -170,6 +170,10 @@ export function transferOf(a: Attempt) {
   const bill = a.settlement;
   if (bill?.outcome === "success" && a.request.gateway?.request.format === "image")
     return a.mediaDelivered ? "delivered" : (bill.delivery ?? "interrupted");
+  // A lookup can confirm the bill after the stream disconnects. Only
+  // direct delivery proves that output reached the host.
+  if (a.request.gateway && bill?.outcome === "success" && bill.actual.output > 0)
+    return bill.delivery ?? "interrupted";
   return bill?.delivery;
 }
 export function empty() {

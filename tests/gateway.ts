@@ -1184,7 +1184,12 @@ async function recoveryEdges(env: Setup) {
   assert.equal((await g.gateway.poll(g.token, ack.id, true, g.host)).state, "sent");
   abort.abort();
   assert.equal((await active).state, "lookup");
-  assert.equal((await g.gateway.poll(g.token, ack.id, false, g.host)).state, "success");
+  const confirmed = view(await g.gateway.poll(g.token, ack.id, false, g.host));
+  assert.equal(confirmed.state, "success");
+  assert.equal(confirmed.delivery, "interrupted");
+  const unconfirmed = await g.book();
+  assert(!successful(unconfirmed));
+  assert.equal(activity(unconfirmed, query(g, unconfirmed)).rows[0]?.outcome, "interrupted");
   g.actions.send = async () => success();
   assert.equal((await g.run("no-bytes")).state, "interrupted");
   assert.equal((await g.book()).operations.get("no-bytes")?.actual?.provider, 4);

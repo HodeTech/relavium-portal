@@ -15,6 +15,16 @@ BEGIN
  CREATE TRIGGER immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON workforce.inspection
  FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
 
+ CREATE FUNCTION workforce.accounts(sid text) RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER
+ SET search_path=pg_catalog,pg_temp AS $$
+  SELECT r.id FROM workforce.session s JOIN workforce.principal p ON p.id=s."userId"
+  CROSS JOIN workforce.resource r JOIN identity.member m ON m.scope=r.scope
+  WHERE s.id=sid AND p.active AND s."expiresAt">clock_timestamp() AND (p.owner OR EXISTS(
+   SELECT FROM workforce.assignment a JOIN workforce.role w ON w.id=a.role
+   WHERE a.staff=p.id AND a.resource=r.id AND w.permissions ?| ARRAY['support','payment.read','report','suspension','subscription.edit']))
+ $$;
+ REVOKE ALL ON FUNCTION workforce.accounts(text) FROM PUBLIC;
+ GRANT EXECUTE ON FUNCTION workforce.accounts(text) TO p_staff;
  CREATE FUNCTION workforce.timeline(sid text,person text,target uuid,expected integer,why text)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  DECLARE
@@ -48,25 +58,24 @@ BEGIN
    ), history AS (
      SELECT o.id,o.sequence,o.state,o.authorized,o.captured,o.quote#>>'{item,plan}' AS plan,
       o.quote#>>'{item,kind}' AS kind,(o.quote->>'total')::bigint AS total,
-      (o.quote->>'principal')::bigint AS principal,coalesce(latest.claims->o.id::text,
-       CASE WHEN r.lot IS NOT NULL THEN jsonb_build_object('state','posted','amount',o.quote->'total') END) AS claim,
+      (o.quote->>'principal')::bigint AS principal,latest.claims->o.id::text AS claim,
+      (o.quote->>'taxBps')::integer AS tax, r.lot IS NOT NULL AS reversed,
       (o.disputed OR checkout.contested(o.scope,o.id)) AS disputed
      FROM checkout.orders o LEFT JOIN latest ON true LEFT JOIN returns r ON r.lot='paid-'||o.id WHERE o.scope=payer
    ), totals AS (
-     SELECT plan, sum(CASE WHEN claim->>'state'='posted' THEN
-       CASE WHEN (claim->>'amount')::bigint=total THEN 0 ELSE principal-(claim->>'amount')::bigint END
-       ELSE principal END) AS sales,
-      bool_or(disputed OR coalesce(claim->>'state' IN ('filed','pending','approved','submitted','failed'),false)
-       OR (total<>principal AND (claim->>'amount')::bigint<>total AND coalesce(claim->>'state'='posted',false))) AS uncertain
+     SELECT plan, sum(principal) AS gross,
+       coalesce(jsonb_agg(jsonb_build_object('basis',claim->'basis','amount',claim->'amount','tax',tax))
+         FILTER (WHERE claim->>'state'='posted'),'[]') AS posted,
+       bool_or(disputed OR coalesce(claim->>'state' IN ('filed','pending','approved','submitted','failed'),false)) AS uncertain
      FROM history WHERE state='paid' AND plan IS NOT NULL GROUP BY plan
    )
    SELECT CASE WHEN reporting THEN (SELECT coalesce(jsonb_agg(jsonb_build_object(
        'sequence',sequence,'body',body,'result',result) ORDER BY sequence),'[]')
        FROM metering.journal WHERE scope=payer) END,
-    CASE WHEN reporting THEN coalesce((SELECT jsonb_object_agg(plan,CASE WHEN uncertain THEN NULL ELSE sales END) FROM totals),'{}') END,
+    CASE WHEN reporting THEN coalesce((SELECT jsonb_object_agg(plan,CASE WHEN uncertain THEN NULL ELSE jsonb_build_object('gross',gross,'posted',posted) END) FROM totals),'{}') END,
     CASE WHEN payments THEN coalesce((SELECT jsonb_agg(jsonb_build_object(
       'order',id,'plan',plan,'kind',kind,'state',state,'disputed',disputed,'at',coalesce(captured,authorized),
-      'total',total,'claim',claim->>'state','amount',claim->'amount') ORDER BY sequence DESC)
+      'total',total,'unmatched',reversed AND claim IS NULL,'claim',claim->>'state','amount',claim->'amount') ORDER BY sequence DESC)
      FROM history),'[]') END
     INTO entries,revenue,orders;
    RETURN jsonb_build_object('scope',payer,'active',account_active,'entries',entries,'sales',revenue,'orders',orders);
