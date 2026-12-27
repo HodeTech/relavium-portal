@@ -70,7 +70,8 @@ async function application(route, apiStore, senderStore) {
         managed: true,
         copies: false,
         schedule: false,
-        validitySeconds: 300,
+        // Identity must work without a default lifetime. Portal always sends its own deadline.
+        ...(family === "identity" ? {} : { validitySeconds: 300 }),
         classifications: Object.values(route.classifications),
         defaultProfile: "alternate",
         senders: [

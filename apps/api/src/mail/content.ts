@@ -8,7 +8,7 @@ import { mailRoute, type Purpose, purposes, type Route } from "./config.ts";
 
 export type { Family } from "./config.ts";
 export const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
-const address = mailbox.refine((s) => s.indexOf("@") <= 64);
+export const recipientAddress = mailbox.refine((s) => s.indexOf("@") <= 64);
 function render(
   route: Route,
   purpose: Purpose,
@@ -24,7 +24,7 @@ function render(
   const { sender, classifications } = parsed.data;
   return JSON.stringify({
     sender: { profile: sender.profile, address: sender.address },
-    to: [{ address: address.parse(to) }],
+    to: [{ address: recipientAddress.parse(to) }],
     content: { locale: language.parse(locale), subject, text },
     expiresAt: stamp(deadline),
     classification: classifications[purpose],
@@ -108,7 +108,7 @@ export function codeText(m: Extract<LocalMail, { code: string }>, deadline: numb
 }
 
 export const destination = z.object({
-  email: address,
+  email: recipientAddress,
   language: language.optional(),
   label: review.shape.label.optional(),
   device: z.uuid().optional(),

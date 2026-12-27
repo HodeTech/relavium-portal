@@ -2,7 +2,7 @@
 
 **2026-12-27 · Portal engineering · Individual pilot · Synthetic development**
 
-This is the Portal copy of the [producer form](https://github.com/HodeTech/HodeConnect/blob/3d318314961e6823193362546b8082c391443c13/docs/integrations/template.md). Read it with the [consumer profile](../reference/hodeconnect.md) and [Mail 1–5 checks](verification.md#hodeconnect-acceptance). No real environment was configured.
+This is the Portal copy of the [producer form](https://github.com/HodeTech/HodeConnect/blob/5380b20ad756aad5bf9e99445b99a0d989e9ae8f/docs/integrations/template.md). Read it with the [consumer profile](../reference/hodeconnect.md) and [Mail 1–5 checks](verification.md#hodeconnect-acceptance). No real environment was configured.
 
 ## Identity and ownership
 
@@ -17,7 +17,7 @@ This is the Portal copy of the [producer form](https://github.com/HodeTech/HodeC
 
 ## M4f delivery matrix
 
-**Candidate** HodeConnect `3d318314961e6823193362546b8082c391443c13`, REST v2. Verify the SHA-256 of the producer Git tar archive `0f118f6f382d2460241e241d1b288afbc5eaf1a36381fbec14faba083b251736` and extracted `contracts/v2.openapi.json` `12be93e7d30f95e460d43f186c764a755900e35f1edeb3140cd13913e61318eb`. Run against a local clean sibling only. Compare contract and implementation and repeat the pair on any merge SHA.
+**Candidate** HodeConnect PR 7 · `5380b20ad756aad5bf9e99445b99a0d989e9ae8f`, REST v2. Verify SHA-256 of the full `git archive --format=tar` output `953bb94951d4bc85a601f2b65a060d4365c559ed2d65f7eddae9a57601530174` and `contracts/v2.openapi.json` bytes `910e986c465db221a78cb42680043b0cac8d5ab6aaabe4d472336a6b06013488`. Use clean physical siblings at the selected commits. For a new merge commit independently verify both digests and repeat the paired run. Never update expected values from test output.
 
 All scopes start with `hodetech/relavium/` and end with the environment. **Four grants** means a distinct bearer per `messages.write`, `messages.read`, `messages.cancel` and `events.read` under the application mTLS identity. Only synthetic addresses are listed. **Platform setup** means approved exact scope, assigned sender address and class, direct content, advertised key/version pairs, policy and independent quota revision, retention, per-grant credential and certificate bindings with expiry. No real address is assigned.
 
@@ -71,6 +71,10 @@ The table and common controls below together apply to **each** workflow. The pre
 ## Verification
 
 ### M4f local qualification
+
+Previous qualification only. The candidate for the following results was pinned as follows.
+
+**Candidate** HodeConnect `3d318314961e6823193362546b8082c391443c13`, REST v2. Verify the SHA-256 of the producer Git tar archive `0f118f6f382d2460241e241d1b288afbc5eaf1a36381fbec14faba083b251736` and extracted `contracts/v2.openapi.json` `12be93e7d30f95e460d43f186c764a755900e35f1edeb3140cd13913e61318eb`. Run against a local clean sibling only. Compare contract and implementation and repeat the pair on any merge SHA.
 
 | Revision and environment | Observation | Verdict |
 | --- | --- | --- |

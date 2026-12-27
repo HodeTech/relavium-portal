@@ -29,6 +29,8 @@ function configurationChecks() {
     { sender: routes.device.sender },
     { sender: { ...route.sender, class: "notification" } },
     { sender: { ...route.sender, address: undefined } },
+    { sender: { ...route.sender, address: "mail@bad-.invalid" } },
+    { sender: { ...route.sender, address: `mail@${"a".repeat(64)}.invalid` } },
     { policyRevision: 0 },
     { classifications: routes.billing.classifications },
     { classifications: { recovery: { key: "sign-in", version: "1" } } },
@@ -157,6 +159,7 @@ async function discoveryChecks() {
   for (const change of [
     { senders: [other] },
     { senders: [selected, selected] },
+    { senders: [selected, { ...selected, address: selected.address.toLowerCase() }] },
     { senders: [{ ...selected, address: selected.address.toLowerCase() }] },
     { senders: [{ ...selected, class: "notification" }] },
     { ...catalog, defaultProfile: undefined },
@@ -175,6 +178,12 @@ async function discoveryChecks() {
   }
   for (const change of [
     { apiVersion: 1 },
+    { senders: [selected, { ...other, address: "other..name@example.invalid" }] },
+    { senders: [{ ...selected, name: "Alerts\u2028team" }] },
+    { senders: [{ ...selected, transport: "accounts" }] },
+    { defaultAddress: "mail@bad-.invalid" },
+    { quota: { mode: "off", revision: 2, extra: true } },
+    { extra: true },
     { rights: [writer, "messages.read"] },
     { classifications: [{ key: "sign-in", version: 4 }] },
     { oneClickOrigins: ["https://opt.example.invalid/path"] },
@@ -236,6 +245,43 @@ async function sealedChecks() {
   const expired = sink("identity", () => deadline);
   await assert.rejects(expired.client.submit(key, body, expected), invalid);
   assert.equal(expired.fixture.requests.size, 0);
+}
+
+async function directChecks() {
+  const { client, fixture } = sink("identity", () => now);
+  const body = JSON.parse(codeText(code, deadline, routes.identity));
+  const validate = (change: object) =>
+    client.validate(JSON.stringify({ ...body, ...change }), expected);
+  const long = `${"a".repeat(65)}@example.invalid`;
+  assert.throws(() => codeText({ ...code, to: long }, deadline, routes.identity));
+  await assert.rejects(validate({ to: [{ address: long }] }), invalid);
+  for (const mark of [
+    "\r",
+    "\n",
+    "\t",
+    "\u0085",
+    "\u061c",
+    "\u200b",
+    "\u2028",
+    "\u2069",
+    "\ufeff",
+    "\ud800",
+  ]) {
+    await assert.rejects(
+      validate({ content: { ...body.content, subject: `Mail${mark}subject` } }),
+      invalid,
+    );
+  }
+  await assert.rejects(validate({ content: { ...body.content, locale: "en_US" } }), invalid);
+  await assert.rejects(validate({ expiresAt: undefined }), invalid);
+  await assert.rejects(validate({ expiresAt: stamp(deadline + 1000) }), { kind: "conflict" });
+  const beyond = now + 90 * 86400000 + 1000;
+  await assert.rejects(
+    client.validate(codeText(code, beyond, routes.identity), { ...expected, deadline: beyond }),
+    invalid,
+  );
+  assert.deepEqual(fixture.history, ["capabilities"]);
+  await validate({ to: [{ address: `${"a".repeat(64)}@example.invalid` }] });
 }
 
 async function evidenceChecks() {
@@ -381,6 +427,7 @@ export async function restChecks() {
   configurationChecks();
   copyChecks();
   await discoveryChecks();
+  await directChecks();
   await sealedChecks();
   await evidenceChecks();
   await refusalChecks();

@@ -21,6 +21,17 @@ export const purposes = {
 const purpose = z.enum(Object.keys(purposes) as (keyof typeof purposes)[]);
 export type Purpose = z.infer<typeof purpose>;
 export const slug = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+export const senderAddress = z
+  .email()
+  .max(254)
+  .refine((value) => {
+    const [local, domain] = value.split("@");
+    return (
+      local &&
+      local.length <= 64 &&
+      domain?.split(".").every((label) => label.length <= 63 && !label.endsWith("-"))
+    );
+  });
 export const classification = z
   .strictObject({
     key: slug,
@@ -40,10 +51,7 @@ export const mailRoute = z
     sender: z
       .strictObject({
         profile: slug,
-        address: z
-          .email()
-          .max(254)
-          .refine((s) => s.indexOf("@") <= 64),
+        address: senderAddress,
         class: z.enum(["identity", "notification", "transactional"]),
       })
       .readonly(),

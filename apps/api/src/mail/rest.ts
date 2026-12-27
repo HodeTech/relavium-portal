@@ -1,7 +1,7 @@
-import { language, mailbox } from "@portal/contracts";
+import { language } from "@portal/contracts";
 import { z } from "zod";
-import { classification, mailRoute, purposes, type Route, slug } from "./config.ts";
-import { stamp } from "./content.ts";
+import { classification, mailRoute, purposes, type Route, senderAddress, slug } from "./config.ts";
+import { recipientAddress, stamp } from "./content.ts";
 
 const rights = ["messages.write", "messages.read", "messages.cancel", "events.read"] as const;
 export type Right = (typeof rights)[number];
@@ -9,15 +9,20 @@ const time = z.iso.datetime({ precision: 0 });
 const messageId = z.string().regex(/^msg_[\w-]{16,64}$/);
 const sub = z.string().regex(/^sub_[\w-]{24}$/);
 const cursor = z.string().regex(/^[\w-]{16,512}$/);
+const horizonSeconds = 90 * 86400;
+const header = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      value.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}\u200b\u2028\u2029\ufeff]/u.test(value),
+  );
 const direct = z.strictObject({
-  sender: z.strictObject({ profile: slug, address: z.email() }),
-  to: z.tuple([z.strictObject({ address: mailbox })]),
+  sender: z.strictObject({ profile: slug, address: senderAddress }),
+  to: z.tuple([z.strictObject({ address: recipientAddress })]),
   content: z.strictObject({
     locale: language,
-    subject: z
-      .string()
-      .min(1)
-      .regex(/^[^\r\n]+$/),
+    subject: header,
     text: z.string().min(1),
   }),
   expiresAt: time,
@@ -100,7 +105,7 @@ const page = z.strictObject({
     )
     .max(50),
 });
-const capabilities = z.object({
+const capabilities = z.strictObject({
   apiVersion: z.literal(2),
   scope: z.string(),
   rights: z.tuple([z.enum(rights)]),
@@ -112,17 +117,17 @@ const capabilities = z.object({
   schedule: z.boolean(),
   assets: z.boolean(),
   senders: z.array(
-    z.object({
+    z.strictObject({
       profile: slug,
-      address: z.string().regex(/^[^\s@]+@[^\s@]+$/),
+      address: senderAddress,
       class: z.enum(["identity", "notification", "transactional"]),
       replyProfiles: z.array(slug),
-      name: z.string().optional(),
+      name: header.optional(),
     }),
   ),
   defaultProfile: slug.optional(),
-  defaultAddress: z.string().optional(),
-  validitySeconds: z.int().min(1).max(7776000).optional(),
+  defaultAddress: senderAddress.optional(),
+  validitySeconds: z.int().min(1).max(horizonSeconds).optional(),
   classifications: z.array(classification).min(1).max(256).optional(),
   oneClickOrigins: z
     .array(
@@ -136,7 +141,10 @@ const capabilities = z.object({
     .min(1)
     .max(16)
     .optional(),
-  quota: z.object({ revision: z.int().nonnegative(), mode: z.enum(["off", "warn", "enforce"]) }),
+  quota: z.strictObject({
+    revision: z.int().nonnegative(),
+    mode: z.enum(["off", "warn", "enforce"]),
+  }),
 });
 export type Message = z.infer<typeof message>;
 export type Delivery = z.infer<typeof delivery>;
@@ -248,6 +256,9 @@ function prepareHeaders(peer: Peer, scope: string, now: number, body?: string, k
 
 function verifyCatalog(c: z.infer<typeof capabilities>, route: Route) {
   const { sender } = route;
+  // The producer deduplicates by profile and folded address, then selects an exact pair.
+  const pairs = new Set(c.senders.map((s) => `${s.profile}:${s.address.toLowerCase()}`));
+  if (pairs.size !== c.senders.length) throw new MailFault("configuration");
   const matches = c.senders.filter(
     (s) => s.profile === sender.profile && s.address === sender.address,
   );
@@ -279,7 +290,8 @@ function verifyBody(raw: string, expected: Expected, route: Route, grant: Grant,
   const result = direct.safeParse(data);
   if (!result.success) throw new MailFault("invalid");
   const { sender, content, expiresAt, classification: pair } = result.data;
-  if (Date.parse(expiresAt) <= now + timeout) throw new MailFault("invalid");
+  const end = Date.parse(expiresAt);
+  if (end <= now + timeout || end > now + 1000 * horizonSeconds) throw new MailFault("invalid");
   if (
     sender.profile !== route.sender.profile ||
     sender.address !== route.sender.address ||

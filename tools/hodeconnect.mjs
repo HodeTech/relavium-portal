@@ -16,9 +16,9 @@ assert.ok(
 const root = fileURLToPath(new URL("../../HodeConnect", import.meta.url));
 assert.equal(realpathSync(root), root);
 assert.equal(git(root, "rev-parse", "--show-toplevel").trim(), root);
-const producer = "3d318314961e6823193362546b8082c391443c13";
-const archiveDigest = "0f118f6f382d2460241e241d1b288afbc5eaf1a36381fbec14faba083b251736";
-const schemaDigest = "12be93e7d30f95e460d43f186c764a755900e35f1edeb3140cd13913e61318eb";
+const producer = "5380b20ad756aad5bf9e99445b99a0d989e9ae8f";
+const archiveDigest = "953bb94951d4bc85a601f2b65a060d4365c559ed2d65f7eddae9a57601530174";
+const schemaDigest = "910e986c465db221a78cb42680043b0cac8d5ab6aaabe4d472336a6b06013488";
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 assert.equal(git(root, "rev-parse", "HEAD").trim(), producer);
 assert.ok(!git(root, "status", "--porcelain"), "Expected a clean producer checkout");
