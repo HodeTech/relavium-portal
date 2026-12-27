@@ -53,6 +53,8 @@ The [Linux package check](https://github.com/HodeTech/relavium-portal/actions/ru
 
 `fe6db6c` separates usage and balance comparison, order finalization, staff decisions and status announcements. See [the repeated checks](hodeconnect-delivery.md#verification) and verify the current PR head separately. The migration and recovery scripts keep literal JSON paths, role names and status values in independent PostgreSQL definitions. There is no shared local constant across these constraints, indexes and functions. Avoid generating DDL or introducing a runtime dependency to hide the repetitions.
 
+At `ca8b7a8` repeat [the staff review](../../tests/returns.ts) after changing the tax rate on an active recharge. A stale decision fails. A decision on the inspected revision can proceed after rechecking current exposure and amount, even when the same transaction retires an old tax approval. The [browser](../../tools/accounts.mjs) rejects an unsupported correction, retires that decision ID and permits a new review. Preserve the same ID on an uncertain result. See [the delivery form](hodeconnect-delivery.md#verification) for the repeated checks.
+
 The [workflow](../../.agents/skills/implement-task/SKILL.md) and its [alternate entry](../../.agents/skills/portal-implement-task/SKILL.md) still separate connected evidence from local checks. The [money](../../.agents/skills/portal-review-money/SKILL.md) and [access](../../.agents/skills/portal-review-access/SKILL.md) review checks now cover a filing during handoff and a cancellation refused before a retry. Use synthetic events under P00-08. A real mail route still stops at P00-07. For future lifecycle reviews, compare the first and last eligible instants, repeat a prior close after later evidence, and test both sides of a handoff interruption. A line coverage report does not measure branch coverage, SQL permissions or delivery.
 
 ## Connected acceptance
@@ -61,7 +63,7 @@ The [workflow](../../.agents/skills/implement-task/SKILL.md) and its [alternate 
 
 ## Local checks
 
-The original second review fixes are in `134ae11`. For [PR 8](#pr-8-review) repeat the local checks at `fe6db6c`. The Redis portfolio timing below belongs to the earlier exercise. Run in the [private environment](../runbooks/development-environment.md#reproduce-locally) on a clean, stable checkout. Stop on an unexplained difference. No test approves a live order.
+The original second review fixes are in `134ae11`. For [PR 8](#pr-8-review) repeat the local checks at `ca8b7a8`. The Redis portfolio timing below belongs to the earlier exercise. Run in the [private environment](../runbooks/development-environment.md#reproduce-locally) on a clean, stable checkout. Stop on an unexplained difference. No test approves a live order.
 
 | Evidence | Local result |
 | --- | --- |
