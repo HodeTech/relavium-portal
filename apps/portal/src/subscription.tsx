@@ -1,6 +1,6 @@
 import { charge, immediate, type Subscription } from "@portal/contracts/checkout";
 import { useRef, useState } from "react";
-import { type Actions, Price } from "./checkout-ui.tsx";
+import { type Actions, type Command, localize, Price } from "./checkout-ui.tsx";
 import { itemName, Sheet, when } from "./payments.tsx";
 
 type Decision = "cancel" | "resume" | Subscription | null;
@@ -69,17 +69,17 @@ export function Choices({
   );
 }
 export function useSchedule(stamp: string) {
-  const [draft, set] = useState<{ choice: Decision; stamp: string }>();
+  const [draft, setDraft] = useState<{ choice: Decision; stamp: string }>();
   const trigger = useRef<HTMLElement | null>(null);
   return {
     decision: draft?.stamp === stamp ? draft.choice : undefined,
     select: (choice: Decision) => {
       trigger.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      set({ choice, stamp });
+      setDraft({ choice, stamp });
     },
     close: () => {
-      set(undefined);
+      setDraft(undefined);
       requestAnimationFrame(() => {
         const target = trigger.current;
         (target?.isConnected ? target : document.querySelector<HTMLElement>("main h1"))?.focus();
@@ -87,67 +87,136 @@ export function useSchedule(stamp: string) {
     },
   };
 }
-export function Schedule({
+type ScheduleProps = Actions & ReturnType<typeof useSchedule> & Readonly<{ owner: string }>;
+
+function renewalLabel(data: Actions["data"], cancelled: boolean, tr: boolean) {
+  if (data.retryUntil) return localize(tr, "Retry until", "Yenileme için son tarih");
+  if (data.termPaused)
+    return localize(tr, "Term paused for review", "İnceleme sırasında dönem duraklatıldı");
+  if (cancelled) return localize(tr, "Moves to Free", "Free planına geçiş");
+  return localize(tr, "Next renewal", "Sonraki yenileme");
+}
+
+function scheduleCommand(decision: Decision, total: number, end: number): Command {
+  const consent = "renew-usd";
+  if (typeof decision === "object")
+    return { kind: "schedule", item: decision, total, end, consent };
+  if (decision === "cancel") return { kind: decision, end };
+  return { kind: decision, total, end, consent };
+}
+
+function RenewalConfirmation({
   data,
   tr,
-  run,
   busy,
   restricted,
-  decision,
-  select,
+  run,
   close,
   owner,
   feedback,
-}: Actions & ReturnType<typeof useSchedule> & { owner: string }) {
-  const sub = data.subscription;
-  if (!sub) return null;
-  const { item, next, end, cancelled } = sub;
+  sub,
+  decision,
+}: ScheduleProps &
+  Readonly<{ sub: NonNullable<Actions["data"]["subscription"]>; decision: Decision }>) {
+  const { item, next, end } = sub;
   const target = typeof decision === "object" ? (decision ?? item) : (next ?? item);
   const total = charge(target, data.taxBps).total;
   const cancelling = decision === "cancel";
-  const pause = data.termPaused;
   async function confirm() {
-    if (decision === undefined) return;
-    const consent = "renew-usd" as const;
-    const command =
-      typeof decision === "object"
-        ? { kind: "schedule" as const, item: decision, total, end, consent }
-        : decision === "cancel"
-          ? { kind: decision, end }
-          : { kind: decision, total, end, consent };
-    if (await run(command)) close();
+    if (await run(scheduleCommand(decision, total, end))) close();
   }
+  return (
+    <Sheet
+      close={close}
+      title={
+        cancelling
+          ? localize(tr, "Cancel renewal", "Yenileme iptali")
+          : localize(tr, "Review renewal", "Yenilemeyi incele")
+      }
+      busy={busy}
+      tr={tr}
+    >
+      <p>
+        {owner} · {itemName(item, tr)}
+      </p>
+      {cancelling ? (
+        <p>
+          {data.retryUntil
+            ? localize(
+                tr,
+                "Stops further retries. A submitted charge may still complete.",
+                "Yeni denemeler durur. Gönderilen ödemeler sonuçlanabilir.",
+              )
+            : localize(
+                tr,
+                "You move to Free at term end. Reminders stop now and auto-recharge stops at expiry. Funds stay available.",
+                "Ücretli dönem bitince Free planına geçersiniz. Hatırlatmalar şimdi, otomatik yükleme dönem sonunda durur. Bakiyeniz korunur.",
+              )}
+        </p>
+      ) : (
+        <>
+          <p>
+            {localize(
+              tr,
+              "No immediate charge. At term end your default method will be charged for",
+              "Şimdi ödeme yok. Dönem sonunda varsayılan yönteminizle yenilenecek plan",
+            )}
+          </p>
+          <strong>{itemName(target, tr)}</strong>
+          <Price tr={tr} data={data} value={total} />
+          {next && (
+            <small>
+              {localize(
+                tr,
+                "Replaces the existing renewal instruction.",
+                "Mevcut yenileme talimatının yerini alır.",
+              )}
+            </small>
+          )}
+        </>
+      )}
+      {!data.termPaused && <p>{when(end, tr)}</p>}
+      {feedback && <p role="alert">{feedback}</p>}
+      <button
+        className="primary"
+        type="button"
+        disabled={busy || (!cancelling && restricted)}
+        onClick={() => void confirm()}
+      >
+        {cancelling
+          ? localize(tr, "Confirm cancellation", "İptali onayla")
+          : localize(tr, "Confirm renewal", "Yenilemeyi onayla")}
+      </button>
+    </Sheet>
+  );
+}
+
+export function Schedule(props: ScheduleProps) {
+  const { data, tr, busy, restricted, decision, select } = props;
+  const sub = data.subscription;
+  if (!sub) return null;
+  const { item, next, end, cancelled } = sub;
+  const pause = data.termPaused;
   return (
     <section className="panel stack">
       <h2>{itemName(item, tr)}</h2>
       {data.retryUntil && (
         <p>
-          {tr
-            ? "Free sınırları geçerli. Otomatik yükleme duraklatıldı."
-            : "Free limits apply. Auto-recharge is paused."}
+          {localize(
+            tr,
+            "Free limits apply. Auto-recharge is paused.",
+            "Free sınırları geçerli. Otomatik yükleme duraklatıldı.",
+          )}
           {data.backup &&
-            (tr
-              ? " Ret sonrası yedek yöntem kullanılabilir."
-              : " Your backup may be used after a decline.")}
+            localize(
+              tr,
+              " Your backup may be used after a decline.",
+              " Ret sonrası yedek yöntem kullanılabilir.",
+            )}
         </p>
       )}
       <p>
-        {data.retryUntil
-          ? tr
-            ? "Yenileme için son tarih"
-            : "Retry until"
-          : pause
-            ? tr
-              ? "İnceleme sırasında dönem duraklatıldı"
-              : "Term paused for review"
-            : cancelled
-              ? tr
-                ? "Free planına geçiş"
-                : "Moves to Free"
-              : tr
-                ? "Sonraki yenileme"
-                : "Next renewal"}{" "}
-        {!pause && when(data.retryUntil ?? end, tr)}
+        {renewalLabel(data, cancelled, tr)} {!pause && when(data.retryUntil ?? end, tr)}
       </p>
       {!cancelled && (
         <div className="row between">
@@ -158,12 +227,16 @@ export function Schedule({
       {!sub.active && !cancelled && (
         <p role="alert">
           {data.retryUntil
-            ? tr
-              ? "Yenileme izni sona erdi. Yeni bir plan almadan önce yenilemeyi kapatın."
-              : "Renewal authorization ended. Cancel recovery before making a new purchase."
-            : tr
-              ? "Yenileme için ödeme ayarlarını kontrol edip tutarı tekrar onaylayın."
-              : "Check billing and confirm the renewal amount again."}
+            ? localize(
+                tr,
+                "Renewal authorization ended. Cancel recovery before making a new purchase.",
+                "Yenileme izni sona erdi. Yeni bir plan almadan önce yenilemeyi kapatın.",
+              )
+            : localize(
+                tr,
+                "Check billing and confirm the renewal amount again.",
+                "Yenileme için ödeme ayarlarını kontrol edip tutarı tekrar onaylayın.",
+              )}
         </p>
       )}
       <div className="row">
@@ -173,12 +246,12 @@ export function Schedule({
             disabled={busy || restricted || pause}
             onClick={() => select("resume")}
           >
-            {tr ? "İptali geri al" : "Resume renewal"}
+            {localize(tr, "Resume renewal", "İptali geri al")}
           </button>
         ) : (
           <>
             <button type="button" disabled={busy} onClick={() => select("cancel")}>
-              {tr ? "Yenilemeyi kapat" : "Cancel renewal"}
+              {localize(tr, "Cancel renewal", "Yenilemeyi kapat")}
             </button>
             {!data.retryUntil && (next || !sub.active) && (
               <button
@@ -186,78 +259,13 @@ export function Schedule({
                 disabled={busy || restricted || pause}
                 onClick={() => select(null)}
               >
-                {tr ? "Mevcut planı yenile" : "Renew current plan"}
+                {localize(tr, "Renew current plan", "Mevcut planı yenile")}
               </button>
             )}
           </>
         )}
       </div>
-      {decision !== undefined && (
-        <Sheet
-          close={close}
-          title={
-            cancelling
-              ? tr
-                ? "Yenileme iptali"
-                : "Cancel renewal"
-              : tr
-                ? "Yenilemeyi incele"
-                : "Review renewal"
-          }
-          busy={busy}
-          tr={tr}
-        >
-          <p>
-            {owner} · {itemName(item, tr)}
-          </p>
-          {cancelling && data.retryUntil ? (
-            <p>
-              {tr
-                ? "Yeni denemeler durur. Gönderilen ödemeler sonuçlanabilir."
-                : "Stops further retries. A submitted charge may still complete."}
-            </p>
-          ) : cancelling ? (
-            <p>
-              {tr
-                ? "Ücretli dönem bitince Free planına geçersiniz. Hatırlatmalar şimdi, otomatik yükleme dönem sonunda durur. Bakiyeniz korunur."
-                : "You move to Free at term end. Reminders stop now and auto-recharge stops at expiry. Funds stay available."}
-            </p>
-          ) : (
-            <>
-              <p>
-                {tr
-                  ? "Şimdi ödeme yok. Dönem sonunda varsayılan yönteminizle yenilenecek plan"
-                  : "No immediate charge. At term end your default method will be charged for"}
-              </p>
-              <strong>{itemName(target, tr)}</strong>
-              <Price tr={tr} data={data} value={total} />
-              {next && (
-                <small>
-                  {tr
-                    ? "Mevcut yenileme talimatının yerini alır."
-                    : "Replaces the existing renewal instruction."}
-                </small>
-              )}
-            </>
-          )}
-          {!pause && <p>{when(end, tr)}</p>}
-          {feedback && <p role="alert">{feedback}</p>}
-          <button
-            className="primary"
-            type="button"
-            disabled={busy || (!cancelling && restricted)}
-            onClick={() => void confirm()}
-          >
-            {cancelling
-              ? tr
-                ? "İptali onayla"
-                : "Confirm cancellation"
-              : tr
-                ? "Yenilemeyi onayla"
-                : "Confirm renewal"}
-          </button>
-        </Sheet>
-      )}
+      {decision !== undefined && <RenewalConfirmation {...props} sub={sub} decision={decision} />}
     </section>
   );
 }

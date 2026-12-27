@@ -34,7 +34,7 @@ export function remaining(book: Book, at: number, value: number, months: 1 | 12)
 function paid(ctx: Context) {
   const { contract } = ctx.s,
     t = current(ctx.history.book);
-  requireThat(!ctx.merchant && contract && t.id === contract.term && valid(t, ctx.now), "term");
+  requireThat(!ctx.merchant && t.id === contract?.term && valid(t, ctx.now), "term");
   return { contract, end: anniversary(t.anchor, t.months) + t.paused };
 }
 export function upgrade(ctx: Context, item: Subscription): Quote {
@@ -129,7 +129,7 @@ export function scheduleChange(
     return;
   }
   requireThat(
-    !ctx.merchant && c && c.term === t.id && op.end === anniversary(t.anchor, t.months) + t.paused,
+    !ctx.merchant && c?.term === t.id && op.end === anniversary(t.anchor, t.months) + t.paused,
   );
   if (op.kind === "cancel") {
     requireThat(s.cancelled !== t.id && (book.paused || valid(t, now)));
@@ -144,8 +144,7 @@ export function scheduleChange(
     s.cancelled = null;
   } else {
     requireThat(
-      s.cancelled !== t.id &&
-        (!op.item || op.item.plan !== c.item.plan || op.item.months !== c.item.months),
+      s.cancelled !== t.id && (op.item?.plan !== c.item.plan || op.item.months !== c.item.months),
     );
     c.next = op.item;
   }

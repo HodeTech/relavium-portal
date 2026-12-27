@@ -102,10 +102,8 @@ function rebuildTerm({ history: { book }, s, now }: Context) {
       s.paidTerm = { id: t.id, end };
   }
 }
-async function maintain(ctx: Context) {
-  const { s, now, member, history } = ctx;
+function refundedRecharges(history: Context["history"]) {
   const { book } = history;
-  rebuildTerm(ctx);
   const refunded = new Set<string>();
   for (const e of history.prior.values())
     if (
@@ -114,7 +112,24 @@ async function maintain(ctx: Context) {
       book.lots.get(e.input.lot)?.refunded
     )
       refunded.add(e.input.lot);
-  const refunds = refunded.size;
+  return refunded.size;
+}
+
+function retireConsent(ctx: Context, reset: boolean) {
+  const { s } = ctx;
+  const expiredMandate = s.mandate && (reset || s.mandate.tax !== ctx.prices.taxBps);
+  if (expiredMandate) s.mandate = null;
+  const invalidate =
+    s.contract && s.contract.tax !== null && (reset || s.contract.tax !== ctx.prices.taxBps);
+  if (invalidate && s.contract) s.contract.tax = null;
+  return !!(expiredMandate || invalidate);
+}
+
+async function maintain(ctx: Context) {
+  const { s, now, member, history } = ctx;
+  const { book } = history;
+  rebuildTerm(ctx);
+  const refunds = refundedRecharges(history);
   const { ended } = lifecycle(book, s, now);
   const expired = ended && current(book).plan === "Free" && s.paidTerm !== null;
   const [unresolved] =
@@ -126,29 +141,24 @@ async function maintain(ctx: Context) {
   if (retire) s.paidTerm = null;
   const reset = s.epoch !== member.epoch;
   const taxChanged = !!s.recharge && s.approvedTax !== null && s.approvedTax !== ctx.prices.taxBps;
-  const expiredMandate = s.mandate && (reset || s.mandate.tax !== ctx.prices.taxBps);
-  if (expiredMandate) s.mandate = null;
-  const invalidate =
-    s.contract && s.contract.tax !== null && (reset || s.contract.tax !== ctx.prices.taxBps);
-  if (invalidate && s.contract) s.contract.tax = null;
+  const revoked = retireConsent(ctx, reset);
   const disable = reset || refunds > s.refunds || (s.recharge && ended && !unresolved);
-  if (retire || disable || taxChanged || invalidate || expiredMandate) {
-    if (retire) s.contract = null;
-    if (reset) {
-      s.epoch = member.epoch;
-      s.backup = null;
-    }
-    if (disable) {
-      s.recharge = null;
-      s.reapprove = false;
-      s.reservedCrossing = null;
-      s.armed = false;
-    }
-    if (disable || taxChanged) s.approvedTax = null;
-    s.preview = null;
-    s.refunds = refunds;
-    await save(ctx);
+  if (!retire && !disable && !taxChanged && !revoked) return;
+  if (retire) s.contract = null;
+  if (reset) {
+    s.epoch = member.epoch;
+    s.backup = null;
   }
+  if (disable) {
+    s.recharge = null;
+    s.reapprove = false;
+    s.reservedCrossing = null;
+    s.armed = false;
+  }
+  if (disable || taxChanged) s.approvedTax = null;
+  s.preview = null;
+  s.refunds = refunds;
+  await save(ctx);
 }
 export function transactions(
   account: postgres.Sql,
@@ -330,6 +340,16 @@ export async function exposure(ctx: Context) {
 export function profileEligible(ctx: Context) {
   return !!ctx.s.profile && (ctx.merchant?.accepts?.(ctx.s.profile) ?? true);
 }
+async function pendingReturn(ctx: Context) {
+  const { s } = ctx;
+  const ids = Object.keys(s.claims);
+  const filed = ids.find((id) => s.claims[id]?.state === "filed");
+  const current = s.contract?.order;
+  const subscription = current && s.claims[current]?.state === "pending" ? current : undefined;
+  const selected = filed ?? subscription ?? ids.find((id) => s.claims[id]?.state === "pending");
+  if (selected) return offer(ctx, await find(ctx, selected));
+}
+
 export async function view(
   ctx: Context,
   opts: Pick<Billing, "request" | "preview" | "document" | "receipt"> = {},
@@ -374,16 +394,7 @@ export async function view(
         ctx.now,
       );
   }
-  const active =
-    Object.keys(s.claims).find((id) => s.claims[id]?.state === "filed") ??
-    (s.contract && s.claims[s.contract.order]?.state === "pending"
-      ? s.contract.order
-      : Object.keys(s.claims).find((id) => s.claims[id]?.state === "pending"));
-  const request = active && s.claims[active];
-  const pendingCase =
-    active && request && (request.state === "filed" || request.state === "pending")
-      ? offer(ctx, await find(ctx, active))
-      : undefined;
+  const pendingCase = await pendingReturn(ctx);
   return billing.parse({
     pendingCase,
     ...(hosted ? { hosted } : {}),

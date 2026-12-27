@@ -124,6 +124,74 @@ type Props = Actions &
     error: string | undefined;
   }>;
 
+function refundOptions(v: ReturnView, data: Billing) {
+  const plan = v.item.kind === "subscription";
+  const { amount, state } = v;
+  const request = state === "available" || state === "filed";
+  const pending = state === "pending" || state === "filed" || state === "consumed";
+  const wait = request && plan && (v.waiting || !!data.inFlight || data.dispute);
+  const canFile = request && !(wait && pending) && (amount > 0 || wait);
+  return { plan, request, pending, wait, canFile };
+}
+
+function RefundConditions({
+  v,
+  tr,
+  options,
+}: Readonly<{ v: ReturnView; tr: boolean; options: ReturnType<typeof refundOptions> }>) {
+  const { amount, state } = v;
+  const { plan, request, pending, wait } = options;
+  return (
+    <>
+      {wait && (
+        <p>
+          {localize(
+            tr,
+            "Any remaining plan allowances stay available during usage and payment checks. Return here to confirm the final amount.",
+            "Kullanım ve ödeme kontrolleri sonuçlanana kadar kalan plan haklarınız kullanılabilir. Tutarı daha sonra onaylayın.",
+          )}
+        </p>
+      )}
+      {!plan && v.waiting && (pending || request) && (
+        <p>
+          {localize(
+            tr,
+            "Payment waits for the hold to clear. Any confirmed use rules out a refund.",
+            "Ayrılan tutar serbest bırakılana kadar ödeme yapılmaz. Kısmi kullanım iadeyi engeller.",
+          )}
+        </p>
+      )}
+      {state === "filed" && !wait && !amount && (
+        <p>
+          {localize(
+            tr,
+            "No refundable amount remains. Withdraw or wait for review.",
+            "Kalan iade tutarı bulunmuyor. Talebinizi geri çekebilir veya incelemeyi bekleyebilirsiniz.",
+          )}
+        </p>
+      )}
+      {plan && !wait && (request || state === "pending") && amount > 0 && (
+        <p>
+          {localize(
+            tr,
+            "Free limits apply during review. Remaining time, allowances, plan changes, renewal and auto-recharge are paused. Approval ends this subscription.",
+            "İnceleme sırasında Free sınırları geçerlidir. Kalan süre, kullanım hakları, plan değişiklikleri, yenileme ve otomatik yükleme duraklatılır. İade onaylanırsa bu abonelik sona erer.",
+          )}
+        </p>
+      )}
+      {!plan && (request || state === "pending") && (
+        <p>
+          {localize(
+            tr,
+            "This top-up is unavailable during review.",
+            "Bu yükleme inceleme boyunca kullanılamaz.",
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function Refund({
   tr,
   busy,
@@ -137,10 +205,7 @@ export function Refund({
   changed,
   error,
 }: Props) {
-  const plan = v.item.kind === "subscription";
   const { amount, order, sequence, state } = v;
-  const request = state === "available" || state === "filed";
-  const pending = state === "pending" || state === "filed" || state === "consumed";
   const stamp = [data.revision, state, amount, v.waiting, sequence].join("/");
   const [confirmation, setConfirmation] = useState<string>();
   const confirm = stamp === confirmation;
@@ -153,27 +218,29 @@ export function Refund({
     prior.current = stamp;
   }, [confirm, stamp]);
   const blocked = restricted || busy;
-  const wait = request && plan && (v.waiting || !!data.inFlight || data.dispute);
+  const options = refundOptions(v, data);
+  const { plan, pending, wait, canFile } = options;
   const title = refundStatus(state, tr);
   const label = {
-    available: tr ? "Tahmini iade" : "Estimated refund",
-    filed: tr ? "Onayınızı bekleyen tutar" : "Awaiting your confirmation",
-    pending: tr ? "İncelenen tutar" : "Amount under review",
-    approved: tr ? "Onaylanan tutar" : "Approved amount",
-    submitted: tr ? "İletilen tutar" : "Submitted amount",
-    failed: tr ? "Ödenmesi gereken tutar" : "Amount still due",
-    posted: tr ? "İade edilen tutar" : "Amount refunded",
-    withdrawn: tr ? "Geri çekilen tutar" : "Withdrawn amount",
-    denied: tr ? "Reddedilen tutar" : "Denied amount",
-    consumed: tr ? "Talep edilen tutar" : "Amount requested",
+    available: localize(tr, "Estimated refund", "Tahmini iade"),
+    filed: localize(tr, "Awaiting your confirmation", "Onayınızı bekleyen tutar"),
+    pending: localize(tr, "Amount under review", "İncelenen tutar"),
+    approved: localize(tr, "Approved amount", "Onaylanan tutar"),
+    submitted: localize(tr, "Submitted amount", "İletilen tutar"),
+    failed: localize(tr, "Amount still due", "Ödenmesi gereken tutar"),
+    posted: localize(tr, "Amount refunded", "İade edilen tutar"),
+    withdrawn: localize(tr, "Withdrawn amount", "Geri çekilen tutar"),
+    denied: localize(tr, "Denied amount", "Reddedilen tutar"),
+    consumed: localize(tr, "Amount requested", "Talep edilen tutar"),
   }[state];
   return (
     <Sheet title={title} close={close} busy={busy} tr={tr} returnId="billing-history">
       <p>
-        {owner} · {tr ? "Mevcut plan" : "Current plan"} · {planName}
+        {owner} · {localize(tr, "Current plan", "Mevcut plan")} · {planName}
       </p>
       <b>
-        {itemName(v.item, tr)} · {tr ? "Sipariş" : "Order"} · {order.slice(-6).toUpperCase()}
+        {itemName(v.item, tr)} · {localize(tr, "Order", "Sipariş")} ·{" "}
+        {order.slice(-6).toUpperCase()}
       </b>
       {amount > 0 && (
         <div className="row between">
@@ -192,43 +259,9 @@ export function Refund({
       >
         {error || (changed && title)} {resultText(state, tr, plan)}
       </p>
-      {wait && (
-        <p>
-          {tr
-            ? "Kullanım ve ödeme kontrolleri sonuçlanana kadar kalan plan haklarınız kullanılabilir. Tutarı daha sonra onaylayın."
-            : "Any remaining plan allowances stay available during usage and payment checks. Return here to confirm the final amount."}
-        </p>
-      )}
-      {!plan && v.waiting && (pending || request) && (
-        <p>
-          {tr
-            ? "Ayrılan tutar serbest bırakılana kadar ödeme yapılmaz. Kısmi kullanım iadeyi engeller."
-            : "Payment waits for the hold to clear. Any confirmed use rules out a refund."}
-        </p>
-      )}
-      {state === "filed" && !wait && !amount && (
-        <p>
-          {tr
-            ? "Kalan iade tutarı bulunmuyor. Talebinizi geri çekebilir veya incelemeyi bekleyebilirsiniz."
-            : "No refundable amount remains. Withdraw or wait for review."}
-        </p>
-      )}
-      {plan && !wait && (request || state === "pending") && amount > 0 && (
-        <p>
-          {tr
-            ? "İnceleme sırasında Free sınırları geçerlidir. Kalan süre, kullanım hakları, plan değişiklikleri, yenileme ve otomatik yükleme duraklatılır. İade onaylanırsa bu abonelik sona erer."
-            : "Free limits apply during review. Remaining time, allowances, plan changes, renewal and auto-recharge are paused. Approval ends this subscription."}
-        </p>
-      )}
-      {!plan && (request || state === "pending") && (
-        <p>
-          {tr
-            ? "Bu yükleme inceleme boyunca kullanılamaz."
-            : "This top-up is unavailable during review."}
-        </p>
-      )}
+      <RefundConditions v={v} tr={tr} options={options} />
       {plan && state === "pending" && !confirm && <Estimates v={v} tr={tr} data={data} />}
-      {request && !confirm && !(wait && pending) && (amount > 0 || wait) && (
+      {canFile && !confirm && (
         <button
           type="button"
           disabled={blocked}
@@ -244,7 +277,7 @@ export function Refund({
       {pending && (
         <>
           <button type="button" onClick={close} disabled={busy}>
-            {tr ? "İade talebimi koru" : "Keep refund request"}
+            {localize(tr, "Keep refund request", "İade talebimi koru")}
           </button>
           {confirm ? (
             <>
@@ -252,16 +285,22 @@ export function Refund({
                 <output id="withdraw-consequence">
                   {plan &&
                     state === "pending" &&
-                    (tr
-                      ? "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz."
-                      : "Your remaining paid time and allowances resume. No new payment will be made.")}{" "}
+                    localize(
+                      tr,
+                      "Your remaining paid time and allowances resume. No new payment will be made.",
+                      "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz.",
+                    )}{" "}
                   {!plan &&
-                    (tr
-                      ? "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar."
-                      : "The refund hold on unused funds will be lifted.")}{" "}
-                  {tr
-                    ? "Talep kapanır. İlk başvuru süresi uzamaz."
-                    : "This closes your request. The original deadline does not change."}
+                    localize(
+                      tr,
+                      "The refund hold on unused funds will be lifted.",
+                      "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar.",
+                    )}{" "}
+                  {localize(
+                    tr,
+                    "This closes your request. The original deadline does not change.",
+                    "Talep kapanır. İlk başvuru süresi uzamaz.",
+                  )}
                 </output>
               </p>
               <button
@@ -272,16 +311,16 @@ export function Refund({
                 onClick={() =>
                   void run(
                     { kind: "withdraw", order, amount, consent: "close-request" },
-                    tr ? "İade talebi geri çekildi." : "Refund request withdrawn.",
+                    localize(tr, "Refund request withdrawn.", "İade talebi geri çekildi."),
                   )
                 }
               >
-                {tr ? "Geri çekmeyi onayla" : "Confirm withdrawal"}
+                {localize(tr, "Confirm withdrawal", "Geri çekmeyi onayla")}
               </button>
             </>
           ) : (
             <button type="button" disabled={blocked} onClick={() => setConfirmation(stamp)}>
-              {tr ? "İade talebimi geri çek" : "Withdraw refund request"}
+              {localize(tr, "Withdraw refund request", "İade talebimi geri çek")}
             </button>
           )}
         </>

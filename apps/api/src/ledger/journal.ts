@@ -65,11 +65,12 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
   if (c.type === "renew") {
     const t = current(b);
     const end = anniversary(t.anchor, t.months) + t.paused;
+    const guarded = b.guards ? t : undefined;
     requireThat(
       t.plan !== "Free" &&
         t.id === c.term &&
         at >= end &&
-        clock(b, at, b.guards ? t : undefined) === clock(b, end, b.guards ? t : undefined),
+        clock(b, at, guarded) === clock(b, end, guarded),
       "renewal",
     );
     t.months += c.months;
@@ -80,8 +81,7 @@ function entitlement(b: Book, c: Input<"term" | "renew" | "pause" | "restore">, 
     const prior = b.lastPaid;
     requireThat(
       b.individual &&
-        prior &&
-        prior.id === c.upgradeOf &&
+        prior?.id === c.upgradeOf &&
         valid(prior, c.anchor) &&
         c.anchor <= at &&
         !c.renewalOf &&

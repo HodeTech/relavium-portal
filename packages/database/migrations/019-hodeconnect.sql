@@ -236,17 +236,20 @@ CREATE TRIGGER stop_disputed AFTER UPDATE OF disputed ON checkout.orders
  FOR EACH ROW WHEN (NEW.disputed) EXECUTE FUNCTION mail.stop_contested();
 CREATE FUNCTION mail.recheck_renewal() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
  SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+ notice_family CONSTANT text := 'billing';
+ reminder_purpose CONSTANT text := 'renewal-reminder';
 BEGIN
  IF NEW.body->>'cancelled' IS NOT NULL OR NEW.body->>'contract' IS NULL
     OR NEW.body->>'primary' IS NULL OR NEW.body->>'profile' IS NULL
     OR NEW.body->'claims'->(NEW.body#>>'{contract,order}')->>'state' IN ('filed','pending') THEN
-   UPDATE mail.job SET due=0,stop=true,sealed=NULL WHERE family='billing' AND recipient=NEW.scope
-     AND NOT done AND purpose='renewal-reminder';
+   UPDATE mail.job SET due=0,stop=true,sealed=NULL WHERE family=notice_family AND recipient=NEW.scope
+     AND NOT done AND purpose=reminder_purpose;
  ELSE
-   UPDATE mail.job SET due=0,stop=true,sealed=NULL WHERE family='billing' AND recipient=NEW.scope
-     AND NOT done AND purpose='renewal-reminder' AND NOT (NEW.body#>'{contract,reminders}' ? event);
-   UPDATE mail.job SET due=0 WHERE family='billing' AND recipient=NEW.scope AND NOT done
-     AND purpose='renewal-reminder' AND attempts>0 AND problem IS NULL;
+   UPDATE mail.job SET due=0,stop=true,sealed=NULL WHERE family=notice_family AND recipient=NEW.scope
+     AND NOT done AND purpose=reminder_purpose AND NOT (NEW.body#>'{contract,reminders}' ? event);
+   UPDATE mail.job SET due=0 WHERE family=notice_family AND recipient=NEW.scope AND NOT done
+     AND purpose=reminder_purpose AND attempts>0 AND problem IS NULL;
  END IF;
  RETURN NEW;
 END

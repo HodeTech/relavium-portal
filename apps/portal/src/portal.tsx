@@ -34,12 +34,13 @@ function selectedArea(
   link: string,
 ): Area {
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
-  const home = user?.success ? "usage" : "setup";
-  const linked =
-    user?.checkoutEnabled && (link === "#billing" || /^#(?:receipt|refund)=/.test(link));
-  const landing =
-    user?.checkoutEnabled && link === "#subscription" ? "plans" : linked ? "billing" : home;
-  return currentPage ?? (location.pathname === "/device" ? "devices" : landing);
+  if (currentPage) return currentPage;
+  if (location.pathname === "/device") return "devices";
+  if (user?.checkoutEnabled) {
+    if (link === "#subscription") return "plans";
+    if (link === "#billing" || /^#(?:receipt|refund)=/.test(link)) return "billing";
+  }
+  return user?.success ? "usage" : "setup";
 }
 function displayChoice(code?: string) {
   if (code === undefined) return "keep";

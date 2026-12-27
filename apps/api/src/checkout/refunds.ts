@@ -18,7 +18,7 @@ export function offer(ctx: Context, r: Order): ReturnView | undefined {
     s,
     now,
   } = ctx;
-  const { id, item, taxBps, total } = r.quote;
+  const { id, item, total } = r.quote;
   const prior = s.claims[id];
   if (ctx.merchant || r.state !== "paid" || !r.captured) return;
   const deadline = r.captured + 7 * day;
@@ -36,26 +36,40 @@ export function offer(ctx: Context, r: Order): ReturnView | undefined {
   }
   if (!prior && (now >= deadline || r.disputed)) return;
   const state = prior ? "filed" : "available";
-  if (item.kind === "subscription") {
-    const t = current(book),
-      c = s.contract;
-    // A continuous renewal keeps the original service history while the
-    // filing and settlement refer to the new payment.
-    const serviceTerm = prior?.term ?? (c?.order === id ? c.term : undefined);
-    const waiting = Array.from(book.attempts.values()).some(
-      (a) => open(a) && a.term === serviceTerm && !a.parts.length,
-    );
-    if (!c?.eligible || c.order !== id || t.id !== c.term || !valid(t, now))
-      return prior ? { ...info, state, waiting, amount: 0, filed: prior.filed } : undefined;
-    const amount = waiting
-      ? 0
-      : transfer(remaining(book, now, c.value, c.item.months), 0, taxBps).refund;
-    if (!waiting && !amount && !prior) return;
-    return { ...info, state, waiting, amount, filed: prior?.filed };
-  }
+  if (item.kind === "subscription") return subscriptionOffer(ctx, r, info, prior);
   const l = book.lots.get(`paid-${id}`);
   if (!l || l.claim || l.spent || l.refunded) return;
   return { ...info, state, amount: total, waiting: held(book, l.id) > 0 };
+}
+
+function subscriptionOffer(
+  ctx: Context,
+  r: Order,
+  info: Pick<ReturnView, "order" | "item" | "deadline" | "sequence">,
+  prior: Claim | undefined,
+): ReturnView | undefined {
+  const {
+    history: { book },
+    s,
+    now,
+  } = ctx;
+  const { id, taxBps } = r.quote;
+  const state = prior ? "filed" : "available";
+  const t = current(book),
+    c = s.contract;
+  // A continuous renewal keeps the original service history while the
+  // filing and settlement refer to the new payment.
+  const serviceTerm = prior?.term ?? (c?.order === id ? c.term : undefined);
+  const waiting = Array.from(book.attempts.values()).some(
+    (a) => open(a) && a.term === serviceTerm && !a.parts.length,
+  );
+  if (!c?.eligible || c.order !== id || t.id !== c.term || !valid(t, now))
+    return prior ? { ...info, state, waiting, amount: 0, filed: prior.filed } : undefined;
+  const amount = waiting
+    ? 0
+    : transfer(remaining(book, now, c.value, c.item.months), 0, taxBps).refund;
+  if (!waiting && !amount && !prior) return;
+  return { ...info, state, waiting, amount, filed: prior?.filed };
 }
 
 async function post(ctx: Context, key: string, input: unknown) {
@@ -105,6 +119,45 @@ export async function file(ctx: Context, op: FileCommand, r: Order, blocked: boo
   s.preview = null;
 }
 
+async function closeSubscription(ctx: Context, id: string, approve: boolean) {
+  const {
+    s,
+    history: { book },
+  } = ctx;
+  const term = book.paused?.term.id;
+  requireThat(term && s.contract?.order === id && term === s.contract.term);
+  await post(ctx, `close-${id}`, {
+    type: "restore",
+    term,
+    ...(approve ? { retire: true } : {}),
+  });
+  if (approve) {
+    s.contract = null;
+    s.paidTerm = null;
+    s.cancelled = null;
+    s.recharge = null;
+    s.armed = false;
+    s.approvedTax = null;
+    s.reapprove = false;
+    s.reservedCrossing = null;
+  }
+}
+
+async function closePurchase(ctx: Context, id: string, approve: boolean) {
+  const { book } = ctx.history;
+  const lot = `paid-${id}`,
+    l = book.lots.get(lot);
+  requireThat(l && !l.refunded && (!approve || (!l.spent && !held(book, lot))), "pending");
+  if (!l.spent)
+    await post(ctx, `close-${id}`, {
+      type: "refund",
+      lot,
+      claim: `case-${id}`,
+      reference: `return-${id}`,
+      ...(approve ? {} : { release: true }),
+    });
+}
+
 export async function finish(
   ctx: Context,
   r: Order,
@@ -119,37 +172,8 @@ export async function finish(
   const c = s.claims[id];
   requireThat(c && (c.state === "pending" || (!approve && c.state === "filed")));
   if (c.state === "pending") {
-    if (item.kind === "subscription") {
-      const term = book.paused?.term.id;
-      requireThat(term && s.contract?.order === id && term === s.contract.term);
-      await post(ctx, `close-${id}`, {
-        type: "restore",
-        term,
-        ...(approve ? { retire: true } : {}),
-      });
-      if (approve) {
-        s.contract = null;
-        s.paidTerm = null;
-        s.cancelled = null;
-        s.recharge = null;
-        s.armed = false;
-        s.approvedTax = null;
-        s.reapprove = false;
-        s.reservedCrossing = null;
-      }
-    } else {
-      const lot = `paid-${id}`,
-        l = book.lots.get(lot);
-      requireThat(l && !l.refunded && (!approve || (!l.spent && !held(book, lot))), "pending");
-      if (!l.spent)
-        await post(ctx, `close-${id}`, {
-          type: "refund",
-          lot,
-          claim: `case-${id}`,
-          reference: `return-${id}`,
-          ...(approve ? {} : { release: true }),
-        });
-    }
+    if (item.kind === "subscription") await closeSubscription(ctx, id, approve);
+    else await closePurchase(ctx, id, approve);
   }
   // Crossings while paid automation was suspended are not collection authority.
   if (item.kind !== "subscription" || (s.contract?.order === id && !approve))

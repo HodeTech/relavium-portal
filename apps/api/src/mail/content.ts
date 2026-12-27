@@ -76,12 +76,15 @@ export async function queueCode(db: DB, m: LocalMail, protection?: Pick<Vault, "
 export function codeText(m: Extract<LocalMail, { code: string }>, deadline: number) {
   const recovery = m.purpose === "recovery";
   const tr = m.language === "tr";
-  const label = recovery ? (tr ? "hesap kurtarma" : "account recovery") : tr ? "giriş" : "sign-in";
+  const labels = recovery
+    ? { en: "account recovery", tr: "hesap kurtarma" }
+    : { en: "sign-in", tr: "giriş" };
+  const label = labels[m.language];
   const subject = tr ? `Relavium Access ${label} kodu` : `Relavium Access ${label} code`;
   const warning = recovery
-    ? tr
-      ? " Kurtarma, diğer oturumları kapatır."
-      : " Recovery closes other sessions."
+    ? { en: " Recovery closes other sessions.", tr: " Kurtarma, diğer oturumları kapatır." }[
+        m.language
+      ]
     : "";
   const text = tr
     ? `${subject}: ${m.code}. ${m.validMinutes} dakika geçerlidir.${warning} Bu kod CLI cihazınızı bağlamaz. Kimseyle paylaşmayın.`
@@ -102,13 +105,10 @@ export function deviceText(
   deadline: number,
 ) {
   const tr = locale === "tr";
-  const subject = connected
-    ? tr
-      ? "CLI cihazı bağlandı"
-      : "CLI device connected"
-    : tr
-      ? "CLI bağlantısı kesildi"
-      : "CLI device disconnected";
+  const subjects = connected
+    ? { en: "CLI device connected", tr: "CLI cihazı bağlandı" }
+    : { en: "CLI device disconnected", tr: "CLI bağlantısı kesildi" };
+  const subject = subjects[locale];
   if (!to.label || !to.device) throw new Error("Device unavailable");
   return render(
     "device",

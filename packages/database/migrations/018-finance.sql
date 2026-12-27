@@ -45,17 +45,17 @@ BEGIN
  CREATE FUNCTION metering.record_decision(target uuid, sid text, item jsonb, stamp bigint, answer jsonb)
  RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  DECLARE person text:=item->>'actor'; op uuid:=(item->>'decisionId')::uuid;
-   task text:=item#>>'{task,kind}'; permission text;
+   task text:=item#>>'{task,kind}';
+   account_review CONSTANT boolean := task IN ('inspect','dismiss');
+   permission CONSTANT text := CASE WHEN account_review THEN 'refund' ELSE task END;
  BEGIN
-   permission:=CASE WHEN task IN ('inspect','dismiss') THEN 'refund' ELSE task END;
    IF item->>'action' IS DISTINCT FROM 'finance'
       OR item ? 'staffSession' OR coalesce(item->>'why','') NOT IN ('case-review','access-review','training')
-      OR NOT (CASE task
-        WHEN 'inspect' THEN pilot.authorized(target,'p_account')
-        WHEN 'dismiss' THEN pilot.authorized(target,'p_account')
-        WHEN 'refund' THEN checkout.bound(target)
-        WHEN 'correction' THEN pilot.authorized(target,'p_correct')
-        WHEN 'goodwill' THEN pilot.authorized(target,'p_worker')
+      OR NOT (CASE
+        WHEN account_review THEN pilot.authorized(target,'p_account')
+        WHEN task='refund' THEN checkout.bound(target)
+        WHEN task='correction' THEN pilot.authorized(target,'p_correct')
+        WHEN task='goodwill' THEN pilot.authorized(target,'p_worker')
         ELSE false END)
       OR NOT EXISTS (
         SELECT FROM workforce.session s JOIN workforce.principal p ON p.id=s."userId"

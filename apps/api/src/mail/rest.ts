@@ -132,6 +132,14 @@ async function read(response: Response) {
   }
   return JSON.parse(text + decoder.decode()) as unknown;
 }
+function retryFault(response: Response) {
+  const delay = response.headers.get("retry-after");
+  if ((delay !== null || response.status === 429) && !/^[1-9]\d{0,9}$/.test(delay ?? ""))
+    return new MailFault("configuration");
+  if (Number(delay) > 86400) return new MailFault("configuration");
+  return new MailFault("retry", Number(delay) * 1000);
+}
+
 function problem(response: Response, value: unknown, id: string) {
   const { code } = z.object({ code: z.string(), requestId: z.literal(id) }).parse(value);
   const status = response.status;
@@ -143,13 +151,7 @@ function problem(response: Response, value: unknown, id: string) {
   }
   if (status === 401 || status === 403 || code === "sender_unavailable")
     return new MailFault("configuration");
-  if (status === 429 || status === 503) {
-    const delay = response.headers.get("retry-after");
-    if ((delay !== null || status === 429) && !/^[1-9]\d{0,9}$/.test(delay ?? ""))
-      return new MailFault("configuration");
-    if (Number(delay) > 86400) return new MailFault("configuration");
-    return new MailFault("retry", Number(delay) * 1000);
-  }
+  if (status === 429 || status === 503) return retryFault(response);
   return new MailFault(status >= 400 && status < 500 ? "invalid" : "unconfirmed");
 }
 
@@ -159,6 +161,25 @@ export type Peer = {
   validUntil: number;
   exchange: (request: Request) => Promise<Response>;
 };
+function prepareHeaders(peer: Peer, scope: string, now: number, body?: string, key?: string) {
+  if (
+    !/^[\w-]{43}$/.test(peer.token) ||
+    !Number.isSafeInteger(peer.validUntil) ||
+    peer.validUntil <= now + timeout
+  )
+    throw new MailFault("configuration");
+  const headers = new Headers({
+    "X-HodeConnect-Expected-Scope": scope,
+    authorization: `Bearer ${peer.token}`,
+  });
+  if (key) headers.set("Idempotency-Key", z.uuid().parse(key));
+  if (body !== undefined) {
+    if (Buffer.byteLength(body) > 32768) throw new MailFault("invalid");
+    headers.set("Content-Type", "application/json");
+  }
+  return headers;
+}
+
 export function rest(family: Family, peers: Record<Right, Peer>, clock: () => number) {
   const scope = `hodetech/relavium/portal-${family}/development`;
   const sender = profiles[family];
@@ -173,21 +194,7 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
     key?: string,
   ) {
     const peer = peers[right];
-    if (
-      !/^[\w-]{43}$/.test(peer.token) ||
-      !Number.isSafeInteger(peer.validUntil) ||
-      peer.validUntil <= clock() + timeout
-    )
-      throw new MailFault("configuration");
-    const headers = new Headers({
-      "X-HodeConnect-Expected-Scope": scope,
-      authorization: `Bearer ${peer.token}`,
-    });
-    if (key) headers.set("Idempotency-Key", z.uuid().parse(key));
-    if (body !== undefined) {
-      if (Buffer.byteLength(body) > 32768) throw new MailFault("invalid");
-      headers.set("Content-Type", "application/json");
-    }
+    const headers = prepareHeaders(peer, scope, clock(), body, key);
     const control = new AbortController();
     const limit = Promise.withResolvers<never>();
     const timer = setTimeout(() => {

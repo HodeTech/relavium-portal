@@ -945,17 +945,10 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
     </section>
   );
 }
-export function BillingControls(props: Actions & { owner: string; plan: string }) {
-  const { tr, data, busy, run, restricted } = props;
-  const [pending, setPending] = useState<{ command: ConsentCommand; message: string }>();
-  const ask: Ask = (command, message) => setPending({ command, message });
-  const confirm = async () => {
-    if (!pending || restricted || busy) return;
-    if (await run(pending.command, pending.message)) setPending(undefined);
-  };
-  const hosted = !!data.primary && data.hosted?.includes(data.primary);
+function RenewalSummary({ data, tr }: Pick<Actions, "data" | "tr">) {
   return (
     <>
+      {" "}
       {data.subscription &&
         !data.retryUntil &&
         !data.subscription.active &&
@@ -976,6 +969,22 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
           {when(data.retryUntil ?? data.renewal, tr)}
         </section>
       )}
+    </>
+  );
+}
+
+export function BillingControls(props: Actions & { owner: string; plan: string }) {
+  const { tr, data, busy, run, restricted } = props;
+  const [pending, setPending] = useState<{ command: ConsentCommand; message: string }>();
+  const ask: Ask = (command, message) => setPending({ command, message });
+  const confirm = async () => {
+    if (!pending || restricted || busy) return;
+    if (await run(pending.command, pending.message)) setPending(undefined);
+  };
+  const hosted = !!data.primary && data.hosted?.includes(data.primary);
+  return (
+    <>
+      <RenewalSummary tr={tr} data={data} />
       <Profile {...props} ask={ask} />
       <PaymentMethods {...props} ask={ask} />
       {hosted && !data.recharge ? (

@@ -42,6 +42,11 @@ export const outcome = z
   .refine((x) => (x.state === "paid") === (x.captured !== null));
 export type Outcome = z.infer<typeof outcome>;
 
+function termStart(ctx: Context, { quote }: Order, captured: number) {
+  if (quote.cycle?.kind === "renewal") return { anchor: captured, renewalOf: ctx.s.contract?.term };
+  if (quote.cycle?.kind === "change") return { anchor: captured, upgradeOf: quote.term };
+  return { anchor: ctx.now };
+}
 async function post(ctx: Context, r: Order, captured: number) {
   const { scope, db, history, actor, now } = ctx;
   const { item, principal, id } = r.quote;
@@ -51,11 +56,7 @@ async function post(ctx: Context, r: Order, captured: number) {
       ? {
           type: "term",
           term: key,
-          ...(r.quote.cycle?.kind === "renewal"
-            ? { anchor: captured, renewalOf: ctx.s.contract?.term }
-            : r.quote.cycle?.kind === "change"
-              ? { anchor: captured, upgradeOf: r.quote.term }
-              : { anchor: now }),
+          ...termStart(ctx, r, captured),
           plan: item.plan,
           months: item.months,
           calendar: "utc-clamp-fixture",
@@ -180,12 +181,13 @@ export function orderNotice(
   kind: unknown,
 ): Notice {
   const paid = state === "paid";
+  const regular = paid ? "receipt" : "renewal-failed";
   const recharge = paid ? "recharge-paid" : "recharge-failed";
   return {
     key: `${scope}/${id}`,
     recipient: scope,
     language: member.language,
-    purpose: kind === "automatic" ? recharge : paid ? "receipt" : "renewal-failed",
+    purpose: kind === "automatic" ? recharge : regular,
     link: paid
       ? `https://portal.invalid/account#receipt=${id}`
       : "https://portal.invalid/account#billing",
@@ -222,13 +224,9 @@ export function reconcile(ctx: Context, r: Order, raw: unknown) {
   const x = statement.parse(raw);
   const c = ctx.s.claims[r.quote.id];
   if (c && ["submitted", "approved", "failed", "pending", "filed"].includes(c.state)) return false;
-  const refund = c
-    ? c.state === "posted"
-      ? c.amount
-      : 0
-    : ctx.history.book.lots.get(`paid-${r.quote.id}`)?.refunded
-      ? x.gross
-      : 0;
+  let refund = 0;
+  if (c?.state === "posted") refund = c.amount;
+  else if (!c && ctx.history.book.lots.get(`paid-${r.quote.id}`)?.refunded) refund = x.gross;
   return (
     !r.disputed &&
     r.state === "paid" &&

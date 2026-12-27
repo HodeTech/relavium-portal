@@ -143,7 +143,8 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
     return await db.begin(async (tx) => {
       if (!(await owns(tx)).length) return false;
       await consume(tx, s.family, s.generation, p);
-      const phase = s.phase === "open" ? "open" : p.items.length ? "overlap" : "review";
+      const recoveryPhase = p.items.length ? "overlap" : "review";
+      const phase = s.phase === "open" ? "open" : recoveryPhase;
       await tx`update mail.stream set version=version+1,cursor_token=${p.nextCursor},phase=${phase},last_page=${now()},fault=null,failures=0,
          retry=${now() + (p.items.length ? 0 : 5000)}`;
       return true;

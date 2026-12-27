@@ -129,6 +129,28 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   return updateCheckout(ctx, c);
 }
 
+async function changePlan(
+  ctx: Context,
+  op: Extract<CheckoutAction["command"], { kind: "cancel" | "change" | "schedule" | "resume" }>,
+) {
+  const { s } = ctx;
+  const { inFlight, dispute } = await exposure(ctx);
+  requireThat(op.kind === "cancel" || (!filing(s) && !inFlight && !dispute), "pending");
+  s.preview = null;
+  if (op.kind === "change") s.preview = upgrade(ctx, op.item);
+  else scheduleChange(ctx, op);
+}
+
+function checkUpdate({ member, s }: Context, c: CheckoutAction) {
+  const op = c.command;
+  requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
+  const revoke =
+    op.kind === "cancel" ||
+    (op.kind === "recharge" && !op.rule) ||
+    (op.kind === "backup" && !op.method);
+  requireThat(!member.verify || revoke, "owner");
+}
+
 async function updateCheckout(ctx: Context, c: CheckoutAction) {
   const {
     scope,
@@ -142,12 +164,7 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
   const prior = await replay(ctx, c);
   if (prior) return prior;
   try {
-    requireThat(c.revision === member.revision && c.expected === s.revision, "stale");
-    const revoke =
-      op.kind === "cancel" ||
-      (op.kind === "recharge" && !op.rule) ||
-      (op.kind === "backup" && !op.method);
-    requireThat(!member.verify || revoke, "owner");
+    checkUpdate(ctx, c);
     if (op.kind === "file" || op.kind === "withdraw") {
       const { inFlight, dispute } = await exposure(ctx);
       await file(ctx, op, await find(ctx, op.order), !!inFlight || dispute);
@@ -157,11 +174,7 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
       op.kind === "resume" ||
       op.kind === "cancel"
     ) {
-      const { inFlight, dispute } = await exposure(ctx);
-      requireThat(op.kind === "cancel" || (!filing(s) && !inFlight && !dispute), "pending");
-      s.preview = null;
-      if (op.kind === "change") s.preview = upgrade(ctx, op.item);
-      else scheduleChange(ctx, op);
+      await changePlan(ctx, op);
     } else if (op.kind === "preview" || op.kind === "confirm") {
       const quote = await preparePurchase(ctx, op);
       if (quote) return reserve(ctx, quote, c);

@@ -64,11 +64,7 @@ function compareUsage(ctx: Context, batch: z.infer<typeof period>, flag: Queue) 
     if (open(a)) flag("gateway", "unresolved", key);
     if (!a.actual || (settled.get(key) ?? 0) < batch.start) continue;
     const row = usage.get(key);
-    if (
-      !row ||
-      row.providerMicroUSD !== a.actual.provider ||
-      row.customerTenths !== a.actual.customer
-    )
+    if (row?.providerMicroUSD !== a.actual.provider || row.customerTenths !== a.actual.customer)
       flag("gateway", "settlement", key);
     usage.delete(key);
   }
@@ -87,8 +83,7 @@ function balances(ctx: Context, batch: z.infer<typeof period>, flag: Queue) {
         ? 0
         : exact(l.amount + l.restored - l.spent - reserved);
     if (
-      !row ||
-      row.availableTenths !== available ||
+      row?.availableTenths !== available ||
       row.heldTenths !== reserved ||
       row.source !== l.source ||
       row.spentTenths !== l.spent ||
@@ -112,6 +107,88 @@ function activation(ctx: Context, r: Order) {
         c.source === item.kind &&
         units(c.amountUSD) === principal * 100000;
 }
+type Batch = z.infer<typeof period>;
+type Statement = Batch["lines"][number];
+type Issue = (reason: string) => void;
+function compareLine(
+  x: Statement,
+  r: Order,
+  sale: boolean,
+  refund: Context["s"]["claims"][string] | undefined,
+  issue: Issue,
+) {
+  const q = r.quote;
+  if (
+    x.payment !== r.payment ||
+    x.gross !== (sale ? q.total : 0) ||
+    x.transfers !== (sale && q.cycle?.kind === "change" ? q.cycle.credit : 0)
+  )
+    issue("collection");
+  if (
+    x.refunds !== (refund?.amount ?? 0) ||
+    x.reference !== (refund ? refund.reference : null) ||
+    x.chargebacks
+  )
+    issue("remedy");
+  const net = BigInt(x.gross) - BigInt(x.fees) - BigInt(x.refunds) - BigInt(x.chargebacks);
+  if (net !== BigInt(x.payout)) issue("payout");
+  return net;
+}
+
+function closedPayment(snapshot: Context, r: Order, closed: boolean, issue: Issue) {
+  const q = r.quote,
+    c = snapshot.s.claims[q.id];
+  // Rebuild external disputes as of the cutoff. A contradictory settlement
+  // still quarantines its order independently of an external dismissal.
+  if (r.disputed) issue("dispute");
+  if (!closed || r.state === "review" || r.state === "pending") {
+    issue("payment");
+    return false;
+  }
+  if (
+    c &&
+    c.filed < snapshot.now &&
+    ["approved", "submitted", "failed", "pending", "filed"].includes(c.state)
+  )
+    issue("return");
+  if (!c && snapshot.history.book.lots.get(`paid-${q.id}`)?.refunded) issue("unmatched-return");
+  return !!r.captured;
+}
+
+function compareOrder(
+  snapshot: Context,
+  opening: Context["s"],
+  r: Order,
+  row: { closed: boolean; recognized: boolean },
+  lines: Map<string, Statement>,
+  docs: Map<string, Batch["documents"][number]>,
+  flag: Queue,
+) {
+  const q = r.quote,
+    c = snapshot.s.claims[q.id];
+  const issue = (reason: string) => flag("billing", reason, q.id);
+  if (!closedPayment(snapshot, r, row.closed, issue)) return 0n;
+  // Preserve the provider dates on the document and return. A later lookup
+  // enters the first period with verified evidence, never a previous close.
+  const sale = row.recognized;
+  const refunded = c?.posted !== undefined && !opening.claims[q.id]?.posted;
+  if (!sale && !refunded) return 0n;
+  if (!activation(snapshot, r)) issue("activation");
+  if (sale) {
+    const d = docs.get(q.id);
+    if (d?.captured !== r.captured || d.total !== q.total || d.principal !== q.principal)
+      issue("document");
+    docs.delete(q.id);
+  }
+  const x = lines.get(q.id);
+  if (!x) {
+    issue("missing");
+    return 0n;
+  }
+  lines.delete(q.id);
+  return compareLine(x, r, sale, refunded ? c : undefined, issue);
+}
+
 // Compare a single closed snapshot with independent controlled exports. A
 // return can post in a later period than the original collection and invoice.
 export async function compare(ctx: Context, raw: unknown) {
@@ -141,7 +218,7 @@ export async function compare(ctx: Context, raw: unknown) {
     b.lines.filter((l) => l.reference),
     (v) => String(v.reference),
   );
-  const orders = await db.execute(
+  const orders = await db.execute<{ closed: boolean; recognized: boolean }>(
     sql`select o.*,coalesce(c.observed<${b.asOf},false) as closed,
  coalesce(c.observed>=${b.start},false) as recognized,
  checkout.contested(o.scope,o.id,${b.asOf}) as contested
@@ -150,58 +227,7 @@ export async function compare(ctx: Context, raw: unknown) {
   );
   let bank = 0n;
   for (const row of orders) {
-    const r = record.parse(row),
-      q = r.quote,
-      c = s.claims[q.id];
-    const issue = (reason: string) => flag("billing", reason, q.id);
-    // Rebuild external disputes as of the cutoff. A contradictory settlement
-    // still quarantines its order independently of an external dismissal.
-    if (r.disputed || row.contested) issue("dispute");
-    if (!row.closed || r.state === "review" || r.state === "pending") {
-      issue("payment");
-      continue;
-    }
-    if (
-      c &&
-      c.filed < b.asOf &&
-      ["approved", "submitted", "failed", "pending", "filed"].includes(c.state)
-    )
-      issue("return");
-    if (!c && history.book.lots.get(`paid-${q.id}`)?.refunded) issue("unmatched-return");
-    if (!r.captured) continue;
-    // Preserve the provider dates on the document and return. A later lookup
-    // enters the first period with verified evidence, never a previous close.
-    const sale = row.recognized;
-    const refunded = c?.posted !== undefined && !opening.claims[q.id]?.posted;
-    if (!sale && !refunded) continue;
-    if (!activation(snapshot, r)) issue("activation");
-    if (sale) {
-      const d = docs.get(q.id);
-      if (!d || d.captured !== r.captured || d.total !== q.total || d.principal !== q.principal)
-        issue("document");
-      docs.delete(q.id);
-    }
-    const x = lines.get(q.id);
-    if (!x) {
-      issue("missing");
-      continue;
-    }
-    lines.delete(q.id);
-    if (
-      x.payment !== r.payment ||
-      x.gross !== (sale ? q.total : 0) ||
-      x.transfers !== (sale && q.cycle?.kind === "change" ? q.cycle.credit : 0)
-    )
-      issue("collection");
-    if (
-      x.refunds !== (refunded ? c.amount : 0) ||
-      x.reference !== (refunded ? c.reference : null) ||
-      x.chargebacks
-    )
-      issue("remedy");
-    const net = BigInt(x.gross) - BigInt(x.fees) - BigInt(x.refunds) - BigInt(x.chargebacks);
-    if (net !== BigInt(x.payout)) issue("payout");
-    bank += net;
+    bank += compareOrder(snapshot, opening, record.parse(row), row, lines, docs, flag);
   }
   for (const key of lines.keys()) flag("billing", "unexpected", key);
   for (const key of docs.keys()) flag("billing", "extra-document", key);

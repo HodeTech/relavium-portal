@@ -61,6 +61,19 @@ async function claim({ db, clock, client }: Services) {
 }
 
 const defer = Symbol("defer");
+async function permittedBilling(s: Services, j: Job, email: string) {
+  if (!s.notice) throw new MailFault("configuration");
+  const n = await s.notice(j.recipient, j.event);
+  if (
+    n?.recipient !== j.recipient ||
+    n.key !== j.event ||
+    n.purpose !== j.purpose ||
+    n.language !== j.language
+  )
+    return;
+  return billingText(email, n, j.deadline);
+}
+
 async function permitted(s: Services, j: Job) {
   if (j.stop) return;
   const [row] =
@@ -72,19 +85,7 @@ async function permitted(s: Services, j: Job) {
     if (j.attempts) return;
     j.language = to.language;
   }
-  if (s.client.family === "billing") {
-    if (!s.notice) throw new MailFault("configuration");
-    const n = await s.notice(j.recipient, j.event);
-    if (
-      !n ||
-      n.recipient !== j.recipient ||
-      n.key !== j.event ||
-      n.purpose !== j.purpose ||
-      n.language !== j.language
-    )
-      return;
-    return billingText(to.email, n, j.deadline);
-  }
+  if (s.client.family === "billing") return permittedBilling(s, j, to.email);
   if (s.client.family === "device")
     return deviceText(to, j.purpose === "device-connected", j.language, j.deadline);
   if (j.message) return true;
@@ -151,15 +152,27 @@ async function send(s: Services, j: Job, rendered: string): Promise<Change> {
   if (clock() + timeout >= j.deadline) return { stop: true };
   return { receipt: await client.submit(j.key, body, j) };
 }
-async function advance(s: Services, j: Job): Promise<Change> {
-  if (j.late) {
-    // A dispatching message can return to retry_wait. A previous refusal is not final.
-    await s.client.discover("messages.read");
-    const current = await readStatus(s, j);
-    if (current.view && ["queued", "scheduled", "retry_wait"].includes(current.view.state))
-      return cancel(s, j);
-    return current;
+async function retryCancellation(s: Services, j: Job): Promise<Change> {
+  // A dispatching message can return to retry_wait. A previous refusal is not final.
+  await s.client.discover("messages.read");
+  const current = await readStatus(s, j);
+  if (current.view && ["queued", "scheduled", "retry_wait"].includes(current.view.state))
+    return cancel(s, j);
+  return current;
+}
+
+async function priorSubmission(s: Services, j: Job): Promise<Change | undefined> {
+  await s.client.discover("messages.read");
+  if (j.message) return readStatus(s, j);
+  try {
+    return await readStatus(s, j);
+  } catch (e) {
+    if (!(e instanceof MailFault && e.kind === "missing") || j.attempts >= maxAttempts) throw e;
   }
+}
+
+async function advance(s: Services, j: Job): Promise<Change> {
+  if (j.late) return retryCancellation(s, j);
   if (j.stop || s.clock() >= j.deadline) return cancel(s, j);
   const body = await permitted(s, j);
   if (body === defer) return {};
@@ -170,18 +183,19 @@ async function advance(s: Services, j: Job): Promise<Change> {
     return cancel(s, j);
 
   if (j.attempts) {
-    await s.client.discover("messages.read");
-    if (j.message) return readStatus(s, j);
-    try {
-      return await readStatus(s, j);
-    } catch (e) {
-      if (!(e instanceof MailFault && e.kind === "missing") || j.attempts >= maxAttempts) throw e;
-    }
+    const previous = await priorSubmission(s, j);
+    if (previous) return previous;
   }
   if (!j.writing) return {};
   if (typeof body !== "string") throw new MailFault("configuration");
   return send(s, j, body);
 }
+function shouldPark(j: Job, issue: MailFault | undefined) {
+  if (!issue) return false;
+  if (["configuration", "conflict", "invalid"].includes(issue.kind)) return true;
+  return j.checks >= 7 || (j.attempts >= maxAttempts && issue.kind === "missing");
+}
+
 async function finish({ db, clock }: Services, j: Job, change: Change) {
   const { issue } = change;
   await db.begin(async (tx) => {
@@ -192,18 +206,16 @@ async function finish({ db, clock }: Services, j: Job, change: Change) {
     const now = clock();
     if (change.receipt) await record(tx, j.event, change.receipt, now);
     if (change.view) await project(tx, change.view);
-    const hard = issue && ["configuration", "conflict", "invalid"].includes(issue.kind);
     const blocked = issue?.kind === "blocked" && !j.message;
-    const exhausted =
-      !!issue && (j.checks >= 7 || (j.attempts >= maxAttempts && issue.kind === "missing"));
-    const park = !!hard || exhausted;
+    const park = shouldPark(j, issue);
     if (issue && (park || issue.kind === "late")) await review(tx, j.event, issue.kind);
     if (issue?.kind === "retry")
       await tx`update mail.stream set dispatch_after=greatest(dispatch_after,${now + wait(j.checks, issue.wait)})`;
     const interrupted = active.stop && !j.stop;
     const delay = issue ? wait(j.checks, issue.wait) : 5000;
+    const due = park ? Number.MAX_SAFE_INTEGER : now + delay;
     await tx`update mail.job set lease=null,until_ms=0,problem=${issue?.kind ?? null},
-       checks=${issue ? j.checks + 1 : 0},late=late or ${issue?.kind === "late"},due=${interrupted ? 0 : park ? Number.MAX_SAFE_INTEGER : now + delay},
+       checks=${issue ? j.checks + 1 : 0},late=late or ${issue?.kind === "late"},due=${interrupted ? 0 : due},
        stop=stop or ${!!change.stop || blocked || park},done=done or ${!!change.done || blocked},
        sealed=case when stop or ${!!change.stop || blocked || park || !!change.done} then null else sealed end
        where lease=${j.lease}`;

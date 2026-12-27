@@ -1,7 +1,9 @@
 -- The isolated custodian runs this before exposing a restored writer.
 -- Keep membership, entitlement and binding history. Require fresh proofs.
 DO $fence$
-DECLARE restored_family text;
+DECLARE
+  restored_family text;
+  proof_family CONSTANT text := 'identity';
 BEGIN
   SET LOCAL lock_timeout='2s';
   -- The custodian must see every row, including all FORCE RLS families.
@@ -11,7 +13,7 @@ BEGIN
   IF to_regnamespace('mail') IS NOT NULL THEN
     LOCK TABLE mail.stream, mail.job, mail.event, mail.review IN ACCESS EXCLUSIVE MODE;
     IF (SELECT array_agg(family ORDER BY family) FROM mail.stream)
-       IS DISTINCT FROM ARRAY['billing','device','identity'] THEN
+       IS DISTINCT FROM ARRAY['billing','device',proof_family] THEN
       RAISE EXCEPTION 'Incomplete mail streams';
     END IF;
   ELSIF EXISTS (SELECT FROM pg_attribute WHERE attrelid='identity.challenge'::regclass
@@ -35,7 +37,7 @@ BEGIN
         cursor_token=NULL,retry=0,last_page=NULL,fault='restore'
         WHERE family=restored_family;
       UPDATE mail.job SET lease=NULL,late=false,problem=NULL,due=0,checks=0,until_ms=0,scan=(message IS NOT NULL OR attempts>0),current_view=NULL,
-        stop=(stop OR family='identity'),sealed=CASE WHEN family='identity' THEN NULL ELSE sealed END
+        stop=(stop OR family=proof_family),sealed=CASE WHEN family=proof_family THEN NULL ELSE sealed END
         WHERE family=restored_family;
     END LOOP;
   END IF;
