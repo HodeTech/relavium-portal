@@ -202,6 +202,22 @@ function updatesUsage(body: Action | undefined, value: unknown) {
     );
   return body?.action === "checkout" && !["read", "document", "return"].includes(body.command.kind);
 }
+// A membership conflict precedes support replay. A newer view can authorize
+// another check, but cannot say whether the original message was saved.
+function actionFailure(body: Action | undefined, view: object | undefined, reason: string) {
+  if (
+    reason === "conflict" &&
+    body?.action === "support" &&
+    body.task.kind !== "read" &&
+    view &&
+    "scope" in view &&
+    view.scope === body.scope &&
+    "revision" in view &&
+    view.revision !== body.revision
+  )
+    return { error: "unavailable" };
+  return { error: reason };
+}
 function isSignIn(result: unknown) {
   return !!result && typeof result === "object" && "signedIn" in result && result.signedIn === true;
 }
@@ -350,7 +366,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         const reason = failureReason(e);
         const outcome = await handleFailure(reason);
         // The invoking screen knows which read or decision can safely be retried.
-        if (current() && reportsFailure(body)) return { error: reason };
+        if (current() && reportsFailure(body)) return actionFailure(body, last.current, reason);
         return outcome;
       } finally {
         if (current()) {

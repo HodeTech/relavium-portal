@@ -60,10 +60,10 @@ export async function evidenceOne(s: EvidenceServices) {
   if (!j) return false;
   const owns = (tx: postgres.TransactionSql) =>
     tx`select from mail.stream where evidence_reader=${j.evidence_reader} for update`;
+  const view: Message = j.current_view;
+  const updated = Date.parse(view.updatedAt);
+  const horizon = updated + j.retention_days * 86400000;
   try {
-    const view: Message = j.current_view;
-    const updated = Date.parse(view.updatedAt);
-    const horizon = updated + j.retention_days * 86400000;
     const proof = await client.delivery(j.message);
     // Even a complete pair can be corrected without a new revision.
     // Bound extra lookups to four checkpoints, independent of send rate.
@@ -93,9 +93,11 @@ export async function evidenceOne(s: EvidenceServices) {
     const park = !["retry", "unconfirmed"].includes(issue.kind) || j.evidence_failures >= 7;
     await db.begin(async (tx) => {
       if (!(await owns(tx)).length) return;
+      const retry = clock() + wait(j.evidence_failures, issue.wait);
       if (park) await review(tx, j.event, issue.kind);
       await tx`update mail.job set evidence_fault=${issue.kind},evidence_failures=${j.evidence_failures + 1},
-        evidence_due=${park ? null : clock() + wait(j.evidence_failures, issue.wait)} where event=${j.event}`;
+        evidence_due=${park || retry >= horizon ? null : retry}
+        where event=${j.event} and current_view->>'revision'=${String(view.revision)}`;
     });
   } finally {
     await db`update mail.stream set evidence_reader=null,evidence_until=0 where evidence_reader=${j.evidence_reader}`;

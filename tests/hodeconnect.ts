@@ -355,6 +355,17 @@ async function codes({ connect, root }: Setup) {
       await db`select evidence_pending,done,cancellation_requested from mail.job where message=${pendingCancel.id}`;
     assert.ok(stale?.evidence_pending && stale.done && stale.cancellation_requested);
     await assertMailCounts({ root, connect }, true);
+    // The next status retry would fall outside the fixture's 32-day retention.
+    f.deliveries.delete(pendingCancel.id);
+    f.failStatus = true;
+    await root`update mail.job set evidence_due=0 where message=${pendingCancel.id}`;
+    const horizon = Date.parse(pendingCancel.updatedAt) + 32 * day;
+    assert.equal(await mailJobs({ ...s, clock: () => horizon - 1 }).evidence(), true);
+    f.failStatus = false;
+    const [lastCheck] =
+      await db`select evidence_pending,evidence_due from mail.job where message=${pendingCancel.id}`;
+    assert.equal(lastCheck?.evidence_pending, true);
+    assert.equal(lastCheck?.evidence_due, null);
     pendingCancel.revision++;
     pendingCancel.state = "unknown";
     f.items = [{ ...event, eventId: "evt_contradiction001", message: pendingCancel }];

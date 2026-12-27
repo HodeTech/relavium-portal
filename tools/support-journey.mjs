@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
 
+// Save preferences outside the component so its first check uses a stale revision.
+async function advanceMembership(page) {
+  const status = await page.evaluate(async () => {
+    const send = (body) =>
+      fetch("/private/v1/account", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const { scope, revision, currency, language } = await (await send({ action: "view" })).json();
+    return (await send({ action: "preferences", scope, revision, currency, language })).status;
+  });
+  assert.equal(status, 200);
+}
 async function retryOpen(page, button, t, delivery, visit) {
   const path = "**/private/v1/account";
   const attempts = [];
@@ -24,11 +38,20 @@ async function retryOpen(page, button, t, delivery, visit) {
     await button(t("Türkçe", "English")).click();
     await button(t("Mesajı kontrol et", "Check message")).waitFor();
     await button(t("English", "Türkçe")).click();
+    await check.waitFor();
+    await advanceMembership(page);
+    const conflict = page.waitForResponse(
+      (r) => r.request().postDataJSON()?.action === "support" && r.status() === 409,
+    );
+    await check.click();
+    await conflict;
     await check.click();
     await page.locator(".support-thread").getByText("Example technical question").waitFor();
-    assert.equal(attempts.length, 2);
+    assert.equal(attempts.length, 3);
     assert(attempts[1].revision > attempts[0].revision);
-    assert.deepEqual(attempts[1], { ...attempts[0], revision: attempts[1].revision });
+    assert.equal(attempts[2].revision, attempts[1].revision + 1);
+    for (const attempt of attempts.slice(1))
+      assert.deepEqual(attempt, { ...attempts[0], revision: attempt.revision });
   } finally {
     delivery.readFailure = false;
     await page.unroute(path, drop);
