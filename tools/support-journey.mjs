@@ -17,8 +17,13 @@ async function advanceMembership(page) {
 async function retryOpen(page, button, t, delivery, visit) {
   const path = "**/private/v1/account";
   const attempts = [];
+  let malformedView = false;
   const drop = (route) => {
     const task = route.request().postDataJSON();
+    if (malformedView && task.action === "view") {
+      malformedView = false;
+      return route.fulfill({ status: 200, json: {} });
+    }
     if (task.action === "support" && task.task.kind === "open") {
       attempts.push(task);
       if (attempts.length === 1) delivery.dropSupport = "open";
@@ -31,14 +36,20 @@ async function retryOpen(page, button, t, delivery, visit) {
     await button(t("Send request", "Talep gönder")).press("Enter");
     const check = button(t("Check message", "Mesajı kontrol et"));
     await check.waitFor();
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     const retry = page.locator("[data-retry]");
-    await retry.waitFor();
-    assert.equal(await check.count(), 0);
-    delivery.readFailure = false;
-    await retry.click();
-    await check.waitFor();
-    assert.equal(attempts.length, 1);
+    // Both a 503 and a malformed successful read must hide the pending message
+    // without treating the interrupted account check as a sign-out.
+    for (const malformed of [false, true]) {
+      malformedView = malformed;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await retry.waitFor();
+      assert.equal(malformedView, false);
+      assert.equal(await check.count(), 0);
+      delivery.readFailure = false;
+      await retry.click();
+      await check.waitFor();
+      assert.equal(attempts.length, 1);
+    }
     await visit(t("Usage", "Kullanım"));
     await visit(t("Support", "Destek"));
     assert(await button(t("Send request", "Talep gönder")).isDisabled());

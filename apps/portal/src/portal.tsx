@@ -50,7 +50,8 @@ function displayChoice(code?: string) {
   return code ? "manual" : "country";
 }
 function decode(data: unknown, prev?: AccountView) {
-  const v = accountView.parse(data);
+  const v = accountView.safeParse(data).data;
+  if (!v) throw new Error("unavailable");
   if (prev?.scope === v.scope && (v.revision < prev.revision || (prev.success && !v.success)))
     throw new Error("unavailable");
   if (
