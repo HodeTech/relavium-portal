@@ -274,7 +274,9 @@ export async function renewal(ctx: Context) {
   if (!c || !end || !mayRenew(ctx) || !lifecycle(book, s, now).retryUntil) return;
   const item = c.next ?? c.item;
   if (!ready(book, now, item)) return;
+  // Only cancelUnsent has no processor serial. Preserve the last actual attempt and its cooldown.
   const [row] = await db.execute(sql`select quote,state from checkout.orders where scope=${scope}
+  and not (state='cancelled' and serial=0)
   and quote ? 'cycle' and quote#>>'{cycle,kind}'='renewal' and quote#>>'{cycle,source}'=${c.order}
   order by sequence desc limit 1`);
   let backup = false;
@@ -287,7 +289,7 @@ export async function renewal(ctx: Context) {
       !!s.backup &&
       prior.cycle?.kind === "renewal" &&
       !prior.cycle.backup;
-    if (row.state === "declined" && !backup && now < prior.created + day) return;
+    if (!backup && now < prior.created + day) return;
   }
   return quote.parse({
     scope,

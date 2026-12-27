@@ -314,6 +314,30 @@ async function interruptedUpgrade(l: Lab, { root }: Setup) {
   assert.equal(l.rail.sent.has(q.id), false);
   assert.equal((await l.read()).history[0]?.status, "cancelled");
 }
+async function cancelledRenewal(l: Lab, { root }: Setup) {
+  await l.pay(plus);
+  l.advance(28 * day);
+  const { service, scope, rail } = l;
+  await root`create function checkout.stop_renewal() returns trigger language plpgsql as $$begin raise exception 'interrupt'; end$$`;
+  await root`create trigger stop_renewal before update of claimed on checkout.orders for each row execute function checkout.stop_renewal()`;
+  try {
+    await assert.rejects(service.renew(scope), /update checkout.orders set claimed/);
+  } finally {
+    await root`drop function checkout.stop_renewal() cascade`;
+  }
+  assert.equal(rail.sent.size, 1);
+  l.advance(300000);
+  const sent = await service.renew(scope);
+  assert(sent);
+  rail.event(sent, "cancelled", l.clock());
+  assert.equal(await service.poll(scope, sent), "cancelled");
+  assert.equal(await service.renew(scope), undefined);
+  l.advance(day - 1000);
+  assert.equal(await service.renew(scope), undefined);
+  l.advance(1000);
+  assert(await service.renew(scope));
+  assert.equal(rail.sent.size, 3);
+}
 async function retryLimit(l: Lab) {
   await l.pay(plus);
   const { service, rail, scope } = l;
@@ -389,6 +413,7 @@ export async function subscriptions(setup: Setup) {
     ["filedchange", filedChange],
     ["unsentchange", interruptedUpgrade],
     ["retrylimit", retryLimit],
+    ["cancelledrenewal", cancelledRenewal],
     ["clockhost", ticking],
     ["taxnotice", taxDrift],
     ["absent", unattended],
