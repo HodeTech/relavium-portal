@@ -1473,6 +1473,20 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await button(t("Save profile", "Profili kaydet")).click();
       await commitSettings();
     };
+    const waitForBillingRead = async (trigger) => {
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            r.url().endsWith("/private/v1/account") &&
+            r.request().postDataJSON()?.command?.kind === "read",
+        ),
+        trigger(),
+      ]);
+      assert.equal(response.status(), 200);
+      await page.locator(".commerce > .row select:enabled").first().waitFor();
+    };
+    const refreshBilling = () =>
+      page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     const verifyRevocation = async () => {
       let secondDownload = false;
       page.on("download", () => {
@@ -1539,13 +1553,17 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await link.waitFor();
       assert.equal(fixture.creates, 1);
       assert.equal(await service.routed.ingest(fixture.event(), Date.now()), "paid");
-      await button(t("Check payment status", "Ödeme durumunu kontrol et")).click();
+      // The paid usage sequence triggers a billing read that can disable the receipt button.
+      await waitForBillingRead(() =>
+        button(t("Check payment status", "Ödeme durumunu kontrol et")).click(),
+      );
       await button(t("Open receipt", "Makbuzu aç")).click();
-      await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+      await waitForBillingRead(refreshBilling);
       await dialog.waitFor();
-      const transfer = page.waitForEvent("download");
-      await button(t("Download document", "Belgeyi indir")).click();
-      const pdf = await transfer;
+      const [pdf] = await Promise.all([
+        page.waitForEvent("download"),
+        button(t("Download document", "Belgeyi indir")).click(),
+      ]);
       assert(pdf.suggestedFilename().endsWith(".pdf"));
       const contents = readFileSync(await pdf.path(), "utf8");
       assert(
@@ -1600,16 +1618,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await discarded();
     rates.taxBps = 0;
-    const nextRead = () =>
-      page.waitForResponse(
-        (r) =>
-          r.url().endsWith("/private/v1/account") &&
-          r.request().postDataJSON()?.command?.kind === "read",
-      );
-    const read = nextRead();
-    await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
-    await read;
-    await page.locator(".commerce select:enabled").first().waitFor();
+    await waitForBillingRead(refreshBilling);
     await draft();
     await commitSettings();
     await peer
@@ -1641,9 +1650,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       .waitFor({ state: "hidden" });
     const display = page.locator(".commerce > .row select").first();
     const choose = async (code) => {
-      const updated = nextRead();
-      await display.selectOption(code);
-      await updated;
+      await waitForBillingRead(() => display.selectOption(code));
       await page.waitForFunction(
         (wanted) => document.querySelector(".commerce > .row select:enabled")?.value === wanted,
         code,
@@ -1657,9 +1664,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await button(t("English", "Türkçe")).waitFor();
     assert.equal(await display.inputValue(), "USD");
     assert.equal(await page.locator(".estimate").count(), 0);
-    const localized = nextRead();
-    await button(t("English", "Türkçe")).click();
-    await localized;
+    await waitForBillingRead(() => button(t("English", "Türkçe")).click());
     await choose("");
     await page
       .locator(".estimate")
