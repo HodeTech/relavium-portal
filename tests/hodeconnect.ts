@@ -4,6 +4,7 @@ import { day } from "../apps/api/src/ledger/model.ts";
 import { anniversary } from "../apps/api/src/ledger/windows.ts";
 import { stamp, vault } from "../apps/api/src/mail/content.ts";
 import { poll } from "../apps/api/src/mail/inbox.ts";
+import { MailFault } from "../apps/api/src/mail/rest.ts";
 import { deliverOne, health, mailJobs } from "../apps/api/src/mail/worker.ts";
 import { scheduleMail } from "../apps/worker/src/mail.ts";
 import { fixture, type Setup } from "./checkout.ts";
@@ -131,7 +132,14 @@ async function codes({ connect, root }: Setup) {
     assert.equal(await jobs.poll(), true);
     assert.equal((await health(db, time))[0]?.unmatched, 1);
     time += 3000;
-    await deliverOne({ ...s, client: rotate() });
+    // Discovery uses today's grants. The original submission keeps its policy.
+    f.capabilities["messages.read"] = { policyRevision: 2 };
+    await deliverOne({ ...s, client: rotate(2) });
+    delete f.capabilities["messages.read"];
+    const [timing] = await health(db, time);
+    assert(
+      timing && Number(timing.longest_acknowledgement_ms) > Number(timing.longest_acceptance_ms),
+    );
     assert.equal((await one())?.current_view?.revision, 3);
     assert.equal((await one())?.sealed, null);
     assert.equal((await health(db, time))[0]?.unmatched, 0);
@@ -154,13 +162,14 @@ async function codes({ connect, root }: Setup) {
     assert.equal(partial?.delivered_at.toISOString(), proof.deliveredAt);
     time += 6000;
     const providerAcceptedAt = new Date(time - 7000).toISOString();
-    f.deliveries.set(m.id, { ...proof, providerAcceptedAt });
+    const earlierDelivery = new Date(time - 6800).toISOString();
+    f.deliveries.set(m.id, { ...proof, deliveredAt: earlierDelivery, providerAcceptedAt });
     assert.equal(await jobs.evidence(), true);
     const [complete] =
       await db`select provider_accepted_at,delivered_at,current_view from mail.job`;
     assert.equal(complete?.current_view.revision, 3);
     assert.equal(complete?.provider_accepted_at.toISOString(), providerAcceptedAt);
-    assert.equal(complete?.delivered_at.toISOString(), proof.deliveredAt);
+    assert.equal(complete?.delivered_at.toISOString(), earlierDelivery);
     assert.equal((await jobs.health()).stream[0]?.delivered, 1);
     const expected = { deadline: Date.parse(m.expiresAt), language: "tr" };
     f.lost = false;
@@ -385,8 +394,27 @@ async function codes({ connect, root }: Setup) {
         reading.promise,
         delayed.then(() => assert.fail("Expected status read")),
       ]);
+      await root`update identity.challenge set invalidated=true where email=${old.email}`;
       await root`update identity.challenge set sent=sent-interval '31 seconds' where email=${renewed.email}`;
       assert.equal((await request(renewed)).status, 200);
+      const cancelNow = client.cancel;
+      client.cancel = async () => {
+        throw new MailFault("retry", 12000);
+      };
+      try {
+        assert.equal(await jobs.cancel(), true);
+      } finally {
+        client.cancel = cancelNow;
+      }
+      replaced.state = "retry_wait";
+      replaced.revision++;
+      f.items = [{ ...event, eventId: "evt_cancelfloor00001", message: replaced }];
+      await root`update mail.stream set retry=0 where family='identity'`;
+      assert.equal(await jobs.poll(), true);
+      assert.equal(await jobs.cancel(), false);
+      assert.equal(await jobs.deliver(), false);
+      // Keep the concurrent status lease live through this retry.
+      time += 13000;
       f.lostCancel = true;
       assert.equal(await jobs.cancel(), true);
       assert.equal(replaced.state, "cancelled");
@@ -428,6 +456,8 @@ async function codes({ connect, root }: Setup) {
     } finally {
       await deviceDB.end();
     }
+    // Reset the previous simulated cancellation throttle before rewinding the clock.
+    await root`update mail.stream set dispatch_after=0 where family='identity'`;
     // The producer may already have forgotten a lost acceptance. Neither
     // replay nor creation of a fresh cancellation barrier can resolve it.
     assert.equal((await request({ ...issue, email: "horizon@example.invalid" })).status, 200);
@@ -470,6 +500,22 @@ async function codes({ connect, root }: Setup) {
     await root`update mail.stream set retry=0 where family='identity'`;
     assert.equal(await poll(db, client, clock), true);
     assert.equal((await health(db, time))[0]?.unmatched, 1);
+    // A quota window can last a month. Even an operator review must not
+    // release the next intent before the scope's advertised retry floor.
+    f.lost = false;
+    f.throttle = 429;
+    f.wait = 172800;
+    for (const email of ["window1@example.invalid", "window2@example.invalid"]) {
+      assert.equal((await request({ ...issue, email, language: "en" })).status, 200);
+    }
+    time = await databaseTime(root);
+    const sends = () => f.history.filter((path) => path === "messages").length;
+    const prior = sends();
+    assert.equal(await jobs.deliver(), true);
+    const [delay] = await db`select dispatch_after from mail.stream`;
+    assert(Number(delay?.dispatch_after) >= time + 172800000);
+    await jobs.deliver();
+    assert.equal(sends(), prior + 1);
   } finally {
     await root`update mail.stream set enabled=false where family='identity'`;
     await Promise.all([db.end(), identity.end()]);
@@ -491,6 +537,23 @@ async function commerce(setup: Setup) {
     await deliverOne(s);
     assert.equal(f.requests.size, 0);
     assert.equal((await db`select done from mail.job`)[0]?.done, false);
+    for (const afterRead of [false, true]) {
+      await root`update identity.member set sharing='clear' where scope=${scope}`;
+      l.advance(6000);
+      let reads = 0;
+      await deliverOne({
+        ...s,
+        notice: async (scope, key) => {
+          if (++reads !== 2) return service.notice(scope, key);
+          const prior = afterRead ? await service.notice(scope, key) : undefined;
+          await root`update identity.member set sharing='verify' where scope=${scope}`;
+          return prior ?? service.notice(scope, key);
+        },
+      });
+      assert.equal(reads, 2);
+      assert.equal(f.requests.size, 0);
+      assert.equal((await db`select done from mail.job`)[0]?.done, false);
+    }
     await root`update identity.member set sharing='clear' where scope=${scope}`;
     l.advance(6000);
     await deliverOne(s);
@@ -803,7 +866,7 @@ export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" 
     });
     assert.equal((await health(db, now))[0]?.unmatched, 1);
     const [lost] =
-      await db`select key,deadline,language from mail.job j where attempts>0 and receipt is null
+      await db`select key,deadline,language from mail.job j where attempts>0 and receipt is null and language='tr'
         and not exists(select from mail.review r where r.family=j.family and r.event=j.event)`;
     const [complaint] = await db`select data from mail.event where pending`;
     assert.ok(lost && complaint);
@@ -831,7 +894,7 @@ export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" 
     };
     f.messages.set(resolved.message, unknown);
     const tracked = (await db`select from mail.job where scan`).length;
-    assert.equal(tracked, 6);
+    assert.equal(tracked, 7);
     for (let i = 0; i < tracked; i++) assert.equal(await poll(db, client, clock), true);
     // Status has the same revision as the overlap event. The internal
     // completion still applies to the business effect in this generation.
@@ -846,7 +909,7 @@ export async function afterMailRestore({ connect, root }: Pick<Setup, "connect" 
       (await db`select current_view from mail.job where key=${lost.key}`)[0]?.current_view.state,
       "queued",
     );
-    assert.equal((await db`select from mail.review where reason='missing'`).length, 3);
+    assert.equal((await db`select from mail.review where reason='missing'`).length, 4);
     assert.equal((await db`select from mail.review where reason='unknown'`).length, 1);
     assert.equal((await db`select from mail.review_completion where reason='unknown'`).length, 1);
     assert.equal((await db`select from mail.review where reason='late'`).length, 1);

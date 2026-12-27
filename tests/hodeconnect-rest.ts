@@ -343,15 +343,20 @@ async function refusalChecks() {
   status = 503;
   codeName = "unavailable";
   await assert.rejects(submit(), { kind: "retry", wait: 90000 });
-  wait = "86401";
-  await assert.rejects(submit(), configuration);
+  wait = "172800";
+  await assert.rejects(submit(), { kind: "retry", wait: 172800000 });
+  status = 429;
+  codeName = "quota_exceeded";
+  await assert.rejects(submit(), { kind: "retry", wait: 172800000 });
+  status = 503;
+  codeName = "unavailable";
   wait = undefined;
   await assert.rejects(submit(), { kind: "retry", wait: 0 });
   status = 422;
   codeName = "quota_request_too_large";
   await assert.rejects(submit(), invalid);
   const metrics = client.metrics();
-  assert.equal(metrics["submit.429"]?.attempts, 2);
+  assert.equal(metrics["submit.429"]?.attempts, 3);
   assert.equal(metrics["submit.503"]?.attempts, 3);
   assert.deepEqual(Object.keys(metrics).sort(), [
     "discover.ok",

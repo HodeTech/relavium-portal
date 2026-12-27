@@ -142,7 +142,7 @@ export type Message = z.infer<typeof message>;
 export type Delivery = z.infer<typeof delivery>;
 export type Receipt = z.infer<typeof receipt>;
 export type Page = z.infer<typeof page>;
-type Expected = { deadline: number; language: string; purpose?: string };
+type Expected = { deadline: number; language: string; purpose?: string; policy?: number | null };
 type Operation =
   | "discover"
   | "validate"
@@ -197,7 +197,6 @@ function retryFault(response: Response) {
   const delay = response.headers.get("retry-after");
   if ((delay !== null || response.status === 429) && !/^[1-9]\d{0,9}$/.test(delay ?? ""))
     return new MailFault("configuration");
-  if (Number(delay) > 86400) return new MailFault("configuration");
   return new MailFault("retry", Number(delay) * 1000);
 }
 
@@ -432,16 +431,16 @@ export function rest(config: Route, peers: Record<Right, Peer>, clock: () => num
     if (!writer || expires <= clock() + timeout) throw new MailFault("configuration");
     return { ...writer, expires };
   }
-  function check(s: z.infer<typeof selection>, expected: Expected) {
+  function check(s: z.infer<typeof selection>, expected: Expected, policy = policyRevision) {
     if (
       s.senderProfile !== sender.profile ||
-      s.policyRevision !== policyRevision ||
+      s.policyRevision !== policy ||
       s.resolvedLocale !== expected.language
     )
       throw new MailFault("conflict");
   }
-  function match(r: Receipt, e: Expected) {
-    check(r.selection, e);
+  function match(r: Receipt, e: Expected, policy = policyRevision) {
+    check(r.selection, e, policy);
     if (r.expiresAt !== stamp(e.deadline) || r.acceptedAt >= r.expiresAt)
       throw new MailFault("conflict");
     return r;
@@ -480,7 +479,7 @@ export function rest(config: Route, peers: Record<Right, Peer>, clock: () => num
         z.union([receipt, cancelled]),
         JSON.stringify({ key: z.uuid().parse(key) }),
       );
-      return "cancelled" in result ? result : match(result, e);
+      return "cancelled" in result ? result : match(result, e, e.policy ?? policyRevision);
     },
     async status(id: string) {
       const result = await request(

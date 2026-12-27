@@ -63,6 +63,7 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
     lost: false,
     incomplete: false,
     throttle: 0,
+    wait: 90,
     failCancel: false,
     lostCancel: false,
     failStatus: false,
@@ -213,7 +214,7 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
       return response(
         { requestId, code: fixture.throttle === 503 ? "unavailable" : "throttled" },
         fixture.throttle,
-        90,
+        fixture.wait,
       );
     const id = `msg_${randomBytes(18).toString("base64url")}`;
     const times = { acceptedAt: now, expiresAt: payload.expiresAt };
@@ -259,6 +260,7 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
     "messages.cancel": peer("messages.cancel"),
     "events.read": peer("events.read"),
   });
-  const rotate = () => rest(route, peers(), clock);
+  const rotate = (policyRevision = route.policyRevision) =>
+    rest({ ...route, policyRevision }, peers(), clock);
   return { fixture, rotate, peers, client: rotate() };
 }

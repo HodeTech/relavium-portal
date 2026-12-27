@@ -22,26 +22,30 @@ BEGIN
  END IF;
  RETURN (WITH sample AS (
     SELECT f.family,j.* FROM mail.stream f CROSS JOIN LATERAL (
-     (SELECT created,event,attempts,stop,done,message,current_view,cancellation_requested,
+     (SELECT created,event,attempts,stop,done,message,current_view,problem,cancel_started,cancellation_requested,evidence_pending,
        provider_accepted_at,delivered_at FROM mail.job
       WHERE target IS NULL AND family=f.family ORDER BY created DESC,event LIMIT 100)
      UNION ALL
-     (SELECT created,event,attempts,stop,done,message,current_view,cancellation_requested,
+     (SELECT created,event,attempts,stop,done,message,current_view,problem,cancel_started,cancellation_requested,evidence_pending,
        provider_accepted_at,delivered_at FROM mail.job
       WHERE recipient=target AND family IN ('device','billing') AND family=f.family
       ORDER BY created DESC,event LIMIT 100)
     ) j
  ), results AS (
    SELECT family,CASE
+    WHEN evidence_pending OR (message IS NOT NULL AND current_view IS NULL)
+      OR (problem IN ('conflict','missing') AND NOT done)
+      OR (current_view->>'state'='cancelled' AND (provider_accepted_at IS NOT NULL OR delivered_at IS NOT NULL))
+      THEN 'unknown'
     WHEN current_view->>'state'='cancelled' THEN 'cancelled'
     WHEN current_view->>'state' IN ('bounced','complained','expired','failed','suppressed') THEN 'failed'
     WHEN current_view->>'state'='unknown' OR (message IS NULL AND attempts>0 AND NOT done) THEN 'unknown'
     WHEN delivered_at IS NOT NULL OR current_view->>'state'='delivered' THEN 'delivered'
-    WHEN provider_accepted_at IS NOT NULL THEN 'provider'
+    WHEN provider_accepted_at IS NOT NULL OR current_view->>'state' IN ('submitted','delayed') THEN 'provider'
     WHEN message IS NOT NULL THEN 'accepted'
     WHEN done THEN 'stopped'
     ELSE 'pending' END AS state,
-    (stop OR cancellation_requested) AND NOT done AS cancelling
+    (cancel_started OR cancellation_requested) AND NOT done AS cancelling
    FROM sample
  ), totals AS (
    SELECT family,state,cancelling,count(*) AS n FROM results GROUP BY family,state,cancelling

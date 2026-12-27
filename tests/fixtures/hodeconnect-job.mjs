@@ -97,14 +97,16 @@ export async function identityDelivery(t, socket, peer) {
   assert.ok(proof.delivered_at && !proof.provider_accepted_at);
   // HodeConnect's sink supplies delivery first. A later acceptance timestamp
   // must still join the finished job without a new revision or a second send.
-  const acceptedAt = new Date(proof.delivered_at.getTime() - 1);
+  const acceptedAt = new Date(proof.delivered_at.getTime() - 3);
+  const firstDelivery = new Date(proof.delivered_at.getTime() - 1);
+  assert.ok(await peer.confirm(mail, firstDelivery.toISOString(), "delivered"));
   assert.ok(await peer.confirm(mail, acceptedAt.toISOString()));
   now += 6000;
   assert.equal(await evidenceOne(worker), true);
   const [complete] = await db`select current_view,provider_accepted_at,delivered_at from mail.job`;
   assert.deepEqual(complete.current_view, job.current_view);
   assert.deepEqual(complete.provider_accepted_at, acceptedAt);
-  assert.deepEqual(complete.delivered_at, proof.delivered_at);
+  assert.deepEqual(complete.delivered_at, firstDelivery);
   assert.equal(await evidenceOne(worker), false);
   assert.equal((await account({ ...issue, action: "verify", otp })).status, 200);
   now += 6000;

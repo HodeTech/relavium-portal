@@ -79,6 +79,10 @@ export async function summaryChecks({ root, connect }: Pick<Setup, "root" | "con
     );
     assert(total.some((r) => r.state === "cancelled"));
     assert(total.some((r) => r.state === "delivered"));
+    assert(total.some((r) => r.state === "unknown" && !r.cancelling && r.family === "identity"));
+    const count = total.filter((r) => r.family === "identity").reduce((sum, r) => sum + r.count, 0);
+    const [expected] = await root`select count(*) as jobs from mail.job where family='identity'`;
+    assert.equal(count, Math.min(100, Number(expected?.jobs)));
   } finally {
     await Promise.all([staff.end(), account.end()]);
   }

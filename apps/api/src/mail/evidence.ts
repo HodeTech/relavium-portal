@@ -33,16 +33,15 @@ async function save(
   const provider = proof.providerAcceptedAt ?? null;
   const delivered = proof.deliveredAt ?? null;
   const result = await tx`update mail.job set
+    evidence_pending=current_view->>'state' IS DISTINCT FROM ${proof.state},
     cancellation_requested=cancellation_requested or ${proof.cancellationRequested},
     stop=stop or ${proof.cancellationRequested},
-    provider_accepted_at=coalesce(provider_accepted_at,${provider}),
-    delivered_at=coalesce(delivered_at,${delivered}),
+    provider_accepted_at=least(provider_accepted_at,${provider}::timestamptz),
+    delivered_at=least(delivered_at,${delivered}::timestamptz),
     evidence_fault=null,evidence_checks=evidence_checks+1,evidence_failures=0,
     evidence_due=case when coalesce(provider_accepted_at,${provider}) is not null
       and coalesce(delivered_at,${delivered}) is not null then null else ${retry}::bigint end
-    where event=${event} and message=${proof.id}
-    and (provider_accepted_at is null or ${provider}::timestamptz is null or provider_accepted_at=${provider})
-    and (delivered_at is null or ${delivered}::timestamptz is null or delivered_at=${delivered})`;
+    where event=${event} and message=${proof.id}`;
   if (!result.count) throw new MailFault("conflict");
 }
 

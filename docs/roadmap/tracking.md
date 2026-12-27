@@ -24,7 +24,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Consuming work | Required before the stated effect | What may proceed in isolation |
 | --- | --- | --- |
 | Any real integration in Portal, Relavium or Catalog | P00-07 with current scope, including every intended deployment and test environment | Local service substitutes and private builds |
-| Product email · [HodeConnect](handoffs.md#hodeconnect-in-parallel) | P00-07 before any real binding. [Per-purpose qualification](verification.md#hodeconnect-acceptance) before relying on delivery. | Local capture and [paired synthetic REST v2 checks](hodeconnect-delivery.md) |
+| Product email · [HodeConnect](handoffs.md#hodeconnect-in-parallel) | P00-07 before any real binding. [Per-purpose qualification](verification.md#hodeconnect-acceptance) before relying on delivery. | Local capture and [paired synthetic REST v2 checks](hodeconnect-delivery.md) · [M4f evidence](p08-evidence.md#hodeconnect-m4f) |
 | P03-03 and P05-01 · actual deployment and provider access | P00-03 for each primary and fallback route, P00-07 for real integration | Private offers, denial cases and local upstreams |
 | P04-01 · binding financial rules | P00-06 with reviewed examples and resolution of affected product decisions | Fixed synthetic rates, versioning and arithmetic |
 | P06-01 · merchant integration | P00-02 and P00-07 before any external sandbox | Local checkout and event replay |

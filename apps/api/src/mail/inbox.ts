@@ -26,12 +26,12 @@ async function effects(db: Tx, event: string, m: Message) {
   if (["bounced", "complained", "unknown", "suppressed", "failed"].includes(m.state))
     await review(db, event, m.state);
 }
-function followEvidence(state: Message["state"], stopped: boolean) {
+function followEvidence({ state, revision }: Message, stopped: boolean) {
   return (
     (state === "dispatching" && stopped) ||
-    ["submitted", "delayed", "unknown", "delivered", "bounced", "complained", "cancelled"].includes(
-      state,
-    )
+    (revision > 1 && (state === "failed" || state === "suppressed")) ||
+    (state === "cancelled" && revision > 2) ||
+    ["submitted", "delayed", "unknown", "delivered", "bounced", "complained"].includes(state)
   );
 }
 export async function project(db: Tx, m: Message) {
@@ -48,10 +48,10 @@ export async function project(db: Tx, m: Message) {
     const retryStop = row.stop && ["queued", "scheduled", "retry_wait"].includes(m.state);
     await db`update mail.job set current_view=${db.json(m)},done=${finished(m.state)},
       stop=stop or ${contradictory},late=case when ${contradictory} then true when ${retryStop} then false else late end,
-      due=case when ${retryStop} then 0 else due end,
+      due=case when ${retryStop || contradictory} then 0 else due end,
       evidence_due=case when evidence_fault='retry' then evidence_due
-        when ${followEvidence(m.state, row.stop)} then 0 else null end,
-      evidence_checks=0 where message=${m.id}`;
+        when ${followEvidence(m, row.stop)} then 0 else null end,
+      observations=0,evidence_pending=false,evidence_checks=0 where message=${m.id}`;
   }
   await effects(db, row.event, m);
   return true;
@@ -93,7 +93,13 @@ async function consume(db: Tx, family: string, generation: number, page: Page) {
 }
 async function scan(
   client: Client,
-  j: { key: string; message: string | null; language: string; deadline: string },
+  j: {
+    key: string;
+    message: string | null;
+    language: string;
+    deadline: string;
+    policy: number | null;
+  },
 ) {
   await client.discover("messages.read");
   let receipt: Receipt | undefined;
@@ -102,6 +108,7 @@ async function scan(
     const first = await client.lookup(j.key, {
       language: j.language,
       deadline: Number(j.deadline),
+      policy: j.policy,
     });
     // A post-restore barrier alone cannot disprove earlier acceptance.
     if ("cancelled" in first) return { blocked: true };
@@ -125,10 +132,11 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
   try {
     if (s.phase === "scan") {
       const [j] =
-        await db`select event,key,message,language,deadline,lease from mail.job where scan and until_ms<=${now()} order by event limit 1`;
+        await db`select event,key,message,language,deadline,lease,policy::float8 as policy from mail.job where scan and until_ms<=${now()} order by event limit 1`;
       if (j) {
         const result = await scan(client, {
           key: j.key,
+          policy: j.policy,
           message: j.message,
           language: j.language,
           deadline: j.deadline,

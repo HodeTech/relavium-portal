@@ -142,9 +142,9 @@ async function application(route, apiStore, senderStore) {
     limited: connect(restricted),
     misdirected: (target, destination = port) =>
       connect(undefined, target, laboratory({ ...tls, port: destination, scope: target.scope })),
-    confirm: (mail, occurredAt) =>
+    confirm: (mail, occurredAt, kind = "accepted") =>
       senderStore.feedback(app, {
-        kind: "accepted",
+        kind,
         occurredAt,
         receiptId: mail.receiptId,
         attemptId: mail.attemptId,

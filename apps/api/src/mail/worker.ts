@@ -26,7 +26,9 @@ const job = z.object({
   language: z.enum(["en", "tr"]),
   copy_version: z.literal(1),
   attempts: z.int(),
+  policy: z.coerce.number().int().positive().nullable(),
   checks: z.int(),
+  observations: z.int(),
   started: z.coerce.number().int().nullable(),
   retention_days: z.int(),
   classification: classification.nullable(),
@@ -40,7 +42,7 @@ const job = z.object({
   stop: z.boolean(),
   writing: z.boolean(),
 });
-type Job = z.infer<typeof job>;
+type Job = z.infer<typeof job> & { cancelling?: boolean };
 type Change = {
   receipt?: Receipt;
   view?: Message;
@@ -66,8 +68,8 @@ async function claim({ db, clock, client }: Services, cancellationOnly: boolean)
       : await tx`select * from mail.reserve(${now})`;
     if (!claim) return;
     const [row] =
-      await tx`select event,recipient,key,lease,purpose,language,copy_version,attempts,checks,deadline,binding,late,sealed,message,submission,stop,
-       started,retention_days,classification
+      await tx`select event,recipient,key,lease,purpose,language,copy_version,attempts,checks,observations,deadline,binding,late,sealed,message,submission,stop,
+       started,retention_days,classification,policy
       from mail.job where lease=${claim.token}`;
     return job.parse({
       ...row,
@@ -89,6 +91,10 @@ function routeFor(s: Services, j: Job): Route {
 async function permittedBilling(s: Services, j: Job, email: string) {
   if (!s.notice) throw new MailFault("configuration");
   const n = await s.notice(j.recipient, j.event);
+  if (!n && !j.attempts) {
+    const [check] = await s.db`select mail.destination(${j.proof}) as target`;
+    if (check?.target?.defer === true) return defer;
+  }
   if (
     n?.recipient !== j.recipient ||
     n.key !== j.event ||
@@ -134,8 +140,17 @@ async function cancel(s: Services, j: Job): Promise<Change> {
     if ("cancelled" in first) throw new MailFault("conflict");
     return { receipt: first, stop: true };
   }
+  return submitCancellation(s, j);
+}
+
+async function submitCancellation(s: Services, j: Job): Promise<Change> {
   await s.client.discover("messages.cancel");
+  const sending =
+    await s.db`update mail.job set cancel_started=true where lease=${j.lease} and not done`;
+  if (!sending.count) return {};
+  j.cancelling = true;
   const result = await s.client.cancel(j.key);
+  j.cancelling = false;
   if ("cancelled" in result) {
     if (j.message) throw new MailFault("conflict");
     return { done: true, stop: true };
@@ -168,6 +183,8 @@ async function send(s: Services, j: Job, rendered: string): Promise<Change> {
   const { client, clock, db, protection } = s;
   const body = j.sealed ? protection.open(j.event, j.sealed) : rendered;
   if (rendered !== body) return cancel(s, j);
+  if (j.policy !== null && j.policy !== client.route.policyRevision)
+    throw new MailFault("configuration");
   const capabilities = await client.preflight();
   if (clock() + timeout * 2 >= j.deadline) return { stop: true, done: !j.attempts };
   await client.validate(body, j);
@@ -180,15 +197,23 @@ async function send(s: Services, j: Job, rendered: string): Promise<Change> {
   if (capabilities.expires <= now + timeout) throw new MailFault("configuration");
   const pair = classification.optional().parse(JSON.parse(body).classification);
   if (pair && pair.key !== j.purpose) throw new MailFault("configuration");
-  const started =
-    await db`update mail.job j set started=coalesce(started,${now}),attempts=attempts+1,
-     classification=${pair ? db.json(pair) : null},
+  const started = await db.begin(async (tx) => {
+    if (client.family === "billing") {
+      const [check] =
+        await tx`select mail.billing_ready(${j.proof},${JSON.parse(body).to[0].address},${j.language}) as allowed`;
+      if (!check?.allowed) return false;
+    }
+    const rows =
+      await tx`update mail.job j set started=coalesce(started,${now}),attempts=attempts+1,
+     policy=coalesce(policy,${client.route.policyRevision}),classification=${pair ? db.json(pair) : null},
      retention_days=case when attempts=0 then ${capabilities.retention} else retention_days end,
      language=${j.language},binding=${client.family === "identity" ? null : protection.bind(j.event, body)},sealed=coalesce(sealed,${j.sealed ?? protection.seal(j.event, body)})
      from mail.stream s where j.family=s.family and s.enabled and s.dispatch_after<=${now} and s.phase='open'
      and s.fault is null and s.scope=${client.route.scope} and j.lease=${j.lease}
      and not j.stop and least(j.until_ms,j.deadline)>${now + timeout} returning j.attempts`;
-  if (!started.length) return {};
+    return rows.length > 0;
+  });
+  if (!started) return {};
   j.attempts++;
   if (clock() + timeout >= j.deadline) return { stop: true };
   return { receipt: await client.submit(j.key, body, j) };
@@ -240,7 +265,8 @@ async function advance(s: Services, j: Job): Promise<Change> {
 }
 function shouldPark(s: Services, j: Job, issue: MailFault | undefined) {
   if (!issue) return false;
-  if (["configuration", "conflict", "invalid"].includes(issue.kind)) return true;
+  if (issue.wait > 86400000 || ["configuration", "conflict", "invalid"].includes(issue.kind))
+    return true;
   return (
     j.checks >= 7 ||
     (issue.kind === "missing" &&
@@ -248,6 +274,15 @@ function shouldPark(s: Services, j: Job, issue: MailFault | undefined) {
   );
 }
 
+function schedule(j: Job, change: Change, park: boolean, now: number) {
+  const { issue } = change;
+  const passive =
+    j.late && change.view && !["queued", "scheduled", "retry_wait"].includes(change.view.state);
+  const delay = issue ? wait(j.checks, issue.wait) : 5000 * 2 ** Math.min(6, j.observations);
+  const floor = j.cancelling && issue?.kind === "retry" ? now + delay : 0;
+  const due = park ? Number.MAX_SAFE_INTEGER : now + delay;
+  return { passive, floor, due };
+}
 async function finish(s: Services, j: Job, change: Change) {
   const { db, clock } = s;
   const { issue } = change;
@@ -261,15 +296,18 @@ async function finish(s: Services, j: Job, change: Change) {
     if (change.view) await project(tx, change.view);
     const blocked = issue?.kind === "blocked" && !j.message;
     const park = shouldPark(s, j, issue);
-    const stop = !!change.stop || blocked || (park && issue?.kind !== "configuration");
+    const stop =
+      !!change.stop ||
+      blocked ||
+      (park && issue?.kind !== "configuration" && issue?.kind !== "retry");
     if (issue && (park || issue.kind === "late")) await review(tx, j.event, issue.kind);
     if (issue?.kind === "retry")
       await tx`update mail.stream set throttles=throttles+1,dispatch_after=greatest(dispatch_after,${now + wait(j.checks, issue.wait)})`;
     const interrupted = active.stop && !j.stop;
-    const delay = issue ? wait(j.checks, issue.wait) : 5000;
-    const due = park ? Number.MAX_SAFE_INTEGER : now + delay;
+    const { passive, floor, due } = schedule(j, change, park, now);
     await tx`update mail.job set lease=null,until_ms=0,problem=${issue?.kind ?? null},
-       checks=${issue ? j.checks + 1 : 0},late=late or ${issue?.kind === "late"},due=${interrupted ? 0 : due},
+       observations=case when ${!!passive} then observations+1 else 0 end,
+       cancel_after=greatest(cancel_after,${floor}),checks=${issue ? j.checks + 1 : 0},late=late or ${issue?.kind === "late"},due=${interrupted ? 0 : due},
        evidence_due=case when ${issue?.kind === "late"} and message is not null
         and evidence_fault is distinct from 'retry' then 0 else evidence_due end,
        stop=stop or ${stop},done=done or ${!!change.done || blocked},
@@ -299,7 +337,8 @@ export async function health(db: postgres.Sql, now: number) {
    count(*) filter(where evidence_due is not null)::int as awaiting_evidence,
    count(provider_accepted_at)::int as provider_accepted,count(delivered_at)::int as delivered,
    max(${now}::bigint-floor(extract(epoch from stopped_at)*1000)) filter(where stop and not done) as oldest_cancellation_ms,
-   count(message)::int as accepted,max(accepted-created) as longest_acceptance_ms,
+   count(message)::int as accepted,max(accepted-created) as longest_acknowledgement_ms,
+   max(greatest(0,extract(epoch from (receipt->>'acceptedAt')::timestamptz)*1000-created)) filter(where receipt is not null) as longest_acceptance_ms,
    max(${now}::bigint-created) filter(where not done) as oldest_ms,
    (select count(*)::int from mail.event where pending) as unmatched,
    (select count(*)::int from mail.review) as reviews,

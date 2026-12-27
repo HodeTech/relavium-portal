@@ -48,7 +48,7 @@ The cost is a new migration, a bounded worker per scope and restore reconciliati
 
 ## M4f scope amendment
 
-**2026-12-27 · Accepted for the isolated pilot** under the owner's P08 and M4f direction. This qualifies the REST v2 selection and recovery rules above against the [producer fleet decision](https://github.com/HodeTech/HodeConnect/blob/3d318314961e6823193362546b8082c391443c13/docs/decisions/0020-product-fleet.md). The sole service, direct rendering and real integration gate are unchanged.
+**2026-12-27 · Accepted for the isolated pilot** by Portal engineering under the owner's delegated [isolated implementation authority](../roadmap/entry-review.md#isolated-development) for P08 and M4f. This qualifies the REST v2 selection and recovery rules above against the [producer fleet decision](https://github.com/HodeTech/HodeConnect/blob/3d318314961e6823193362546b8082c391443c13/docs/decisions/0020-product-fleet.md). The sole service, direct rendering and real integration gate are unchanged.
 
 Keep one application and one checkpoint per family and environment. Match the approved profile, address and class within a catalog. Changing array order or adding another profile cannot change a sender. Freeze any approved classification with the rendered request. Reject cross-family or cross-environment bindings before reading an event. A policy revision change requires a new approval even when the quota revision is unchanged.
 
