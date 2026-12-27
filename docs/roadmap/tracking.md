@@ -57,7 +57,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P01-02 Separate application releases](p01-foundation.md#p01-02-separate-application-releases) | P01-01 | Accepted | Codex · 2026-12-19 · [2026-12-20 isolated acceptance](p01-evidence.md#isolated-foundation-acceptance) |
 | [P01-03 Publish consumer agreements](p01-foundation.md#p01-03-publish-consumer-agreements) | P01-01, R5-01 | In progress | Codex · 2026-12-19 · [Offline client comparison complete](p01-evidence.md#relavium-account-reader) · [Relavium · confirm the shipped pairing](handoffs.md#resume-after-the-relavium-mvp) · [P02 input](p02-evidence.md#inputs) |
 | [P01-04 Establish tenant and financial boundaries](p01-foundation.md#p01-04-establish-tenant-and-financial-boundaries) | P01-02, P01-03 | In progress | Codex · 2026-12-19 · [Cold restore and scoped payment replay](p01-evidence.md#isolated-foundation-follow-up) · [Portal · review and retest after P01-03](handoffs.md#resume-after-the-relavium-mvp) · [P02 input](p02-evidence.md#inputs) |
-| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [Earlier CX33 probe](p01-evidence.md#helsinki-receiver-and-owner-probe) · [Current visibility blocks dispatch](p06-evidence.md#pr-7-quality-verification) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
+| [P01-05 Prepare operating environments](p01-foundation.md#p01-05-prepare-operating-environments) | P01-02 | In progress | Codex · 2026-12-19 · [Earlier CX33 probe](p01-evidence.md#helsinki-receiver-and-owner-probe) · [Current visibility blocks dispatch](p07-evidence.md#pr-8-merge-verification) · [Infrastructure owner · quote, access and staging](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
 | [P01-06 Establish observability and safeguards](p01-foundation.md#p01-06-establish-observability-and-safeguards) | P01-04, P01-05 | In progress | Codex · 2026-12-19 · [Isolated schedule, shutdown and traffic groups](p01-evidence.md#isolated-foundation-follow-up) · [Portal · qualify safeguards after P01-04 and P01-05](p01-evidence.md#remaining-p01-acceptance) · [P02 input](p02-evidence.md#inputs) |
 
 ## P02
@@ -138,13 +138,13 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P06-06 Separate saved methods and automatic purchases](p06-checkout.md#p06-06-separate-saved-methods-and-automatic-purchases) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · prove mandates, default and backup behavior with P07-03 and qualify outcome delivery. |
 | [P06-07 Deliver documents and payment history](p06-checkout.md#p06-07-deliver-documents-and-payment-history) | P06-04, P06-05 | In progress | [Complete](p06-evidence.md#consent-and-documents) | Portal · qualify issuer documents, protected downloads and [HodeConnect sender ownership](handoffs.md#hodeconnect-in-parallel). Retain the originals. |
 
-**[PR 7 quality follow-up](p06-evidence.md#pr-7-quality-verification) · 2026-12-27.** CI coverage and the Master issue recount are complete at `f313196`. The merged gate failed security and reliability. The [maintenance review](p06-evidence.md#master-maintenance-after-pr-7) covers all 169 findings and addresses all five affecting the ratings locally. Repeat the analysis after merge. Connected acceptance remains open.
+**[PR 7 quality follow-up](p06-evidence.md#master-maintenance-after-pr-7) complete · 2026-12-27.** The [PR 8 merge verification](p07-evidence.md#pr-8-merge-verification) confirms the Master gate passed at `9a42318`. All five findings that failed the previous gate cleared. The 36 open SQL suggestions remain recorded.
 
 ## P07
 
 **[Plan changes, renewals and refunds](p07-subscription-lifecycle.md)** · 7 tasks
 
-**Isolated implementation complete · 7 of 7 · 2026-12-27.** [Local evidence](p07-evidence.md) on `development` through `33b215e`. [PR 8 review and reproduction](p07-evidence.md#pr-8-review) include REST v2 and late evidence. The [connected checks](p07-evidence.md#connected-acceptance) still apply.
+**Isolated implementation complete · 7 of 7 · 2026-12-27.** [PR 8](https://github.com/HodeTech/relavium-portal/pull/8) merged P07-01 through P07-07 into Master at `9a42318`. The [merge verification](p07-evidence.md#pr-8-merge-verification) includes the [HodeConnect REST v2 rehearsal](hodeconnect-delivery.md#verification). Full acceptance still requires the direct inputs, [connected checks](p07-evidence.md#connected-acceptance) and [phase exit](p07-subscription-lifecycle.md#phase-exit).
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
@@ -162,9 +162,9 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P08-01 Complete the customer dashboard](p08-operations.md#p08-01-complete-the-customer-dashboard) | P02-02, P04-06, P06-04, P06-06, R5-11 | Planned | — |
+| [P08-01 Complete the customer dashboard](p08-operations.md#p08-01-complete-the-customer-dashboard) | P02-02, P04-06, P06-04, P06-06, R5-11 | Planned | [Input review](p07-evidence.md#p08-input-review) · Relavium to supply matching R5-11 output. |
 | [P08-02 Explain historical usage](p08-operations.md#p08-02-explain-historical-usage) | P08-01, P05-06, P05-07 | Planned | — |
-| [P08-03 Build operational views](p08-operations.md#p08-03-build-operational-views) | P02-05, P03-06, P07-07 | Planned | — |
+| [P08-03 Build operational views](p08-operations.md#p08-03-build-operational-views) | P02-05, P03-06, P07-07 | Planned | [Three isolated inputs](p07-evidence.md#p08-input-review) · Portal to replay before implementation. |
 | [P08-04 Unify customer support](p08-operations.md#p08-04-unify-customer-support) | P02-05, P06-07, P07-04, P08-02 | Planned | — |
 | [P08-05 Validate language, accessibility and privacy](p08-operations.md#p08-05-validate-language-accessibility-and-privacy) | P08-03, P08-04, P08-06 | Planned | — |
 | [P08-06 Manage plans and customer changes](p08-operations.md#p08-06-manage-plans-and-customer-changes) | P08-03, P07-02 | Planned | — |
@@ -249,7 +249,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [R5-08 Add ManagedGatewayProvider](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-08-add-managedgatewayprovider) | R5-03, R5-05, P01-03 | Planned | — |
 | [R5-09 Handle interruption and replay](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-09-handle-interruption-and-replay) | R5-08, P05-03 | Planned | — |
 | [R5-10 Preserve local execution and media](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-10-preserve-local-execution-and-media) | R5-09, R5-07, P05-04 | Planned | — |
-| [R5-11 Show limits and actions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-11-show-limits-and-actions) | R5-07, R5-09, P04-06 | Planned | — |
+| [R5-11 Show limits and actions](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-11-show-limits-and-actions) | R5-07, R5-09, P04-06 | Planned | Relavium · [CLI comparison needed for P08-01](p07-evidence.md#p08-input-review). |
 | [R5-12 Respect paid selection and explicit return](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-12-respect-paid-selection-and-explicit-return) | R5-11, P05-05 | Planned | — |
 | [R5-13 Qualify the integrated CLI](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-13-qualify-the-integrated-cli) | R5-10, R5-12, P02-04 | Planned | — |
 | [R5-14 Prepare release and rollback](../../../Relavium/docs/roadmap/phases/phase-5-managed-inference.md#r5-14-prepare-release-and-rollback) | R5-13 | Planned | — |

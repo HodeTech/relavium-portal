@@ -1,8 +1,32 @@
 # P07 isolated lifecycle evidence
 
-**2026-12-27 · Portal · Codex · development** · [Plan](p07-subscription-lifecycle.md) · [Register](tracking.md#p07) · [Decision](../decisions/0020-isolated-lifecycle.md)
+**2026-12-27 · Portal · Codex · Master `9a42318`** · [Plan](p07-subscription-lifecycle.md) · [Register](tracking.md#p07) · [Decision](../decisions/0020-isolated-lifecycle.md)
 
 [Option A](../decisions/0007-isolated-development.md) covers controlled individual purchases only. The exercised customer, staff, timer, captured notices, processor and bank are local. This change does not enroll an issuer, move funds, contact a mailbox or change public preview. [Connected acceptance](#connected-acceptance) is still open.
+
+## PR 8 merge verification
+
+**2026-12-27 · Codex · isolated pilot.** [PR 8](https://github.com/HodeTech/relavium-portal/pull/8) merged at 10:52:04 Istanbul time. [Master `9a42318`](https://github.com/HodeTech/relavium-portal/commit/9a42318ba764e10dae372408fd4149e5fbbc2080) has parents `f313196` and `9626768`. Its Git tree `7e378994cff56c818ead11e69aa79cceff9d8aa3` matches the reviewed head. All three review threads were resolved. [P07-01 through P07-07](tracking.md#p07) are complete in isolation. Retain the [connected checks](#connected-acceptance) for full acceptance.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/52076403479) and [quality gate](https://github.com/HodeTech/relavium-portal/actions/runs/52076403478) | At `9626768` Sonar reported 91.5% new coverage, 0.0% duplication and 12 PostgreSQL suggestions after the [67-finding review](#sonar-review-at-743e900). | PASS |
+| Clean merge · Darwin arm64 | `pnpm run coverage` measured 19,077 of 19,847 workspace lines (96.12%) and 3,696 of 3,928 Node tool lines. Private checkout and documents passed in EN/TR at 320 and 1180 px. `pnpm run check:preview` passed. Receiver tests ran 55 cases with two platform skips. | PASS |
+| HodeConnect · loopback | [Three paired suites](hodeconnect-delivery.md#verification) passed against `7937775` in disposable clean copies. | PASS |
+| Independent calculation | The five [transfer examples](../analysis/private/product-decisions.md#25-value-transferred-at-an-immediate-upgrade) give $40, $46, $50, $30 and $396.67 due. [F14](verification.md#f14-refund-withdrawal) restores $16 of $20 after six of 30 days, leaving $34 due. With eleven future months on a $200 annual term the restored credit is $196.67 and the new $500 term costs $303.33. A $75 collection less $5 returned and four $0.10 fees pays out $69.60. | PASS |
+| [Master validation](https://github.com/HodeTech/relavium-portal/actions/runs/52077600356) · Ubuntu | Five builds and isolated suites passed. Receiver tests ran 55 cases with one skip. All six [static preview digests](p02-evidence.md#pr-2-preview-digests) match the PR, local merge and Master packages. | PASS |
+| [Master quality gate](https://github.com/HodeTech/relavium-portal/actions/runs/52077600412/job/161026488864) · Ubuntu | Sonar imported LCOV at `9a42318`. New code measured 86.7% coverage (22,775 of 26,263 lines), 0.3% duplication and 100% hotspot review. Reliability, security and maintainability each rated A. | PASS |
+| [Master issue comparison](https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&branch=Master) | Of the [169 previous issues](p06-evidence.md#master-maintenance-after-pr-7), 145 were no longer open, including four security findings and one bug. All 36 open issues matched by rule, file and text range. They comprise 24 historical and 12 [PR 8](#sonar-review-at-743e900) S1192 suggestions. | PASS |
+| Roadmap verification | Checked 116 tasks, 34 cross-project handoffs, 136 product questions, 48 scenarios, links, anchors and changed tables. Both dependency graphs were acyclic. | PASS |
+| Helsinki dispatch · P01-05 | GitHub still reports a public repository. [ADR-0011](../decisions/0011-portal-test-delivery.md#decision) and the [workflow](../../.github/workflows/helsinki-test.yml) require private visibility. The owner must reconcile visibility and delivery policy before dispatch. | BLOCKED |
+| Host readback, publication and real services | No deployment, connected payment, external message or installed client qualification was attempted. | NOT RUN |
+
+## P08 input review
+
+**2026-12-27 · Codex · Portal `9a42318`.** Apply the [isolated input rule](entry-review.md#isolated-development) to each consumer. Repeat the corresponding checks on the implementation revision.
+
+- **[P08-01](p08-operations.md#p08-01-complete-the-customer-dashboard).** Local inputs passed for [onboarding](p02-evidence.md#account-and-onboarding), [limits](p04-evidence.md#controls-and-operator-views), [subscriptions](p06-evidence.md#terms-and-funds) and [payment controls](p06-evidence.md#consent-and-documents). The Relavium account reader at `89a99c12a` covers a short-window example. The [R5-11 handoff](handoffs.md#direct-dependencies-across-repositories) still needs reviewed CLI output for the same account and term. Compare absent, unopened and active limits, 80% and 100% warnings, pending spend and reset times. A successful first call funded from purchased credit can open the dashboard while the short window stays idle. An included send at 13:55 starts the [five-hour window](verification.md#f17-included-dispatch) until 18:55 even if onboarding has yet to succeed.
+- **[P08-03](p08-operations.md#p08-03-build-operational-views).** The [staff checks](p02-evidence.md#device-and-staff-inputs), [model readback](p03-evidence.md#releases-and-readback) and [period comparison](#period-comparison) provide independent local inputs. Verify the staff view against the original plan, payment and refund. Keep [P08-02](p08-operations.md#p08-02-explain-historical-usage) open for the [installed client journey](p05-evidence.md#client-handoff).
 
 ## Paid value and changes
 
@@ -87,4 +111,4 @@ The original second review fixes are in `134ae11`. For [PR 8](#pr-8-review) repe
 | `pnpm test:ledger -- <Redis 7.2.17 src> --portfolio` | PASS · private Unix socket, seed, encrypted restore and 2,500 Free accounts. The last local portfolio read took 22 ms. This is a single sample. |
 | `pnpm build` and `pnpm test:accounts` | PASS · migrations including interruption and lock contention, protected documents, EN/TR at 320 and 1180 pixels. At 320 open both refund entry points and withdraw. At 1180 exercise the authorized staff desk against a controlled payer. |
 
-**PR review prompt.** Start at `7372739`. Review the [Sonar maintenance](p06-evidence.md#master-maintenance-after-pr-7) separately from the [P07 changes](p07-subscription-lifecycle.md). Check an on-time renewal with unknown included use. Then replay one staff decision and one prior reporting cutoff after a new event. Confirm that neither timing nor replay can create another charge, an unearned refund or an extra day of service.
+**Regression review.** Use `7372739` as the pre-implementation baseline. Review the [Sonar maintenance](p06-evidence.md#master-maintenance-after-pr-7) separately from the [P07 changes](p07-subscription-lifecycle.md). Check an on-time renewal with unknown included use. Then replay one staff decision and one prior reporting cutoff after a new event. Confirm that neither timing nor replay can create another charge, an unearned refund or an extra day of service.
