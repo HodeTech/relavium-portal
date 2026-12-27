@@ -1,0 +1,83 @@
+# P09 private delivery and review
+
+**2026-12-28 · Codex · Portal development** · [Plan](p09-campaigns.md) · [Register](tracking.md#p09) · [ADR-0022](../decisions/0022-isolated-campaigns.md) · [Scenarios 36–48](verification.md#campaigns-and-credit)
+
+Work started from `5a055db`. [P00-08](entry-review.md#isolated-development) permits synthetic offers, local order evidence, disposable grants and private screens. The [P08 input review](p08-evidence.md#p09-input-review) supplied personal staff authority, paid start, order outcomes, journal, goodwill and investigation readers. Rechecked these inputs with the same checkout, staff and ledger suites. The exercise used no customer funds, live configuration or outbound messages. Changes are confined to Portal.
+
+## Master review
+
+Before implementation, checked [Master](https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&branch=Master) at `53ff9e211ab6a21b9c116bd505ae5f8447a43d6c` against the open issue ranges and related occurrences. All 46 results were `plsql:S1192` maintainability suggestions. The issue search returned no bugs or vulnerabilities.
+
+| PostgreSQL migration | Open suggestions |
+| --- | --- |
+| 005 devices | 1 |
+| 010 ledger | 2 |
+| 011 limits | 12 |
+| 012 activation | 4 |
+| 013 journal guards | 5 |
+| 017 subscriptions | 2 |
+| 018 finance | 3 |
+| 019 HodeConnect | 7 |
+| 022 support | 10 |
+
+Retained all 46. The repeated values include static predicates, JSON paths and literals in independent routines. A local variable cannot replace these across scopes. Rewriting applied migration files would diverge from installed history and a later migration would leave the flagged source intact. No suppression, reclassification, policy edit or remote status change. See the [original Master gate](p08-evidence.md#pr-9-merge-verification). The P09 candidate needs a separate hosted analysis.
+
+## Terms and audience
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| P09-01 · 36 and 45 · [desk](../../tests/campaign-desk.ts), [checkout](../../tests/campaigns.ts) | $20 Plus less $4 collects $16. Renewal and reminder use $20. Annual Plus remains $200. An immediate transfer to $50 Pro leaves $34 due. A $10 Plus discount with $10 full provider spend and $0.50 fee requires explicit loss acceptance. Wrong review, changed estimate and stale revision fail. | PASS |
+| P09-01 · [admin browser](../../tools/campaign-desk.mjs) | A shared offer lists different cuts for Plus and Pro. A loss on one plan blocks publishing both until acknowledged. A budget edit preserves the registration, start and end instants including milliseconds. The staff view retains the submitted decision during temporary unavailability and rechecks the same operator. | PASS |
+| P09-02 · 39–42 · [cohorts and waits](../../tests/campaigns.ts), [deferred capture](../../tests/checkout.ts) | One, three and unrestricted uses respect shared capacity. Checked listed, unlisted, named, personal, newly registered and plan-specific terms. A second payer cannot use the first payer's code. Deferred activation, a refund pause, retry and actual exit have distinct outcomes. Withdrawal of consent or loss of eligibility stops local capture. A repeated handoff creates no second record. | PASS |
+| P09-02 · campaign mail | [HodeConnect](../reference/hodeconnect.md#coverage-and-producer-requests) must qualify a separate promotional route and evidence of consent, suppression and eligibility at release. | BLOCKED |
+
+## Reservation and spending
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| P09-03 · 37–38 and [F09](review-actions.md) · two payers | Independently raced one slot with $8 available and a $4 discount, then two slots with only $4 available. Each produced one hold. The combined race submitted reversed code order. The winner held $4 and $5 through an unknown result. A separate $10 cut failed against $4. Refused same-type and non-combinable selections. Regular checkout stayed available. | PASS |
+| P09-03 · [faults and cold restore](../../tests/campaigns.ts) | An interrupted grant rolled back plan activation and retained both holds. Cancellation released once. Late contradictory success stayed under review after another buyer paid. After PostgreSQL dump and restore, replaying payment twice converted two holds into two paid records, one grant and zero new sends. Checked session and plan expiry while blocked and a single post-lock cutoff across UTC midnight. | PASS |
+| P09-04 · 46–48 · [tied expiry](../../tests/individual.ts), [funding](../../tests/campaigns.ts) | December 25 credits expire on January 1 and January 24 even after closure. Reversed goodwill and promotion order and checked issue order for tied expiry. A $5 eligible workload debits $12 from each isolated source in turn. Purchased funds stay untouched when an eligible grant covers the call. | PASS |
+| P09-01 through P09-04 · [customer browser](../../tools/campaign-journey.mjs) | Reviewed credit before billing setup, refreshed changed terms, closed an offer before payment, checked combined quotes and annual restrictions. Recovered a lost grant response after navigation with an identical request. A decline preserves codes and a paid start clears them. | PASS |
+
+## Contribution and renewals
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| P09-05 · 43–44 · [controlled amounts](../../tests/campaign-report.ts) | Two redemptions, one subscription. $16 less a $1 example fee and $6 cost gives $9, then $7 after a $2 principal refund. $2,500 less $900 model cost, $100 fees and $100 refunds gives $1,400. A $500 expense leaves $900 and preserves the budget. | PASS |
+| P09-05 · [database report](../../packages/database/migrations/027-campaign-report.sql) | The actual private rail uses a $0.50 fee. One joint sale produces $16 principal, $9 used budget and one fee. One $19.20 gross payout against a second taxed sale removes $16 principal. Grant usage remains attributable after renewal. Included use on the renewed interval stays outside the acquisition total. | PASS |
+| P09-05 · 45 and first renewal | Six renewals and two mature cancellations yield 6/8 (75%). One future and one unresolved outcome stay separate. An empty denominator is pending. Unsettled costs leave results provisional. A total outside the safe integer range is rejected. | PASS |
+
+## Review decisions
+
+Kept one implementation unit because publication, reservation, payment, grant creation and contribution use the same promise. A partial rollout would allow a confirmed price without a corresponding hold or cost. Three independent reviewers examined each round. The second round used fresh reviewers. The Portal implementer verified findings against the checkout and owns the fixes.
+
+| Reviewed revision | Findings and correction | Retest |
+| --- | --- | --- |
+| `787c61a` · first round | [Checkout](../../apps/api/src/checkout/campaigns.ts) could target a term or session that expired while waiting or misclassify a paused account. Staff could publish a paid-only acquisition audience or lose instant precision. Fee calculations could disagree. Browser errors, lost replies and stale offers could mislead either operator or buyer. Fixed in `9ff1149`. | Independent slot and budget races, cold recovery, session and term boundaries, [staff edits](../../tools/campaign-desk.mjs) and [customer navigation](../../tools/campaign-journey.mjs). |
+| `9ff1149` · second round | A deferred capture could still target a never-paid account. Authorization and reservation could span two cutoffs. A failed read could discard a staff decision or restore an obsolete grant review. Unified the database clock, clarified amounts before tax and bounded exact report totals in `5da9326`. | [Deferred activation](../../tests/checkout.ts), post-lock dates, [report arithmetic](../../tests/campaign-report.ts), read failures during both browser reviews and the full suite below. |
+
+**Workflow check.** The [money checklist](../../.agents/skills/portal-review-money/SKILL.md) now separates the last count from the last dollar and includes a deferred capture, post-lock time and combined restore. The old combined race could pass with either limit broken. The [skill index](../../.agents/README.md) and [compatibility entry](../../.agents/skills/portal-implement-task/SKILL.md) still lead to one implementation procedure. Walkthrough of [scope checks](verification.md#development-scope-checks) permits the disposable P09 replay with reviewed inputs and blocks a merchant sandbox or campaign sender without [P00-07](entry-review.md#real-integration).
+
+## Verification
+
+
+**Environment** · macOS arm64, Node 22.23.1, pnpm 10.34.10, Bun 1.5.0, disposable PostgreSQL, memory mirror and offline Chromium. [Reproduction](../runbooks/development-environment.md#reproduce-locally) requires a consistent workspace build before browser checks.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| `787c61a` · `pnpm run coverage` | CI passed. 25,285 of 26,433 workspace lines (95.66%). | PASS |
+| `9ff1149` · local checks | Lint and type checks on the fix tree. Ledger seed and restore, rebuilt applications and account journeys passed. | PASS |
+| `5da9326` · `pnpm run coverage` | Full workspace CI including lint, types, stack, five builds, rollback, storage, ledger, account recovery and browser checks. 25,409 of 26,533 workspace lines (95.76%) across 135 files. Node tools covered 4,870 of 5,148 lines. Local coverage and hosted Sonar use different scopes. | PASS |
+| `5da9326` · browser and preview | EN/TR personal checkout at 320 and 1180 px. Staff edits, keyboard interaction and temporary read loss. `pnpm run check:preview` checked six static files and both languages. | PASS |
+| Independent calculations | [F14](verification.md#f14-refund-withdrawal) gives $16 restored and $34 due for the monthly example. The annual example leaves $303.33 due after $196.67. [F17](verification.md#f17-included-dispatch) gives an 18:55 reset from the 13:55 included dispatch. Rechecked dates, discount, grant rate and contribution examples separately. | PASS |
+| Local scale sample · disposable PostgreSQL | Loaded 1,001 revisions with 101 live offers. After warm-up, 30 sequential checkout reads for one synthetic payer took 4.43 ms median and 7.34 ms p95. Eight buyers confirmed the same $4 offer with three slots and a $12 budget. Exactly three orders reached the local rail. Five were ineligible. These observations exclude network and rendering time and do not establish production capacity. | PASS |
+| Roadmap and workflow | Checked the register, all 116 tasks, 34 handoffs, 136 decision mappings and 48 scenario mappings. Both direct and conditional dependency graphs are acyclic. Checked changed tables, local links and anchors. | PASS |
+| Hosted results and other environments | No P09 GitHub or Sonar run, live deployment, remote readback, separate Redis failover or screen-reader certification. The in-process mail regressions ran. The separate HodeConnect producer suite was outside this change. | NOT RUN |
+| Full acceptance | The [five remaining checks](tracking.md#p09) require accepted inputs, the connected route, approved commercial terms, separate campaign delivery and operating evidence. | BLOCKED |
+
+## Review handoff
+
+Review the diff from `5a055db` through `5da9326`. Race two buyers for one remaining benefit, interrupt the grant write, then restore a combined order with an unknown outcome. Verify one payment, two reservations converted once, a single grant, no second dispatch and a joint report without duplicate costs. Confirm that a staff revision change or lost response cannot silently substitute new terms. Use the [recovery order](../reference/data-ownership.md#campaign-recovery) and preserve the original payment reference.
+
+The next work is [P10 preparation](p10-pilot-release.md#work-and-acceptance). Keep actual qualification behind P00-07 and the [registered dependencies](tracking.md#p10). No change to Relavium R5-11, Catalog, HodeConnect or the release decision follows from this review.

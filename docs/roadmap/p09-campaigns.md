@@ -8,9 +8,11 @@ Both monthly acquisition discounts and promotional usage credits are pilot featu
 
 **Product decisions** [93](../analysis/private/product-decisions.md#93-internal-admin-roles), [124](../analysis/private/product-decisions.md#124-pilot-promotions), [125](../analysis/private/product-decisions.md#125-campaign-limits), [126](../analysis/private/product-decisions.md#126-combining-promotions), [127](../analysis/private/product-decisions.md#127-redemptions-per-account), [128](../analysis/private/product-decisions.md#128-campaign-audience), [129](../analysis/private/product-decisions.md#129-shared-and-personal-promotion-codes), [130](../analysis/private/product-decisions.md#130-campaign-visibility-and-distribution), [131](../analysis/private/product-decisions.md#131-campaign-performance-reports), [132](../analysis/private/product-decisions.md#132-external-campaign-expenses), [133](../analysis/private/product-decisions.md#133-reviewing-campaign-costs-before-launch), [134](../analysis/private/product-decisions.md#134-promotional-usage-credit-validity), [135](../analysis/private/product-decisions.md#135-spending-promotional-and-goodwill-credits), [136](../analysis/private/product-decisions.md#136-usage-rates-for-promotional-and-goodwill-credits).
 
-**For this phase** [Campaign transactions](../reference/commerce.md) · [Concurrent effects](../standards/database-and-migrations.md) · [Payment reconciliation](../runbooks/reconciliation.md)
+**For this phase** [Campaign transactions](../reference/commerce.md#campaign-transactions) · [Concurrent effects](../standards/database-and-migrations.md) · [Payment reconciliation](../runbooks/reconciliation.md)
 
 **[Isolated development](entry-review.md#isolated-development).** Use synthetic cohorts and disposable grants. Verify limits and expiry without publishing a promotion, contacting a recipient or issuing any spendable credit.
+
+**Local implementation · 2026-12-28.** [ADR-0022](../decisions/0022-isolated-campaigns.md) covers the five private paths. See [scenario evidence](p09-evidence.md) and the [remaining checks](tracking.md#p09). The desk's publication action affects synthetic cohorts only. Customer codes and credits remain outside the public preview. No connected marketing distribution, issuer qualification or commercial reporting policy is approved.
 
 ## Work and acceptance
 

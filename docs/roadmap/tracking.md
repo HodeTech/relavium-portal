@@ -175,13 +175,15 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Promotions and contribution reporting](p09-campaigns.md)** · 5 tasks · [Isolated input review](p08-evidence.md#p09-input-review)
 
-| Task | Direct prerequisites | State | Evidence or blocker |
-| --- | --- | --- | --- |
-| [P09-01 Define campaign terms](p09-campaigns.md#p09-01-define-campaign-terms) | P02-05, P06-04, P04-02 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
-| [P09-02 Target and distribute codes](p09-campaigns.md#p09-02-target-and-distribute-codes) | P09-01 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
-| [P09-03 Redeem atomically](p09-campaigns.md#p09-03-redeem-atomically) | P09-02, P06-03 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
-| [P09-04 Apply credits at the correct rate](p09-campaigns.md#p09-04-apply-credits-at-the-correct-rate) | P09-03, P07-06, P04-05 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
-| [P09-05 Warn and report contribution](p09-campaigns.md#p09-05-warn-and-report-contribution) | P09-04, P08-03 | In progress | Codex · 2026-12-28 · [Isolated scope](../decisions/0022-isolated-campaigns.md) |
+**Isolated implementation complete · 5 of 5 · 2026-12-28.** Codex started the [private implementation](../decisions/0022-isolated-campaigns.md) on 2026-12-28. The [reviewed candidate](p09-evidence.md) remains on development. Full acceptance requires the direct inputs, the checks below and the [phase exit](p09-campaigns.md#phase-exit).
+
+| Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
+| --- | --- | --- | --- | --- |
+| [P09-01 Define campaign terms](p09-campaigns.md#p09-01-define-campaign-terms) | P02-05, P06-04, P04-02 | In progress | [Complete](p09-evidence.md#terms-and-audience) | Portal and billing · validate approved terms, caps and loss review with the accepted staff and checkout profiles. |
+| [P09-02 Target and distribute codes](p09-campaigns.md#p09-02-target-and-distribute-codes) | P09-01 | In progress | [Complete](p09-evidence.md#terms-and-audience) | Portal and HodeConnect · qualify separate campaign authority, consent at release, suppression, recovery and load isolation. |
+| [P09-03 Redeem atomically](p09-campaigns.md#p09-03-redeem-atomically) | P09-02, P06-03 | In progress | [Complete](p09-evidence.md#reservation-and-spending) | Portal and merchant · verify net prices, held funds, duplicate events, cancellations and late captures on the approved route. |
+| [P09-04 Apply credits at the correct rate](p09-campaigns.md#p09-04-apply-credits-at-the-correct-rate) | P09-03, P07-06, P04-05 | In progress | [Complete](p09-evidence.md#reservation-and-spending) | Portal and gateway · compare actual costs, expiring lots and customer deductions with the accepted journal. |
+| [P09-05 Warn and report contribution](p09-campaigns.md#p09-05-warn-and-report-contribution) | P09-04, P08-03 | In progress | [Complete](p09-evidence.md#contribution-and-renewals) | Billing and operations · confirm the renewal denominator and reconcile joint reports with actual principal, fees, refunds and usage. |
 
 ## P10
 

@@ -71,6 +71,29 @@ Reserve the last redemption, account eligibility and budget for each selected be
 
 Show the [contribution warning](../analysis/private/product-decisions.md#133-reviewing-campaign-costs-before-launch) before publishing a loss-making discount. Deduct realized provider cost only once in [reports](../analysis/private/product-decisions.md#131-campaign-performance-reports). Retain both redemption records for a combined sale while deduplicating its payment, customer, costs, refunds and subscription. Record external expenses separately.
 
+### Private campaign protocol
+
+[ADR-0022](../decisions/0022-isolated-campaigns.md) applies only to the private personal checkout. The [staff desk](../../apps/api/src/access/campaign-desk.ts) and [checkout service](../../apps/api/src/checkout/campaigns.ts) share [validated terms](../../packages/contracts/src/campaigns.ts). Existing orders without benefits retain their original price. The Dodo path refuses benefits. Customers can still buy at the normal price by explicitly removing the codes and reviewing a new quote.
+
+| Stage | Rule |
+| --- | --- |
+| Draft and review | Use USD cents and a UTC interval including its start and excluding its end. Select a positive discount below each selected plan's monthly price or a credit with a lifetime of 1–3,650 days, default 30. Keep code, code format and benefit type stable. Editing a live offer moves it back to draft and requires publication rights. Limits must cover existing paid and held uses. |
+| Publish or close | Review each selected price less the discount, full provider ceiling and simulated $0.50 fee. Publication requires the same review, operator, reason, policy version, terms and worst contribution. A negative figure requires explicit acknowledgement. Closure is terminal. Held benefits and existing lots retain their original terms. |
+| Target | Select all eligible accounts, named accounts, current plans, registration since a UTC instant, never subscribed or former subscribers. A paid plan temporarily on Free during review or retry does not count as former. Withhold history-based offers during disputed or deferred settlement. Only a new monthly start on Free can use a discount. |
+| Distribute | Shared codes may be unlisted. Personal codes are derived for one campaign and account and require the same authenticated payer. A code never establishes eligibility. Portal and opt-in email offers can be listed. The latter supports [local capture only](hodeconnect.md#coverage-and-producer-requests). |
+| Review and confirm | A preview grants no capacity. Revalidate the session, term, offer revision, time and limits under the payer lock and ordered campaign locks. Count unresolved and paid uses against the global count, budget and per-account cap. An unlimited per-account cap still respects global limits. Use each selected plan's actual cut and the credit's face value. |
+| Settle | A verified payment posts the plan and any credit with both redemptions in one transaction. Start a grant's clock at issue. A standalone credit uses its own reviewed operation without a payment method. Replay the same operation after a lost response. Check an uncertain payment by its original reference. Keep the same identity until resolved. |
+| Spend | Promotional and goodwill credits share earliest-expiry then issuance order. Retain separate source debits. Purchased FIFO and permission checks remain in force. $5 of eligible provider cost consumes $12 of any one of these sources. Free windows are independent. |
+| Continue service | Tax, unused-value transfers and refunds use actual discounted principal. Show the ordinary renewal price separately. A grant can accompany an annual start without altering that price. A discount cannot apply to an annual term, plan change or renewal. |
+
+### Private contribution report
+
+Select up to 20 distinct campaigns. The [report query](../../packages/database/migrations/027-campaign-report.sql) attributes a combined purchase to each campaign and counts each payer and shared order once in a joint view. **Run the joint report instead of summing campaign totals.** Held amounts reduce remaining capacity. Standalone grants bring no collections, subscription or processor fee. External expense references are unique and never change capacity.
+
+[Contribution](../../apps/api/src/checkout/campaign-report.ts) equals collected principal less posted principal refunds, simulated fees and realized provider cost. Subtract manual advertising, sponsorship and partner costs once for the after-expense figure. Tax, grant face value and a second discount deduction are excluded. Count included usage from the acquired term before its first interval ends and usage actually funded by its grant, even later. Keep subsequent renewal revenue and included costs separate. An open dispatch or unsettled payment makes the figures provisional. Use 24,000,000 parts per USD. If a signed total exceeds the safe integer range, the desk withholds the result. Reconcile the source records before drawing conclusions.
+
+Follow paid upgrades to the first renewal. Divide successful renewals by mature subscriptions with a resolved outcome, including cancellations at maturity. Show future terms and pending decisions separately. An empty denominator displays pending. This [private convention](../decisions/0022-isolated-campaigns.md) needs commercial approval before external reporting.
+
 ## Documents and saved methods
 
 Bind the invoice recipient to the billing profile at payment. Changing from personal to business confers no organization role. Use protected receipt links. Keep one default method and a separately authorized renewal backup. No backup top-up. A displayed local estimate has no role in balance posting. See [customer presentation](../standards/frontend-and-localization.md).

@@ -69,3 +69,9 @@ Compare the new tables with the [restore digest](../../tests/fixtures/owners.ts)
 ## Operations recovery
 
 Use the [ordered recovery procedure](../runbooks/recovery.md#operations-and-mail-recovery). Compare pre-fence owner bindings and policy grants, inspection and management decisions, scoped plan notices and holds, immutable tickets, public messages, private notes, quarantine and outbox records. Compare mailbox routing identities separately from proofs retired by the fence. For each family compare attempted keys, receipts, delivery evidence and retry floors separately from resettable leases and cursors. Retain the comparison privately. Never include message bodies, credentials, addresses or payment data in a review record.
+
+## Campaign recovery
+
+After the operations expansion, apply [026](../../packages/database/migrations/026-campaigns.sql) and [027](../../packages/database/migrations/027-campaign-report.sql) in order. Keep the operator's revisions, decisions and expense references, each scoped redemption, consent history and local capture. The [owner comparison](../../tests/fixtures/owners.ts) includes all six tables. Preserve the corresponding orders, settings, evidence, accounting journal and source costs in the same snapshot. Block reopening on any difference.
+
+Use matching staff, checkout and journal readers before writing new terms. An earlier reader may reject new permissions, quotes, subscription discounts or promotional lots. Before any new writes, a verified pre-expansion copy may be reused. After writes, repair forward with the matching readers and [reconcile held orders](../runbooks/reconciliation.md#private-campaign-comparison). Preserve issued expiry dates and every prior reference.
