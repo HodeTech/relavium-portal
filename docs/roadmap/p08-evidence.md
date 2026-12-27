@@ -127,6 +127,11 @@ Portal engineering verified `680cf8f` and `b10e566` against `d4a39e2` using isol
 | `4b38a77` | Clean sibling pairs | Seven tests at the selected candidate and seven in a temporary merge rehearsal. Both used the schema digest above. | PASS |
 | `285cc9b` | Disposable PostgreSQL · `pnpm test:ledger` | Seed and restore, restricted migration owner probes, actual locks, receipt replay, grant isolation, held readers and retry floors. | PASS |
 | `285cc9b` | Local mTLS and sink · `node tools/hodeconnect.mjs ../HodeConnect` | Seven paired cases at [the pinned revision](hodeconnect-delivery.md#m4f-delivery-matrix). Local validation covers nine purposes in both languages. Three representative purposes exercise producer submission. | PASS |
+| `c522078` | `pnpm run coverage` · Chromium | The dropped-read test matched text in the draft before the write response. It interrupted the write. | FAIL |
+| `c522078` | Offline UptimeFinch and temporary HodeConnect merge | Four status revisions and seven merge compatibility cases passed. The product pin is unchanged. | PASS |
+| `58a8b7e` | Clean local `pnpm run coverage` including `pnpm run ci` | Scoped the lost response to a read and waited for a saved article. Customer EN/TR at 320 and 1180 px, staff subscription proposal, cancellation, protected refund link, policy change and two real data pages passed. Measured 23,439 / 24,457 workspace lines (95.84%) across 125 files and 4,597 / 4,874 Node tool lines. | PASS |
+| `58a8b7e` | `pnpm run check:preview` | Six local static artifacts matched. Browser previews passed in both languages. | PASS |
+| `58a8b7e` | Clean paired launcher with pinned producer | Seven passed, zero skipped. Both source and schema digests matched the reviewed candidate. | PASS |
 | P08-03 and P08-06 | Integrated activation | Pending the [registered dependencies](tracking.md#p08), approved terms and actual consumer qualification. | BLOCKED |
 
 ### Review decisions
