@@ -100,3 +100,14 @@ The [delivery matrix](hodeconnect-delivery.md#m4f-delivery-matrix) identifies th
 **Reproduce for review.** Inspect `71242cf..328a219` on Portal development. Use the private fixtures. Follow a Free call through upgrade and refund from customer and staff views. Remove a grant while a ticket is open. Drop an acceptance, delay an older status behind a newer event and restore with a quota hold. Confirm that the owner sees the correct outcome, the customer's history retains its original plan, and retries cannot duplicate a charge or a letter. Apply Portal migrations 020–025 in order. For rollback pause new actions, drain active leases and reconcile receipts, pending stops and old-generation effects before enabling compatible readers.
 
 **Excluded.** No new remote Sonar analysis, installed CLI comparison, external identity or merchant sandbox, live status, inbound support, remote mail, real account, push or deployment. The paired lab validates synthetic transport and the offline assignment schema. Real network and credential binding still require P00-07 and the environment decisions in the delivery form.
+
+## PR 9 review · 2026-12-27
+
+Portal engineering verified `680cf8f` and `b10e566` against `d4a39e2` using isolated synthetic records.
+
+| Check | Result and reproduction |
+| --- | --- |
+| [Hosted validation](https://github.com/HodeTech/relavium-portal/actions/runs/52109140547) and [coverage](https://github.com/HodeTech/relavium-portal/actions/runs/52109140581) on `d4a39e2` | FAIL. Both account browser processes reached 240 seconds at different steps. The [launcher](../../tools/isolated.mjs) now allows eight minutes for the eleven sequential journeys. Individual action deadlines are unchanged. |
+| Local Chromium · `pnpm run coverage` and `pnpm run check:preview` | PASS. Repeat [target and reason changes](../../tools/management-journey.mjs) after losing a response. Compare the original decision, [message identity](../../tools/support-journey.mjs), pagination snapshot and [both checkout reads](../../tools/usage-journey.mjs). The hosted Chrome channel is unavailable locally. |
+| [Image replay](../../tests/gateway.ts) and [cancellation](../../tests/hodeconnect.ts) | PASS. Substituting either old implementation in a disposable copy failed its regression. The corrected journal requires host evidence and both mail summaries stay uncertain until status resolves. |
+| [Paired launcher](../../tools/hodeconnect.mjs) with local mTLS and sink | PASS. Seven of seven at the [pinned candidate](hodeconnect-delivery.md#m4f-delivery-matrix) and seven of seven in a disposable copy pinned to merge `ca590d1bd5b85bb3225db1ea682255959bd359ed`. The product schema digest matched. The merge archive SHA-256 was `264086a098de3d2424c7a4cbb12068bd26622122550f9a7ad1e50e8b9e8f0a14`. The repository pin stays unchanged. |
