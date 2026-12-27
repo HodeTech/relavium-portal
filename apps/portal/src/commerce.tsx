@@ -52,6 +52,16 @@ function resolvedRequest(current: Billing | undefined, next: Billing) {
   if (next.request?.order === pending.order) return next.request;
   return next.history.find((r) => r.order === pending.order)?.claim;
 }
+function offerChanged(current: Billing, next: Billing) {
+  // A staff edit or another buyer's hold does not advance our billing revision.
+  // Unlisted codes have no public row to compare and are rechecked at submission.
+  const benefits = current.grantPreview ? [current.grantPreview] : current.preview?.benefits;
+  return benefits?.some((benefit) => {
+    const matches = (offer: typeof benefit) =>
+      offer.id === benefit.id && offer.plan === benefit.plan && offer.revision === benefit.revision;
+    return current.campaigns?.offers.some(matches) && !next.campaigns?.offers.some(matches);
+  });
+}
 function changeKey(current: Billing) {
   // Stamp the terms shown to the payer, excluding transient notice and cursor fields.
   return JSON.stringify([
@@ -537,7 +547,7 @@ function PlanOptions({
         </p>
       )}
       <Plans
-        key={`${revision}/${verify}`}
+        key={`${revision}/${verify}/${!!data.subscription}`}
         {...props}
         owner={user.email}
         blocked={
@@ -616,7 +626,7 @@ export function Commerce({
   const reviewRevision = useRef(revision);
   const poll = useRef(false);
   const request = useCallback(
-    async (command: Command, expected: number, message = "") => {
+    async (command: Command, expected: number, message = "", confirmingOffer = false) => {
       const base = {
         action: "checkout",
         scope,
@@ -646,7 +656,10 @@ export function Commerce({
         else if (
           reason &&
           ["ineligible", "conflict", "cap"].includes(reason) &&
-          (command.kind === "checkGrant" || credit || (command.kind === "preview" && command.codes))
+          (command.kind === "checkGrant" ||
+            credit ||
+            confirmingOffer ||
+            (command.kind === "preview" && command.codes))
         )
           setFailure("offer");
         else if (reason && reason !== "unavailable") setFailure({ reason });
@@ -696,12 +709,16 @@ export function Commerce({
     const bounds = [data?.reset, data?.retryUntil, data?.renewal].filter(
       (at): at is number => !!at && at > now,
     );
+    let firstExpiry = Infinity;
+    for (const offer of data?.campaigns?.offers ?? []) {
+      if (offer.ends > now) firstExpiry = Math.min(firstExpiry, offer.ends);
+    }
     const tracking =
       data?.pendingCase ||
       data?.inFlight ||
       data?.history.some((r) => r.claim && ["submitted", "approved"].includes(r.claim.state));
     const interval = tracking ? 15000 : 300000;
-    const delay = Math.min(...bounds.map((at) => at - now + 100), interval);
+    const delay = Math.min(Math.min(firstExpiry, ...bounds) - now + 100, interval);
     function check() {
       poll.current = !!data?.inFlight;
       update();
@@ -738,8 +755,10 @@ export function Commerce({
         if (command.kind !== "read") setInvalidated(true);
         return;
       }
+      const changedOffer = !dismissed && data && offerChanged(data, next);
       const same =
         data &&
+        !changedOffer &&
         changeKey(next) === changeKey(data) &&
         (data.preview?.cycle?.kind !== "change" || data.sequence === next.sequence) &&
         !next.dispute &&
@@ -748,12 +767,14 @@ export function Commerce({
       const resolved = resolvedRequest(data, next);
       if (resolved) setDecision(resolved);
       reviewRevision.current = revision;
-      if (failure === "refresh" || failure === "command") setFailure(undefined);
+      if (changedOffer) setFailure("offer");
+      else if (failure === "refresh" || failure === "command") setFailure(undefined);
       setData(
         same && id === null
           ? {
               ...next,
               preview: data.preview,
+              grantPreview: data.grantPreview,
               document: data.document,
               request: next.request,
             }
@@ -825,7 +846,9 @@ export function Commerce({
   }
   async function run(command: Command, message = "") {
     beginCommand(command);
-    const next = await request(command, data?.revision ?? 1, message);
+    const confirmingOffer =
+      command.kind === "confirm" && data?.preview?.id === command.order && !!data.preview.benefits;
+    const next = await request(command, data?.revision ?? 1, message, confirmingOffer);
     if (next) {
       setData(next);
       setChecked(command.kind === "status" && next.inFlight?.status === "pending");
@@ -893,11 +916,17 @@ export function Commerce({
       )}
       {missing && (
         <p>
-          {localize(
-            tr,
-            "Save your billing profile and add a test method to continue.",
-            "Önce fatura profilinizi kaydedin ve bir deneme ödeme yöntemi ekleyin.",
-          )}{" "}
+          {plans && data.campaigns
+            ? localize(
+                tr,
+                "A billing profile and test method are required for paid plans. You can redeem usage credit without either.",
+                "Ücretli planlar için fatura profili ve deneme ödeme yöntemi gerekir. Kullanım kredisi için ikisi de gerekmez.",
+              )
+            : localize(
+                tr,
+                "Save your billing profile and add a test method to continue.",
+                "Önce fatura profilinizi kaydedin ve bir deneme ödeme yöntemi ekleyin.",
+              )}{" "}
           {plans && (
             <button type="button" onClick={() => navigate("billing")}>
               {localize(tr, "Set up billing", "Faturalandırmaya git")}

@@ -339,6 +339,19 @@ function intended(message: CampaignAction, result: CampaignReply["result"]) {
     );
   return result.kind === task.kind;
 }
+function canCheck(task: Task, rights: Rights) {
+  switch (task.kind) {
+    case "draft":
+      return rights.includes("campaign.edit");
+    case "expense":
+      return rights.includes("campaign.expense");
+    case "publish":
+    case "close":
+      return rights.includes("campaign.publish");
+    default:
+      return false;
+  }
+}
 export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }: Props) {
   const [selected, setSelected] = useState<Row[]>([]);
   const [response, setResponse] = useState<CampaignReply>();
@@ -353,6 +366,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
   }, [error, response, editing, expense]);
   if (!resource) return null;
   const rights = resource.permissions;
+  const permitted = pending?.resource === resource.id && canCheck(pending.task, rights);
   const reset = () => {
     setExpense(undefined);
     setResponse(undefined);
@@ -364,7 +378,9 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
     const reply = campaignReply.safeParse(raw).data;
     const ok = reply && intended(action, reply.result);
     const reason = workspaceError.safeParse(raw).data?.error;
-    const uncertain = !ok && (!reason || reason === "unavailable");
+    // Authority can change before the server reads a prior receipt.
+    const unresolvedCheck = pending?.decisionId === action.decisionId && reason !== "conflict";
+    const uncertain = !ok && (!reason || reason === "unavailable" || unresolvedCheck);
     const writes = ["publish", "draft", "expense", "close"].includes(action.task.kind);
     if (writes) remember(uncertain ? action : undefined);
     if (writes) setSelected([]);
@@ -404,7 +420,15 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
               "İşlem doğrulanamadı. Devam etmeden önce ilk kararı kontrol edin.",
             )}
           </p>
-          <button type="button" disabled={busy} onClick={() => void execute(pending)}>
+          {!permitted && (
+            <p>
+              {t(
+                "Your current permissions do not allow this check. The outcome is still unknown.",
+                "Mevcut yetkileriniz bu kontrole izin vermiyor. İşlemin sonucu hâlâ belirsiz.",
+              )}
+            </p>
+          )}
+          <button type="button" disabled={busy || !permitted} onClick={() => void execute(pending)}>
             {t("Check campaign action", "Kampanya işlemini kontrol et")}
           </button>
         </>

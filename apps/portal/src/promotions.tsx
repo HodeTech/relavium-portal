@@ -178,7 +178,8 @@ export function Promotions({
     values: Fields;
     retry: Redemption | undefined;
   }>) {
-  const [review, setReview] = useState<{ expected: Benefit; code: string; revision: number }>();
+  const [checked, setReview] = useState<{ expected: Benefit; code: string; revision: number }>();
+  const review = checked?.expected === data.grantPreview ? checked : undefined;
   const { optedIn, last, offers } = campaigns;
   const locked = busy || restricted || !!data.inFlight || data.dispute;
   const code = values.codes[0];

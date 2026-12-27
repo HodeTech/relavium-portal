@@ -1,5 +1,5 @@
 import { planName } from "@portal/contracts/access";
-import { estimates, type Terms, terms } from "@portal/contracts/campaigns";
+import { estimates, lastCampaignInstant, type Terms, terms } from "@portal/contracts/campaigns";
 import { prices } from "@portal/contracts/checkout";
 import type { CampaignEntry } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
@@ -19,13 +19,19 @@ const channels = {
   unlisted: ["Unlisted", "Listelenmeyen"],
 };
 function dateInput(at: number) {
-  return new Date(at).toISOString().slice(0, 16);
+  return new Date(at).toISOString().slice(0, -1);
 }
+const utcField = { type: "datetime-local", step: "0.001", max: dateInput(lastCampaignInstant) };
 function utc(at: number, tr: boolean) {
   return `${new Date(at).toLocaleString(tr ? "tr-TR" : "en-US", {
     timeZone: "UTC",
-    dateStyle: "medium",
-    timeStyle: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(at % 60000 && { second: "2-digit" as const }),
+    ...(at % 1000 && { fractionalSecondDigits: 3 as const }),
   })} UTC`;
 }
 export function usd(value: number, tr: boolean, unit = 100) {
@@ -96,7 +102,7 @@ function Audience({ tr, a }: { readonly tr: boolean; readonly a: Terms["audience
           <input
             required
             name="since"
-            type="datetime-local"
+            {...utcField}
             defaultValue={a?.kind === "new" ? dateInput(a.since) : undefined}
           />
         </label>
@@ -104,6 +110,13 @@ function Audience({ tr, a }: { readonly tr: boolean; readonly a: Terms["audience
       {kind === "plans" && (
         <fieldset>
           <legend>{localize(tr, "Choose plans", "Planları seçin")}</legend>
+          <small>
+            {localize(
+              tr,
+              "First-month discounts require Free in the audience.",
+              "İlk ay indirimleri için hedef kitlede Free seçili olmalıdır.",
+            )}
+          </small>
           {planName.options.map((plan) => (
             <label className="permission" key={plan}>
               <input
@@ -256,7 +269,7 @@ export function Draft({
   const [unlimited, setUnlimited] = useState(old?.perAccount === null);
   const [preview, setPreview] = useState<Terms>();
   const [invalid, setInvalid] = useState(false);
-  const [now] = useState(Date.now);
+  const [now] = useState(() => Math.floor(Date.now() / 60000) * 60000);
   const t = (en: string, local: string) => localize(tr, en, local);
   function stage(data: FormData) {
     const parsed = read(data, old);
@@ -347,7 +360,7 @@ export function Draft({
           {t("Starts (UTC)", "Başlangıç (UTC)")}
           <input
             name="starts"
-            type="datetime-local"
+            {...utcField}
             required
             defaultValue={dateInput(old?.starts ?? now)}
           />
@@ -356,7 +369,7 @@ export function Draft({
           {t("Ends (UTC)", "Bitiş (UTC)")}
           <input
             name="ends"
-            type="datetime-local"
+            {...utcField}
             required
             defaultValue={dateInput(old?.ends ?? now + 30 * 86400000)}
           />

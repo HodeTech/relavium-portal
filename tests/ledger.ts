@@ -9,7 +9,7 @@ import { meter } from "../apps/api/src/ledger/store.ts";
 import { periods, windows } from "../apps/api/src/ledger/windows.ts";
 import { staffView } from "../packages/contracts/src/staff.ts";
 import { campaignReportChecks } from "./campaign-report.ts";
-import { campaignSuite } from "./campaigns.ts";
+import { campaignSuite, restoredCampaign } from "./campaigns.ts";
 import { beforeCheckoutGuards, checkoutSuite, restoredCheckout } from "./checkout.ts";
 import { environment } from "./environment.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
@@ -852,6 +852,7 @@ try {
     now = previousTime;
     await staffReview();
     await restoredCheckout({ root, connect });
+    await restoredCampaign({ root, connect });
     await afterMailRestore({ root, connect });
     await resumeSupport({ root, connect });
   }

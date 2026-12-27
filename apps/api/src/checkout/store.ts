@@ -65,6 +65,7 @@ export type Context = {
   db: DB;
   pool: "term" | "purchase";
   clock?: () => number;
+  recheckSession: () => Promise<void>;
   scope: string;
   actor: string;
   member: z.infer<typeof owner>;
@@ -206,6 +207,13 @@ export function transactions(
       const ctx = {
         db,
         pool: action,
+        async recheckSession() {
+          if (sid === null) return;
+          const [row] = await db.execute(
+            sql`select checkout.owner(${scope},${sid}) is not null as valid`,
+          );
+          requireThat(row?.valid, "session");
+        },
         ...(fixture ? { clock: fixture } : {}),
         scope,
         member,

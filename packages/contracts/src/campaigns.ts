@@ -8,7 +8,8 @@ const o = z.strictObject;
 const tag = z.literal;
 const id = z.uuid().toLowerCase();
 const positive = z.int().positive().max(2147483647);
-const instant = z.int().positive().max(8_640_000_000_000_000);
+export const lastCampaignInstant = Date.UTC(10000, 0, 1) - 1;
+const instant = z.int().positive().max(lastCampaignInstant);
 const paid = planName.exclude(["Free"]);
 const code = z.string().regex(/^[A-Z0-9]{4,20}$/);
 export const promotionCode = z.string().trim().toUpperCase().pipe(code);
@@ -46,6 +47,9 @@ export const terms = o({
   (t) =>
     t.ends > t.starts &&
     (t.audience.kind !== "new" || t.audience.since < t.ends) &&
+    (t.benefit.kind !== "discount" ||
+      t.audience.kind !== "plans" ||
+      t.audience.plans.includes("Free")) &&
     (t.format === "shared" || t.distribution !== "unlisted"),
 );
 export type Terms = z.infer<typeof terms>;

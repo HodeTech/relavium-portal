@@ -113,7 +113,11 @@ CREATE FUNCTION campaigns.available(target uuid,at_ms bigint,plan_name text)
    WHEN 'named' THEN audience->'accounts' ? target::text
    WHEN 'new' THEN registered>=(audience->>'since')::bigint AND registered<=at_ms
    WHEN 'never' THEN NOT subscribed
-   WHEN 'former' THEN subscribed AND plan_name='Free'
+   -- A refund pause or renewal retry can temporarily show Free. Checkout
+   -- retires the paid term only after the contract has actually ended.
+   WHEN 'former' THEN subscribed AND plan_name='Free' AND
+     (SELECT body->>'paidTerm' FROM checkout.settings
+        WHERE scope=target ORDER BY revision DESC LIMIT 1) IS NULL
    WHEN 'plans' THEN audience->'plans' ? plan_name
    ELSE false END
  ORDER BY l.id,cut->>'plan'

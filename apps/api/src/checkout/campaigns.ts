@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { current, requireThat, time } from "../ledger/model.ts";
 import { append, instant } from "../ledger/store.ts";
+import { valid } from "../ledger/windows.ts";
 import { lifecycle } from "./policy.ts";
 import type { Context } from "./store.ts";
 
@@ -15,6 +16,7 @@ function plan(ctx: Context) {
 // editors and buyers use this order, independent of the submitted code order.
 async function lock(ctx: Context, ids: string[]) {
   for (const id of [...ids].sort()) await ctx.db.execute(sql`select campaigns.lock(${id})`);
+  await ctx.recheckSession();
   const now = ctx.clock ? time.parse(ctx.clock()) : await instant(ctx.db);
   requireThat(now >= ctx.now, "clock");
   return now;
@@ -42,7 +44,9 @@ async function available(ctx: Context, now: number, listing = false) {
     history: { book },
     s,
   } = ctx;
-  if (ctx.merchant || member.verify || !member.active) return [];
+  // The term loaded under the payer lock can expire during a campaign wait.
+  // Let the next checkout transaction advance it before targeting the payer.
+  if (ctx.merchant || member.verify || !member.active || !valid(current(book), now)) return [];
   const rows = await db.execute(
     sql`select * from campaigns.available(${scope},${now},${plan(ctx)})`,
   );
@@ -110,7 +114,7 @@ async function record(
   selected: Benefit[],
   direct: boolean,
 ) {
-  const fee = direct ? 0 : (ctx.prices.campaignFeeCents ?? campaignFee);
+  const fee = direct ? 0 : campaignFee;
   await ctx.db.execute(
     sql`select campaigns.reserve(${ctx.scope},${ref},${now},${plan(ctx)},${JSON.stringify(selected)}::jsonb,${direct},${fee})`,
   );

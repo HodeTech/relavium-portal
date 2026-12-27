@@ -98,7 +98,6 @@ export function initial(now: number): Settings {
   };
 }
 export const schedule = z.strictObject({
-  campaignFeeCents: z.int().nonnegative().max(2147483647).optional(),
   rates: billing.shape.rates,
   taxBps: quote.shape.taxBps,
 });

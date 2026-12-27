@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type postgres from "postgres";
+import { outcome } from "../apps/api/src/checkout/outcomes.ts";
+import { checkout } from "../apps/api/src/checkout/service.ts";
 import { debit } from "../apps/api/src/ledger/activity.ts";
 import { ordered } from "../apps/api/src/ledger/funds.ts";
 import { day } from "../apps/api/src/ledger/model.ts";
 import { anniversary } from "../apps/api/src/ledger/windows.ts";
 import { estimate, type Terms, terms } from "../packages/contracts/src/campaigns.ts";
-import { fixture, type Setup } from "./checkout.ts";
+import { fixture, type Setup, whileBlocked } from "./checkout.ts";
+import { environment } from "./environment.ts";
 import { campaign, credit, discount } from "./fixtures/campaigns.ts";
 import { enable, epoch, grant, purchase, request } from "./fixtures/ledger.ts";
+import { fixturePrices, Rail } from "./fixtures/rail.ts";
 import { simulation } from "./money.ts";
 
 type Lab = Awaited<ReturnType<typeof fixture>>;
@@ -148,6 +154,29 @@ async function cohorts(root: postgres.Sql, a: Lab, b: Lab) {
   );
 }
 
+async function oneLimit(root: postgres.Sql, a: Lab, b: Lab) {
+  // Each race has exactly one binding limit. Neither limit can mask the other.
+  for (const [code, count, budget] of [
+    ["ONESLOT", 1, 800],
+    ["LASTUSD", 2, 400],
+  ] as const) {
+    const id = await campaign(root, code, { benefit: discount, count, budget });
+    const orders = await Promise.all([preview(a, code), preview(b, code)]);
+    const results = await Promise.allSettled([confirm(a, orders[0].id), confirm(b, orders[1].id)]);
+    const wins = results.filter((r) => r.status === "fulfilled");
+    assert.equal(wins.length, 1);
+    const loss = results.find((r) => r.status === "rejected");
+    assert.match(String(loss?.reason), /ineligible/);
+    assert.deepEqual(await status(root, id), [["held", 400]]);
+    const winner = results[0].status === "fulfilled" ? a : b;
+    const ref = (await winner.read()).inFlight?.order;
+    assert(ref);
+    winner.rail.event(ref, "declined", winner.clock());
+    assert.equal(await winner.service.poll(winner.scope, ref), "declined");
+    assert.deepEqual(await status(root, id), [["released", 400]]);
+  }
+}
+
 async function race(root: postgres.Sql, a: Lab, b: Lab) {
   const id = await campaign(root, "LAST4", { benefit: discount, count: 1, budget: 1000 });
   const bonus = await campaign(root, "BONUS", { budget: 500 });
@@ -267,13 +296,111 @@ async function late(root: postgres.Sql, a: Lab, b: Lab) {
       ["paid", amount],
       ["released", amount],
     ]);
-  await campaign(root, "FORMER", { audience: { kind: "former" } });
+  const former = await campaign(root, "FORMER", {
+    distribution: "email",
+    audience: { kind: "former" },
+  });
+  await b.submit({ kind: "optIn", enabled: true });
+  const claim = (await b.submit({ kind: "return", order: next })).request;
+  assert(claim);
+  const { order, amount, sequence } = claim;
+  await b.submit({ kind: "file", order, amount, sequence, consent: "request-return" });
+  assert((await b.read()).termPaused);
+  await assert.rejects(collect(b, "FORMER"), /ineligible/);
+  assert.equal(await b.service.captureCampaign(b.scope, former), false);
+  await b.submit({ kind: "withdraw", order, amount, consent: "close-request" });
+  await assert.rejects(collect(b, "FORMER"), /ineligible/);
   await campaign(root, "NEVER", { audience: { kind: "never" } });
   const end = anniversary(at, 1);
   await b.submit({ kind: "cancel", end });
   b.advance(end - at);
+  assert.equal(await b.service.captureCampaign(b.scope, former), true);
   await collect(b, "FORMER");
   await assert.rejects(collect(b, "NEVER"), /ineligible/);
+}
+
+async function waits(root: postgres.Sql, l: Lab) {
+  const id = await campaign(root, "ACTIVEPLAN", {
+    distribution: "email",
+    audience: { kind: "plans", plans: ["Plus"] },
+  });
+  await l.pay(plus);
+  await l.submit({ kind: "optIn", enabled: true });
+  const end = anniversary(l.clock(), 1);
+  l.advance(end - l.clock() - 1);
+  const request = await direct(l, "ACTIVEPLAN");
+  // The initial read sees a valid term. Resume the blocked transaction at its boundary.
+  const cross = <T>(start: () => Promise<T>) =>
+    whileBlocked(
+      root,
+      (tx) => tx`select campaigns.lock(${id})`,
+      start,
+      async () => l.advance(1),
+    );
+  await assert.rejects(
+    cross(() => l.service.customer(l.sid, request)),
+    /ineligible/,
+  );
+  l.advance(-1);
+  assert.equal(await cross(() => l.service.captureCampaign(l.scope, id)), false);
+  assert.deepEqual(await status(root, id), []);
+  await assert.rejects(collect(l, "FORMER"), /ineligible/);
+  const free = await campaign(root, "ONFREE", { audience: { kind: "plans", plans: ["Free"] } });
+  const directRequest = await direct(l, "ONFREE");
+  // Let the real session expire while waiting on the last-slot lock.
+  await root`update identity.session set "expiresAt"=clock_timestamp()+interval '1 second' where id=${l.sid}`;
+  await assert.rejects(
+    whileBlocked(
+      root,
+      (tx) => tx`select campaigns.lock(${free})`,
+      () => l.service.customer(l.sid, directRequest),
+      (tx) =>
+        tx`select pg_sleep(greatest(0,extract(epoch from ("expiresAt"-clock_timestamp())))+0.01) from identity.session where id=${l.sid}`,
+    ),
+    /session/,
+  );
+  assert.deepEqual(await status(root, free), []);
+}
+
+const proof = () => join(environment().socket, "campaign-proof");
+async function keepPending(root: postgres.Sql, l: Lab) {
+  await campaign(root, "RESTORE4", { benefit: discount });
+  await campaign(root, "RESTORE5");
+  const q = await preview(l, "RESTORE4", "RESTORE5");
+  await confirm(l, q.id);
+  l.rail.event(q.id, "unknown", l.clock());
+  assert.equal(await l.service.poll(l.scope, q.id), "review");
+  writeFileSync(proof(), JSON.stringify(l.rail.event(q.id, "paid", l.clock(), 2)), {
+    flag: "wx",
+    mode: 0o600,
+  });
+}
+export async function restoredCampaign({ root, connect }: Pick<Setup, "root" | "connect">) {
+  const record = outcome.parse(JSON.parse(readFileSync(proof(), "utf8")));
+  const { scope, order } = record.intent;
+  const a = connect("restoreoffers_account"),
+    r = connect("restoreoffers_receipts");
+  const rail = new Rail();
+  const service = checkout(a, r, rail, fixturePrices, () => at + day);
+  const states = async () =>
+    (await root`select state from campaigns.redemption where scope=${scope} and id=${order}`).map(
+      (x) => x.state,
+    );
+  try {
+    assert.deepEqual(await states(), ["held", "held"]);
+    rail.records.set(order, record);
+    for (let i = 0; i < 2; i++) assert.equal(await service.poll(scope, order), "paid");
+    assert.deepEqual(await states(), ["paid", "paid"]);
+    assert.equal(
+      (
+        await root`select from metering.journal where scope=${scope} and body::jsonb#>>'{input,lot}'=${`promo-${order}`}`
+      ).length,
+      1,
+    );
+    assert.equal(rail.sent.size, 0);
+  } finally {
+    await Promise.all([a.end(), r.end()]);
+  }
 }
 
 async function expiry(root: postgres.Sql, l: Lab) {
@@ -312,6 +439,10 @@ export async function campaignSuite(setup: Setup) {
     estimate(terms.parse({ ...base, benefit: { ...discount, cents: 1000 } }))?.contribution,
     -50,
   );
+  assert.equal(
+    estimate(terms.parse({ ...base, benefit: { ...discount, cents: 950 } }))?.contribution,
+    0,
+  );
   assert.throws(() =>
     terms.parse({ ...base, benefit: credit, format: "personal", distribution: "unlisted" }),
   );
@@ -322,6 +453,7 @@ export async function campaignSuite(setup: Setup) {
     d = await make("latesecond");
   try {
     await race(root, a, b);
+    await oneLimit(root, c, d);
     await late(root, c, d);
   } finally {
     await Promise.all([a.close(), b.close(), c.close(), d.close()]);
@@ -333,6 +465,14 @@ export async function campaignSuite(setup: Setup) {
     await cohorts(root, left, right);
   } finally {
     await Promise.all([left.close(), right.close()]);
+  }
+  const suspended = await make("boundaryoffers"),
+    restore = await make("restoreoffers");
+  try {
+    await waits(root, suspended);
+    await keepPending(root, restore);
+  } finally {
+    await Promise.all([suspended.close(), restore.close()]);
   }
   console.log("Campaign holds, replay, eligibility, consent, grants and expiry passed");
 }

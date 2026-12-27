@@ -36,7 +36,7 @@ import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
 import { verifyCampaignDesk } from "./campaign-desk.mjs";
-import { campaignJourney } from "./campaign-journey.mjs";
+import { campaignJourney, offersBeforeBilling } from "./campaign-journey.mjs";
 import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
 import { verifyManagement } from "./management-journey.mjs";
@@ -1709,6 +1709,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       assert.equal(secondDownload, false);
     };
+    const offers = routed ? undefined : await offersBeforeBilling(page, tr, root, scope);
     await page.locator("select[name=kind]").selectOption("business");
     await page.locator("input[name=recipient]").fill("Sample Company");
     await page.locator("select[name=country]").selectOption("DE");
@@ -1967,8 +1968,9 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.waitForFunction((order) => document.activeElement?.id === `receipt-${order}`, id);
     assert(await focused(opener));
     await button(t("Explore plans", "Planları incele")).click();
-    await campaignJourney(page, tr, delivery);
+    await campaignJourney(page, tr, delivery, offers);
     await button(t("Annual", "Yıllık")).tap();
+    await button(offers.annual).click();
     await fits();
     const review = button(t("Review Plus", "Plus planını incele"));
     await review.focus();
@@ -1995,6 +1997,8 @@ async function checkoutBrowser(browser, width, routed, tr) {
     rail.event(declined, "declined", Date.now());
     await pending.click();
     await page.getByText(t(/Payment declined/, /Ödeme reddedildi/)).waitFor();
+    const offerCode = page.getByLabel(t("Offer code", "Kampanya kodu"), { exact: true });
+    assert.equal(await offerCode.inputValue(), offers.annual);
     await review.tap();
     await dialog.locator("button.primary").press("Enter");
     await pending.waitFor();
@@ -2007,6 +2011,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await service.poll(scope, order);
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await page.locator(".owner").getByText(/Plus/).waitFor();
+    assert.equal(await offerCode.inputValue(), "");
     const upgrade = button(t("Upgrade now · Pro · Annual", "Şimdi yükselt · Pro · Yıllık"));
     await button(t("Annual", "Yıllık")).tap();
     await upgrade.click();
