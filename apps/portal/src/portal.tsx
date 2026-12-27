@@ -219,9 +219,6 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       >
         <Icon name="language" />
         <span>{localize(tr, "Türkçe", "English")}</span>
-        <span id="language-description" hidden>
-          {localize(tr, "Dili Türkçe yap", "Switch language to English")}
-        </span>
       </button>
       <button
         type="button"
@@ -284,6 +281,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const controls = user && { user, busy, refresh };
   return (
     <div className={dark ? "surface dark" : "surface"}>
+      <span id="language-description" hidden>
+        {localize(tr, "Dili Türkçe yap", "Switch language to English")}
+      </span>
       <header className={showHeader ? "compact-head" : undefined}>
         <div className="mast">
           {showHeader && (

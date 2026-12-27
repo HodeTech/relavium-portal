@@ -39,6 +39,7 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "metering.costs",
     "checkout.settings",
     "checkout.orders",
+    "checkout.ticks",
     "metering.decisions",
     "checkout.exceptions",
     "checkout.closures",
@@ -65,19 +66,31 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     const rows = await db`select to_jsonb(t)::text as item from ${db(table)} t order by 1`;
     digest.update(JSON.stringify([table, rows.map((r) => r.item)]));
   }
-  const definitions = await db`select pg_get_functiondef(oid) as body, proacl::text as privileges
-    from pg_proc where pronamespace in ('metering'::regnamespace,'checkout'::regnamespace,'mail'::regnamespace) order by 1`;
-  const triggers = await db`select pg_get_triggerdef(oid) as body, tgenabled from pg_trigger
-    where (tgrelid in ('metering.journal'::regclass,'identity.challenge'::regclass,'identity.notice'::regclass,'identity.member'::regclass) or tgrelid in
-      (select oid from pg_class where relnamespace in ('checkout'::regnamespace,'mail'::regnamespace))) and not tgisinternal order by 1`;
-  const privileges = await db`select relname,relrowsecurity,relforcerowsecurity,relacl::text,
-    attname,attacl::text from pg_class c join pg_attribute a on a.attrelid=c.oid
-    where relnamespace in ('checkout'::regnamespace,'mail'::regnamespace) and attnum>0 order by relname,attname`;
+  const schemas = ["pilot", "identity", "workforce", "metering", "checkout", "mail"];
+  const definitions = await db`select pg_get_functiondef(p.oid) as body, proacl::text as privileges,
+    proowner::regrole::text as owner from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname in ${db(schemas)} order by 1`;
+  const triggers = await db`select pg_get_triggerdef(t.oid) as body, tgenabled from pg_trigger t
+    join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname in ${db(schemas)} and not tgisinternal order by 1`;
+  const privileges = await db`select n.nspname,c.relname,c.relowner::regrole::text as owner,
+    relrowsecurity,relforcerowsecurity,relacl::text,attname,attacl::text,attnotnull
+    from pg_class c join pg_namespace n on n.oid=c.relnamespace join pg_attribute a on a.attrelid=c.oid
+    where n.nspname in ${db(schemas)} and attnum>0 and not attisdropped order by 1,2,attname`;
   const policies =
-    await db`select * from pg_policies where schemaname in ('checkout','mail') order by tablename,policyname`;
-  const constraints = await db`select conname,pg_get_constraintdef(oid) as definition
-    from pg_constraint where connamespace in ('checkout'::regnamespace,'mail'::regnamespace) order by conname,definition`;
-  digest.update(JSON.stringify([definitions, triggers, privileges, policies, constraints]));
+    await db`select * from pg_policies where schemaname in ${db(schemas)} order by schemaname,tablename,policyname`;
+  const constraints = await db`select n.nspname,conrelid::regclass::text as relation,conname,
+    pg_get_constraintdef(c.oid) as definition,convalidated from pg_constraint c join pg_namespace n on n.oid=c.connamespace
+    where n.nspname in ${db(schemas)} order by 1,2,3,4`;
+  const indexes = await db`select pg_get_indexdef(i.indexrelid) as definition,indisvalid,indisready
+    from pg_index i join pg_class c on c.oid=i.indrelid join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname in ${db(schemas)} order by 1`;
+  const roles = await db`select rolname,rolsuper,rolbypassrls,rolinherit,rolcanlogin,
+    array(select roleid::regrole::text from pg_auth_members where member=r.oid order by 1) as grants
+    from pg_roles r where left(rolname,2)='p_' order by 1`;
+  digest.update(
+    JSON.stringify([definitions, triggers, privileges, policies, constraints, indexes, roles]),
+  );
   const hash = digest.digest("hex");
   if (seed) writeFileSync(file, hash, { mode: 0o600, flag: "wx" });
   else assert.equal(readFileSync(file, "utf8"), hash);

@@ -206,10 +206,19 @@ async function privateRequest(route, service, delivery) {
   }
   if (action === "send") await delivery.readyToSend;
   if (action === "signout" && delivery.signout === "before") return route.abort();
+  let body = req.postDataBuffer();
+  // A filing can arrive with an earlier usage sequence than the locked ledger.
+  if (delivery.priorUsage && action === "checkout" && req.postDataJSON().command.kind === "file") {
+    const input = req.postDataJSON();
+    assert(input.command.sequence > 1);
+    input.command.sequence--;
+    body = JSON.stringify(input);
+    delivery.priorUsage = false;
+  }
   const res = await service.request(req.url(), {
     method: req.method(),
     headers: await req.allHeaders(),
-    body: req.postDataBuffer(),
+    body,
   });
   return replyToRequest(route, action, delivery, res);
 }
@@ -1123,6 +1132,11 @@ async function verifyFinance(owner) {
       });
     const { page, button } = owner;
     await button("Refresh").click();
+    const why = page.getByLabel("Reason for action");
+    await why.selectOption("");
+    await page.locator("summary", { hasText: "Billing example" }).click();
+    assert(await button("Inspect request").isDisabled());
+    await why.selectOption("case-review");
     await page.locator("summary", { hasText: "Billing example" }).click();
     const desk = page.locator("details").filter({ hasText: "Billing example" });
     async function confirm() {
@@ -1131,7 +1145,13 @@ async function verifyFinance(owner) {
     }
     await desk.getByLabel("Order ID", { exact: true }).fill(q.id);
     await button("Inspect request").click();
+    await desk
+      .getByRole("status")
+      .getByText(/Current plan · Free/)
+      .waitFor();
+    await desk.getByText(q.id, { exact: true }).waitFor();
     await button("Approve eligible request").click();
+    await desk.getByText(/original payment method/).waitFor();
     await confirm();
     assert.equal((await lab.read()).history[0].claim.state, "approved");
     for (const [label, id, amount, action] of [
@@ -1692,9 +1712,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await dialog.waitFor();
     assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await dialog.locator("button.primary").click();
-    await page
-      .getByRole("heading", { name: t("Payment pending", "Ödeme kontrol ediliyor") })
-      .waitFor();
+    await page.getByRole("heading", { name: t("Payment pending", "Ödeme beklemede") }).waitFor();
     await page
       .getByRole("status")
       .filter({ hasText: t("Wait for confirmation", "Sonuç kesinleşene kadar") })
@@ -1796,10 +1814,14 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await service.poll(scope, order);
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await page.locator(".owner").getByText(/Plus/).waitFor();
-    const upgrade = button(t("Upgrade now", "Şimdi yükselt")).first();
+    const upgrade = button(t("Upgrade now · Pro · Annual", "Şimdi yükselt · Pro · Yıllık"));
     await button(t("Annual", "Yıllık")).tap();
     await upgrade.click();
     await dialog.getByText(t("Transfer credit", "Aktarılan değer")).waitFor();
+    await dialog.getByText(t("List price", "Liste fiyatı")).waitFor();
+    await dialog
+      .getByText(t(/Next monthly reset if paid now/, /Şimdi ödenirse sonraki aylık/))
+      .waitFor();
     await fits();
     await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -1824,19 +1846,36 @@ async function checkoutBrowser(browser, width, routed, tr) {
         invoice.includes("USD"),
     );
     await fits();
-    if (width === 320) {
+    {
+      await navigate(page, `${portal}/account#refund=invalid`);
+      await page.getByText(t(/Could not open this refund/, /Bu iade talebi açılamadı/)).waitFor();
       await navigate(page, `${portal}/account#refund=${order}`);
       await dialog.getByText(t("Refund preview", "İade önizlemesi")).waitFor();
+      await dialog.getByText(email, { exact: false }).waitFor();
+      await dialog.getByText(t(/Current plan · Plus/, /Mevcut plan · Plus/)).waitFor();
+      assert.equal(await page.locator("#language-description").count(), 1);
       await fits();
       await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
+      await page.waitForFunction((id) => document.activeElement?.id === `return-${id}`, order);
       await page.locator(`#return-${order}`).click();
+      if (width === 1180) {
+        delivery.priorUsage = true;
+        await button(t("Confirm refund request", "İade talebini onayla")).click();
+        await dialog
+          .getByRole("heading", { name: t("Filing date protected", "Başvuru tarihi korundu") })
+          .waitFor();
+        assert.equal(
+          await page.getByText(t("Refund requested.", "İade talebiniz alındı.")).count(),
+          0,
+        );
+      }
       await dialog
         .getByRole("button", { name: t("Confirm refund request", "İade talebini onayla") })
         .click();
       await button(t("Manage request", "Talebi yönet")).click();
-      await dialog.locator("summary").click();
       await dialog
-        .getByText(/Pro · .*USD|Pro · .*\$/)
+        .locator("details[open] .row")
+        .filter({ hasText: /Pro · .*USD/ })
         .first()
         .waitFor();
       await fits();
@@ -1849,18 +1888,26 @@ async function checkoutBrowser(browser, width, routed, tr) {
       assert(await button(enable).isDisabled());
       assert(await button(t("Review top-up", "Yüklemeyi incele")).isEnabled());
       await button(t("Explore plans", "Planları incele")).click();
-      const scheduled = button(t("At renewal", "Dönem sonunda")).first();
+      const scheduled = button(t("At renewal · Pro · Monthly", "Dönem sonunda · Pro · Aylık"));
       await scheduled.waitFor();
       assert(await scheduled.isDisabled());
       await button(t("Annual", "Yıllık")).tap();
       assert(await upgrade.isDisabled());
-      await button(t("Manage request", "Talebi yönet")).click();
+      const sent = rail.sent.size;
+      await button(
+        t("Compare upgrades · Pro · Annual", "Yükseltmeleri karşılaştır · Pro · Yıllık"),
+      ).click();
+      await dialog
+        .getByRole("heading", { name: t("Refund under review", "İade talebi inceleniyor") })
+        .waitFor();
+      assert.equal(rail.sent.size, sent);
       await dialog
         .getByRole("button", { name: t("Withdraw refund request", "İade talebimi geri çek") })
         .click();
-      await dialog
-        .getByRole("button", { name: t("Confirm withdrawal", "Geri çekmeyi onayla") })
-        .click();
+      const withdraw = button(t("Confirm withdrawal", "Geri çekmeyi onayla"));
+      await withdraw.waitFor();
+      assert(await focused(withdraw));
+      await withdraw.press("Enter");
       await page.locator(".owner").getByText(/Plus/).waitFor();
       await navigate(page, rail.notices.get(`${scope}/${order}`).link);
       await dialog.waitFor();

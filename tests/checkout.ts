@@ -7,6 +7,7 @@ const proofFile = () => join(environment().socket, "merchant-fixture");
 
 import type postgres from "postgres";
 import type { Merchant } from "../apps/api/src/checkout/merchant.ts";
+import { billingImpact } from "../apps/api/src/checkout/period.ts";
 import { charge } from "../apps/api/src/checkout/policy.ts";
 import { checkout } from "../apps/api/src/checkout/service.ts";
 import { day } from "../apps/api/src/ledger/model.ts";
@@ -21,7 +22,7 @@ import {
 } from "../packages/contracts/src/checkout.ts";
 import { DodoFixture } from "./fixtures/dodo.ts";
 import { dispatch, enable, request, settle, term } from "./fixtures/ledger.ts";
-import { billingImpact, fixturePrices, Rail } from "./fixtures/rail.ts";
+import { fixturePrices, Rail } from "./fixtures/rail.ts";
 
 export type Setup = {
   root: postgres.Sql;

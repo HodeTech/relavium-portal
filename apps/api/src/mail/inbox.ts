@@ -22,19 +22,26 @@ function finished(state: string) {
     "cancelled",
   ].includes(state);
 }
+async function effects(db: Tx, event: string, m: Message) {
+  if (["bounced", "complained", "unknown", "suppressed", "failed"].includes(m.state))
+    await review(db, event, m.state);
+}
 export async function project(db: Tx, m: Message) {
   const [row] =
     await db`select event,receipt,current_view from mail.job where message=${m.id} for update`;
   if (!row) return false;
-  if (row.receipt.acceptedAt !== m.acceptedAt || row.receipt.expiresAt !== m.expiresAt)
+  if (
+    !row.receipt ||
+    row.receipt.acceptedAt !== m.acceptedAt ||
+    row.receipt.expiresAt !== m.expiresAt
+  )
     throw new MailFault("conflict");
   const prior: Message | null = row.current_view;
   if (prior?.revision === m.revision && prior.state !== m.state) throw new MailFault("conflict");
   if (!prior || prior.revision < m.revision) {
     await db`update mail.job set current_view=${db.json(m)},done=${finished(m.state)} where message=${m.id}`;
   }
-  if (["bounced", "complained", "unknown", "suppressed", "failed"].includes(m.state))
-    await review(db, row.event, m.state);
+  await effects(db, row.event, m);
   return true;
 }
 export async function record(db: Tx, event: string, r: Receipt, now: number) {
@@ -42,7 +49,10 @@ export async function record(db: Tx, event: string, r: Receipt, now: number) {
   const changed =
     await db`update mail.job set message=${first.messageId},submission=${r.id},receipt=${db.json(r)},accepted=${now},sealed=null
   where event=${event} and receipt is null`;
-  if (!changed.count) throw new MailFault("conflict");
+  if (!changed.count) {
+    const [same] = await db`select from mail.job where event=${event} and receipt=${db.json(r)}`;
+    if (!same) throw new MailFault("conflict");
+  }
   await project(db, {
     id: first.messageId,
     state: first.state,
@@ -52,8 +62,11 @@ export async function record(db: Tx, event: string, r: Receipt, now: number) {
     expiresAt: r.expiresAt,
   });
   const waiting =
-    await db`update mail.event e set pending=false from mail.stream s where e.family=s.family and e.generation=s.generation and e.pending and e.message=${first.messageId} returning e.data`;
-  for (const e of waiting) await project(db, e.data.message);
+    await db`update mail.event e set pending=false from mail.stream s where e.family=s.family and e.pending and e.message=${first.messageId} returning e.data,e.generation=s.generation as active`;
+  for (const e of waiting) {
+    if (e.active) await project(db, e.data.message);
+    else await effects(db, event, e.data.message);
+  }
 }
 async function consume(db: Tx, family: string, generation: number, page: Page) {
   for (const e of page.items) {
@@ -95,7 +108,7 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
   try {
     if (s.phase === "scan") {
       const [j] =
-        await db`select event,key,message,language,deadline from mail.job where scan order by event limit 1`;
+        await db`select event,key,message,language,deadline,lease from mail.job where scan and until_ms<=${now()} order by event limit 1`;
       if (j) {
         const result = await scan(client, {
           key: j.key,
@@ -105,6 +118,9 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
         });
         return await db.begin(async (tx) => {
           if (!(await owns(tx)).length) return false;
+          const [available] =
+            await tx`select from mail.job where event=${j.event} and scan and until_ms<=${now()} and lease is not distinct from ${j.lease} for update skip locked`;
+          if (!available) return false;
           if (result.missing) await review(tx, j.event, result.missing);
           if (result.receipt) await record(tx, j.event, result.receipt, now());
           if (result.view) {
@@ -116,21 +132,23 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
               await tx`update mail.job set stop=true,sealed=null where event=${j.event}`;
             }
           }
-          await tx`update mail.job set scan=false,done=done or ${!!result.blocked},
+          await tx`update mail.job set scan=false,lease=null,until_ms=0,done=done or ${!!result.blocked},
             stop=stop or ${!!result.blocked || !!result.missing},sealed=case when ${!!result.blocked || !!result.missing} then null else sealed end
             where event=${j.event}`;
-          await tx`update mail.stream set version=version+1,fault=null`;
+          await tx`update mail.stream set version=version+1,fault=null,failures=0`;
           return true;
         });
       }
+      if ((await db`select from mail.job where scan limit 1`).length) return false;
     }
     await client.discover("events.read");
     const p = await client.events(s.cursor_token ?? undefined);
+    if (p.items.length && p.nextCursor === s.cursor_token) throw new MailFault("stalled");
     return await db.begin(async (tx) => {
       if (!(await owns(tx)).length) return false;
       await consume(tx, s.family, s.generation, p);
       const phase = s.phase === "open" ? "open" : p.items.length ? "overlap" : "review";
-      await tx`update mail.stream set version=version+1,cursor_token=${p.nextCursor},phase=${phase},last_page=${now()},fault=null,
+      await tx`update mail.stream set version=version+1,cursor_token=${p.nextCursor},phase=${phase},last_page=${now()},fault=null,failures=0,
          retry=${now() + (p.items.length ? 0 : 5000)}`;
       return true;
     });
@@ -140,9 +158,13 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
       if (!(await owns(tx)).length) return;
       if (issue.kind === "expired" && s.phase !== "scan") {
         await tx`update mail.stream set version=version+1,phase='scan',cursor_token=null,gaps=gaps+1,fault='expired',retry=0`;
-        await tx`update mail.job set scan=(message IS NOT NULL OR attempts>0),lease=null,until_ms=0`;
+        await tx`update mail.job set scan=(message IS NOT NULL OR attempts>0)`;
       } else {
-        await tx`update mail.stream set version=version+1,fault=${issue.kind},retry=${now() + wait(5, issue.wait)}`;
+        const quarantine =
+          ["conflict", "invalid", "configuration"].includes(issue.kind) || s.failures >= 7;
+        await tx`update mail.stream set version=version+1,fault=${issue.kind},failures=failures+1,
+          phase=case when ${quarantine} then 'review' else phase end,
+          retry=${now() + wait(s.failures, issue.wait)}`;
       }
     });
     return false;

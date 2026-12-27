@@ -36,13 +36,3 @@ export class Rail implements LocalRail {
     if (this.interrupted) throw new Error("lost acknowledgement");
   }
 }
-// Only the reviewed manual outcome may be published in this fixture.
-export function billingImpact(
-  observation: "declined" | "delayed" | "disrupted",
-  reviewed: boolean,
-  at: number,
-) {
-  return observation === "disrupted" && reviewed
-    ? { component: "billing", state: "disrupted", updated: at }
-    : null;
-}

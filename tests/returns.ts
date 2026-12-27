@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import type { ReturnInstruction } from "../apps/api/src/checkout/finance.ts";
-import { day } from "../apps/api/src/ledger/model.ts";
+import { billingImpact } from "../apps/api/src/checkout/period.ts";
+import { Denied, day } from "../apps/api/src/ledger/model.ts";
 import { windows } from "../apps/api/src/ledger/windows.ts";
 import type { ReturnView } from "../packages/contracts/src/checkout.ts";
 import { type Finance, staffAction } from "../packages/contracts/src/staff.ts";
 import { fixture, type Setup } from "./checkout.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
 import { dispatch, enable, request, settle, target } from "./fixtures/ledger.ts";
-import { billingImpact } from "./fixtures/rail.ts";
 import { directory } from "./fixtures/staff.ts";
 
-type Lab = Awaited<ReturnType<typeof fixture>>;
+async function prepared(setup: Setup, name: string) {
+  const l = await fixture(setup, name);
+  return { ...l, finance: (task: Finance["task"]) => financeCommand(setup, l.scope, task) };
+}
+type Lab = Awaited<ReturnType<typeof prepared>>;
 const plus = { kind: "subscription", months: 1, plan: "Plus" } as const;
 const pro = { ...plus, plan: "Pro" } as const;
 const uuid = () => crypto.randomUUID();
@@ -31,6 +35,7 @@ async function review(l: Lab, order: string, support = true) {
 function input(task: Finance["task"]): Finance {
   return {
     action: "finance",
+    why: "case-review",
     actor: "owner",
     revision: 1,
     resource: uuid(),
@@ -38,9 +43,24 @@ function input(task: Finance["task"]): Finance {
     task,
   };
 }
+export async function financeCommand({ root }: Setup, scope: string, task: Finance["task"]) {
+  const c = input(task),
+    staffSession = uuid();
+  await root`insert into workforce.session(id,"userId",token,"expiresAt","createdAt","updatedAt")
+  values(${staffSession},'owner',${uuid()},now()+interval '1 hour',now(),now())`;
+  await root`insert into workforce.resource(id,scope,label) values(${c.resource},${scope},${c.resource})`;
+  const [policy] = await root`select revision from workforce.policy`;
+  return { ...c, revision: Number(policy?.revision), staffSession };
+}
 async function decide(l: Lab, v: ReturnView, reason: "eligible" | "ineligible") {
   const expected = (await l.read()).revision;
-  const command = input({ kind: "refund", order: v.order, amount: v.amount, expected, reason });
+  const command = await l.finance({
+    kind: "refund",
+    order: v.order,
+    amount: v.amount,
+    expected,
+    reason,
+  });
   const run = () => l.service.finance?.(l.scope, command);
   assert.deepEqual(await run(), { recorded: true });
   assert.deepEqual(await run(), { recorded: true });
@@ -182,8 +202,10 @@ async function delayed(l: Lab, source: string) {
   await usage.record(scope, "done", settle(r));
   const fresh = await review(l, order);
   assert.equal(fresh.state, "filed");
+  assert.equal(fresh.filed, clock() - day);
   await l.submit(file(fresh));
   assert.equal((await l.read()).termPaused, true);
+  assert.equal((await review(l, order)).filed, fresh.filed);
 }
 async function lots(l: Lab, source: string) {
   const { usage, scope, clock } = l;
@@ -214,7 +236,7 @@ export async function returnsSuite(setup: Setup) {
   for (const support of [true, false])
     for (const result of ["approve", "deny", "withdraw", "annual", "usage", "later"]) {
       const name = `returns${++i}`,
-        l = await fixture(setup, name);
+        l = await prepared(setup, name);
       try {
         await f14(l, await device(setup, name), result, support);
       } finally {
@@ -231,10 +253,14 @@ export async function returnsSuite(setup: Setup) {
     continuous,
     missed,
     cutoff,
+    lateEvidence,
+    dismissal,
+    taxed,
+    exactDeadline,
     tiny,
     references,
   ]) {
-    const l = await fixture(setup, test.name.toLowerCase());
+    const l = await prepared(setup, test.name.toLowerCase());
     try {
       await test(l, await device(setup, test.name.toLowerCase()), setup);
     } finally {
@@ -246,7 +272,7 @@ export async function returnsSuite(setup: Setup) {
 async function officeTest(setup: Setup) {
   const name = "remedies";
   const { root, connect } = setup,
-    l = await fixture(setup, name),
+    l = await prepared(setup, name),
     { usage, scope, clock } = l;
   const staff = connect("p_staff"),
     correct = connect(`${name}_correct`),
@@ -266,7 +292,9 @@ async function officeTest(setup: Setup) {
     await assert.rejects(decide(l, v, "eligible"));
     assert.equal((await review(l, order)).state, "consumed");
     const lot = `paid-${order}`;
+    let unavailable = false;
     const office = directory(staff, undefined, false, async (target, c) => {
+      if (unavailable) throw new Error("service unavailable");
       assert.equal(target, scope);
       return l.service.finance?.(scope, c, {
         correct,
@@ -347,7 +375,20 @@ async function officeTest(setup: Setup) {
     const q = await review(l, other);
     await l.submit(file(q));
     const inspectId = uuid();
-    const snapshot = await send({ kind: "inspect", order: other }, "staff", inspectId);
+    const inspect = () => send({ kind: "inspect", order: other }, "staff", inspectId);
+    unavailable = true;
+    assert.equal((await inspect()).status, 503);
+    unavailable = false;
+    const snapshot = await inspect();
+    assert.equal((await send({ kind: "inspect", order: uuid() })).status, 409);
+    const [denial] =
+      await root`select count(*)::integer as count from workforce.finance_refusals where actor='staff' and reason='evidence' and kind='inspect'`;
+    assert.equal(denial?.count, 1);
+    await assert.rejects(
+      l.account`insert into metering.decisions(scope,actor,decision,intent,effective,response)
+     values(${scope},'owner',${uuid()},'{}',1,'{}')`,
+      { code: "42501" },
+    );
     assert.equal(
       (
         await office.request(
@@ -366,12 +407,26 @@ async function officeTest(setup: Setup) {
       409,
     );
     assert.equal(snapshot.status, 200);
-    const { expected, amount } = await snapshot.json();
+    const inspected = await snapshot.json();
+    assert.equal(inspected.plan, "Free");
+    assert.equal(inspected.subscription, false);
+    const { expected, amount } = inspected;
     const approve = { kind: "refund", order: other, expected, amount, reason: "eligible" } as const;
     await root`delete from workforce.assignment where role=${role}`;
     assert.equal((await send(approve)).status, 403);
     await root`insert into workforce.assignment(role,staff,resource) values(${role},'staff',${resource})`;
     assert.equal((await send(approve)).status, 200);
+    assert.deepEqual(await (await inspect()).json(), inspected);
+    assert.equal((await send({ kind: "inspect", order }, "staff", inspectId)).status, 409);
+    assert.equal((await send({ kind: "inspect", order })).status, 200);
+    const consumed = await review(l, order);
+    await decide(l, consumed, "ineligible");
+    const remaining = (await usage.inspect(scope)).lots.get(lot);
+    assert(
+      remaining &&
+        !remaining.claim &&
+        remaining.amount - remaining.spent + remaining.restored === 196000000,
+    );
     assert.equal((await payout(l, other)).amount, 500);
     await root`update workforce.policy set revision=revision+1`;
     assert.equal((await send(error, "owner", id)).status, 200);
@@ -397,6 +452,10 @@ async function statement(l: Lab) {
   const resumed = await service.renew(scope);
   assert(resumed);
   const before = await l.read();
+  assert.equal(before.history.find((row) => row.order === failed)?.status, "declined");
+  assert.equal(before.inFlight?.order, resumed);
+  assert.equal(await service.poll(scope, resumed), "pending");
+  assert.equal((await l.usage.inspect(scope)).term?.plan, "Free");
   assert.equal(billingImpact("delayed", true, clock()), null);
   assert.deepEqual(Object.keys(billingImpact("disrupted", true, clock()) ?? {}), [
     "component",
@@ -407,6 +466,8 @@ async function statement(l: Lab) {
   const paid = clock();
   rail.event(resumed, "paid", paid);
   for (let n = 0; n < 2; n++) assert.equal(await service.poll(scope, resumed), "paid");
+  assert.equal((await l.read()).inFlight, null);
+  assert.equal((await l.usage.inspect(scope)).term?.plan, "Plus");
   const renewal = await review(l, resumed);
   assert.equal(renewal.amount, 2000);
   const q = (await submit({ kind: "change", item: pro })).preview;
@@ -486,16 +547,25 @@ async function statement(l: Lab) {
       .canClose,
     true,
   );
-  for (const change of [
-    { bank: 7000 },
-    { funds: [] },
-    { documents: documents.slice(1) },
-    { lines: lines.slice(1) },
-    { lines: lines.map((l) => ({ ...l, chargebacks: 1 })) },
-  ]) {
-    assert.equal((await compare(change)).canClose, false);
+  for (const [reason, change] of [
+    ["bank", { bank: 7000 }],
+    ["balance", { funds: [] }],
+    ["document", { documents: documents.slice(1) }],
+    ["missing", { lines: lines.slice(1) }],
+    ["remedy", { lines: lines.map((l) => ({ ...l, chargebacks: 1 })) }],
+    ["collection", { lines: lines.map((l) => ({ ...l, gross: l.gross + 1 })) }],
+    ["payout", { lines: lines.map((l) => ({ ...l, payout: l.payout + 1 })) }],
+    [
+      "unexpected",
+      { lines: [...lines, { ...lines[0], order: uuid(), payment: uuid(), reference: null }] },
+    ],
+    ["extra-document", { documents: [...documents, { ...documents[0], order: uuid() }] }],
+  ] as const) {
+    const changed = await compare(change);
+    assert.equal(changed.canClose, false);
+    assert(changed.exceptions.some((e) => e.reason === reason && e.owner === "billing"));
   }
-  await assert.rejects(compare({ lines: [...lines, ...lines] }));
+  await assert.rejects(compare({ lines: [...lines, ...lines] }), /duplicate/);
   for (const kind of ["mandatory", "provider", "duplicate", "chargeback"]) {
     const event = {
       order: topup.id,
@@ -505,11 +575,13 @@ async function statement(l: Lab) {
       payment: credit.payment,
       kind,
     };
-    await service.external(scope, event);
-    await service.external(scope, event);
+    assert.equal(await service.external(scope, event), "review");
+    assert.equal(await service.external(scope, event), "duplicate");
     assert.equal(await service.external(scope, { ...event, amount: 499 }), "conflict");
   }
-  assert.equal((await compare()).canClose, false);
+  assert.deepEqual(await compare(), clean);
+  advance(1000);
+  assert.equal((await compare({ asOf: clock() })).canClose, false);
   assert((await l.read()).dispute);
   await assert.rejects(l.preview({ kind: "manual", cents: 500 }));
 }
@@ -529,7 +601,7 @@ async function race(l: Lab, source: string) {
   await l.usage.record(l.scope, "free-send", dispatch(r));
   await l.usage.record(l.scope, "free-final", settle(r));
   const revision = (await l.read()).revision;
-  const c = input({
+  const c = await l.finance({
     kind: "refund",
     order,
     expected: revision,
@@ -541,10 +613,16 @@ async function race(l: Lab, source: string) {
     l.service.finance?.(l.scope, c),
   ]);
   assert.equal(results.filter((x) => x.status === "fulfilled").length, 1);
+  const withdrew = results[0].status === "fulfilled";
+  const loser = withdrew ? results[1] : results[0];
+  assert(loser.status === "rejected" && loser.reason instanceof Denied);
+  assert.match(loser.reason.message, /^(stale|conflict)$/);
+  assert.equal((await review(l, order)).state, withdrew ? "withdrawn" : "approved");
   const b = await l.read();
   assert(!b.termPaused);
   const book = await l.usage.inspect(l.scope);
-  assert.equal(book.term?.plan, b.subscription ? "Plus" : "Free");
+  assert.equal(book.term?.plan, withdrew ? "Plus" : "Free");
+  assert.equal(Boolean(b.subscription), withdrew);
   assert.equal(book.lots.size, 1);
   if (b.subscription) assert.equal(windows(book, l.clock()).five?.reset, null);
   l.rail.event(other.id, "paid", l.clock(), 2);
@@ -692,6 +770,7 @@ async function cutoff(l: Lab) {
   await decide(l, v, "eligible");
   await payout(l, q.id);
   assert.deepEqual(await service.comparePeriod(scope, closed), pending);
+  assert.deepEqual(await service.comparePeriod(scope, batch), open);
 }
 
 async function tiny(l: Lab, source: string, setup: Setup) {
@@ -705,10 +784,12 @@ async function tiny(l: Lab, source: string, setup: Setup) {
   await usage.repair(scope);
   await usage.record(scope, "hold", r);
   await usage.record(scope, "send", dispatch(r));
+  l.advance(1000);
+  const settledAt = clock();
   await usage.record(scope, "done", settle(r));
   const correct = setup.connect("tiny_correct"),
     worker = setup.connect("tiny_worker");
-  const cmd = input({
+  const cmd = await l.finance({
     kind: "correction",
     reason: "meter-error",
     amountUSD: "0.0000024",
@@ -718,11 +799,13 @@ async function tiny(l: Lab, source: string, setup: Setup) {
   try {
     for (let i = 0; i < 2; i++) await service.finance?.(scope, cmd, { correct, worker, verified });
     assert.equal((await usage.inspect(scope)).lots.get(lot)?.restored, 24);
-    assert(staffAction.safeParse(cmd).success);
+    const { staffSession: _, ...wire } = cmd;
+    assert(staffAction.safeParse(wire).success);
+    assert(!staffAction.safeParse(cmd).success);
     const gift = uuid();
     await service.finance?.(
       scope,
-      input({
+      await l.finance({
         kind: "goodwill",
         amountUSD: "5.000000",
         reference: gift,
@@ -748,7 +831,7 @@ async function tiny(l: Lab, source: string, setup: Setup) {
         heldTenths: 0,
         spentTenths: 0,
         restoredTenths: 0,
-        expires: start + 30 * day,
+        expires: settledAt + 30 * day,
       },
     ];
     const b = {
@@ -763,6 +846,13 @@ async function tiny(l: Lab, source: string, setup: Setup) {
       usage: [{ attempt: r.attempt, providerMicroUSD: 1, customerTenths: 24 }],
     };
     assert((await service.comparePeriod(scope, b)).canClose);
+    assert((await service.comparePeriod(scope, { ...b, start: settledAt })).canClose);
+    await usage.record(scope, "same-settlement", settle(r));
+    l.advance(1000);
+    assert(
+      (await service.comparePeriod(scope, { ...b, start: b.asOf, asOf: clock(), usage: [] }))
+        .canClose,
+    );
     for (const patch of [{ funds: funds.slice(0, 1) }, { usage: [] }]) {
       assert.equal((await service.comparePeriod(scope, { ...b, ...patch })).canClose, false);
     }
@@ -813,4 +903,188 @@ async function references(l: Lab) {
     "conflict",
   );
   await assert.rejects(release(l.scope, second.id, rail));
+}
+
+async function lateEvidence(l: Lab, _source: string, { root }: Setup) {
+  const { scope, clock, service, rail, advance } = l;
+  const start = clock(),
+    q = await l.order(plus);
+  const {
+    intent: { payment },
+  } = rail.event(q.id, "paid", start);
+  const empty = { scope, currency: "USD", bank: 0, lines: [], funds: [], usage: [], documents: [] };
+  advance(1000);
+  const first = { ...empty, start, asOf: clock() };
+  const compare = (patch: object) => service.comparePeriod(scope, { ...empty, ...patch });
+  const firstResult = await compare(first);
+  assert.deepEqual(
+    firstResult.exceptions.map((x) => x.reason),
+    ["payment"],
+  );
+  assert.equal(await service.poll(scope, q.id), "paid");
+  assert.deepEqual(await compare(first), firstResult);
+  advance(1000);
+  const line = {
+    order: q.id,
+    payment,
+    gross: 2000,
+    fees: 0,
+    transfers: 0,
+    refunds: 0,
+    chargebacks: 0,
+    payout: 2000,
+    reference: null,
+  };
+  const collection = {
+    start: first.asOf,
+    asOf: clock(),
+    bank: 2000,
+    lines: [line],
+    documents: [{ order: q.id, captured: start, total: 2000, principal: 2000 }],
+  };
+  const sale = await compare(collection);
+  assert.deepEqual(sale.exceptions, []);
+  const v = await review(l, q.id);
+  await l.submit(file(v));
+  await decide(l, v, "eligible");
+  const send = service.releaseRefund;
+  assert(send);
+  let sends = 0,
+    confirmed = false;
+  const posted = clock(),
+    reference = uuid();
+  const processor = {
+    send() {
+      sends++;
+    },
+    lookup(instruction: ReturnInstruction) {
+      return confirmed ? { state: "posted", posted, reference, instruction } : undefined;
+    },
+  };
+  assert.equal(await send(scope, q.id, processor), "pending");
+  advance(1000);
+  const waiting = { start: collection.asOf, asOf: clock() };
+  const pending = await compare(waiting);
+  assert.deepEqual(
+    pending.exceptions.map((x) => x.reason),
+    ["return"],
+  );
+  // An obligation already submitted to the original method survives deactivation.
+  await root`update identity.member set active=false where scope=${scope}`;
+  confirmed = true;
+  assert.equal(await send(scope, q.id, processor), "posted");
+  assert.equal(sends, 1);
+  assert.deepEqual(await compare(waiting), pending);
+  assert.deepEqual(await compare(collection), sale);
+  assert.deepEqual(await compare(first), firstResult);
+  advance(1000);
+  const refund = {
+    start: waiting.asOf,
+    asOf: clock(),
+    bank: -v.amount,
+    lines: [{ ...line, gross: 0, refunds: v.amount, payout: -v.amount, reference }],
+  };
+  assert.deepEqual((await compare(refund)).exceptions, []);
+  advance(1000);
+  assert((await compare({ start: refund.asOf, asOf: clock() })).canClose);
+  await root`update identity.member set active=true where scope=${scope}`;
+}
+
+async function dismissal(l: Lab, _source: string, setup: Setup) {
+  const { scope, service, rail, clock } = l;
+  const q = await l.pay(plus);
+  const event = {
+    order: q.id,
+    payment: rail.sent.get(q.id)?.payment,
+    kind: "provider",
+    amount: q.total,
+    reference: uuid(),
+    currency: "USD",
+  };
+  const correct = setup.connect("dismissal_correct"),
+    worker = setup.connect("dismissal_worker");
+  const evidence = uuid();
+  const task = {
+    kind: "dismiss",
+    reference: event.reference,
+    evidence,
+    order: q.id,
+    reason: "not-effective",
+  } as const;
+  assert(service.finance);
+  const decide = service.finance;
+  const command = await l.finance(task);
+  try {
+    const trusted = {
+      correct,
+      worker,
+      verified: () => undefined,
+      dismissed: (owner: string, id: string) =>
+        owner === scope && id === evidence ? event : undefined,
+    };
+    l.advance(1000);
+    const start = clock();
+    assert.equal(await service.external(scope, event), "review");
+    assert((await l.read()).dispute);
+    await assert.rejects(decide(scope, command), Denied);
+    await assert.rejects(decide(scope, { ...command, staffSession: uuid() }, trusted), Denied);
+    await assert.rejects(
+      decide(scope, { ...command, task: { ...task, evidence: uuid() } }, trusted),
+      Denied,
+    );
+    assert((await l.read()).dispute);
+    l.advance(1000);
+    const closed = {
+      scope,
+      start,
+      asOf: clock(),
+      currency: "USD",
+      lines: [],
+      funds: [],
+      usage: [],
+      documents: [],
+      bank: 0,
+    };
+    const denied = await service.comparePeriod(scope, closed);
+    assert.deepEqual(
+      denied.exceptions.map((e) => e.reason),
+      ["dispute"],
+    );
+    for (let i = 0; i < 2; i++)
+      assert.deepEqual(await decide(scope, command, trusted), { recorded: true });
+    assert.equal(await service.external(scope, event), "duplicate");
+    assert.equal((await l.read()).dispute, false);
+    l.advance(1000);
+    assert.deepEqual(await service.comparePeriod(scope, closed), denied);
+    assert((await service.comparePeriod(scope, { ...closed, asOf: clock() })).canClose);
+    assert.equal(await service.external(scope, { ...event, amount: event.amount - 1 }), "conflict");
+    assert((await l.read()).dispute);
+    await assert.rejects(decide(scope, await l.finance(task), trusted), Denied);
+  } finally {
+    await Promise.all([correct.end(), worker.end()]);
+  }
+}
+
+async function taxed(l: Lab) {
+  l.advance(Date.UTC(2026, 3, 1) - l.clock());
+  l.rates.taxBps = 2000;
+  const sale = await l.pay(plus);
+  assert.equal(sale.total, 2400);
+  l.advance(6 * day);
+  const v = await review(l, sale.id);
+  assert.equal(v.amount, 1920);
+  await l.submit(file(v));
+  await l.submit(withdraw(v));
+  const change = (await l.submit({ kind: "change", item: pro })).preview;
+  assert.equal(change?.principal, 3400);
+  assert.equal(change?.total, 4080);
+}
+
+async function exactDeadline(l: Lab) {
+  const order = (await l.pay(plus)).id;
+  l.advance(7 * day - 1);
+  const v = await review(l, order);
+  l.advance(1);
+  await assert.rejects(l.submit(file(v)), /stale/);
+  assert.equal((await l.read()).history.find((r) => r.order === order)?.claim, undefined);
 }

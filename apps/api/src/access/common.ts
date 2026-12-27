@@ -18,7 +18,10 @@ export interface LocalServices {
   catalogDesk?: boolean;
   ledger?: boolean;
   financialResource?: (resource: string) => boolean;
-  finance?: (scope: string, input: import("@portal/contracts/staff").Finance) => Promise<unknown>;
+  finance?: (
+    scope: string,
+    input: import("../checkout/finance.ts").StaffInstruction,
+  ) => Promise<unknown>;
   checkout?: (scope: string) => BrowserCheckout | undefined;
   // Private, in-process issuer. The browser cannot supply the assertion.
   identify: (issuer: "github" | "google" | "staff", nonce: string) => unknown;
@@ -102,7 +105,12 @@ export function endpoint(
   const store = drizzle(services.database);
   const protection = origin === portal ? services.codeProtection : undefined;
   const secret = protection?.authoritySecret ?? crypto.randomUUID() + crypto.randomUUID();
-  if (secret.length < 43) throw new Error("Invalid identity configuration");
+  if (
+    protection &&
+    (!/^[\w-]{43}$/.test(secret) ||
+      Buffer.from(secret, "base64url").toString("base64url") !== secret)
+  )
+    throw new Error("Invalid identity configuration");
   app.onError((error) => {
     if (error instanceof InactiveMember) return refuse();
     if (error instanceof IdentityConflict) return refuse("conflict", 409);

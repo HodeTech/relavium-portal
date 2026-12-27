@@ -265,23 +265,38 @@ async function identity() {
 }
 async function permissions() {
   const tables =
-    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout')`;
+    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout','mail')`;
   assert.ok(tables.some((t) => t.schema === "checkout" && t.name === "delivery_conflicts"));
   for (const [role, schema, fn] of [
     ["p_identity", "identity", null],
     ["p_staff", "workforce", null],
+    ["p_mail_identity", "mail", null],
+    ["p_mail_device", "mail", null],
+    ["p_mail_billing", "mail", null],
     ["p_completion", null, "confirm_success"],
     ["p_signal", null, "report"],
   ] as const) {
     const client = connect(role);
     try {
+      if (schema === "mail") {
+        const streams = await client`select family from mail.stream`;
+        assert.deepEqual(
+          streams.map((row) => row.family),
+          [role.slice(7)],
+        );
+        await assert.rejects(client`select proof from mail.job limit 0`, { code: "42501" });
+        await assert.rejects(
+          client.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple(),
+          { code: "42501" },
+        );
+      }
       for (const table of tables) {
         if (table.schema === schema) continue;
         const relation = client(`${table.schema}.${table.name}`);
         await assert.rejects(client`select * from ${relation} limit 0`, { code: "42501" });
       }
       const extra =
-        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout')
+        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout','mail')
       and n.nspname is distinct from ${schema} and c.relkind='r' and
       (has_table_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or
       has_any_column_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`;
@@ -332,6 +347,9 @@ try {
       assert.equal((await root`select to_regclass(${table}) as relation`)[0]?.relation, null);
       await assert.rejects(migration(file, true), /interrupted/);
       await migration(file);
+      if (file === "016-checkout-guards") {
+        await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
+      }
     }
     await permissions();
     for (const [role, allowed] of [
@@ -345,6 +363,15 @@ try {
         allowed,
       );
     }
+    const count = messages.length;
+    const unknown = await request({
+      action: "send",
+      language: "en",
+      email: "missing-owner@example.invalid",
+      recovery: true,
+    });
+    assert.equal(unknown.status, 200);
+    assert.equal(messages.length, count);
     await identity();
     await staffSuite(root, db, staff);
     await catalogSuite(root, staff);

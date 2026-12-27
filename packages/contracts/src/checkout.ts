@@ -106,6 +106,7 @@ export const quote = o({
       immediate(x.prior, q.item) &&
       x.end > q.created &&
       x.basis.months === x.prior.months &&
+      x.basis.value === charge(x.prior, 0).principal &&
       q.expires - q.created === 300000 &&
       q.total === net.total &&
       q.principal === net.principal &&

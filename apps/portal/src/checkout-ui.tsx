@@ -1,6 +1,6 @@
 export { localize } from "@portal/ui/localize";
 
-import type { Billing, CheckoutAction } from "@portal/contracts/checkout";
+import type { Billing, CheckoutAction, ReturnView } from "@portal/contracts/checkout";
 import { concurrency, windowShares } from "@portal/contracts/checkout";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 export type Command = CheckoutAction["command"];
@@ -9,6 +9,7 @@ export type Actions = Readonly<{
   tr: boolean;
   busy: boolean;
   restricted: boolean;
+  feedback: string | undefined;
   run: (command: Command, message?: string) => Promise<Billing | undefined>;
 }>;
 export function usd(cents: number, tr: boolean) {
@@ -142,4 +143,19 @@ export function Price({
       )}
     </div>
   );
+}
+
+export function refundStatus(state: ReturnView["state"], tr: boolean) {
+  return {
+    available: tr ? "İade önizlemesi" : "Refund preview",
+    filed: tr ? "Başvuru tarihi korundu" : "Filing date protected",
+    pending: tr ? "İade talebi inceleniyor" : "Refund under review",
+    approved: tr ? "İade onaylandı" : "Refund approved",
+    submitted: tr ? "İade ödemesinin sonucu bekleniyor" : "Awaiting refund confirmation",
+    failed: tr ? "İade ödemesi inceleniyor" : "Refund payment under investigation",
+    posted: tr ? "İade edildi" : "Refunded",
+    withdrawn: tr ? "İade talebi geri çekildi" : "Refund request withdrawn",
+    denied: tr ? "İade talebi reddedildi" : "Refund request denied",
+    consumed: tr ? "Kullanılmış bakiye" : "Top-up already used",
+  }[state];
 }

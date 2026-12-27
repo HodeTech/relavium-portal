@@ -1,4 +1,5 @@
 import {
+  type Billing,
   charge,
   immediate,
   prices,
@@ -6,11 +7,11 @@ import {
   type Subscription,
   transfer,
 } from "@portal/contracts/checkout";
-import { useState } from "react";
-import { type Actions, usd } from "./checkout-ui.tsx";
+import { useLayoutEffect, useRef, useState } from "react";
+import { type Actions, Price, refundStatus } from "./checkout-ui.tsx";
 import { itemName, Sheet, when } from "./payments.tsx";
 
-function Estimates({ v, tr, tax }: { v: ReturnView; tr: boolean; tax: number }) {
+function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data: Billing }>) {
   if (!v.basis || v.item.kind !== "subscription") return null;
   const prior = v.item,
     basis = v.basis;
@@ -27,18 +28,18 @@ function Estimates({ v, tr, tax }: { v: ReturnView; tr: boolean; tax: number }) 
           : `Withdrawal restores ${prior.plan} and your remaining allowances. Any new payment requires a fresh price and separate confirmation. If payment fails you keep ${prior.plan}.`}
       </p>
       {options.length > 0 && (
-        <details>
+        <details open>
           <summary>
             {tr
               ? "Geri çekme sonrası tahmini yükseltme fiyatları"
               : "Estimated upgrades after withdrawal"}
           </summary>
           {options.map((x) => {
-            const due = transfer(basis, charge(x, 0).principal, tax).total;
+            const due = transfer(basis, charge(x, 0).principal, data.taxBps).total;
             return due > 0 ? (
-              <p key={`${x.plan}-${x.months}`}>
-                {itemName(x, tr)} · {usd(due, tr)}
-              </p>
+              <div className="row between" key={`${x.plan}-${x.months}`}>
+                {itemName(x, tr)} <Price data={data} tr={tr} value={due} />
+              </div>
             ) : null;
           })}
         </details>
@@ -46,6 +47,62 @@ function Estimates({ v, tr, tax }: { v: ReturnView; tr: boolean; tax: number }) 
     </>
   );
 }
+
+function resultText(state: ReturnView["state"], tr: boolean, plan: boolean) {
+  switch (state) {
+    case "available":
+      return tr
+        ? "Önizleme hesabınızı değiştirmez. Talebiniz onaylanırsa iade ilk ödeme yönteminize yapılır."
+        : "Previewing changes nothing. If approved, the refund goes to your original payment method.";
+    case "filed":
+      return tr
+        ? "Başvurunuz zamanında alındı. Tutar henüz sabitlenmedi. Son tutarı kontrol edip tekrar onaylayın."
+        : "You filed on time. The amount is not final. Check and confirm the updated amount.";
+    case "pending":
+      return tr
+        ? "Onaylanırsa tutar ilk ödeme yönteminize iade edilir."
+        : "If approved, this amount will be refunded to your original payment method.";
+    case "approved":
+      return tr
+        ? "İade kararı verildi. İlk ödeme yönteminize aktarım henüz doğrulanmadı."
+        : "Your refund was approved. Transfer to your original payment method is still unconfirmed.";
+    case "submitted":
+      return tr
+        ? "İade ödeme kuruluşuna iletildi. Sonucu buradan takip edin. Yeni talep oluşturmayın."
+        : "The refund was sent to the payment provider. Check back here for confirmation. Do not submit another request.";
+    case "failed":
+      return tr
+        ? "Ödeme tamamlanamadı. İade hakkınız korunuyor. Sonucu buradan takip edin."
+        : "Payment could not be completed. Your refund remains due. Check back here for an update.";
+    case "posted":
+      return tr
+        ? "İlk ödeme yönteminize iade yapıldı. Hesabınıza yansıma süresi bankanıza bağlıdır."
+        : "The refund was issued to your original payment method. Your bank determines when it appears.";
+    case "withdrawn":
+    case "denied":
+      if (plan)
+        return tr
+          ? "Bu talep için ödeme yapılmaz. Planınızda kalan süre ve haklar kullanılabilir."
+          : "No refund will be paid for this request. Any remaining plan time and allowances are available.";
+      return tr
+        ? "Bu talep için ödeme yapılmaz. Kullanılmamış bakiye yeniden kullanılabilir."
+        : "No refund will be paid for this request. Unused funds are available again.";
+    case "consumed":
+      return tr
+        ? "Bu yüklemenin bir kısmı kullanıldığı için iade yapılamaz. Kalan tutarı kullanmak için talebinizi geri çekebilirsiniz."
+        : "Use of these funds prevents a refund. You can withdraw the request to release the remaining balance.";
+  }
+}
+
+type Props = Actions &
+  Readonly<{
+    request: ReturnView;
+    close: () => void;
+    owner: string;
+    planName: string;
+    changed: boolean;
+    error: string | undefined;
+  }>;
 
 export function Refund({
   tr,
@@ -55,62 +112,80 @@ export function Refund({
   data,
   request: v,
   close,
-}: Actions & Readonly<{ request: ReturnView; close: () => void }>) {
-  const [confirm, setConfirm] = useState(false);
+  owner,
+  planName,
+  changed,
+  error,
+}: Props) {
   const plan = v.item.kind === "subscription";
   const { amount, order, sequence, state } = v;
   const request = state === "available" || state === "filed";
-  const pending = state === "pending" || state === "filed";
-  const copy = {
-    available: tr ? "İade önizlemesi" : "Refund preview",
-    filed: tr ? "Başvuru tarihi korundu" : "Filing date protected",
-    pending: tr ? "İade talebi inceleniyor" : "Refund under review",
-    approved: tr ? "İade onaylandı" : "Refund approved",
-    submitted: tr ? "Ödeme sonucu bekleniyor" : "Awaiting payment confirmation",
-    failed: tr ? "İade ödemesi inceleniyor" : "Refund payment under investigation",
-    posted: tr ? "İade edildi" : "Refunded",
-    withdrawn: tr ? "Talep geri çekildi" : "Request withdrawn",
-    denied: tr ? "Talep reddedildi" : "Request denied",
-    consumed: tr
-      ? "Bu bakiye kullanıldığı için iade edilemez."
-      : "This top-up has been used and cannot be refunded.",
-  };
+  const pending = state === "pending" || state === "filed" || state === "consumed";
+  const stamp = [data.revision, state, amount, v.waiting, sequence].join("/");
+  const [confirmation, setConfirmation] = useState<string>();
+  const confirm = stamp === confirmation;
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const summary = useRef<HTMLParagraphElement>(null);
+  const prior = useRef(stamp);
+  useLayoutEffect(() => {
+    if (confirm) confirmButton.current?.focus();
+    else if (prior.current !== stamp) summary.current?.focus();
+    prior.current = stamp;
+  }, [confirm, stamp]);
   const blocked = restricted || busy;
   const wait = request && plan && (v.waiting || !!data.inFlight || data.dispute);
+  const title = refundStatus(state, tr);
+  const label = {
+    available: tr ? "Tahmini iade" : "Estimated refund",
+    filed: tr ? "Onayınızı bekleyen tutar" : "Awaiting your confirmation",
+    pending: tr ? "İncelenen tutar" : "Amount under review",
+    approved: tr ? "Onaylanan tutar" : "Approved amount",
+    submitted: tr ? "İletilen tutar" : "Submitted amount",
+    failed: tr ? "Ödenmesi gereken tutar" : "Amount still due",
+    posted: tr ? "İade edilen tutar" : "Amount refunded",
+    withdrawn: tr ? "Geri çekilen tutar" : "Withdrawn amount",
+    denied: tr ? "Reddedilen tutar" : "Denied amount",
+    consumed: tr ? "Talep edilen tutar" : "Amount requested",
+  }[state];
   return (
-    <Sheet title={copy[state]} close={close} busy={busy} tr={tr} returnId="billing-history">
+    <Sheet title={title} close={close} busy={busy} tr={tr} returnId="billing-history">
+      <p>
+        {owner} · {tr ? "Mevcut plan" : "Current plan"} · {planName}
+      </p>
       <b>
-        {itemName(v.item, tr)} · {order.slice(-6).toUpperCase()}
+        {itemName(v.item, tr)} · {tr ? "Sipariş" : "Order"} · {order.slice(-6).toUpperCase()}
       </b>
-      {amount > 0 && <strong>{usd(amount, tr)}</strong>}
-      {v.filed ? (
-        <small>
-          {tr ? "Başvuru" : "Filed"} · {when(v.filed, tr)}
-        </small>
-      ) : (
-        <small>
-          {tr ? "Son başvuru" : "File before"} · {when(v.deadline, tr)}
-        </small>
+      {amount > 0 && (
+        <div className="row between">
+          <span>{label}</span>
+          <Price data={data} value={amount} tr={tr} />
+        </div>
       )}
-      {(wait || v.waiting) && (pending || request) ? (
-        <p>
-          {plan
-            ? tr
-              ? "Kullanım ve ödeme kayıtları kesinleşene kadar planınız açık kalır. Son tutarı burada tekrar onaylayın."
-              : "Your plan stays active while usage or payment checks are pending. Return here to confirm the final amount."
-            : tr
-              ? "Ayrılan tutar serbest bırakılana kadar ödeme yapılmaz. Kısmi kullanım iadeyi engeller."
-              : "Payment waits for the hold to clear. Any confirmed use rules out a refund."}
-        </p>
-      ) : null}
-      {(request || pending) && (
+      <small>
+        {v.filed ? (tr ? "Başvuru" : "Filed") : tr ? "Son başvuru" : "File before"} ·{" "}
+        {when(v.filed ?? v.deadline, tr)}
+      </small>
+      <p
+        ref={summary}
+        tabIndex={-1}
+        role={changed || error || state === "filed" ? "alert" : "status"}
+      >
+        {error || (changed && title)} {resultText(state, tr, plan)}
+      </p>
+      {wait && (
         <p>
           {tr
-            ? "Onaylanan iade ilk ödeme yöntemine gönderilir."
-            : "Approved refunds go to the original payment method."}
+            ? "Kullanım ve ödeme kontrolleri sonuçlanana kadar kalan plan haklarınız kullanılabilir. Tutarı daha sonra onaylayın."
+            : "Any remaining plan allowances stay available during usage and payment checks. Return here to confirm the final amount."}
         </p>
       )}
-      {plan && state === "pending" && <Estimates v={v} tr={tr} tax={data.taxBps} />}
+      {!plan && v.waiting && (pending || request) && (
+        <p>
+          {tr
+            ? "Ayrılan tutar serbest bırakılana kadar ödeme yapılmaz. Kısmi kullanım iadeyi engeller."
+            : "Payment waits for the hold to clear. Any confirmed use rules out a refund."}
+        </p>
+      )}
       {state === "filed" && !wait && !amount && (
         <p>
           {tr
@@ -121,26 +196,24 @@ export function Refund({
       {plan && !wait && (request || state === "pending") && amount > 0 && (
         <p>
           {tr
-            ? "İnceleme sırasında Free sınırları geçerlidir. Kalan süre, kullanım hakları, plan değişiklikleri, yenileme ve otomatik yükleme duraklatılır."
-            : "Free limits apply during review. Remaining time, allowances, plan changes, renewal and auto-recharge are paused."}
+            ? "İnceleme sırasında Free sınırları geçerlidir. Kalan süre, kullanım hakları, plan değişiklikleri, yenileme ve otomatik yükleme duraklatılır. İade onaylanırsa bu abonelik sona erer."
+            : "Free limits apply during review. Remaining time, allowances, plan changes, renewal and auto-recharge are paused. Approval ends this subscription."}
         </p>
       )}
-      {!plan && (request || pending) && (
+      {!plan && (request || state === "pending") && (
         <p>
           {tr
             ? "Bu yükleme inceleme boyunca kullanılamaz."
             : "This top-up is unavailable during review."}
         </p>
       )}
-      {request && !(wait && pending) && (
+      {plan && state === "pending" && !confirm && <Estimates v={v} tr={tr} data={data} />}
+      {request && !confirm && !(wait && pending) && (amount > 0 || wait) && (
         <button
           type="button"
-          disabled={blocked || (!wait && !amount)}
+          disabled={blocked}
           onClick={() =>
-            void run(
-              { kind: "file", order, sequence, amount, consent: "request-return" },
-              tr ? "İade talebiniz alındı." : "Refund requested.",
-            )
+            void run({ kind: "file", order, sequence, amount, consent: "request-return" })
           }
         >
           {wait
@@ -159,19 +232,25 @@ export function Refund({
           </button>
           {confirm ? (
             <>
-              <p>
-                {plan && state === "pending"
-                  ? tr
+              <p id="withdraw-consequence" role="status">
+                {plan &&
+                  state === "pending" &&
+                  (tr
                     ? "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz."
-                    : "Your remaining paid time and allowances resume. No new payment will be made."
-                  : null}{" "}
+                    : "Your remaining paid time and allowances resume. No new payment will be made.")}{" "}
+                {!plan &&
+                  (tr
+                    ? "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar."
+                    : "The refund hold on unused funds will be lifted.")}{" "}
                 {tr
                   ? "Talep kapanır. İlk başvuru süresi uzamaz."
                   : "This closes your request. The original deadline does not change."}
               </p>
               <button
+                ref={confirmButton}
                 type="button"
                 disabled={blocked}
+                aria-describedby="withdraw-consequence"
                 onClick={() =>
                   void run(
                     { kind: "withdraw", order, amount, consent: "close-request" },
@@ -183,7 +262,7 @@ export function Refund({
               </button>
             </>
           ) : (
-            <button type="button" disabled={blocked} onClick={() => setConfirm(true)}>
+            <button type="button" disabled={blocked} onClick={() => setConfirmation(stamp)}>
               {tr ? "İade talebimi geri çek" : "Withdraw refund request"}
             </button>
           )}

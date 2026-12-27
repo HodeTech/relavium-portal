@@ -41,21 +41,24 @@ const owner = z.strictObject({
   revision: z.int().positive(),
   verify: z.boolean(),
 });
-export const order = z.object({
-  sequence: z.int(),
-  quote,
-  payment: z.uuid(),
-  state: status,
-  authorized: z.coerce.number().int().positive(),
-  observed: z.coerce.number().int().positive().nullable(),
-  captured: z.coerce.number().int().positive().nullable(),
-  serial: z.int(),
-  capture_serial: z.int().positive().nullable(),
-  disputed: z.boolean(),
-  deferred: z.boolean(),
-  claimed: z.boolean(),
-  member_revision: z.int().positive().nullable(),
-});
+export const order = z
+  .object({
+    sequence: z.int(),
+    quote,
+    payment: z.uuid(),
+    state: status,
+    authorized: z.coerce.number().int().positive(),
+    observed: z.coerce.number().int().positive().nullable(),
+    captured: z.coerce.number().int().positive().nullable(),
+    serial: z.int(),
+    capture_serial: z.int().positive().nullable(),
+    disputed: z.boolean(),
+    contested: z.boolean().optional(),
+    deferred: z.boolean(),
+    claimed: z.boolean(),
+    member_revision: z.int().positive().nullable(),
+  })
+  .transform((r) => ({ ...r, disputed: r.disputed || !!r.contested }));
 export type Order = z.infer<typeof order>;
 export type Context = {
   db: DB;
@@ -219,8 +222,12 @@ export async function cancelUnsent(ctx: Context, r: Order) {
     sql`update checkout.orders set state='cancelled' where scope=${scope} and id=${id}`,
   );
   await closeOrder(ctx, id);
-  if (r.quote.item.kind !== "automatic") return;
   const { s } = ctx;
+  if (s.mandate?.order === id) {
+    s.mandate = null;
+    await save(ctx);
+  }
+  if (r.quote.item.kind !== "automatic") return;
   if (s.recharge && s.reservedCrossing === id) {
     s.reservedCrossing = null;
     s.armed = true;
@@ -233,7 +240,7 @@ export async function cancelUnsent(ctx: Context, r: Order) {
 }
 export async function find({ db, scope }: Context, id: string) {
   const [row] = await db.execute(
-    sql`select * from checkout.orders where scope=${scope} and id=${id}`,
+    sql`select *,checkout.contested(scope,id) as contested from checkout.orders where scope=${scope} and id=${id}`,
   );
   requireThat(row, "order");
   return order.parse(row);
@@ -269,11 +276,12 @@ export async function exposure(ctx: Context) {
   const [row] =
     await db.execute(sql`select coalesce(sum((quote->>'total')::int),0)::bigint as amount from checkout.orders
  where scope=${scope} and state='paid' and captured>=${period} and captured<${reset} and quote#>>'{item,kind}'='automatic'`);
-  const [pendingRow] = await db.execute(
+  const [pendingRow, duplicate] = await db.execute(
     sql`select * from checkout.orders where scope=${scope} and state in ('pending','review')`,
   );
+  requireThat(!duplicate, "pending");
   const [dispute] = await db.execute(
-    sql`select 1 from checkout.orders where scope=${scope} and disputed limit 1`,
+    sql`select 1 from checkout.orders where scope=${scope} and (disputed or checkout.contested(scope,id)) limit 1`,
   );
   const inFlight = pendingRow ? line(ctx, order.parse(pendingRow)) : null;
   const committed = z.coerce.number().int().nonnegative().parse(row?.amount);
@@ -333,7 +341,7 @@ export async function view(
     prices: { rates },
   } = ctx;
   const rows = await db.execute(
-    sql`select * from checkout.orders where scope=${scope} and sequence<${before ?? 2147483647} order by sequence desc limit 9`,
+    sql`select *,checkout.contested(scope,id) as contested from checkout.orders where scope=${scope} and sequence<${before ?? 2147483647} order by sequence desc limit 9`,
   );
   const records = rows.map((x) => order.parse(x));
   const { dispute, ...limits } = await exposure(ctx);
@@ -365,7 +373,10 @@ export async function view(
       );
   }
   const active =
-    Object.keys(s.claims).find((id) => s.claims[id]?.state === "filed") ?? s.contract?.order;
+    Object.keys(s.claims).find((id) => s.claims[id]?.state === "filed") ??
+    (s.contract && s.claims[s.contract.order]?.state === "pending"
+      ? s.contract.order
+      : Object.keys(s.claims).find((id) => s.claims[id]?.state === "pending"));
   const request = active && s.claims[active];
   const pendingCase =
     active && request && (request.state === "filed" || request.state === "pending")
@@ -444,9 +455,9 @@ export function eligible(ctx: Context, r: Order) {
     q.expires > now &&
     current(book).id === q.term &&
     q.taxBps === ctx.prices.taxBps &&
+    (q.item.kind === "manual" || !filing(s)) &&
     (q.item.kind !== "automatic" ||
-      (!filing(s) &&
-        !!s.recharge &&
+      (!!s.recharge &&
         !s.reapprove &&
         s.approvedTax === q.taxBps &&
         !Array.from(book.lots.values()).some((l) => l.claim && !l.refunded) &&

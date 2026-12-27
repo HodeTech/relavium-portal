@@ -133,6 +133,7 @@ export function scheduleChange(
   );
   if (op.kind === "cancel") {
     requireThat(s.cancelled !== t.id && (book.paused || valid(t, now)));
+    c.reminders = [];
     s.cancelled = t.id;
     s.mandate = null;
     return;
@@ -149,6 +150,7 @@ export function scheduleChange(
     c.next = op.item;
   }
   requireThat(op.total === charge(c.next ?? c.item, ctx.prices.taxBps).total, "stale");
+  c.reminders = [];
   c.tax = ctx.prices.taxBps;
   c.epoch = ctx.member.epoch;
 }
@@ -156,6 +158,7 @@ export function activated(ctx: Context, r: Order) {
   const q = r.quote;
   if (!q.cycle || q.item.kind !== "subscription") return;
   const { s } = ctx;
+  if (q.cycle.kind === "change") requireThat(!protectedSource(ctx.s, q.cycle.source), "pending");
   const revoked = s.cancelled === s.contract?.term && !s.mandate;
   s.cancelled = revoked ? current(ctx.history.book).id : null;
   s.contract = {
@@ -181,9 +184,16 @@ export function activated(ctx: Context, r: Order) {
 export async function expire(ctx: Context) {
   const { s, history, db, scope, now, actor } = ctx,
     t = current(history.book);
-  if (!s.contract || ctx.merchant || t.plan === "Free" || valid(t, now) || t.id !== s.contract.term)
+  if (
+    ctx.merchant ||
+    t.plan === "Free" ||
+    valid(t, now) ||
+    (s.contract && t.id !== s.contract.term)
+  )
     return;
-  const id = `expired-${s.contract.order}`;
+  // Only a checkout purchase can establish a legacy paid term here.
+  if (!s.contract && !t.id.startsWith("paid-")) return;
+  const id = `expired-${s.contract?.order ?? t.id.slice(5)}`;
   await append(
     db,
     scope,
@@ -223,6 +233,10 @@ export function renewalMatches(ctx: Context, q: Quote) {
     (q.cycle.backup ? s.backup : s.primary) === q.method
   );
 }
+function protectedSource(s: Context["s"], order: string) {
+  const state = s.claims[order]?.state;
+  return state === "filed" || state === "pending";
+}
 export function canPost(ctx: Context, r: Order, at: number) {
   const q = r.quote,
     x = q.cycle,
@@ -240,6 +254,7 @@ export function canPost(ctx: Context, r: Order, at: number) {
   if (x?.kind === "change")
     return (
       x.source === ctx.s.contract?.order &&
+      !protectedSource(ctx.s, x.source) &&
       at < x.end &&
       ((current(b).id === q.term && ready(b, ctx.now, q.item, true)) ||
         (current(b).id === `expired-${x.source}` && ready(b, ctx.now, q.item)))
@@ -272,7 +287,7 @@ export async function renewal(ctx: Context) {
       !!s.backup &&
       prior.cycle?.kind === "renewal" &&
       !prior.cycle.backup;
-    if (!backup && now < prior.created + day) return;
+    if (row.state === "declined" && !backup && now < prior.created + day) return;
   }
   return quote.parse({
     scope,
@@ -300,8 +315,10 @@ export function remind(ctx: Context, recheck = false) {
     (n) => left <= n * day && left > (n - 1) * day,
   );
   if (!offset) return;
-  const key = `${ctx.scope}/${c.order}/${end}/${offset}`;
-  if (c.reminders.includes(key) !== recheck) return;
+  const base = `${ctx.scope}/${c.order}/${end}/${offset}`;
+  const prior = c.reminders.find((k) => k === base || k.startsWith(`${base}/`));
+  if (!!prior !== recheck) return;
+  const key = prior ?? `${base}/${ctx.s.revision + 1}`;
   if (!recheck) c.reminders.push(key);
   const item = c.next ?? c.item;
   return {
@@ -309,6 +326,7 @@ export function remind(ctx: Context, recheck = false) {
     recipient: ctx.scope,
     language: ctx.member.language,
     purpose: "renewal-reminder" as const,
+    expires: end - (offset - 1) * day,
     renewal: { plan: item.plan, date: end, totalUSD: charge(item, ctx.prices.taxBps).total },
     link: "https://portal.invalid/account#subscription",
   };

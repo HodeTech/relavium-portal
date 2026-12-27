@@ -40,7 +40,7 @@ export const command = z.discriminatedUnion("type", [
     renewalOf: ref.optional(),
     upgradeOf: ref.optional(),
     calendar: z.enum(["utc-clamp-fixture", "utc-activation-1"]),
-  }),
+  }).refine((t) => !(t.renewalOf && t.upgradeOf)),
   o({ type: kind("adopt") }),
   o({ type: kind("renew"), term: ref, months: z.union([kind(1), kind(12)]) }),
   o({ type: kind("pause"), term: ref, free: ref }),

@@ -8,6 +8,7 @@ import {
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { report, resolve } from "../ledger/desks.ts";
+import { Denied } from "../ledger/model.ts";
 import { catalogView, moderate } from "../publication/store.ts";
 import { admin } from "./auth.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
@@ -241,8 +242,7 @@ export async function staff(
         await db.execute(sql`select from workforce.audit where actor=${actor} and operation=${op}
  union all select from workforce.reviews where actor=${actor} and operation=${op}
  union all select from workforce.interventions where actor=${actor} and decision=${op}`);
-      if (prior.length || (used?.recorded && input.task.kind === "inspect"))
-        return refuse("conflict", 409);
+      if (prior.length) return refuse("conflict", 409);
       const reject = async (reason: "authority" | "assignment" | "evidence") => {
         const denied = reason !== "evidence";
         await db.execute(sql`insert into workforce.finance_refusals(actor,operation,kind,resource,revision,outcome,reason)
@@ -257,7 +257,8 @@ export async function staff(
         (input.revision !== revision && (!used?.recorded || input.task.kind === "inspect"))
       )
         return reject("authority");
-      const permission = input.task.kind === "inspect" ? "refund" : input.task.kind;
+      const permission =
+        input.task.kind === "inspect" || input.task.kind === "dismiss" ? "refund" : input.task.kind;
       const [resource] =
         await db.execute(sql`select scope from workforce.resource where id=${input.resource} and
  (${owner} or exists(select from workforce.assignment a join workforce.role r on r.id=a.role
@@ -265,8 +266,17 @@ export async function staff(
       if (!resource) return reject("assignment");
       // Keep the live policy and session locked through the scoped decision commit.
       try {
-        return reply(financeReply.parse(await services.finance(String(resource.scope), input)));
-      } catch {
+        return reply(
+          financeReply.parse(
+            await services.finance(String(resource.scope), {
+              ...input,
+              staffSession: login.session.id,
+            }),
+          ),
+        );
+      } catch (error) {
+        // A failed connection or lock is retryable and must not consume the decision ID.
+        if (!(error instanceof Denied)) throw error;
         return reject("evidence");
       }
     }

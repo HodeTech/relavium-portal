@@ -55,10 +55,15 @@ function balances(ctx: Context, batch: z.infer<typeof period>, flag: Queue) {
   const { book } = ctx.history;
   const funds = index(batch.funds, (v) => v.lot),
     usage = index(batch.usage, (v) => v.attempt);
+  // Usage belongs to the period in which settlement became observable.
+  // A dispatch can precede confirmation by several reporting intervals.
+  const settled = new Map<string, number>();
+  for (const { at, input } of ctx.history.prior.values())
+    if (input.type === "settle" && !settled.has(input.attempt)) settled.set(input.attempt, at);
   for (const a of book.attempts.values()) {
     const key = a.request.attempt;
     if (open(a)) flag("gateway", "unresolved", key);
-    if (!a.actual || a.candidate === undefined || a.candidate < batch.start) continue;
+    if (!a.actual || (settled.get(key) ?? 0) < batch.start) continue;
     const row = usage.get(key);
     if (
       !row ||
@@ -114,10 +119,14 @@ export async function compare(ctx: Context, raw: unknown) {
     sql`select sequence,body,result from metering.journal where scope=${scope} and (body::jsonb->>'at')::bigint<${b.asOf} order by sequence`,
   );
   const history = replay(Array.from(entries), scope);
-  const [prior] = await db.execute(
-    sql`select body from checkout.settings where scope=${scope} and (body->>'effective')::bigint<${b.asOf} order by revision desc limit 1`,
-  );
-  const s = prior ? settings.parse(prior.body) : initial(b.start);
+  const at = async (cutoff: number) => {
+    const [prior] = await db.execute(
+      sql`select body from checkout.settings where scope=${scope} and (body->>'effective')::bigint<${cutoff} order by revision desc limit 1`,
+    );
+    return prior ? settings.parse(prior.body) : initial(b.start);
+  };
+  const s = await at(b.asOf);
+  const opening = await at(b.start);
   const snapshot = { ...ctx, history, s, now: b.asOf };
   balances(snapshot, b, flag);
   const lines = index(b.lines, (v) => v.order),
@@ -128,7 +137,9 @@ export async function compare(ctx: Context, raw: unknown) {
     (v) => String(v.reference),
   );
   const orders = await db.execute(
-    sql`select o.*,coalesce(c.observed<${b.asOf},false) as closed
+    sql`select o.*,coalesce(c.observed<${b.asOf},false) as closed,
+ coalesce(c.observed>=${b.start},false) as recognized,
+ checkout.contested(o.scope,o.id,${b.asOf}) as contested
  from checkout.orders o left join checkout.closures c using(scope,id)
  where o.scope=${scope} and o.authorized<${b.asOf} order by o.sequence`,
   );
@@ -138,9 +149,9 @@ export async function compare(ctx: Context, raw: unknown) {
       q = r.quote,
       c = s.claims[q.id];
     const issue = (reason: string) => flag("billing", reason, q.id);
-    // A new dispute still vetoes a historical close. Never use a later
-    // resolution to clear exposure that was open at the snapshot boundary.
-    if (r.disputed) issue("dispute");
+    // Rebuild external disputes as of the cutoff. A contradictory settlement
+    // still quarantines its order independently of an external dismissal.
+    if (r.disputed || row.contested) issue("dispute");
     if (!row.closed || r.state === "review" || r.state === "pending") {
       issue("payment");
       continue;
@@ -153,8 +164,10 @@ export async function compare(ctx: Context, raw: unknown) {
       issue("return");
     if (!c && history.book.lots.get(`paid-${q.id}`)?.refunded) issue("unmatched-return");
     if (!r.captured) continue;
-    const sale = r.captured >= b.start && r.captured < b.asOf;
-    const refunded = c?.posted !== undefined && c.posted >= b.start && c.posted < b.asOf;
+    // Preserve the provider dates on the document and return. A later lookup
+    // enters the first period with verified evidence, never a previous close.
+    const sale = row.recognized;
+    const refunded = c?.posted !== undefined && !opening.claims[q.id]?.posted;
     if (!sale && !refunded) continue;
     if (!activation(snapshot, r)) issue("activation");
     if (sale) {
@@ -197,4 +210,16 @@ export async function compare(ctx: Context, raw: unknown) {
     exceptions,
     canClose: !exceptions.length,
   };
+}
+
+// Private manual incident projection. No automatic publication or payer data.
+
+export function billingImpact(
+  observation: "declined" | "delayed" | "disrupted",
+  reviewed: boolean,
+  at: number,
+) {
+  return observation === "disrupted" && reviewed === true && Number.isSafeInteger(at) && at > 0
+    ? { component: "billing", state: "disrupted", updated: at }
+    : null;
 }

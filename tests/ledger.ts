@@ -735,7 +735,6 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/016-checkout-guards.sql", "utf8"))
       .simple();
-    await checkUpgrade();
     await root
       .unsafe(readFileSync("packages/database/migrations/017-subscriptions.sql", "utf8"))
       .simple();
@@ -745,6 +744,8 @@ try {
     await root
       .unsafe(readFileSync("packages/database/migrations/019-hodeconnect.sql", "utf8"))
       .simple();
+    // Read the old fixture only after expanding all dependencies of the new reader.
+    await checkUpgrade();
     await paidCapacity(gateway);
     await gateway.disconnect();
     await checkoutSuite({ root, seed, connect, cache });

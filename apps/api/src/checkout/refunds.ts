@@ -94,6 +94,7 @@ export async function file(ctx: Context, op: FileCommand, r: Order, blocked: boo
     const c = s.contract;
     requireThat(c?.order === id);
     claim.term = c.term;
+    c.reminders = [];
     if (!wait) {
       claim.basis = remaining(ctx.history.book, now, c.value, c.item.months);
       claim.frozen = now;
@@ -151,7 +152,7 @@ export async function finish(
     }
   }
   // Crossings while paid automation was suspended are not collection authority.
-  if (item.kind === "subscription" && s.contract?.order === id && !approve)
+  if (item.kind !== "subscription" || (s.contract?.order === id && !approve))
     s.armed = above(book, s);
   c.state = state;
   c.decided = ctx.now;

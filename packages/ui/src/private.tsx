@@ -27,6 +27,34 @@ export function renderWorkspace(view: ReactNode, surface: "workspace" | "custome
   }).render(view);
 }
 const errors = {
+  stale: [
+    "Billing details changed. Review the latest amount and terms before confirming.",
+    "Ödeme bilgileri değişti. Onaylamadan önce güncel tutarı ve koşulları inceleyin.",
+  ],
+  pending: [
+    "A payment or refund is under review. Check the status before continuing.",
+    "Bir ödeme veya iade inceleniyor. Devam etmeden önce durumunu kontrol edin.",
+  ],
+  recipient: [
+    "Review the recipient and country in your billing profile.",
+    "Fatura profilinizdeki alıcıyı ve ülkeyi kontrol edin.",
+  ],
+  ineligible: [
+    "This request is unavailable. Check your account and payment history.",
+    "Bu talep kullanılamıyor. Hesabınızı ve ödeme geçmişinizi kontrol edin.",
+  ],
+  cap: [
+    "Check the monthly cap and remaining amount under Auto-recharge.",
+    "Otomatik yükleme bölümünden aylık limiti ve kalan tutarı kontrol edin.",
+  ],
+  method: [
+    "Check your default payment method in Billing.",
+    "Faturalandırma bölümünden varsayılan ödeme yönteminizi kontrol edin.",
+  ],
+  operation: [
+    "This request conflicts with an earlier one. Check payment history before retrying.",
+    "Bu istek önceki bir işlemle çakışıyor. Tekrar denemeden önce ödeme geçmişinizi kontrol edin.",
+  ],
   device: [
     "This request is unavailable. Check the account or start again in the CLI.",
     "İstek kullanılamıyor. Hesabı kontrol edin veya CLI üzerinden yeniden başlatın.",
@@ -220,7 +248,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       function failedReadback(action: Action, reason: string, readError: unknown) {
         if (!current()) return;
         if (pendingCheckout(action, reason, readError)) {
-          setError(reason);
+          // Commerce keeps the last details and offers a status check.
           return;
         }
         const signedOut = readError instanceof Error && readError.message === "session";
@@ -242,7 +270,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         } catch (readError) {
           return failedReadback(action, reason, readError);
         }
-        if (current()) setError(reason);
+        if (current() && action.action !== "checkout") setError(reason);
       }
       function handleFailure(reason: string) {
         if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
@@ -260,7 +288,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         } else if (!["invalid", "code", "link", "recent", "wait"].includes(reason)) {
           return reconcile(body, reason);
         }
-        if (current()) setError(reason);
+        if (current() && (body?.action !== "checkout" || reason === "session")) setError(reason);
       }
 
       try {
@@ -277,7 +305,10 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       } catch (e) {
         if (!current()) return;
         const reason = failureReason(e);
-        return await handleFailure(reason);
+        const outcome = await handleFailure(reason);
+        // Only Commerce can distinguish an expired link from a failed payment.
+        if (current() && body?.action === "checkout") return { error: reason };
+        return outcome;
       } finally {
         if (current()) {
           activeAction.current = false;

@@ -57,16 +57,21 @@ export function vault(key: Buffer) {
 export type Vault = ReturnType<typeof vault>;
 
 export async function queueCode(db: DB, m: LocalMail, protection?: Pick<Vault, "seal">) {
-  if (!m.code || !(await db.execute(sql`select mail.codes() as enabled`))[0]?.enabled) return false;
-  if (!protection || !/^\d{6}$/.test(m.code)) throw new Error("Mail unavailable");
+  if (!m.code || !/^\d{6}$/.test(m.code)) throw new Error("Mail unavailable");
+  const enabled = (await db.execute(sql`select mail.codes() as enabled`))[0]?.enabled;
+  if (enabled && !protection) throw new Error("Mail unavailable");
   const recovery = m.purpose === "recovery";
   const [row] = await db.execute(
     sql`select ticket,floor(extract(epoch from sent)+${m.validMinutes * 60}::int)*1000 as expiry from identity.challenge where email=${m.to} and recovery=${recovery} and not invalidated`,
   );
   const id = z.uuid().parse(row?.ticket);
-  const body = codeText(m, Number(row?.expiry));
-  await db.execute(sql`select mail.issue(${id},${m.language},${protection.seal(id, body)})`);
-  return true;
+  const envelope =
+    enabled && protection ? protection.seal(id, codeText(m, Number(row?.expiry))) : null;
+  const [result] = await db.execute(
+    sql`select mail.issue(${id},${m.language},${envelope}) as handled`,
+  );
+  if (typeof result?.handled !== "boolean") throw new Error("Mail unavailable");
+  return result.handled;
 }
 export function codeText(m: Extract<LocalMail, { code: string }>, deadline: number) {
   const recovery = m.purpose === "recovery";

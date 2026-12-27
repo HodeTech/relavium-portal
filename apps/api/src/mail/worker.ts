@@ -2,7 +2,7 @@ import type postgres from "postgres";
 import { z } from "zod";
 import type { Notice } from "../checkout/outcomes.ts";
 import { billingText, destination, deviceText, type Vault } from "./content.ts";
-import { project, record, review, wait } from "./inbox.ts";
+import { poll, project, record, review, wait } from "./inbox.ts";
 import { type Client, MailFault, type Message, type Receipt, timeout } from "./rest.ts";
 
 interface Services {
@@ -17,6 +17,7 @@ const job = z.object({
   recipient: z.uuid(),
   key: z.uuid(),
   lease: z.uuid(),
+  proof: z.uuid(),
   purpose: z.string(),
   language: z.enum(["en", "tr"]),
   copy_version: z.literal(1),
@@ -40,7 +41,7 @@ type Change = {
   issue?: MailFault;
 };
 const maxAttempts = 4;
-const leaseMs = 45000;
+
 async function claim({ db, clock, client }: Services) {
   const now = clock();
   return db.begin(async (tx) => {
@@ -49,16 +50,13 @@ async function claim({ db, clock, client }: Services) {
       await tx`select phase,enabled,dispatch_after from mail.stream where family=${client.family} for update skip locked`;
     if (!s) return;
     await tx`update mail.job set sealed=null where deadline<=${now} and sealed is not null`;
-    if (s.phase !== "open") return;
-    const writing = s.enabled && Number(s.dispatch_after) <= now;
-    const [row] = await tx`with next as (
-      select event from mail.job where not done and due<=${now}
-      and (${writing} or attempts>0 or stop or deadline<=${now})
-      and case when purpose='device-disconnected' then mail.in_order(event) else true end
-      and not exists(select from mail.job where lease is not null and until_ms>${now})
-      order by stop desc,due,created limit 1 for update skip locked)
-      update mail.job j set lease=gen_random_uuid(),until_ms=${now + leaseMs} from next where j.event=next.event returning j.*`;
-    return row ? job.parse({ ...row, writing }) : undefined;
+    const writing = s.phase === "open" && s.enabled && Number(s.dispatch_after) <= now;
+    const [claim] = await tx`select * from mail.reserve(${now})`;
+    if (!claim) return;
+    const [row] =
+      await tx`select event,recipient,key,lease,purpose,language,copy_version,attempts,checks,deadline,binding,late,sealed,message,submission,stop
+      from mail.job where lease=${claim.token}`;
+    return job.parse({ ...row, proof: claim.proof, writing });
   });
 }
 
@@ -66,7 +64,7 @@ const defer = Symbol("defer");
 async function permitted(s: Services, j: Job) {
   if (j.stop) return;
   const [row] =
-    await s.db`select mail.destination(lease) as target from mail.job where lease=${j.lease} and not stop`;
+    await s.db`select mail.destination(${j.proof}) as target from mail.job where lease=${j.lease} and not stop`;
   if (!row?.target) return;
   if (row.target.defer === true) return defer;
   const to = destination.parse(row.target);
@@ -154,11 +152,15 @@ async function send(s: Services, j: Job, rendered: string): Promise<Change> {
   return { receipt: await client.submit(j.key, body, j) };
 }
 async function advance(s: Services, j: Job): Promise<Change> {
-  if (j.late || s.clock() >= j.deadline) {
-    if (!j.attempts) return { done: true, stop: true };
+  if (j.late) {
+    // A dispatching message can return to retry_wait. A previous refusal is not final.
     await s.client.discover("messages.read");
-    return readStatus(s, j);
+    const current = await readStatus(s, j);
+    if (current.view && ["queued", "scheduled", "retry_wait"].includes(current.view.state))
+      return cancel(s, j);
+    return current;
   }
+  if (j.stop || s.clock() >= j.deadline) return cancel(s, j);
   const body = await permitted(s, j);
   if (body === defer) return {};
   if (
@@ -202,8 +204,8 @@ async function finish({ db, clock }: Services, j: Job, change: Change) {
     const delay = issue ? wait(j.checks, issue.wait) : 5000;
     await tx`update mail.job set lease=null,until_ms=0,problem=${issue?.kind ?? null},
        checks=${issue ? j.checks + 1 : 0},late=late or ${issue?.kind === "late"},due=${interrupted ? 0 : park ? Number.MAX_SAFE_INTEGER : now + delay},
-       stop=stop or ${!!change.stop || blocked},done=done or ${!!change.done || blocked},
-       sealed=case when stop or ${!!change.stop || blocked || !!change.done} then null else sealed end
+       stop=stop or ${!!change.stop || blocked || park},done=done or ${!!change.done || blocked},
+       sealed=case when stop or ${!!change.stop || blocked || park || !!change.done} then null else sealed end
        where lease=${j.lease}`;
   });
 }
@@ -220,14 +222,26 @@ export async function deliverOne(s: Services) {
 }
 
 export async function health(db: postgres.Sql, now: number) {
-  return db`select s.family,s.fault,s.phase,s.last_page,s.gaps,j.purpose,j.problem,j.current_view->>'state' as state,
+  return db`select s.family,s.fault,s.phase,s.last_page,s.gaps,s.failures,j.purpose,j.problem,j.current_view->>'state' as state,
    count(*) filter(where not done)::int as pending,
    count(*) filter(where attempts>0 and message is null and not done)::int as uncertain,
    count(*) filter(where stop and not done)::int as cancelling,
    count(message)::int as accepted,max(accepted-created) as longest_acceptance_ms,
    max(${now}::bigint-created) filter(where not done) as oldest_ms,
-   (select count(*)::int from mail.event where pending and generation=s.generation) as unmatched,
+   (select count(*)::int from mail.event where pending) as unmatched,
    (select count(*)::int from mail.review) as reviews
    from mail.stream s left join mail.job j using(family)
-   group by s.family,s.fault,s.phase,s.last_page,s.gaps,j.purpose,j.problem,j.current_view->>'state'`;
+   group by s.family,s.fault,s.phase,s.last_page,s.gaps,s.failures,j.purpose,j.problem,j.current_view->>'state'`;
+}
+
+export function mailJobs(s: Services) {
+  return {
+    family: s.client.family,
+    deliver: () => deliverOne(s),
+    poll: () => poll(s.db, s.client, s.clock),
+    health: async () => ({
+      validUntil: await s.client.validUntil(),
+      stream: await health(s.db, s.clock()),
+    }),
+  };
 }

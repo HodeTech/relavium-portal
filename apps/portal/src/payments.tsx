@@ -8,6 +8,7 @@ import {
   localize,
   Price,
   planTerms,
+  refundStatus,
   usd,
 } from "./checkout-ui.tsx";
 
@@ -132,7 +133,7 @@ export function Review({
         <small>{method(q.method, tr, data.hosted)}</small>
       </div>
       <div>
-        <Credit q={q} tr={tr} />
+        <Credit q={q} tr={tr} data={data} />
         {breakdown(q, tr)
           .slice(0, 2)
           .map(([k, v]) => (
@@ -249,7 +250,10 @@ function rows({ quote: q, captured }: Issued, tr: boolean) {
     [tr ? "Alıcı" : "Recipient", profileLabel(q.profile, tr)],
     [tr ? "İşlem" : "Item", itemName(q.item, tr)],
     ...(q.cycle?.kind === "change"
-      ? [[tr ? "Aktarılan değer" : "Transfer credit", usd(q.cycle.credit, tr)]]
+      ? [
+          [tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)],
+          [tr ? "Aktarılan değer" : "Transfer credit", usd(-q.cycle.credit, tr)],
+        ]
       : []),
     ...breakdown(q, tr),
   ] as const;
@@ -389,9 +393,9 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
             <li className="checkout-row" key={r.order}>
               <div>
                 <b>{itemName(r.item, tr)}</b>
-                {r.captured && r.status !== "review" && (
+                {(r.claim || (r.captured && r.status !== "review")) && (
                   <span hidden id={`receipt-info-${r.order}`}>
-                    {`${itemName(r.item, tr)} · ${when(r.captured, tr)} · ${usd(r.total, tr)} · ${r.order.slice(-6)}`}
+                    {`${itemName(r.item, tr)} · ${when(r.captured ?? r.created, tr)} · ${usd(r.total, tr)} · ${tr ? "Sipariş" : "Order"} ${r.order.slice(-6)}`}
                   </span>
                 )}
                 <small>
@@ -408,6 +412,10 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
                 {usd(r.total, tr)}
                 <small>
                   {states[r.status]}
+                  {r.claim &&
+                    r.claim.state !== "available" &&
+                    !r.refunded &&
+                    ` · ${refundStatus(r.claim.state, tr)}`}
                   {r.refunded && (
                     <span>
                       {" "}
@@ -588,7 +596,7 @@ function Changes({
             {localize(tr, "Available under the new cap", "Yeni tavandan kalan")} · {usd(left, tr)} (
             {tr
               ? `en fazla ${Math.floor(left / gross)} yükleme`
-              : `up to ${Math.floor(left / gross)} top-ups`}
+              : `up to ${Math.floor(left / gross)} ${Math.floor(left / gross) === 1 ? "top-up" : "top-ups"}`}
             )
           </p>
           <small>
@@ -944,8 +952,7 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
   const ask: Ask = (command, message) => setPending({ command, message });
   const confirm = async () => {
     if (!pending || restricted || busy) return;
-    await run(pending.command, pending.message);
-    setPending(undefined);
+    if (await run(pending.command, pending.message)) setPending(undefined);
   };
   const hosted = !!data.primary && data.hosted?.includes(data.primary);
   return (
@@ -993,6 +1000,7 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
             {props.owner} · {props.plan}
           </p>
           <Changes data={data} tr={tr} command={pending.command} />
+          {props.feedback && <p role="alert">{props.feedback}</p>}
           <small>
             {tr ? "Değişiklik kaydedildiğinde geçerli olur." : "Changes take effect when saved."}
           </small>
@@ -1036,7 +1044,7 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
     </>
   );
 }
-function Credit({ q, tr }: Readonly<{ q: Quote; tr: boolean }>) {
+function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing }>) {
   if (q.cycle?.kind !== "change") return null;
   const x = q.cycle,
     b = x.basis;
@@ -1048,7 +1056,8 @@ function Credit({ q, tr }: Readonly<{ q: Quote; tr: boolean }>) {
   return (
     <div className="stack">
       <small>
-        {itemName(x.prior, tr)} · {when(x.end, tr)}
+        {itemName(x.prior, tr)} · {tr ? "Önceki dönem sonu" : "Previous term ends"} ·{" "}
+        {when(x.end, tr)}
       </small>
       <p>
         {tr ? "Kalan süre" : "Time left"} {percent(b.seconds / b.duration)} ·{" "}
@@ -1056,18 +1065,23 @@ function Credit({ q, tr }: Readonly<{ q: Quote; tr: boolean }>) {
       </p>
       <small>
         {tr
-          ? "Düşük olan oran ve başlamamış ayların tamamı aktarılır."
-          : "Credit uses the smaller share plus all unstarted months."}{" "}
-        ({b.future})
+          ? `Düşük olan oran ve başlamamış ${b.future} tam ay aktarılır.`
+          : `Credit uses the smaller share plus ${b.future} full unused ${b.future === 1 ? "month" : "months"}.`}
       </small>
       <div className="row between">
+        <span>{tr ? "Liste fiyatı" : "List price"}</span>
+        {usd(charge(q.item, 0).principal, tr)}
+      </div>
+      <div className="row between">
         <strong>{tr ? "Aktarılan değer" : "Transfer credit"}</strong>
-        {usd(x.credit, tr)}
+        <Price data={data} tr={tr} value={-x.credit} />
       </div>
       <small>
         {tr
-          ? "Ödeme başarılı olursa kullanım dönemleri sıfırlanır. Yeni plan önceki yenileme veya iptal talimatının yerini alır. Bu yükseltme iade süresi başlatmaz."
-          : "On success allowances reset and this plan replaces any scheduled change or cancellation. Upgrades have no new refund window."}
+          ? "Ödeme başarısız olursa eski planınız devam eder. Başarılı ödeme anında haklar sıfırlanır. Yeni plan önceki yenileme veya iptal talimatının yerini alır. Bu yükseltme iade süresi başlatmaz."
+          : "If payment fails you keep your current plan. At payment, allowances reset and this plan replaces any scheduled change or cancellation. Upgrades have no new refund window."}{" "}
+        {tr ? "Şimdi ödenirse sonraki aylık yenileme" : "Next monthly reset if paid now"} ·{" "}
+        {when(renewalTime(q, 1), tr)}
       </small>
     </div>
   );

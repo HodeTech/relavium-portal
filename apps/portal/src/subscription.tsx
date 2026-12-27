@@ -1,6 +1,6 @@
 import { charge, immediate, type Subscription } from "@portal/contracts/checkout";
 import { useRef, useState } from "react";
-import { type Actions, Price, usd } from "./checkout-ui.tsx";
+import { type Actions, Price } from "./checkout-ui.tsx";
 import { itemName, Sheet, when } from "./payments.tsx";
 
 type Decision = "cancel" | "resume" | Subscription | null;
@@ -34,10 +34,22 @@ export function Choices({
     return <strong>{tr ? "Mevcut plan" : "Current plan"}</strong>;
   return (
     <div className="row">
+      {data.pendingCase?.basis && immediate(paid.item, item) && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            data.pendingCase && void run({ kind: "return", order: data.pendingCase.order })
+          }
+        >
+          {tr ? "Yükseltmeleri karşılaştır" : "Compare upgrades"} · {itemName(item, tr)}
+        </button>
+      )}
       {immediate(paid.item, item) && (
         <button
           type="button"
           disabled={blocked || busy}
+          aria-label={`${tr ? "Şimdi yükselt" : "Upgrade now"} · ${itemName(item, tr)}`}
           aria-describedby={`option-${item.plan}`}
           onClick={() => void run({ kind: "change", item })}
         >
@@ -47,6 +59,7 @@ export function Choices({
       <button
         type="button"
         disabled={blocked || busy || paid.cancelled}
+        aria-label={`${tr ? "Dönem sonunda" : "At renewal"} · ${itemName(item, tr)}`}
         aria-describedby={`option-${item.plan}`}
         onClick={() => select(item)}
       >
@@ -84,6 +97,7 @@ export function Schedule({
   select,
   close,
   owner,
+  feedback,
 }: Actions & ReturnType<typeof useSchedule> & { owner: string }) {
   const sub = data.subscription;
   if (!sub) return null;
@@ -101,8 +115,7 @@ export function Schedule({
         : decision === "cancel"
           ? { kind: decision, end }
           : { kind: decision, total, end, consent };
-    await run(command);
-    close();
+    if (await run(command)) close();
   }
   return (
     <section className="panel stack">
@@ -137,9 +150,10 @@ export function Schedule({
         {!pause && when(data.retryUntil ?? end, tr)}
       </p>
       {!cancelled && (
-        <p>
-          {itemName(next ?? item, tr)} · {usd(charge(next ?? item, data.taxBps).total, tr)}
-        </p>
+        <div className="row between">
+          {itemName(next ?? item, tr)}{" "}
+          <Price tr={tr} data={data} value={charge(next ?? item, data.taxBps).total} />
+        </div>
       )}
       {!sub.active && !cancelled && (
         <p role="alert">
@@ -227,6 +241,7 @@ export function Schedule({
             </>
           )}
           {!pause && <p>{when(end, tr)}</p>}
+          {feedback && <p role="alert">{feedback}</p>}
           <button
             className="primary"
             type="button"

@@ -95,7 +95,10 @@ async function replay(ctx: Context, c: CheckoutAction) {
   );
   if (previous) {
     requireThat(previous.same, "operation");
-    return view(ctx, { receipt: z.int().parse(previous.revision) });
+    const reply = { receipt: z.int().parse(previous.revision) };
+    if (c.command.kind === "file" || c.command.kind === "withdraw")
+      return view(ctx, { ...reply, request: offer(ctx, await find(ctx, c.command.order)) });
+    return view(ctx, reply);
   }
   const [refused] = await db.execute(
     sql`select reason,intent in (${auditIntent(c)}::jsonb,${JSON.stringify(c)}::jsonb) as same from checkout.refusals where scope=${scope} and operation=${c.operation}`,
@@ -180,6 +183,8 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
     await associate(ctx, ctx.merchant, method);
   }
   await save(ctx, c);
+  if (op.kind === "file" || op.kind === "withdraw")
+    return view(ctx, { receipt: s.revision, request: offer(ctx, await find(ctx, op.order)) });
   return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
 }
 
@@ -255,6 +260,15 @@ export function checkout(
       if (refs) await locked(scope, "term", null, (ctx) => remember(ctx, m, id, refs), "inbox");
     }
   }
+  async function pending(scope: string) {
+    return locked(scope, "term", null, async (ctx) => {
+      if (ctx.merchant) return;
+      const { inFlight, dispute } = await exposure(ctx);
+      if (!inFlight || dispute) return;
+      const r = await find(ctx, inFlight.order);
+      return r.claimed ? inFlight.order : undefined;
+    });
+  }
   async function poll(scope: string, id: string) {
     id = z.uuid().toLowerCase().parse(id);
     if (routed) return routed.poll(scope, id);
@@ -275,7 +289,7 @@ export function checkout(
   }
   return {
     comparePeriod: (scope: string, value: unknown) =>
-      locked(scope, "term", null, (ctx) => compare(ctx, value), "compare"),
+      locked(scope, "term", null, (ctx) => compare(ctx, value), m ? "compare" : "inbox"),
     finance: m ? undefined : staffFinance(locked, clock),
     releaseRefund: m ? undefined : release(locked),
     external: (scope: string, input: unknown) =>
@@ -314,6 +328,40 @@ export function checkout(
       return locked(c.scope, "term", sid, (ctx) => view(ctx, { receipt: c.expected + 1 }));
     },
     poll,
+    claimTick: (scope: string) =>
+      locked(
+        scope,
+        "term",
+        null,
+        async (ctx) => {
+          requireThat(!ctx.merchant, "merchant");
+          const token = crypto.randomUUID();
+          const [lease] = await ctx.db.execute(sql`insert into checkout.ticks(scope,lease,due)
+        values(${ctx.scope},${token},${ctx.now + 60000})
+        on conflict(scope) do update set lease=excluded.lease,due=excluded.due
+        where checkout.ticks.due<=${ctx.now} returning lease`);
+          return lease ? token : undefined;
+        },
+        "compare",
+      ),
+    finishTick: (scope: string, token: string, failed: boolean) =>
+      locked(
+        scope,
+        "term",
+        null,
+        async (ctx) => {
+          requireThat(!ctx.merchant, "merchant");
+          await ctx.db.execute(sql`update checkout.ticks
+        set lease=null, failures=case when ${failed} then least(failures+1,5) else 0 end,
+        due=${ctx.now}::bigint + case when ${failed} then 30000*(1<<failures) else 15000 end
+        where scope=${ctx.scope} and lease=${token}`);
+        },
+        "compare",
+      ),
+    async reconcilePending(scope: string) {
+      const id = await pending(scope);
+      return id ? poll(scope, id) : undefined;
+    },
     routed,
     async trigger(scope: string) {
       const id = await locked(scope, "term", null, async (ctx) => {
@@ -380,10 +428,13 @@ export function checkout(
             return n?.key === key ? n : undefined;
           }
           const r = await find(ctx, id);
-          if (!r.disputed && ["paid", "declined", "cancelled"].includes(r.state))
+          const failure =
+            (r.quote.item.kind === "automatic" && ["declined", "cancelled"].includes(r.state)) ||
+            (r.quote.cycle?.kind === "renewal" && r.state === "declined");
+          if (!r.disputed && (r.state === "paid" || failure))
             return orderNotice(ctx, id, r.state, r.quote.item.kind);
         },
-        "compare",
+        "maintain",
       ),
     reminder: (scope: string) =>
       locked(scope, "term", null, async (ctx) => {
@@ -391,7 +442,7 @@ export function checkout(
         const n = remind(ctx);
         if (!n) return false;
         await save(ctx);
-        const expiry = n.renewal.date - (Number(n.key.split("/").at(-1)) - 1) * 86400000;
+        const expiry = n.expires;
         const [route] = await ctx.db.execute(
           sql`select mail.reminder(${ctx.scope},${n.key},${ctx.now},${expiry}) as queued`,
         );
@@ -404,6 +455,8 @@ export function checkout(
         const active = current(ctx.history.book);
         requireThat(!ctx.history.book.paused && active.id === term && active.plan !== "Free");
         ctx.s.cancelled = term;
+        ctx.s.mandate = null;
+        if (ctx.s.contract) ctx.s.contract.reminders = [];
         ctx.s.preview = null;
         await save(ctx);
       }),

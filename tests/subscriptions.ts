@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { day } from "../apps/api/src/ledger/model.ts";
 import { anniversary, windows } from "../apps/api/src/ledger/windows.ts";
-import { serviceDue } from "../apps/worker/src/subscriptions.ts";
+import { scheduleSubscriptions, serviceDue } from "../apps/worker/src/subscriptions.ts";
 import { type Subscription, transfer } from "../packages/contracts/src/checkout.ts";
 import { fixture, type Setup } from "./checkout.ts";
 import { request } from "./fixtures/ledger.ts";
@@ -14,6 +14,7 @@ async function unattended(l: Lab) {
   const result = await serviceDue(l.scope, l.service);
   assert.equal(result.order, undefined);
   assert.equal(result.reminded, false);
+  assert.equal(result.delivered, 1);
   assert.equal((await l.usage.inspect(l.scope)).term?.plan, "Free");
 }
 function examples() {
@@ -105,7 +106,9 @@ async function transfers(l: Lab, setup: Setup) {
   await assert.rejects(change(l, { ...pro, plan: "Ultra" }));
   const end = anniversary(clock(), 12);
   await l.submit({ kind: "schedule", item: plus, end, consent: "renew-usd", total: 2000 });
-  l.advance(end - clock() - 30 * day);
+  l.advance(end - clock() - 30 * day - 1000);
+  assert.equal(await service.reminder(scope), false);
+  l.advance(1000);
   assert.equal(await service.reminder(scope), true);
   assert.equal(await service.reminder(scope), false);
   assert.deepEqual([...rail.notices.values()].at(-1)?.renewal, {
@@ -118,6 +121,10 @@ async function transfers(l: Lab, setup: Setup) {
   assert.equal(await service.reminder(scope), false);
   await l.submit({ kind: "resume", end, consent: "renew-usd", total: 2000 });
   assert.equal(await service.reminder(scope), true);
+  const seven = [...rail.notices.values()].at(-1);
+  assert.equal(seven?.recipient, scope);
+  assert.equal(seven?.link, "https://portal.invalid/account#subscription");
+  assert.deepEqual(seven?.renewal, { plan: "Plus", date: end, totalUSD: 2000 });
   l.advance(7 * day);
   const id = await service.renew(scope);
   assert(id);
@@ -247,9 +254,143 @@ async function deactivation(l: Lab, { root }: Setup) {
   l.advance(28 * day);
   assert.equal(await service.renew(scope), undefined);
 }
+async function filedChange(l: Lab) {
+  const { rail, clock, service, scope, usage, submit } = l;
+  l.rates.taxBps = 2000;
+  const source = await l.pay(plus);
+  const q = await change(l, pro);
+  assert.equal(q.total, 3600);
+  await pay(l, q.id);
+  const claim = (await submit({ kind: "return", order: source.id })).request;
+  assert.equal(claim?.amount, 2400);
+  const filed = await submit({
+    kind: "file",
+    order: source.id,
+    amount: claim.amount,
+    sequence: claim.sequence,
+    consent: "request-return",
+  });
+  assert.equal(filed.request?.state, "filed");
+  assert.equal(filed.request.filed, clock());
+  rail.event(q.id, "paid", clock());
+  for (let i = 0; i < 2; i++) assert.equal(await service.poll(scope, q.id), "review");
+  assert.equal((await usage.inspect(scope)).term?.plan, "Plus");
+  const result = await l.read();
+  assert.equal(result.pendingCase?.order, source.id);
+  assert.equal(result.pendingCase?.filed, filed.request.filed);
+  assert.equal(result.pendingCase?.amount, 2400);
+  assert.equal(result.inFlight?.status, "review");
+  await submit({
+    kind: "withdraw",
+    order: source.id,
+    consent: "close-request",
+    amount: claim.amount,
+  });
+  assert.equal(await service.poll(scope, q.id), "paid");
+  assert.equal(await service.poll(scope, q.id), "paid");
+  assert.equal(rail.sent.size, 2);
+  assert.equal((await usage.inspect(scope)).term?.plan, "Pro");
+  assert.equal((await l.read()).pendingCase, undefined);
+}
+async function interruptedUpgrade(l: Lab, { root }: Setup) {
+  await l.pay(plus);
+  const q = await change(l, pro);
+  await root`create function checkout.stall_change() returns trigger language plpgsql as $$begin raise exception 'interrupt'; end$$`;
+  await root`create trigger stall_change before update of claimed on checkout.orders for each row execute function checkout.stall_change()`;
+  try {
+    await assert.rejects(pay(l, q.id), /update checkout.orders set claimed/);
+  } finally {
+    await root`drop function checkout.stall_change() cascade`;
+  }
+  const [row] =
+    await root`select device from identity.connection where principal='unsentchange' limit 1`;
+  const reserve = (name: string) =>
+    l.usage.record(l.scope, name, request(String(row?.device), name, 1, l.clock()));
+  await l.usage.repair(l.scope);
+  l.advance(299000);
+  await assert.rejects(reserve("protected"), /insert into metering.journal/);
+  l.advance(1000);
+  assert.equal((await reserve("released")).fresh, true);
+  assert.equal(l.rail.sent.has(q.id), false);
+  assert.equal((await l.read()).history[0]?.status, "cancelled");
+}
+async function retryLimit(l: Lab) {
+  await l.pay(plus);
+  const { service, rail, scope } = l;
+  l.advance(28 * day);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const id = await service.renew(scope);
+    assert(id);
+    rail.event(id, "declined", l.clock());
+    assert.equal(await service.poll(scope, id), "declined");
+    l.advance(day - 1000);
+    assert.equal(await service.renew(scope), undefined);
+    l.advance(1000);
+  }
+  assert.equal(await service.renew(scope), undefined);
+  assert.equal(rail.sent.size, 4);
+  assert.equal((await l.read()).retryUntil, null);
+}
+async function ticking(l: Lab) {
+  const { service, scope, rail } = l;
+  const q = await l.order(plus);
+  rail.event(q.id, "paid", l.clock());
+  const controller = new AbortController();
+  const registry = new Map([
+    [crypto.randomUUID(), service],
+    [scope, service],
+  ]);
+  const host = scheduleSubscriptions(registry, controller.signal);
+  await host.drained();
+  controller.abort();
+  assert.equal(host.failures(), 1);
+  assert.equal((await l.usage.inspect(scope)).term?.plan, "Plus");
+  assert.equal(rail.notices.get(`${scope}/${q.id}`)?.purpose, "receipt");
+  l.advance(25 * day);
+  const failed = await serviceDue(scope, {
+    ...service,
+    renew: async () => {
+      throw new Error("interrupted");
+    },
+  });
+  assert.deepEqual(failed.failures, ["renew"]);
+  assert.equal(failed.reminded, true);
+  assert.equal((await serviceDue(scope, service)).skipped, true);
+  l.advance(30000);
+  const token = await service.claimTick(scope);
+  assert(token);
+  assert.equal((await serviceDue(scope, service)).skipped, true);
+  l.advance(60000);
+  const recovered = await service.claimTick(scope);
+  assert(recovered && recovered !== token);
+  await service.finishTick(scope, token, false);
+  assert.equal(await service.claimTick(scope), undefined);
+  await service.finishTick(scope, recovered, false);
+  l.advance(3 * day);
+  const attempts = await Promise.all([serviceDue(scope, service), serviceDue(scope, service)]);
+  assert.equal(attempts.filter((a) => a.order).length, 1);
+  assert.equal(rail.sent.size, 2);
+}
+async function taxDrift(l: Lab) {
+  await l.pay(plus);
+  l.advance(25 * day);
+  assert(await l.service.reminder(l.scope));
+  const message = [...l.rail.notices.values()].at(-1);
+  assert(message);
+  l.rates.taxBps = 250;
+  assert.equal(await l.service.notice(l.scope, message.key), undefined);
+  l.rates.taxBps = 0;
+  l.advance(3 * day);
+  assert.equal(await l.service.renew(l.scope), undefined);
+}
 export async function subscriptions(setup: Setup) {
   examples();
   for (const [name, test] of [
+    ["filedchange", filedChange],
+    ["unsentchange", interruptedUpgrade],
+    ["retrylimit", retryLimit],
+    ["clockhost", ticking],
+    ["taxnotice", taxDrift],
     ["absent", unattended],
     ["switcher", transfers],
     ["retrying", recovery],

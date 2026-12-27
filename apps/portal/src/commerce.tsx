@@ -1,4 +1,4 @@
-import type { AccountView, Language } from "@portal/contracts/access";
+import { type AccountView, type Language, workspaceError } from "@portal/contracts/access";
 import {
   type Billing,
   billing,
@@ -7,7 +7,7 @@ import {
   prices,
   shortcuts,
 } from "@portal/contracts/checkout";
-import { viewTimer } from "@portal/ui/private";
+import { notice, viewTimer } from "@portal/ui/private";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type Actions,
@@ -17,6 +17,7 @@ import {
   localize,
   Price,
   planTerms,
+  refundStatus,
   usd,
 } from "./checkout-ui.tsx";
 import { money } from "./limits.tsx";
@@ -35,18 +36,26 @@ type Props = Readonly<{
   preferences: (lang: Language, code: string) => void;
 }>;
 function changeKey(current: Billing) {
-  return [
+  // Stamp the terms shown to the payer, excluding transient notice and cursor fields.
+  return JSON.stringify([
     current.revision,
-    current.subscription?.end,
+    current.subscription,
+    current.profile,
     current.taxBps,
     current.primary,
+    current.backup,
+    current.methods,
+    current.recharge,
+    current.armed,
+    current.pendingCase?.order,
+    current.pendingCase?.state,
     current.profileEligible,
     current.termPaused,
     current.reason === "tax" || current.reason === "reapprove" ? current.reason : "",
     current.committed,
     current.pending,
     current.period,
-  ].join("/");
+  ]);
 }
 function paymentNote(result: Billing["history"][number], tr: boolean) {
   const status = result.status;
@@ -226,8 +235,15 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
     </section>
   );
 }
-type Failure = "document" | "refresh" | "command";
+type Failure = "document" | "return" | "refresh" | "command" | { reason: string };
 function failureText(reason: Failure, tr: boolean) {
+  if (typeof reason !== "string") return notice(reason.reason, tr ? "tr" : "en");
+  if (reason === "return")
+    return localize(
+      tr,
+      "Could not open this refund request. Check your account, filing deadline and payment history.",
+      "Bu iade talebi açılamadı. Hesabınızı, başvuru süresini ve ödeme geçmişinizi kontrol edin.",
+    );
   if (reason === "document")
     return localize(
       tr,
@@ -278,7 +294,7 @@ function PendingPayment({
           <h2>
             {data.inFlight.status === "review"
               ? localize(tr, "Payment under review", "Ödeme incelemede")
-              : localize(tr, "Payment pending", "Ödeme kontrol ediliyor")}
+              : localize(tr, "Payment pending", "Ödeme beklemede")}
           </h2>
           <small>
             {itemName(data.inFlight.item, tr)} ·{" "}
@@ -363,14 +379,14 @@ function BillingMessages({
           )}
         </p>
       )}
-      {changed && (
-        <output>
+      {changed && !failure && (
+        <div role="alert">
           {localize(
             tr,
             "Billing details changed. Review them again before continuing.",
             "Ödeme bilgileri değişti. Devam etmeden önce tekrar inceleyin.",
           )}
-        </output>
+        </div>
       )}
       {stale && (
         <div className="row">
@@ -451,6 +467,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   const [loaded, setLoaded] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [failure, setFailure] = useState<Failure>();
+  const [decision, setDecision] = useState<Billing["request"]>();
   const timerStart = useRef<() => number>(() => 0);
   const reviewRevision = useRef(revision);
   const poll = useRef(false);
@@ -470,7 +487,14 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         false,
       );
       const parsed = billing.safeParse(result);
-      if (!parsed.success || parsed.data.scope !== scope) return;
+      if (!parsed.success || parsed.data.scope !== scope) {
+        const reason = workspaceError.safeParse(result).data?.error;
+        if (command.kind === "document" || command.kind === "return") setFailure(command.kind);
+        else if (command.kind === "read") setFailure("refresh");
+        else if (reason && reason !== "unavailable") setFailure({ reason });
+        else setFailure("command");
+        return;
+      }
       return parsed.data;
     },
     [scope, revision, refresh],
@@ -484,33 +508,47 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     if (pendingOrder) setSubmitted(pendingOrder);
   }, [pendingOrder]);
   const stale = !!data && sequence !== data.sequence;
+  const retryAt = useRef(0);
   useEffect(() => {
-    if (!stale || busy || state.checking) return;
+    if (!stale) retryAt.current = 0;
+    if (!stale || busy || state.checking || invalidated || document.hidden) return;
     let timer: number | undefined;
     let cancelled = false;
     async function update() {
+      if (document.hidden) return;
+      retryAt.current = performance.now() + 15000;
       const ok = await refresh(undefined, "", true, true);
-      if (!cancelled && ok === false) timer = window.setTimeout(update, 15000);
+      if (!cancelled && ok === false) {
+        setFailure("refresh");
+        timer = window.setTimeout(update, 15000);
+      } else if (!cancelled && ok === true) setInvalidated(true);
     }
-    void update();
+    timer = window.setTimeout(update, Math.max(0, retryAt.current - performance.now()));
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [stale, busy, state.checking, refresh]);
+  }, [stale, busy, state.checking, invalidated, refresh]);
   useEffect(() => {
-    const update = () => setInvalidated(true);
+    const update = () => setInvalidated(!document.hidden);
     window.addEventListener("private-checkout", update);
     document.addEventListener("visibilitychange", update);
     const now = Date.now();
     const bounds = [data?.reset, data?.retryUntil, data?.renewal].filter(
       (at): at is number => !!at && at > now,
     );
-    const delay = Math.min(...bounds.map((at) => at - now + 100), data?.inFlight ? 15000 : 300000);
-    const timer = window.setTimeout(() => {
+    const tracking =
+      data?.pendingCase ||
+      data?.inFlight ||
+      data?.history.some((r) => r.claim && ["submitted", "approved"].includes(r.claim.state));
+    const interval = tracking ? 15000 : 300000;
+    const delay = Math.min(...bounds.map((at) => at - now + 100), interval);
+    function check() {
       poll.current = !!data?.inFlight;
       update();
-    }, delay);
+      timer = window.setTimeout(check, interval);
+    }
+    let timer = window.setTimeout(check, delay);
     return () => {
       window.removeEventListener("private-checkout", update);
       document.removeEventListener("visibilitychange", update);
@@ -518,7 +556,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     };
   }, [data]);
   useLayoutEffect(() => {
-    if (sequence && revision) setInvalidated(true);
+    if (sequence && revision && !document.hidden) setInvalidated(true);
   }, [sequence, revision]);
   const [changed, setChanged] = useState(false);
   const verify = user.sharing === "verify";
@@ -536,7 +574,6 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     poll.current = false;
     void request(command, data?.revision ?? 1).then((next) => {
       if (!next) {
-        setFailure(command.kind === "document" ? "document" : "refresh");
         setDismissed(true);
         setLoaded(true);
         if (command.kind !== "read") setInvalidated(true);
@@ -545,11 +582,20 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       const same =
         data &&
         changeKey(next) === changeKey(data) &&
+        (data.preview?.cycle?.kind !== "change" || data.sequence === next.sequence) &&
         !next.dispute &&
         reviewRevision.current === revision;
       if (data && !same) setChanged(true);
+      const pending = data?.pendingCase;
+      if (pending && pending.order !== next.pendingCase?.order) {
+        const resolved =
+          next.request?.order === pending.order
+            ? next.request
+            : next.history.find((r) => r.order === pending.order)?.claim;
+        if (resolved) setDecision(resolved);
+      }
       reviewRevision.current = revision;
-      if (failure === "refresh") setFailure(undefined);
+      if (failure === "refresh" || failure === "command") setFailure(undefined);
       setData(
         same && id === null
           ? {
@@ -577,17 +623,19 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
 
   function close() {
     const opener = origin.current;
+    origin.current = null;
     const order = data?.document?.quote.id ?? data?.request?.order;
     setDismissed(true);
     requestAnimationFrame(() => {
       const target = opener?.isConnected
         ? opener
-        : order && document.getElementById(`${data?.request ? "return" : "receipt"}-${order}`);
+        : order && document.getElementById(`${data?.document ? "receipt" : "return"}-${order}`);
       (target || document.querySelector<HTMLElement>("main h1"))?.focus();
     });
   }
   async function run(command: Command, message = "") {
     setChanged(false);
+    setDecision(undefined);
     setChecked(false);
     setFailure(undefined);
     if (command.kind === "preview" || command.kind === "change") {
@@ -611,6 +659,11 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       setData(next);
       setChecked(command.kind === "status" && next.inFlight?.status === "pending");
       setDismissed(false);
+      if (command.kind === "file" && next.request?.state === "pending") {
+        state.setDone(tr ? "İade talebiniz alındı." : "Refund requested.");
+        close();
+      }
+      if (command.kind === "withdraw") close();
       if (
         command.kind === "status" ||
         command.kind === "confirm" ||
@@ -632,7 +685,6 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           return current;
         }
       }
-      setFailure(command.kind === "document" ? "document" : "command");
       setDismissed(true);
       setLoaded(true);
       setInvalidated(true);
@@ -641,12 +693,15 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   }
   if (!data)
     return loaded && !busy ? (
-      <button type="button" onClick={() => void run({ kind: "status" })}>
-        {tr ? "Ödeme durumunu kontrol et" : "Check payment status"}
-      </button>
+      <>
+        {failure && <p role="alert">{failureText(failure, tr)}</p>}
+        <button type="button" onClick={() => void run({ kind: "status" })}>
+          {tr ? "Ödeme durumunu kontrol et" : "Check payment status"}
+        </button>
+      </>
     ) : null;
   const restricted = verify || stale || failure === "refresh" || invalidated;
-  const props = { data, tr, busy, run, restricted };
+  const props = { data, tr, busy, run, restricted, feedback: failure && failureText(failure, tr) };
   const mismatch = !!data.profile && !data.profileEligible;
   const missing = !data.primary || !data.profile;
   const blocked = restricted || mismatch || missing || !!data.inFlight || data.dispute;
@@ -664,8 +719,8 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         {...props}
         failure={failure}
         verify={verify}
-        mismatch={mismatch}
-        changed={changed}
+        mismatch={mismatch && !failure}
+        changed={changed && !decision && (!data.request || dismissed)}
         stale={stale}
         submitted={submitted}
         plans={plans}
@@ -673,6 +728,11 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         refresh={refresh}
       />
       <PendingPayment {...props} checked={checked} />
+      {decision && (dismissed || !data.request) && (
+        <div role="alert">
+          {itemName(decision.item, tr)} · {refundStatus(decision.state, tr)}
+        </div>
+      )}
       {missing && (
         <p>
           {localize(
@@ -690,7 +750,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       {data.pendingCase && (
         <div className="panel row between">
           <b>
-            {tr ? "İade talebiniz" : "Your refund request"}{" "}
+            {itemName(data.pendingCase.item, tr)} · {refundStatus(data.pendingCase.state, tr)}{" "}
             {data.pendingCase.amount > 0 && usd(data.pendingCase.amount, tr)}
           </b>
           <button
@@ -739,7 +799,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
             blocked={
               blocked ||
               (user.plan !== "Free" && !data.subscription) ||
-              !!data.pendingCase ||
+              data.pendingCase?.item.kind === "subscription" ||
               data.termPaused ||
               !!data.retryUntil
             }
@@ -776,7 +836,6 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       )}
       {!dismissed &&
         !verify &&
-        !stale &&
         !data.dispute &&
         data.preview &&
         reviewRevision.current === revision && (
@@ -790,10 +849,14 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
             elapsed={timerStart.current}
           />
         )}
-      {!dismissed && !verify && !stale && data.request && (
+      {!dismissed && !verify && data.request && (
         <Refund
-          key={`${data.revision}/${data.request.state}/${data.request.amount}`}
+          key={data.request.order}
           {...props}
+          owner={user.email}
+          planName={user.plan}
+          changed={changed}
+          error={failure && failureText(failure, tr)}
           request={data.request}
           close={close}
         />

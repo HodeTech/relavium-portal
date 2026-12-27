@@ -12,7 +12,15 @@ import { pathToFileURL } from "node:url";
 // Invoked only inside the synthetic producer harness, with a fresh database and local CA.
 export async function pair({ rest, copy }, lab) {
   const db = new URL(lab.HC_DB);
+  assert.equal(db.protocol, "postgres:");
   assert.equal(db.hostname, "127.0.0.1");
+  assert.ok(
+    db.port &&
+      db.username === "hodeconnect" &&
+      db.pathname === "/postgres" &&
+      !db.search &&
+      !db.hash,
+  );
   const load = (path) => import(pathToFileURL(join(process.cwd(), "dist", path)));
   const { Pool } = createRequire(join(process.cwd(), "package.json"))("pg");
   const { digest, registry, randomToken } = await load("src/access/registry.js");
@@ -23,7 +31,23 @@ export async function pair({ rest, copy }, lab) {
   for (const [family, sender] of Object.entries(copy.profiles)) {
     await test(`Portal → HodeConnect REST v2 · ${family}`, async (t) => {
       const dir = mkdtempSync(join(tmpdir(), "portal-mtls-"));
-      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      let api, pool;
+      t.after(async () => {
+        try {
+          if (api?.listening) {
+            const closed = once(api, "close");
+            api.close();
+            api.closeAllConnections();
+            await closed;
+          }
+        } finally {
+          try {
+            await pool?.end();
+          } finally {
+            rmSync(dir, { recursive: true, force: true });
+          }
+        }
+      });
       certificates(dir);
       const file = (name) => readFileSync(join(dir, name));
       const tls = { ca: file("ca.pem"), cert: file("client.pem"), key: file("client-key.pem") };
@@ -56,17 +80,12 @@ export async function pair({ rest, copy }, lab) {
           })),
         },
       ]);
-      const pool = new Pool({ connectionString: db.href });
-      t.after(() => pool.end());
+      pool = new Pool({ connectionString: db.href });
       const store = new Store(pool, new Vault(Buffer.from(lab.HC_MASTER, "base64url")));
       await store.ready(app);
-      const api = server([app], store, undefined, dir);
+      api = server([app], store, undefined, dir);
       api.listen(0, "127.0.0.1");
       await once(api, "listening");
-      t.after(() => {
-        api.closeAllConnections();
-        api.close();
-      });
       async function exchange(req) {
         const url = new URL(req.url);
         assert.equal(url.origin, "https://hodeconnect.invalid");
@@ -138,15 +157,21 @@ export async function pair({ rest, copy }, lab) {
           );
         });
       }
+      const examples = { en: samples("en"), tr: samples("tr") };
       for (const language of ["en", "tr"]) {
-        for (const example of samples(language)) {
-          const { content } = JSON.parse(example);
+        for (const example of examples[language]) {
+          const envelope = JSON.parse(example);
+          const { content } = envelope;
+          assert.deepEqual(envelope.to, [{ address: to }]);
+          assert.deepEqual(envelope.sender, { profile: sender.profile, address: sender.address });
+          assert.equal(envelope.expiresAt, copy.stamp(expected.deadline));
+          assert.equal(content.locale, language);
           if (family === "identity")
             assert.ok(content.text.includes("012345") && !content.subject.includes("012345"));
           await client.validate(example, { language, deadline: expected.deadline });
         }
       }
-      const [body] = samples("tr");
+      const [body] = examples.tr;
       const key = randomUUID();
       await assert.rejects(client.lookup(key, expected), { kind: "missing" });
       const receipt = await client.submit(key, body, expected);

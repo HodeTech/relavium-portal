@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { decision, desk } from "./catalog.ts";
+import { planName } from "./limits.ts";
 export const capability = z.enum([
   "catalog.review",
   "catalog.publish",
@@ -81,12 +82,20 @@ const amountUSD = z
   .refine((x) => Number(x) > 0);
 const finance = z.strictObject({
   action: z.literal("finance"),
+  why: reason,
   actor: principal,
   revision: z.int().positive(),
   resource: uuid,
   decisionId: uuid,
   task: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("inspect"), order: uuid }),
+    z.strictObject({
+      kind: z.literal("dismiss"),
+      order: uuid,
+      reference: uuid,
+      evidence: uuid,
+      reason: z.literal("not-effective"),
+    }),
     z.strictObject({
       kind: z.literal("refund"),
       order: uuid,
@@ -122,6 +131,9 @@ export const financeReply = z.union([
     filed: amount.positive(),
     blocked: z.boolean(),
     waiting: z.boolean(),
+    plan: planName,
+    restoredPlan: planName,
+    subscription: z.boolean(),
   }),
 ]);
 export const staffAction = z.discriminatedUnion("action", [

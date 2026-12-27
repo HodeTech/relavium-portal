@@ -109,6 +109,7 @@ export class MailFault extends Error {
     | "expired"
     | "blocked"
     | "late"
+    | "stalled"
     | "invalid";
   readonly wait: number;
   constructor(kind: MailFault["kind"], wait = 0) {
@@ -120,13 +121,13 @@ export class MailFault extends Error {
 const requestId = z.string().regex(/^req_[\w-]{1,92}$/);
 async function read(response: Response) {
   if (!response.body || response.headers.get("content-type")?.split(";")[0] !== "application/json")
-    throw new MailFault("unconfirmed");
+    throw new MailFault("invalid");
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let text = "",
     bytes = 0;
   for await (const chunk of response.body) {
     bytes += chunk.length;
-    if (bytes > 1048576) throw new MailFault("unconfirmed");
+    if (bytes > 1048576) throw new MailFault("invalid");
     text += decoder.decode(chunk, { stream: true });
   }
   return JSON.parse(text + decoder.decode()) as unknown;
@@ -146,6 +147,7 @@ function problem(response: Response, value: unknown, id: string) {
     const delay = response.headers.get("retry-after");
     if ((delay !== null || status === 429) && !/^[1-9]\d{0,9}$/.test(delay ?? ""))
       return new MailFault("configuration");
+    if (Number(delay) > 86400) return new MailFault("configuration");
     return new MailFault("retry", Number(delay) * 1000);
   }
   return new MailFault(status >= 400 && status < 500 ? "invalid" : "unconfirmed");
@@ -208,6 +210,9 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
       if (response.status !== (key ? 202 : 200)) throw problem(response, data, id);
       return schema.parse(data);
     } catch (error) {
+      control.abort();
+      if (error instanceof z.ZodError || error instanceof SyntaxError)
+        throw new MailFault("invalid");
       throw error instanceof MailFault ? error : new MailFault("unconfirmed");
     } finally {
       clearTimeout(timer);
@@ -217,7 +222,10 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
     const c = await request(right, "capabilities", capabilities);
     const match = c.senders.some(
       (s) =>
-        s.profile === sender.profile && s.address === sender.address && s.class === sender.class,
+        s.profile === sender.profile &&
+        s.address === sender.address &&
+        s.class === sender.class &&
+        s.replyProfiles.length === 0,
     );
     const writer = right === "messages.write";
     if (
@@ -226,7 +234,14 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
       c.policyRevision !== policy ||
       Date.parse(c.credentialExpiresAt) <= clock() + timeout ||
       c.retentionDays < 32 ||
-      (writer ? !match || !c.content.includes("direct") : c.content.length || c.senders.length)
+      c.copies ||
+      c.schedule ||
+      c.assets ||
+      c.quota.mode !== "off" ||
+      c.quota.revision !== 0 ||
+      (writer
+        ? !match || c.senders.length !== 1 || c.content.length !== 1 || c.content[0] !== "direct"
+        : c.content.length || c.senders.length)
     )
       throw new MailFault("configuration");
     return {
@@ -272,7 +287,7 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
         "messages.read",
         "submissions/lookup",
         z.union([receipt, cancelled]),
-        JSON.stringify({ key }),
+        JSON.stringify({ key: z.uuid().parse(key) }),
       );
       return "cancelled" in result ? result : match(result, e);
     },
@@ -289,7 +304,7 @@ export function rest(family: Family, peers: Record<Right, Peer>, clock: () => nu
           cancelled,
           z.strictObject({ id: sub, recipientCount: z.literal(1), results: z.tuple([message]) }),
         ]),
-        JSON.stringify({ key }),
+        JSON.stringify({ key: z.uuid().parse(key) }),
       );
     },
     events(after?: string) {

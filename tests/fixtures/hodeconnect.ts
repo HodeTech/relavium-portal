@@ -21,6 +21,11 @@ export function sink(family: Family, clock: () => number) {
     throttle: 0,
     failCancel: false,
     expired: false,
+    stalled: false,
+    broad: false,
+    malformed: false,
+    tooLate: false,
+    after: undefined as string | undefined,
     wrongScope: false,
     invalidGrant: false,
     items: [] as Page["items"],
@@ -66,7 +71,7 @@ export function sink(family: Family, clock: () => number) {
             policyRevision: 1,
             senders: writer ? [{ ...sender, replyProfiles: [] }] : [],
             content: writer ? ["direct"] : [],
-            copies: false,
+            copies: fixture.broad,
             assets: false,
             schedule: false,
             retentionDays: 32,
@@ -77,7 +82,12 @@ export function sink(family: Family, clock: () => number) {
           assert.equal(right, "events.read");
           assert.equal(url.searchParams.get("limit"), "50");
           if (fixture.expired) return response({ code: "cursor_expired", requestId }, 410);
-          return response({ items: fixture.items, nextCursor: "abcdefghijklmnop" });
+          fixture.after = url.searchParams.get("after") ?? undefined;
+          const nextCursor =
+            (!fixture.items.length || fixture.stalled) && fixture.after
+              ? fixture.after
+              : randomBytes(16).toString("base64url");
+          return response({ items: fixture.items, nextCursor });
         }
         if (path.startsWith("submissions/")) {
           assert.deepEqual(Object.keys(payload), ["key"]);
@@ -95,7 +105,8 @@ export function sink(family: Family, clock: () => number) {
           }
           const m = messages.get(r.recipients[0].messageId);
           assert.ok(m);
-          if (m.state === "queued") {
+          if (fixture.tooLate) return response({ requestId, code: "too_late" }, 409);
+          if (["queued", "scheduled", "retry_wait"].includes(m.state)) {
             m.state = "cancelled";
             m.revision++;
           }
@@ -103,6 +114,7 @@ export function sink(family: Family, clock: () => number) {
         }
         if (right === "messages.read") {
           const m = messages.get(path.slice(9));
+          if (fixture.malformed) return response({});
           return m ? response(m) : missing();
         }
         assert.equal(right, "messages.write");
@@ -115,7 +127,10 @@ export function sink(family: Family, clock: () => number) {
         if (path === "messages/validate")
           return response({ selection, valid: true, recipientCount: 1 });
         assert.ok(key);
-        if (requests.has(key)) assert.ok(requests.get(key) === raw);
+        if (barriers.has(key)) return response({ requestId, code: "cancelled" }, 409);
+        if (requests.has(key) && requests.get(key) !== raw)
+          return response({ requestId, code: "conflict" }, 409);
+        if (receipts.has(key)) return response(receipts.get(key), 202);
         requests.set(key, raw);
         if (fixture.throttle)
           return response(
