@@ -17,7 +17,9 @@ BEGIN
       -- Retain pending reviews, durable acknowledgements and original evidence.
       -- No pre-restore HTTP request may commit under the replacement reader.
       UPDATE mail.stream SET reader=NULL,reader_until=0,recent_cursors='{}',evidence_reader=NULL,evidence_until=0,feed_lag_ms=NULL;
-      UPDATE mail.job SET evidence_due=NULL,evidence_checks=0,evidence_failures=0,evidence_fault=NULL;
+      -- A new generation invalidates leases, not the producer's retry floors.
+      UPDATE mail.job SET evidence_due=NULL,evidence_checks=0,evidence_failures=0,evidence_fault=NULL
+        WHERE evidence_fault IS DISTINCT FROM 'retry';
     ELSIF EXISTS (SELECT FROM pg_attribute WHERE attrelid='mail.stream'::regclass
                   AND attname='reader' AND NOT attisdropped) THEN
       RAISE EXCEPTION 'Incomplete mail evidence history';
@@ -43,8 +45,8 @@ BEGIN
   IF to_regnamespace('mail') IS NOT NULL THEN
     -- Reconcile a new feed generation before resuming. Never resurrect an old proof.
     FOR restored_family IN SELECT family FROM mail.stream FOR UPDATE LOOP
-      UPDATE mail.stream SET enabled=false,dispatch_after=0,failures=0,phase='scan',generation=generation+1,version=version+1,
-        cursor_token=NULL,retry=0,last_page=NULL,fault='restore'
+      UPDATE mail.stream SET enabled=false,failures=0,phase='scan',generation=generation+1,version=version+1,
+        cursor_token=NULL,retry=CASE WHEN fault IN ('retry','restore') THEN retry ELSE 0 END,last_page=NULL,fault='restore'
         WHERE family=restored_family;
       UPDATE mail.job SET lease=NULL,problem=NULL,due=0,checks=0,until_ms=0,scan=(message IS NOT NULL OR attempts>0),current_view=NULL,
         stop=(stop OR family=proof_family),sealed=CASE WHEN family=proof_family THEN NULL ELSE sealed END

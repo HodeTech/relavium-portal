@@ -432,7 +432,9 @@ export function checkout(
         "term",
         null,
         async (ctx) => {
-          if (!ctx.member.active || ctx.member.verify) return;
+          if (!ctx.member.active) return;
+          // Capture the temporary hold under the same lock as the order.
+          if (ctx.member.verify) return null;
           const [owner, id, offset] = key.split("/");
           if (owner !== ctx.scope || !id) return;
           if (offset) {

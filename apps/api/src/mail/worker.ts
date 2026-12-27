@@ -14,7 +14,7 @@ interface Services {
   client: Client;
   clock: () => number;
   protection: Vault;
-  notice?: (scope: string, event: string) => Promise<Notice | undefined>;
+  notice?: (scope: string, event: string) => Promise<Notice | null | undefined>;
 }
 const job = z.object({
   event: z.string(),
@@ -91,17 +91,9 @@ function routeFor(s: Services, j: Job): Route {
 async function permittedBilling(s: Services, j: Job, email: string) {
   if (!s.notice) throw new MailFault("configuration");
   const n = await s.notice(j.recipient, j.event);
-  if (!n && !j.attempts) {
-    const [check] = await s.db`select mail.destination(${j.proof}) as target`;
-    if (check?.target?.defer === true) return defer;
-  }
-  if (
-    n?.recipient !== j.recipient ||
-    n.key !== j.event ||
-    n.purpose !== j.purpose ||
-    n.language !== j.language
-  )
-    return;
+  if (!j.attempts && n === null) return defer;
+  if (n?.recipient !== j.recipient || n.key !== j.event || n.purpose !== j.purpose) return;
+  if (n.language !== j.language) return j.attempts ? undefined : defer;
   return billingText(email, n, j.deadline, routeFor(s, j));
 }
 
@@ -144,11 +136,11 @@ async function cancel(s: Services, j: Job): Promise<Change> {
 }
 
 async function submitCancellation(s: Services, j: Job): Promise<Change> {
+  j.cancelling = true;
   await s.client.discover("messages.cancel");
   const sending =
     await s.db`update mail.job set cancel_started=true where lease=${j.lease} and not done`;
   if (!sending.count) return {};
-  j.cancelling = true;
   const result = await s.client.cancel(j.key);
   j.cancelling = false;
   if ("cancelled" in result) {
@@ -289,7 +281,7 @@ async function finish(s: Services, j: Job, change: Change) {
   await db.begin(async (tx) => {
     // Serialize the receipt join with pages. A stale lease or restore loses this write.
     await tx`select from mail.stream for update`;
-    const [active] = await tx`select done,stop from mail.job where lease=${j.lease} for update`;
+    const [active] = await tx`select stop,late from mail.job where lease=${j.lease} for update`;
     if (!active) return;
     const now = clock();
     if (change.receipt) await record(tx, j.event, change.receipt, now);
@@ -303,11 +295,13 @@ async function finish(s: Services, j: Job, change: Change) {
     if (issue && (park || issue.kind === "late")) await review(tx, j.event, issue.kind);
     if (issue?.kind === "retry")
       await tx`update mail.stream set throttles=throttles+1,dispatch_after=greatest(dispatch_after,${now + wait(j.checks, issue.wait)})`;
-    const interrupted = active.stop && !j.stop;
+    // A newer event can make a previously refused stop actionable while
+    // a passive status read is still in flight. Preserve its wake-up.
+    const interrupted = active.stop && (!j.stop || (j.late && !active.late));
     const { passive, floor, due } = schedule(j, change, park, now);
     await tx`update mail.job set lease=null,until_ms=0,problem=${issue?.kind ?? null},
-       observations=case when ${!!passive} then observations+1 else 0 end,
-       cancel_after=greatest(cancel_after,${floor}),checks=${issue ? j.checks + 1 : 0},late=late or ${issue?.kind === "late"},due=${interrupted ? 0 : due},
+       observations=case when ${!!passive && !interrupted} then observations+1 else 0 end,
+       cancel_after=greatest(cancel_after,${floor}),checks=${issue ? j.checks + 1 : 0},late=late or ${!interrupted && issue?.kind === "late"},due=${interrupted ? 0 : due},
        evidence_due=case when ${issue?.kind === "late"} and message is not null
         and evidence_fault is distinct from 'retry' then 0 else evidence_due end,
        stop=stop or ${stop},done=done or ${!!change.done || blocked},

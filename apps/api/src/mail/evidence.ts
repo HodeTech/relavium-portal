@@ -14,7 +14,7 @@ async function claim({ db, client, clock }: EvidenceServices) {
   const now = clock();
   const [row] = await db`with candidate as (
     select event,message,current_view,evidence_checks,evidence_failures,retention_days from mail.job
-    where family=${client.family} and evidence_due<=${now} and not scan
+    where family=${client.family} and evidence_due<=${now} and not scan and current_view is not null
     order by evidence_due limit 1
   )
   update mail.stream s set evidence_reader=gen_random_uuid(),evidence_until=${now + 30000}
@@ -27,22 +27,30 @@ async function claim({ db, client, clock }: EvidenceServices) {
 async function save(
   tx: postgres.TransactionSql,
   event: string,
+  revision: number,
   proof: Delivery,
   retry: number | null,
+  audit: number | null,
 ) {
   const provider = proof.providerAcceptedAt ?? null;
   const delivered = proof.deliveredAt ?? null;
-  const result = await tx`update mail.job set
-    evidence_pending=current_view->>'state' IS DISTINCT FROM ${proof.state},
+  // An event may have advanced the view during HTTP. Merge independent
+  // timestamps, but leave the newer revision's reconciliation schedule intact.
+  const [result] = await tx`update mail.job set
+    evidence_pending=case when current_view->>'revision'=${String(revision)}
+      then current_view->>'state' IS DISTINCT FROM ${proof.state} else evidence_pending end,
     cancellation_requested=cancellation_requested or ${proof.cancellationRequested},
     stop=stop or ${proof.cancellationRequested},
     provider_accepted_at=least(provider_accepted_at,${provider}::timestamptz),
     delivered_at=least(delivered_at,${delivered}::timestamptz),
     evidence_fault=null,evidence_checks=evidence_checks+1,evidence_failures=0,
-    evidence_due=case when coalesce(provider_accepted_at,${provider}) is not null
-      and coalesce(delivered_at,${delivered}) is not null then null else ${retry}::bigint end
-    where event=${event} and message=${proof.id}`;
-  if (!result.count) throw new MailFault("conflict");
+    evidence_due=case
+      when current_view->>'revision' is distinct from ${String(revision)} then evidence_due
+      when current_view->>'state'=${proof.state} and coalesce(provider_accepted_at,${provider}) is not null
+      and coalesce(delivered_at,${delivered}) is not null then ${audit}::bigint else ${retry}::bigint end
+    where event=${event} and message=${proof.id} returning evidence_pending`;
+  if (!result) throw new MailFault("conflict");
+  return result.evidence_pending;
 }
 
 export async function evidenceOne(s: EvidenceServices) {
@@ -53,19 +61,30 @@ export async function evidenceOne(s: EvidenceServices) {
     tx`select from mail.stream where evidence_reader=${j.evidence_reader} for update`;
   try {
     const view: Message = j.current_view;
-    const horizon = Date.parse(view.updatedAt) + j.retention_days * 86400000;
+    const updated = Date.parse(view.updatedAt);
+    const horizon = updated + j.retention_days * 86400000;
     const proof = await client.delivery(j.message);
-    const next = clock() + Math.min(3600000, 5000 * 2 ** Math.min(j.evidence_checks, 10));
-    await db.begin(async (tx) => {
-      if (!(await owns(tx)).length) return;
-      await save(tx, j.event, proof, next < horizon ? next : null);
+    // Even a complete pair can be corrected without a new revision.
+    // Bound extra lookups to four checkpoints, independent of send rate.
+    const now = clock();
+    const audit =
+      [1, 24, 168, 720].map((h) => updated + h * 3600000).find((at) => at > now && at < horizon) ??
+      null;
+    const next = now + Math.min(3600000, 5000 * 2 ** Math.min(j.evidence_checks, 10));
+    const pending = await db.begin(async (tx) => {
+      if (!(await owns(tx)).length) return false;
+      return save(tx, j.event, view.revision, proof, next < horizon ? next : null, audit);
     });
     // The unversioned proof stands even when its newer status is temporarily
     // unavailable. Only a status or event may replace the revisioned view.
-    if (proof.state !== view.state) {
+    if (pending) {
       const current = await client.status(j.message);
       await db.begin(async (tx) => {
-        if ((await owns(tx)).length) await project(tx, current);
+        if (!(await owns(tx)).length) return;
+        await project(tx, current);
+        // A fresh matching status can also confirm the existing revision.
+        await tx`update mail.job set evidence_pending=false where event=${j.event}
+          and current_view=${tx.json(current)} and evidence_pending`;
       });
     }
   } catch (e) {

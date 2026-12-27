@@ -35,8 +35,8 @@ function followEvidence({ state, revision }: Message, stopped: boolean) {
   );
 }
 export async function project(db: Tx, m: Message) {
-  const [row] =
-    await db`select event,receipt,current_view,stop,done,current_view=${db.json(m)} as same
+  const [row] = await db`select event,receipt,current_view,stop,done,
+       provider_accepted_at is not null or delivered_at is not null as proven,current_view=${db.json(m)} as same
       from mail.job where message=${m.id} for update`;
   if (!row) return false;
   if (row.receipt?.acceptedAt !== m.acceptedAt || row.receipt.expiresAt !== m.expiresAt)
@@ -44,6 +44,8 @@ export async function project(db: Tx, m: Message) {
   const prior: Message | null = row.current_view;
   if (prior?.revision === m.revision && !row.same) throw new MailFault("conflict");
   if (!prior || prior.revision < m.revision) {
+    if (row.proven && ["queued", "scheduled", "retry_wait", "cancelled"].includes(m.state))
+      await review(db, row.event, "conflict");
     const contradictory = !!prior && row.done && m.state === "unknown";
     const retryStop = row.stop && ["queued", "scheduled", "retry_wait"].includes(m.state);
     await db`update mail.job set current_view=${db.json(m)},done=${finished(m.state)},

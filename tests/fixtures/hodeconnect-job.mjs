@@ -112,6 +112,15 @@ export async function identityDelivery(t, socket, peer) {
   now += 6000;
   assert.equal(await deliverOne(worker), false);
   assert.equal(await peer.deliver(), false);
+  // A correction arriving after both fields are present may have no event.
+  const corrected = new Date(firstDelivery.getTime() - 1);
+  assert.ok(await peer.confirm(mail, corrected.toISOString(), "delivered"));
+  now += 3600000;
+  assert.equal(await evidenceOne(worker), true);
+  const [later] = await db`select current_view,delivered_at from mail.job`;
+  assert.deepEqual(later.current_view, job.current_view);
+  assert.deepEqual(later.delivered_at, corrected);
+  assert.equal(await evidenceOne(worker), false);
   assert.equal(peer.posts(), 1);
   assert.equal(mailbox.length, 1);
 }
