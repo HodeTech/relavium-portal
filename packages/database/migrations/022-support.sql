@@ -7,9 +7,22 @@ SET LOCAL search_path=pg_catalog,pg_temp;
 LOCK TABLE workforce.resource IN SHARE MODE;
 CREATE SCHEMA helpdesk;
 REVOKE ALL ON SCHEMA helpdesk FROM PUBLIC;
+-- PostgreSQL text already rejects NUL. Match supportBody's UTF-16 length,
+-- blank text and Unicode Cc/Cf rules even in the separate capture login.
+CREATE FUNCTION helpdesk.valid_body(value text) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT
+ SET search_path=pg_catalog,pg_temp AS $$
+ SELECT octet_length(value)<=3600
+   AND length(value)+regexp_count(value,U&'[\+010000-\+10ffff]')<=1200
+   AND btrim(value,U&' \0009\000a\000d\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000')<>''
+   AND value !~ U&'[\0001-\0008\000b-\000c\000e-\001f\007f-\009f\00ad\0600-\0605\061c\06dd\070f\0890-\0891\08e2\180e\200b-\200f\202a-\202e\2060-\2064\2066-\206f\feff\fff9-\fffb\+0110bd\+0110cd\+013430-\+01343f\+01bca0-\+01bca3\+01d173-\+01d17a\+0e0001\+0e0020-\+0e007f]'
+$$;
+CREATE FUNCTION helpdesk.valid_topic(value text) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT
+ SET search_path=pg_catalog,pg_temp AS $$
+ SELECT value IN ('account','billing','subscription','usage','technical','feedback')
+$$;
 CREATE TABLE helpdesk.ticket (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scope uuid NOT NULL REFERENCES identity.member(scope),
- topic text NOT NULL CHECK(topic IN ('account','billing','subscription','usage','technical','feedback')),
+ topic text NOT NULL CHECK(helpdesk.valid_topic(topic)),
  payment uuid, usage text CHECK(usage ~ '^[a-z][a-z0-9-]{0,63}$'),
  CHECK(num_nonnulls(payment,usage)<=1), FOREIGN KEY(scope,payment) REFERENCES checkout.orders(scope,id),
  UNIQUE(scope,id)
@@ -21,7 +34,7 @@ CREATE TABLE helpdesk.event (
  author text NOT NULL, resource uuid REFERENCES workforce.resource,
  source text NOT NULL CHECK(source IN ('portal','email','staff')),
  kind text NOT NULL CHECK(kind IN ('message','note','status','assign')),
- body text CHECK(length(btrim(body)) BETWEEN 1 AND 1200 AND octet_length(body)<=3600),
+ body text CHECK(helpdesk.valid_body(body)),
  refund boolean NOT NULL DEFAULT false, refund_order uuid, assignee text REFERENCES workforce.principal,
  state text NOT NULL CHECK(state IN ('open','waiting','resolved')),
  message_id uuid NOT NULL, fingerprint bytea NOT NULL,
@@ -44,7 +57,9 @@ CREATE TABLE helpdesk.audit (
  revision integer NOT NULL, prior_version integer, version integer,
  created timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE INDEX support_retry ON helpdesk.audit(scope,source,actor,message_id,id);
+-- The authenticated principal owns the decision even for denied actions,
+-- whose audit must omit the target scope. Retrying cannot rewrite history.
+CREATE UNIQUE INDEX support_retry ON helpdesk.audit(source,actor,message_id);
 CREATE TRIGGER keep_tickets BEFORE UPDATE OR DELETE OR TRUNCATE ON helpdesk.ticket
  FOR EACH STATEMENT EXECUTE FUNCTION pilot.protect_history();
 CREATE TRIGGER keep_conversation BEFORE UPDATE OR DELETE OR TRUNCATE ON helpdesk.event
@@ -61,6 +76,15 @@ CREATE FUNCTION helpdesk.eligible(agent text,target uuid) RETURNS boolean LANGUA
 $$;
 -- Match customer activity: a dispatched attempt that has not subsequently
 -- been voided. A replacement is independent of any void on its predecessor.
+CREATE FUNCTION helpdesk.activity(target uuid,existing boolean)
+ RETURNS TABLE(reference text,at bigint) LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+ SELECT j.body::jsonb#>>'{input,operation}',(j.body::jsonb->>'at')::bigint
+ FROM metering.journal j WHERE j.scope=target AND j.body::jsonb#>>'{input,type}'='dispatch'
+   AND j.result::jsonb->>'status'='unknown'
+   AND (existing OR NOT EXISTS(SELECT FROM metering.journal v WHERE v.scope=target AND v.sequence>j.sequence
+    AND v.body::jsonb#>>'{input,attempt}'=j.body::jsonb#>>'{input,attempt}'
+    AND v.result::jsonb->>'status'='void'))
+$$;
 CREATE FUNCTION helpdesk.linked(target uuid,order_id uuid,operation text,refund boolean,existing boolean DEFAULT false)
  RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT CASE
@@ -69,19 +93,13 @@ CREATE FUNCTION helpdesk.linked(target uuid,order_id uuid,operation text,refund 
     AND (NOT refund OR (o.state='paid' AND o.quote#>>'{item,kind}'='subscription')))
   WHEN refund THEN false
   WHEN operation IS NULL THEN true
-  ELSE EXISTS(
-   SELECT FROM metering.journal j WHERE j.scope=target
-   AND j.body::jsonb#>>'{input,type}'='dispatch' AND j.body::jsonb#>>'{input,operation}'=operation
-   AND j.result::jsonb->>'status'='unknown'
-   AND (existing OR NOT EXISTS(SELECT FROM metering.journal v WHERE v.scope=target AND v.sequence>j.sequence
-    AND v.body::jsonb#>>'{input,attempt}'=j.body::jsonb#>>'{input,attempt}'
-    AND v.result::jsonb->>'status'='void'))) END
+  ELSE EXISTS(SELECT FROM helpdesk.activity(target,existing) WHERE reference=operation) END
 $$;
 
 -- Called after authentication and the member lock. Only the separate
 -- verified inbound adapter can append an email without a browser version.
 CREATE FUNCTION helpdesk.options(target uuid,desk uuid,person text,ref uuid,
- instant bigint DEFAULT floor(extract(epoch FROM statement_timestamp())*1000)::bigint)
+ instant bigint DEFAULT floor(extract(epoch FROM clock_timestamp())*1000)::bigint)
  RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT o.id FROM helpdesk.ticket t JOIN checkout.orders o ON o.scope=t.scope
  CROSS JOIN LATERAL (SELECT body FROM checkout.settings WHERE scope=target ORDER BY revision DESC LIMIT 1) s
@@ -92,29 +110,37 @@ CREATE FUNCTION helpdesk.options(target uuid,desk uuid,person text,ref uuid,
      (instant<o.captured+604800000 AND NOT o.disputed AND NOT checkout.contested(o.scope,o.id)
        AND s.body#>>'{contract,order}'=o.id::text AND s.body#>>'{contract,eligible}'='true'))
    AND o.state='paid' AND o.quote#>>'{item,kind}'='subscription'
-   AND (t.payment=o.id OR (t.payment IS NULL AND EXISTS(
+   AND (t.payment=o.id OR t.payment IS NULL) AND EXISTS(
        SELECT FROM workforce.principal p WHERE p.id=person AND p.active AND (p.owner OR EXISTS(
         SELECT FROM workforce.assignment a JOIN workforce.role g ON a.role=g.id
-        WHERE a.staff=person AND a.resource=desk AND g.permissions ? 'payment.read')))))
+        WHERE a.staff=person AND a.resource=desk AND g.permissions ? 'payment.read')))
  ORDER BY o.sequence DESC
+$$;
+-- A refreshed revision is an authority check, not a different message.
+CREATE FUNCTION helpdesk.intent(item jsonb) RETURNS bytea LANGUAGE sql IMMUTABLE STRICT
+ SET search_path=pg_catalog,pg_temp AS $$
+ SELECT sha256(convert_to((item-'revision')::text,'UTF8'))
 $$;
 CREATE FUNCTION helpdesk.append(target uuid,person text,channel text,item jsonb)
  RETURNS uuid LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
  task jsonb:=item->'task'; op text:=task->>'kind'; msg uuid:=(item->>'messageId')::uuid;
+ email_source CONSTANT text := 'email';
+ reply_action CONSTANT text := 'reply';
+ assign_action CONSTANT text := 'assign';
  staff boolean:=channel='staff'; desk uuid:=(item->>'resource')::uuid;
  ref uuid:=(task->>'ticket')::uuid; pay uuid:=(task->>'payment')::uuid; activity text:=task->>'usage';
  chosen uuid:=(task->>'order')::uuid;
  link boolean:=coalesce((task->>'refund')::boolean,false);
- intent bytea:=sha256(convert_to((item-'revision')::text,'UTF8'));
+ intent bytea:=helpdesk.intent(item);
  previous helpdesk.event%ROWTYPE; next_state text:='open'; agent text;
 BEGIN
- IF msg IS NULL OR channel NOT IN ('staff','portal','email')
-   OR (staff AND (op NOT IN ('reply','note','status','assign') OR NOT EXISTS(
+ IF msg IS NULL OR channel NOT IN ('staff','portal',email_source)
+   OR (staff AND (op NOT IN (reply_action,'note','status',assign_action) OR NOT EXISTS(
      SELECT FROM workforce.resource WHERE id=desk AND scope=target AND helpdesk.eligible(person,desk))))
-   OR (NOT staff AND (op NOT IN ('open','reply') OR link OR desk IS NOT NULL
+   OR (NOT staff AND (op NOT IN ('open',reply_action) OR link OR desk IS NOT NULL
      OR NOT EXISTS(SELECT FROM identity.member WHERE scope=target AND principal=person AND active)))
-   OR (channel='email' AND num_nonnulls(pay,activity)>0)
+   OR (channel=email_source AND num_nonnulls(pay,activity)>0)
  THEN RETURN NULL; END IF;
  SELECT * INTO previous FROM helpdesk.event e
   WHERE e.scope=target AND e.author=person AND e.source=channel AND e.message_id=msg;
@@ -139,16 +165,16 @@ BEGIN
        THEN RETURN NULL; END IF;
    ELSIF chosen IS NOT NULL THEN RETURN NULL; END IF;
    SELECT * INTO previous FROM helpdesk.event e WHERE e.ticket=ref ORDER BY version DESC LIMIT 1;
-   IF NOT FOUND OR (channel<>'email' AND (task->>'expected')::bigint IS DISTINCT FROM
+   IF NOT FOUND OR (channel<>email_source AND (task->>'expected')::bigint IS DISTINCT FROM
         (CASE WHEN staff THEN previous.version ELSE previous.public_version END))
    THEN RETURN NULL; END IF;
    agent:=previous.assignee;
    next_state:=previous.state;
-   IF op='reply' THEN next_state:=CASE WHEN staff THEN 'waiting' ELSE 'open' END;
+   IF op=reply_action THEN next_state:=CASE WHEN staff THEN 'waiting' ELSE 'open' END;
    ELSIF op='status' THEN
      next_state:=task->>'state';
      IF next_state=previous.state THEN RETURN NULL; END IF;
-   ELSIF op='assign' THEN
+   ELSIF op=assign_action THEN
      agent:=task->>'assignee';
      IF agent IS NOT DISTINCT FROM previous.assignee OR (agent IS NOT NULL AND NOT helpdesk.eligible(agent,desk))
      THEN RETURN NULL; END IF;
@@ -157,8 +183,8 @@ BEGIN
  INSERT INTO helpdesk.event(scope,ticket,version,public_version,author,resource,source,kind,body,
    refund,refund_order,assignee,state,message_id,fingerprint)
  VALUES(target,ref,coalesce(previous.version,0)+1,
-   coalesce(previous.public_version,0)+CASE WHEN op IN ('assign','note') THEN 0 ELSE 1 END,
-   person,desk,channel,CASE WHEN op IN ('open','reply') THEN 'message' ELSE op END,task->>'body',
+   coalesce(previous.public_version,0)+CASE WHEN op IN (assign_action,'note') THEN 0 ELSE 1 END,
+   person,desk,channel,CASE WHEN op IN ('open',reply_action) THEN 'message' ELSE op END,task->>'body',
    link,chosen,agent,next_state,msg,intent);
  RETURN ref;
 END
@@ -172,12 +198,7 @@ CREATE FUNCTION helpdesk.recent(target uuid) RETURNS jsonb LANGUAGE sql STABLE
   SELECT id AS reference,coalesce(captured,authorized) AS at,quote->'total' AS cents
   FROM checkout.orders WHERE scope=target ORDER BY sequence DESC LIMIT 10
  ), activity AS (
-  SELECT body::jsonb#>>'{input,operation}' AS reference,max((body::jsonb->>'at')::bigint) AS at
-  FROM metering.journal j WHERE j.scope=target AND j.body::jsonb#>>'{input,type}'='dispatch'
-    AND j.result::jsonb->>'status'='unknown'
-    AND NOT EXISTS (SELECT FROM metering.journal v WHERE v.scope=target AND v.sequence>j.sequence
-     AND v.result::jsonb->>'status'='void'
-     AND v.body::jsonb#>>'{input,attempt}'=j.body::jsonb#>>'{input,attempt}')
+  SELECT reference,max(at) AS at FROM helpdesk.activity(target,false)
   GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10
  )
  SELECT jsonb_build_object('payment',coalesce((SELECT jsonb_agg(p ORDER BY p.at DESC,p.reference) FROM payments p),'[]'),
@@ -186,9 +207,9 @@ $$;
 -- Installed before the mail adapter. A missing adapter cannot imply delivery.
 CREATE FUNCTION helpdesk.delivery_state(n integer) RETURNS text LANGUAGE sql STABLE
  SET search_path=pg_catalog,pg_temp AS $$ SELECT 'blocked'::text $$;
-CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb,person text)
+CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb,person text,msg uuid)
  RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
- WITH summaries AS (
+ WITH cursor_bound AS (SELECT (task->>'before')::bigint AS ordinal), summaries AS (
   SELECT t.id,last_event.seq,jsonb_build_object(
    'id',t.id,'topic',t.topic,'state',last_event.state,'payment',t.payment,'usage',t.usage,
    'updated',floor(extract(epoch FROM last_event.created)*1000)::bigint,
@@ -209,7 +230,7 @@ CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb,person t
      'author',CASE WHEN e.source='staff' THEN e.author END) END AS line
   FROM helpdesk.event e WHERE e.scope=target AND e.ticket=ref
    AND (e.kind='message' OR (desk IS NOT NULL AND e.kind='note'))
-   AND (NOT (task ? 'before') OR (CASE WHEN desk IS NULL THEN e.public_version ELSE e.version END)<(task->>'before')::bigint)
+   AND (CASE WHEN desk IS NULL THEN e.public_version ELSE e.version END)<coalesce((SELECT ordinal FROM cursor_bound),9223372036854775807)
   ORDER BY e.version DESC LIMIT 21
  ), lines AS (SELECT * FROM history ORDER BY ordinal DESC LIMIT 20)
  SELECT jsonb_build_object(
@@ -219,16 +240,22 @@ CREATE FUNCTION helpdesk.page(target uuid,desk uuid,ref uuid,task jsonb,person t
   'more',(SELECT count(*)>10 FROM page),
   'selected',(SELECT summary FROM summaries WHERE id=ref),
   'messages',coalesce((SELECT jsonb_agg(line ORDER BY ordinal) FROM lines),'[]'),
-  'historical',task ? 'before',
+  'historical',(SELECT ordinal IS NOT NULL FROM cursor_bound),
   'before',CASE WHEN (SELECT count(*) FROM history)>20 THEN (SELECT min(ordinal) FROM lines) END)
   || CASE WHEN desk IS NULL AND task ? 'pick' THEN jsonb_build_object('recent',helpdesk.recent(target))
           ELSE '{}'::jsonb END
   || CASE WHEN desk IS NULL THEN jsonb_build_object('scope',target)
-   ELSE jsonb_build_object('resource',desk,'orders',ARRAY(SELECT helpdesk.options(target,desk,person,ref)),'agents',(SELECT jsonb_agg(p.id ORDER BY p.id)
-     FROM workforce.principal p WHERE helpdesk.eligible(p.id,desk))) END
+   ELSE jsonb_build_object('resource',desk,
+    'delivery',(SELECT helpdesk.delivery_state(e.seq) FROM helpdesk.event e
+      WHERE e.ticket=ref AND e.source='staff' AND e.author=person AND e.message_id=msg AND e.kind='message'),
+    'orders',ARRAY(SELECT jsonb_build_object('id',o.id,'plan',o.quote#>>'{item,plan}',
+        'at',o.captured,'cents',o.quote->'total','state',o.state)
+      FROM helpdesk.options(target,desk,person,ref) x JOIN checkout.orders o ON o.id=x AND o.scope=target
+      ORDER BY o.sequence DESC LIMIT 10),
+    'agents',ARRAY(SELECT p.id FROM workforce.principal p WHERE helpdesk.eligible(p.id,desk)
+      ORDER BY p.id LIMIT 100)) END
 $$;
 
-CREATE INDEX staff_retry ON helpdesk.audit(actor,message_id,id) WHERE source='staff';
 CREATE FUNCTION helpdesk.used(person text,msg uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
  SET search_path=pg_catalog,pg_temp AS $$
   SELECT EXISTS(SELECT FROM helpdesk.audit WHERE source='staff' AND actor=person AND message_id=msg)
@@ -254,11 +281,14 @@ $$;
 CREATE FUNCTION helpdesk.act(item jsonb,sid text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
  SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
+ accepted CONSTANT text:='allowed'; refused CONSTANT text:='denied'; stale CONSTANT text:='conflict';
+ snapshot_key CONSTANT text:='snapshot';
+ requested_revision bigint:=(item->>'revision')::bigint;
  staff boolean:=session_user='p_staff'; channel text:=CASE WHEN staff THEN 'staff' ELSE 'portal' END;
  target uuid; person text; desk uuid; why text; policy integer; allowed boolean; deadline timestamptz;
  task jsonb:=item->'task'; op text:=task->>'kind'; msg uuid:=(item->>'messageId')::uuid;
- ref uuid:=(task->>'ticket')::uuid; result text:='denied'; old_version integer; new_version integer;
- intent bytea:=sha256(convert_to((item-'revision')::text,'UTF8')); seen helpdesk.audit%ROWTYPE; answer jsonb;
+ ref uuid:=(task->>'ticket')::uuid; result text:=refused; old_version integer; new_version integer;
+ intent bytea:=helpdesk.intent(item); seen helpdesk.audit%ROWTYPE; answer jsonb;
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' OR msg IS NULL OR op IS NULL
     OR item->>'action' IS DISTINCT FROM (CASE WHEN staff THEN 'inbox' ELSE 'support' END)
@@ -267,17 +297,17 @@ BEGIN
    desk:=(item->>'resource')::uuid;
    why:=item->>'reason';
    SELECT revision INTO policy FROM workforce.policy FOR UPDATE;
-   IF workforce.finance_recorded(item->>'actor',msg) OR EXISTS(
-     SELECT FROM workforce.audit WHERE actor=item->>'actor' AND operation=msg
-     UNION ALL SELECT FROM workforce.reviews WHERE actor=item->>'actor' AND operation=msg
-     UNION ALL SELECT FROM workforce.interventions WHERE actor=item->>'actor' AND decision=msg
-     UNION ALL SELECT FROM workforce.management WHERE actor=item->>'actor' AND decision=msg
-     UNION ALL SELECT FROM workforce.finance_refusals WHERE actor=item->>'actor' AND operation=msg)
-   THEN RETURN '{"error":"conflict"}'; END IF;
    SELECT p.id,r.scope,s."expiresAt" INTO person,target,deadline FROM workforce.session s
     JOIN workforce.principal p ON p.id=s."userId" JOIN workforce.resource r ON r.id=desk
     WHERE s.id=sid AND p.id=item->>'actor' AND p.active FOR SHARE OF s;
-   IF NOT FOUND OR why IS NULL THEN RETURN NULL; END IF;
+   IF NOT FOUND OR why IS NULL OR deadline<=clock_timestamp() THEN RETURN NULL; END IF;
+   IF workforce.finance_recorded(person,msg) OR EXISTS(
+     SELECT FROM workforce.audit WHERE actor=person AND operation=msg
+     UNION ALL SELECT FROM workforce.reviews WHERE actor=person AND operation=msg
+     UNION ALL SELECT FROM workforce.interventions WHERE actor=person AND decision=msg
+     UNION ALL SELECT FROM workforce.management WHERE actor=person AND decision=msg
+     UNION ALL SELECT FROM workforce.finance_refusals WHERE actor=person AND operation=msg)
+   THEN RETURN jsonb_build_object('error',stale); END IF;
    allowed:=helpdesk.eligible(person,desk);
    IF allowed THEN
      PERFORM FROM identity.member WHERE scope=target AND active FOR UPDATE;
@@ -295,37 +325,43 @@ BEGIN
  ELSE RETURN NULL;
  END IF;
  IF allowed AND deadline>clock_timestamp() THEN
-   SELECT * INTO seen FROM helpdesk.audit a WHERE (staff OR a.scope=target) AND a.actor=person
-    AND a.source=channel AND a.message_id=msg ORDER BY a.id LIMIT 1;
-   IF (item->>'revision')::bigint IS DISTINCT FROM policy
-      OR (FOUND AND (seen.fingerprint<>intent OR seen.outcome<>'allowed'))
-   THEN result:='conflict';
+   SELECT * INTO seen FROM helpdesk.audit a WHERE a.actor=person AND a.source=channel AND a.message_id=msg;
+   -- Recheck the current grant above. A recorded mutation can be read
+   -- after policy rotation, but a stale revision cannot start new work.
+   IF FOUND AND (seen.fingerprint<>intent OR seen.outcome<>accepted
+        OR seen.scope IS DISTINCT FROM target OR seen.resource IS DISTINCT FROM desk) THEN
+     RETURN jsonb_build_object('error',stale);
+   ELSIF FOUND AND op<>'read' AND (staff OR requested_revision=policy) THEN
+     RETURN helpdesk.page(target,desk,seen.ticket,task,person,msg);
+   ELSIF requested_revision IS DISTINCT FROM policy THEN
+     RETURN jsonb_build_object('error',stale);
    ELSIF ref IS NULL OR EXISTS(SELECT FROM helpdesk.ticket WHERE id=ref AND scope=target) THEN
-     IF op='read' THEN result:='allowed';
+     IF op='read' THEN result:=accepted;
      ELSE
        IF ref IS NOT NULL THEN
          SELECT e.version INTO old_version FROM helpdesk.event e WHERE e.ticket=ref ORDER BY e.version DESC LIMIT 1;
        END IF;
        ref:=helpdesk.append(target,person,channel,item);
-       result:=CASE WHEN ref IS NULL THEN 'conflict' ELSE 'allowed' END;
+       result:=CASE WHEN ref IS NULL THEN stale ELSE accepted END;
      END IF;
      IF ref IS NOT NULL THEN
        SELECT e.version INTO new_version FROM helpdesk.event e WHERE e.ticket=ref ORDER BY e.version DESC LIMIT 1;
      END IF;
    END IF;
  END IF;
- IF result='allowed' THEN
-   answer:=helpdesk.page(target,desk,ref,task,person);
+ IF result=accepted THEN
+   answer:=helpdesk.page(target,desk,ref,task,person,msg);
    IF op='read' AND coalesce((task->>'offset')::integer,0)>0 AND
-      (task->>'snapshot') IS DISTINCT FROM (answer->>'snapshot') THEN result:='conflict'; END IF;
+      (task->>snapshot_key) IS DISTINCT FROM (answer->>snapshot_key) THEN result:=stale; END IF;
  END IF;
  -- No conversation text, addresses or authentication evidence in the audit.
  INSERT INTO helpdesk.audit(actor,scope,resource,reason,source,kind,message_id,fingerprint,ticket,
     outcome,revision,prior_version,version)
- VALUES(person,CASE WHEN result<>'denied' THEN target END,desk,why,channel,op,msg,intent,
-    CASE WHEN result='allowed' THEN ref END,result,policy,old_version,new_version);
- IF result='denied' THEN RETURN NULL; END IF;
- IF result='conflict' THEN RETURN '{"error":"conflict"}'; END IF;
+ VALUES(person,CASE WHEN result<>refused THEN target END,desk,why,channel,op,msg,intent,
+    CASE WHEN result=accepted THEN ref END,result,policy,old_version,new_version)
+ ON CONFLICT (source,actor,message_id) DO NOTHING;
+ IF result=refused THEN RETURN NULL; END IF;
+ IF result=stale THEN RETURN jsonb_build_object('error',stale); END IF;
  RETURN answer;
 END
 $$;

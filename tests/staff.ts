@@ -52,7 +52,7 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
     ["staff", owner],
   ] as const)
     assert.equal((await request({ ...summary, actor }, key)).status, 403);
-  assert.equal((await request({ ...summary, revision: initial.revision + 1 }, owner)).status, 403);
+  assert.equal((await request({ ...summary, revision: initial.revision + 1 }, owner)).status, 409);
   const { scope, revision } = await (await account.request(view, browser)).json();
   const personal = { action: "notices", scope, revision };
   assert.deepEqual(await (await account.request(personal, browser)).json(), { scope, rows: [] });

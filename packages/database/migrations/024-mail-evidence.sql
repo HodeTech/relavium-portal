@@ -4,6 +4,9 @@ DO $migration$
 BEGIN
 SET LOCAL lock_timeout='2s';
 SET LOCAL search_path=pg_catalog,pg_temp;
+-- Fail rather than silently backfilling only the custodian's visible rows.
+SET LOCAL row_security=off;
+PERFORM FROM mail.job LIMIT 0;
 ALTER TABLE mail.stream
  ADD COLUMN scope text GENERATED ALWAYS AS ('hodetech/relavium/portal-'||family||'/development') STORED UNIQUE,
  ADD COLUMN reader uuid, ADD COLUMN reader_until bigint NOT NULL DEFAULT 0,
@@ -38,10 +41,11 @@ GRANT SELECT(policy,cancel_started,cancel_after,evidence_pending,observations,cl
  delivered_at,evidence_due,evidence_checks,evidence_failures,evidence_fault)
  ON mail.job TO p_mail_identity,p_mail_device,p_mail_billing;
 -- The old reader recorded only status. Ask separately for eligible historical evidence.
-UPDATE mail.job SET evidence_due=0 WHERE message IS NOT NULL AND
- (current_view->>'state' IN ('submitted','delayed','unknown','delivered','bounced','complained')
- OR (current_view->>'state' IN ('failed','suppressed') AND (current_view->>'revision')::int>1)
- OR (current_view->>'state'='cancelled' AND (current_view->>'revision')::int>2));
+UPDATE mail.job SET evidence_due=0 WHERE message IS NOT NULL AND EXISTS (
+ SELECT FROM jsonb_to_record(current_view) AS view(state text,revision int)
+ WHERE state IN ('submitted','delayed','unknown','delivered','bounced','complained')
+ OR (state IN ('failed','suppressed') AND revision>1)
+ OR (state='cancelled' AND revision>2));
 CREATE INDEX mail_evidence ON mail.job(family,evidence_due) WHERE evidence_due IS NOT NULL;
 CREATE INDEX mail_cancel ON mail.job(family,due,created) WHERE stop AND NOT done AND NOT late;
 CREATE INDEX mail_expiry ON mail.job(family,deadline) WHERE NOT stop AND NOT done;
@@ -68,7 +72,7 @@ BEGIN
  IF NEW.lease IS NULL THEN NEW.proof=NULL; NEW.valid_through=NULL; END IF;
  IF NEW.stop THEN NEW.due=greatest(NEW.due,NEW.cancel_after); END IF;
  IF NEW.stop AND NOT OLD.stop THEN NEW.stopped_at=clock_timestamp(); END IF;
- IF current_user::text='p_mail_'||OLD.family AND (
+ IF current_user IN ('p_mail_identity','p_mail_device','p_mail_billing') AND (
       (OLD.stop AND NOT NEW.stop) OR NEW.attempts<OLD.attempts OR
       (NEW.lease IS NOT NULL AND (NEW.lease IS DISTINCT FROM OLD.lease OR NEW.until_ms<>OLD.until_ms)) OR
       (OLD.receipt IS NOT NULL AND (NEW.receipt,NEW.message,NEW.submission,NEW.accepted)
@@ -92,7 +96,7 @@ $$;
 -- Only a current lease holder can synchronize the billing check with the
 -- attempt record. Portal holds the membership lock only until that commit.
 CREATE FUNCTION mail.billing_ready(token uuid,recipient_email text,locale text)
- RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 BEGIN
  IF session_user<>'p_mail_billing' THEN RETURN false; END IF;
  PERFORM FROM mail.job j JOIN identity.member m ON j.recipient=m.scope
@@ -106,14 +110,19 @@ $$;
 REVOKE ALL ON FUNCTION mail.billing_ready FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION mail.billing_ready TO p_mail_billing;
 
+-- Both reservation lanes lock only the calling family's stream.
+CREATE FUNCTION mail.lock_stream() RETURNS SETOF mail.stream LANGUAGE sql ROWS 1
+ SET search_path=pg_catalog,pg_temp AS $$
+ SELECT * FROM mail.stream WHERE session_user::text='p_mail_'||family FOR UPDATE SKIP LOCKED
+$$;
+REVOKE ALL ON FUNCTION mail.lock_stream FROM PUBLIC;
+
 -- An actionable stop takes priority. Passive status checks compete by due
 -- time with new work instead of always jumping ahead of new codes.
 CREATE OR REPLACE FUNCTION mail.reserve(at_ms bigint) RETURNS TABLE(token uuid, proof uuid) LANGUAGE sql SECURITY DEFINER
  SET search_path=pg_catalog,pg_temp AS $$
- WITH stream AS (
-   SELECT * FROM mail.stream WHERE session_user::text='p_mail_'||family FOR UPDATE SKIP LOCKED
- ), candidate AS (
-   SELECT j.family,j.event FROM mail.job j JOIN stream s USING(family)
+ WITH candidate AS (
+   SELECT j.family,j.event FROM mail.job j JOIN mail.lock_stream() s USING(family)
    WHERE NOT j.done AND j.due<=at_ms AND j.until_ms<=at_ms
      AND ((s.enabled AND s.phase='open' AND s.dispatch_after<=at_ms) OR j.stop OR
           (s.phase='open' AND j.deadline<=at_ms) OR (j.attempts>0 AND (s.phase='open' OR NOT j.scan)))
@@ -128,10 +137,8 @@ $$;
 
 CREATE FUNCTION mail.reserve_cancel(at_ms bigint) RETURNS TABLE(token uuid, proof uuid) LANGUAGE sql SECURITY DEFINER
  SET search_path=pg_catalog,pg_temp AS $$
- WITH stream AS (
-   SELECT family FROM mail.stream WHERE session_user::text='p_mail_'||family FOR UPDATE SKIP LOCKED
- ), candidate AS (
-   SELECT j.family,j.event,gen_random_uuid() AS token FROM mail.job j JOIN stream s USING(family)
+ WITH candidate AS (
+   SELECT j.family,j.event,gen_random_uuid() AS token FROM mail.job j JOIN mail.lock_stream() s USING(family)
    WHERE j.stop AND NOT j.done AND NOT j.late AND j.due<=at_ms AND j.until_ms<=at_ms
      AND NOT EXISTS(SELECT FROM mail.job b WHERE b.family=j.family AND b.lease IS NOT NULL
                     AND b.cancel_lane=b.lease AND b.until_ms>at_ms)

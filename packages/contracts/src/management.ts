@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { concurrency, prices, subscription, windowShares } from "./checkout.ts";
 
+export { planTransfer } from "./transfer.ts";
+
 const id = z.uuid().toLowerCase();
 const count = z.int().nonnegative();
 const positive = z.int().positive();
@@ -96,4 +98,29 @@ export function termsAt(review: TermsReview, at: number): PlanRelease {
   if (!Number.isSafeInteger(at) || at < review.asOf) throw new Error("Obsolete plan view");
   if (review.scheduled && review.scheduled.effective <= at) return review.scheduled;
   return review.current ?? baseline(review.plan);
+}
+
+// Local rendering only. The notice references the immutable approval, never the latest plan.
+export function planNotice(release: PlanRelease, language: "en" | "tr") {
+  const { terms, plan } = release;
+  const date = `${new Intl.DateTimeFormat(language === "tr" ? "tr-TR" : "en-US", {
+    dateStyle: "long",
+    timeStyle: "medium",
+    timeZone: "UTC",
+  }).format(release.effective)} UTC`;
+  const usd = new Intl.NumberFormat(language, {
+    currency: "USD",
+    style: "currency",
+    currencyDisplay: "code",
+  });
+  const monthly = usd.format(terms.monthly / 100);
+  const annual = usd.format(terms.annual / 100);
+  const omitted = language === "tr" ? "yok" : "none";
+  const share = (v: number | null) =>
+    v === null ? omitted : new Intl.NumberFormat(language, { style: "percent" }).format(v / 100);
+  const week = share(terms.week);
+  const short = share(terms.short);
+  return language === "tr"
+    ? `${plan} için ${date} itibarıyla aylık ${monthly}, yıllık ${annual}. Aylık hakkın haftalık payı ${week}, haftalık hakkın beş saatlik payı ${short}. Eşzamanlı istek sayısı normalde ${terms.normal}, en fazla ${terms.peak}. Mevcut haklarınız dönem sonuna kadar korunur. Yeni koşullarla yenileme için onayınız gerekir.`
+    : `${plan} from ${date} costs ${monthly} monthly or ${annual} annually. Weekly share of monthly allowance ${week}, five-hour share of weekly allowance ${short}. Concurrent requests ${terms.normal} normally, ${terms.peak} at peak. Your paid rights last through this term. Renewal on changed terms requires your confirmation.`;
 }

@@ -19,6 +19,8 @@ export async function mailTransport() {
   assert.equal(target.hostname, "mail.example.test");
   assert.equal(target.port, 443);
   assert(Object.isFrozen(target));
+  for (const address of ["10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.255.254"])
+    assert.equal(privateTarget(route, { ...plan, address }, now).address, address);
   for (const change of [
     { scope: routes.billing.scope },
     { generation: 0 },
@@ -26,6 +28,9 @@ export async function mailTransport() {
     { address: "127.0.0.1" },
     { address: "192.0.2.1" },
     { address: "172.32.0.1" },
+    { address: "172.15.255.254" },
+    { address: "192.169.0.1" },
+    { address: "10.0.0.256" },
     { origin: "https://hodeconnect.invalid" },
     { origin: "http://mail.example.test" },
     { origin: "https://mail.example.test:3100" },
@@ -40,6 +45,9 @@ export async function mailTransport() {
     assert.throws(() => privateTarget(route, { ...plan, ...change }, now));
   const marker = Buffer.from("fixture");
   const args = { port: 1, scope: route.scope, ca: marker, cert: marker, key: marker };
+  for (const port of [1, 443, 65535])
+    assert.equal(typeof laboratory({ ...args, port }), "function");
+  for (const port of [0, 1.5, 65536]) assert.throws(() => laboratory({ ...args, port }));
   assert.throws(() => laboratory({ ...args, scope: "hodetech/relavium/portal-identity/staging" }));
   assert.throws(() => laboratory({ ...args, key: Buffer.alloc(0) }));
   const exchange = laboratory(args);

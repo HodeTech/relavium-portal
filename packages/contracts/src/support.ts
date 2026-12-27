@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { planName } from "./limits.ts";
 import { ref } from "./service.ts";
 
 const o = z.strictObject;
@@ -84,9 +85,10 @@ const line = {
   order: id.nullable(),
 };
 const message = o(line);
+const delivery = z.enum(["captured", "pending", "blocked"]).nullable();
 const internal = o({
   ...line,
-  mail: z.enum(["captured", "pending", "blocked"]).nullable(),
+  mail: delivery,
   note: z.boolean(),
   author: z.string().nullable(),
 });
@@ -108,7 +110,18 @@ export const supportReply = o({
 });
 export const inboxReply = o({
   snapshot,
-  orders: z.array(id),
+  orders: z
+    .array(
+      o({
+        id,
+        plan: planName,
+        at: positive,
+        cents: z.int().nonnegative(),
+        state: z.literal("paid"),
+      }),
+    )
+    .max(10),
+  delivery,
   resource: id,
   tickets: z.array(review).max(10),
   more: z.boolean(),
@@ -116,7 +129,7 @@ export const inboxReply = o({
   messages: z.array(internal).max(20),
   historical: z.boolean(),
   before: positive.nullable(),
-  agents: z.array(actor),
+  agents: z.array(actor).max(100),
 });
 export type SupportAction = z.infer<typeof supportAction>;
 export type InboxAction = z.infer<typeof inboxAction>;

@@ -44,7 +44,8 @@ async function save(
     stop=stop or ${proof.cancellationRequested},
     provider_accepted_at=least(provider_accepted_at,${provider}::timestamptz),
     delivered_at=least(delivered_at,${delivered}::timestamptz),
-    evidence_fault=null,evidence_checks=evidence_checks+1,evidence_failures=0,
+    evidence_fault=null,evidence_checks=case when current_view->>'revision'=${String(revision)}
+      then evidence_checks+1 else evidence_checks end,evidence_failures=0,
     evidence_due=case
       when current_view->>'revision' is distinct from ${String(revision)} then evidence_due
       when current_view->>'state'=${proof.state} and coalesce(provider_accepted_at,${provider}) is not null
@@ -71,10 +72,11 @@ export async function evidenceOne(s: EvidenceServices) {
     const audit =
       [1, 24, 168, 720].map((h) => updated + h * 3600000).find((at) => at > now && at < horizon) ??
       null;
-    const next = now + Math.min(3600000, 5000 * 2 ** Math.min(j.evidence_checks, 10));
+    // A partial pair gets one short follow-up, then the same checkpoints.
+    const next = j.evidence_checks === 0 && now + 5000 < horizon ? now + 5000 : audit;
     const pending = await db.begin(async (tx) => {
       if (!(await owns(tx)).length) return false;
-      return save(tx, j.event, view.revision, proof, next < horizon ? next : null, audit);
+      return save(tx, j.event, view.revision, proof, next, audit);
     });
     // The unversioned proof stands even when its newer status is temporarily
     // unavailable. Only a status or event may replace the revisioned view.
@@ -83,9 +85,16 @@ export async function evidenceOne(s: EvidenceServices) {
       await db.begin(async (tx) => {
         if (!(await owns(tx)).length) return;
         await project(tx, current);
-        // A fresh matching status can also confirm the existing revision.
-        await tx`update mail.job set evidence_pending=false where event=${j.event}
-          and current_view=${tx.json(current)} and evidence_pending`;
+        // A newer revision supersedes the proof in project(). An unchanged
+        // status only resolves the conflict if it now agrees with the proof.
+        if (current.state === proof.state) {
+          await tx`update mail.job set evidence_pending=false where event=${j.event}
+            and current_view=${tx.json(current)} and evidence_pending`;
+        } else if (current.revision <= view.revision) {
+          const [unresolved] = await tx`select from mail.job where event=${j.event}
+            and current_view=${tx.json(view)} and evidence_pending`;
+          if (unresolved) await review(tx, j.event, "conflict");
+        }
       });
     }
   } catch (e) {

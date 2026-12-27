@@ -174,7 +174,7 @@ export function transactions(
     action: keyof typeof pools,
     sid: string | null,
     work: (ctx: Context) => Promise<T>,
-    mode: "maintain" | "compare" | "inbox" = "maintain",
+    mode: "maintain" | "compare" | "inbox" | "refund" = "maintain",
   ) {
     scope = z.uuid().toLowerCase().parse(scope);
     return await pools[action].transaction(async (db) => {
@@ -183,16 +183,18 @@ export function transactions(
       const [auth] = await db.execute(
         sql`select session_user as actor,metering.authorize(${scope},null,${action}) as allowed`,
       );
-      requireThat(
-        auth && (auth.allowed || (mode === "inbox" && sid === null && action === "term")),
-        "owner",
+      const internal = (mode === "inbox" || mode === "refund") && sid === null && action === "term";
+      requireThat(auth && (auth.allowed || internal), "owner");
+      const [context] = await db.execute(
+        sql`select checkout.member_context(${scope},${sid},${internal}) as member`,
       );
-      const [row] =
-        await db.execute(sql`select checkout.member_context(${scope},${sid},${mode === "inbox"}) as member,
-   saved.body from (select 1) anchor left join
-   (select body from checkout.settings where scope=${scope} order by revision desc limit 1) saved on true`);
-      requireThat(row?.member, "session");
-      const member = owner.parse(row.member);
+      requireThat(context?.member, "session");
+      const member = owner.parse(context.member);
+      // The inactive inbox first obtains its member lock in member_context.
+      // Take a fresh READ COMMITTED snapshot after any wait for that lock.
+      const [row] = await db.execute(
+        sql`select body from checkout.settings where scope=${scope} order by revision desc limit 1`,
+      );
       const history = await readBook(db, scope);
       const now = fixture ? time.parse(fixture()) : await instant(db);
       const s = row?.body ? settings.parse(row.body) : initial(now);
@@ -211,7 +213,7 @@ export function transactions(
         merchant,
       };
       await binding(ctx, merchant);
-      if (mode !== "maintain") return work(ctx);
+      if (mode !== "maintain" && (mode !== "refund" || !member.active)) return work(ctx);
       if (action === "term") await expire(ctx);
       await maintain(ctx);
       // Expiry is safe only before the durable dispatch claim. A later

@@ -13,10 +13,7 @@ const horizonSeconds = 90 * 86400;
 const header = z
   .string()
   .min(1)
-  .refine(
-    (value) =>
-      value.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}\u200b\u2028\u2029\ufeff]/u.test(value),
-  );
+  .refine((value) => value.isWellFormed() && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value));
 const direct = z.strictObject({
   sender: z.strictObject({ profile: slug, address: senderAddress }),
   to: z.tuple([z.strictObject({ address: recipientAddress })]),
@@ -44,13 +41,13 @@ const receipt = z.strictObject({
       role: z.literal("to"),
       index: z.literal(0),
       messageId,
-      state: z.enum(["queued", "suppressed"]),
+      state: z.enum(["queued", "scheduled", "suppressed"]),
       revision: z.literal(1),
     }),
   ]),
 });
 const cancelled = z.strictObject({ cancelled: z.literal(true) });
-const message = z.strictObject({
+const messageState = z.strictObject({
   id: messageId,
   state: z.enum([
     "scheduled",
@@ -73,12 +70,22 @@ const message = z.strictObject({
   updatedAt: time,
   expiresAt: time,
 });
+// Validate the producer's optional opaque reference without retaining it
+// in the event journal or using it to identify a Portal intent.
+const message = messageState
+  .extend({
+    reference: z
+      .string()
+      .regex(/^[\w-]{1,96}$/)
+      .optional(),
+  })
+  .transform(({ reference: _reference, ...view }) => view);
 // Delivery evidence can arrive independently of revisioned messages and out of order.
 const evidenceTime = z.union([time, z.iso.datetime({ precision: 3 })]);
 const delivery = z
   .strictObject({
     id: messageId,
-    state: message.shape.state,
+    state: messageState.shape.state,
     cancellationRequested: z.boolean(),
     providerAcceptedAt: evidenceTime.optional(),
     deliveredAt: evidenceTime.optional(),

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { planExercise, planNotice } from "../apps/api/src/access/plan-exercise.ts";
+import { planExercise } from "../apps/api/src/access/plan-exercise.ts";
 import {
   baseline,
   type Manage,
   type ManageReply,
   manageReply,
+  planNotice,
   planTerms,
   termsAt,
 } from "../packages/contracts/src/management.ts";
-import { fixture, type Setup } from "./checkout.ts";
+import { fixture, type Setup, whileBlocked } from "./checkout.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
 import { directory } from "./fixtures/staff.ts";
 
@@ -19,7 +20,12 @@ type Run = (
   task: Manage["task"],
   options?: { resource?: string; actor?: "staff" | "owner"; decision?: string; error?: number },
 ) => Promise<ManageReply | undefined>;
-async function planSuite(setup: Setup, run: Run, scope: string) {
+async function planSuite(
+  setup: Setup,
+  run: Run,
+  scope: string,
+  visible: () => Promise<string | undefined>,
+) {
   const { root } = setup;
   const [global] = await root`select resource from workforce.catalog_scope`;
   const [created] = global
@@ -50,17 +56,74 @@ async function planSuite(setup: Setup, run: Run, scope: string) {
   await run({ kind: "terms", plan }, { error: 403 });
   await run({ kind: "terms", plan }, { resource, actor: "staff", error: 403 });
   const first = await inspect();
-  const effective = first.asOf + 3000;
+  const effective = first.asOf + 86400000;
   const draft = { kind: "draft", plan, terms, effective, expected: first.expected } as const;
   await run({ ...draft, effective: 1 }, { resource, error: 409 });
-  await run(draft, { resource });
+  const [owner] = await root`select id, revision from workforce.session cross join workforce.policy
+     where "userId"='owner' and "expiresAt">clock_timestamp() limit 1`;
+  assert(owner);
+  const staff = setup.connect("p_staff");
+  try {
+    const direct = async (task: Manage["task"], reason: string) => {
+      const request = {
+        actor: "owner",
+        action: "manage",
+        resource,
+        revision: Number(owner.revision),
+        decisionId: uuid(),
+        reason,
+        task,
+      };
+      const [response] =
+        await staff`select workforce.manage(${staff.json(request)},${String(owner.id)}) as result`;
+      return response?.result;
+    };
+    assert.equal(await direct(draft, "invalid"), null);
+    assert.deepEqual(await direct({ ...draft, terms: { ...terms, peak: 1 } }, "training"), {
+      error: "conflict",
+    });
+    assert.equal((await inspect()).draft, null);
+  } finally {
+    await staff.end();
+  }
+  const role = uuid();
+  assert.equal(await visible(), undefined);
+  await root`insert into workforce.role values(${role},'Plan editor','["plan.edit"]')`;
+  await root`insert into workforce.assignment values(${role},'staff',${resource})`;
+  assert.equal(await visible(), resource);
+  const denial = uuid();
+  await run(draft, { decision: denial, error: 403 });
+  const [refusal] = await root`select outcome from workforce.management where decision=${denial}`;
+  assert.equal(refusal?.outcome, "denied");
+  await run(draft, { resource, actor: "staff" });
   await run(draft, { resource, error: 409 });
+  const before = await inspect();
+  const incoming = await fixture(setup, "incoming");
+  try {
+    const quote = await incoming.preview(plus);
+    await whileBlocked(
+      root,
+      (tx) => tx`lock table checkout.orders in row exclusive mode`,
+      () => run({ kind: "approve", plan, expected: before.expected }, { resource, error: 409 }),
+      (
+        tx,
+      ) => tx`insert into checkout.orders(scope,id,sequence,payment,quote,authorized,member_revision)
+      values(${incoming.scope},${quote.id},1,${uuid()},${tx.json(quote)},${incoming.clock()},3)`,
+    );
+  } finally {
+    await incoming.close();
+  }
+  await run({ ...draft, expected: before.expected }, { resource, actor: "staff" });
   const proposal = await inspect();
+  assert.equal(proposal.affected, before.affected + 1);
   assert(proposal.affected > 0);
   assert.deepEqual(proposal.draft?.terms, terms);
   assert.equal(termsAt(proposal, effective).number, 0);
   const approve = { kind: "approve", plan, expected: proposal.expected } as const;
   await run(approve, { resource, actor: "staff", error: 403 });
+  await root`delete from workforce.assignment where role=${role}`;
+  assert.equal(await visible(), undefined);
+  await run({ ...draft, expected: proposal.expected }, { resource, actor: "staff", error: 403 });
   const decision = uuid();
   const approved = await run(approve, { resource, decision });
   assert(approved?.kind === "recorded");
@@ -72,6 +135,18 @@ async function planSuite(setup: Setup, run: Run, scope: string) {
   const [notice] =
     await root`select language from workforce.plan_notice where scope=${scope} and number=${approved.number}`;
   assert(notice && review.scheduled);
+  const odd = {
+    ...review,
+    scheduled: { ...review.scheduled, terms: { ...baseline(plan).terms, monthly: 2001 } },
+  };
+  const precise = planExercise(
+    () => odd,
+    () => effective,
+  );
+  precise.preview("odd", 1);
+  precise.confirm("odd", approved.number, 2001);
+  precise.observe("odd", 2001);
+  assert.equal(precise.renewal("odd").limits.five, 875437.5);
   const limitsChange = {
     ...review.scheduled,
     terms: { ...baseline(plan).terms, peak: 23, week: null, short: null },
@@ -79,7 +154,7 @@ async function planSuite(setup: Setup, run: Run, scope: string) {
   assert.match(planNotice(limitsChange, "tr"), /yok.*23/);
   assert.match(planNotice(limitsChange, "en"), /none.*23/);
   const copy = planNotice(review.scheduled, notice.language);
-  assert(copy.includes(new Date(effective).toISOString()));
+  assert.match(copy, /UTC/);
   assert.match(copy, /USD.*24/);
   assert.match(planNotice(review.scheduled, "en"), /requires your confirmation/);
   assert.match(planNotice(review.scheduled, "tr"), /onayınız gerekir/);
@@ -123,7 +198,7 @@ async function planSuite(setup: Setup, run: Run, scope: string) {
   assert.equal(buyer.preview("new", 1).cents, 2400);
   buyer.confirm("new", approved.number, 2400);
   buyer.observe("new", 2400);
-  const revised = { monthly: 10000000, weekly: 4000000, five: 1200000, normal: 7, peak: 17 };
+  const revised = { monthly: 12000000, weekly: 4800000, five: 1440000, normal: 7, peak: 17 };
   assert.deepEqual(buyer.renewal("new").limits, revised);
   assert.deepEqual(buyer.renewal("webhook").limits, {
     monthly: 10000000,
@@ -132,9 +207,27 @@ async function planSuite(setup: Setup, run: Run, scope: string) {
     normal: 5,
     peak: 15,
   });
-  // The SQL approval guard uses database time. Wait only for the first
-  // activation, then exercise the correction boundary with the lab clock.
-  await root`select pg_sleep(greatest(0, ${effective}::bigint / 1000.0 - extract(epoch from clock_timestamp())))`;
+  const halfCent = buyer.preview("tie", 12, { order: "new", used: 2500 });
+  assert.equal(halfCent.change?.credit, 2400);
+  assert.equal(halfCent.cents, 21600);
+  const changedSource = { order: "new", used: 6000000 };
+  assert.equal(buyer.preview("failed", 12, changedSource).change?.credit, 1200);
+  buyer.confirm("failed", approved.number, 22800);
+  assert.throws(() => buyer.renewal("new"));
+  buyer.decline("failed");
+  assert.throws(() => buyer.observe("failed", 22800));
+  buyer.preview("late", 12, changedSource);
+  buyer.confirm("late", approved.number, 22800);
+  buyer.decline("failed");
+  assert.throws(() => buyer.renewal("new"));
+  now += 32 * 86400000;
+  assert.throws(() => buyer.observe("late", 22800), /Review transfer/);
+  assert.throws(() => buyer.renewal("new"));
+  buyer.decline("late");
+  // Only the disposable database's owner can substitute the plan clock.
+  assert(Number.isSafeInteger(effective));
+  await root.unsafe(`create or replace function workforce.plan_time() returns bigint language sql
+    set search_path=pg_catalog,pg_temp as $$select ${effective}::bigint$$`);
   const active = await inspect();
   assert.equal(active.current?.number, approved.number);
   const later = active.asOf + 86400000;
@@ -168,11 +261,16 @@ export async function managementSuite(setup: Setup) {
     db = connect("p_staff");
   const { scope, read, submit } = lab,
     resource = uuid();
+  async function sync(offset = 0) {
+    const [row] =
+      await root`select floor(extract(epoch from clock_timestamp())*1000)::float8 as now`;
+    lab.advance(Math.max(0, Number(row?.now) - lab.clock() + offset));
+  }
   try {
-    lab.advance(Math.max(0, Date.now() - lab.clock() - 60000));
+    await sync(-60000);
     await lab.pay(plus);
     await root`insert into workforce.resource(id,scope,label) values(${resource},${scope},'Managed access')`;
-    const desk = directory(db, undefined, false);
+    const desk = directory(db);
     const login = async (actor: string) => {
       desk.verify(actor);
       return sessionCookie(await desk.request({ action: "signin" }), "staff");
@@ -198,7 +296,20 @@ export async function managementSuite(setup: Setup) {
       assert.equal(result.status, error ?? 200, task.kind);
       return error ? undefined : manageReply.parse(await result.json());
     };
-    await planSuite(setup, run, scope);
+    const [clock] =
+      await root`select pg_get_functiondef('workforce.plan_time()'::regprocedure) as definition`;
+    assert(clock);
+    try {
+      await planSuite(
+        setup,
+        run,
+        scope,
+        async () =>
+          (await (await desk.request({ action: "view" }, cookies.staff)).json()).planResource,
+      );
+    } finally {
+      await root.unsafe(String(clock.definition));
+    }
     const sub = async () => {
       const r = await run({ kind: "subscription" });
       assert(r?.kind === "subscription" && r.end);
@@ -214,7 +325,8 @@ export async function managementSuite(setup: Setup) {
     await run(propose, { actor: "staff", error: 403 });
     await run(propose);
     await run(propose, { error: 409 });
-    lab.advance(Math.max(0, Date.now() - lab.clock() + 1));
+    await run({ ...propose, billing: (await sub()).billing }, { error: 409 });
+    await sync();
     const before = await read();
     assert.deepEqual(before.subscription?.proposal, pro);
     assert.equal(before.subscription?.next, null);
@@ -232,7 +344,7 @@ export async function managementSuite(setup: Setup) {
     assert(!next.subscription?.proposal);
     const scheduled = await sub();
     await run({ kind: "cancel", member: scheduled.member, billing: scheduled.billing });
-    lab.advance(Math.max(0, Date.now() - lab.clock() + 1));
+    await sync();
     assert((await read()).subscription?.cancelled);
     const state = await run({ kind: "access" });
     assert(state?.kind === "access" && state.active);

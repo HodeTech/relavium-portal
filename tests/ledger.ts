@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { activity } from "../apps/api/src/ledger/activity.ts";
 import { personal, spending } from "../apps/api/src/ledger/desks.ts";
 import { apply, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { meter } from "../apps/api/src/ledger/store.ts";
@@ -157,6 +158,22 @@ async function races() {
   const repeat = await a.record(owner, "redelivery", settle(second, 2500000));
   assert.equal(repeat.fresh, false);
   assert.equal(repeat.settlement?.customer, 60000000);
+  const replaced = await a.inspect(owner);
+  assert.equal(replaced.attempts.get(win.attempt)?.status, "void");
+  const history = activity(replaced, {
+    action: "activity",
+    scope: owner,
+    revision: 1,
+    sequence: replaced.seq,
+    offset: 0,
+    edges: [now - 1, now + 1],
+    detail: win.operation,
+  });
+  assert.equal(history.totals.attempts, 1);
+  assert.deepEqual(
+    history.detail?.attempts.map((row) => row.index),
+    [2],
+  );
   const correct = service("left", "correct");
   const change = {
     type: "correct",
@@ -756,7 +773,23 @@ try {
       "024-mail-evidence",
       "025-mail-summary",
     ]) {
-      await root.unsafe(readFileSync(`packages/database/migrations/${file}.sql`, "utf8")).simple();
+      const migration = readFileSync(`packages/database/migrations/${file}.sql`, "utf8");
+      if (
+        ["020-operations", "021-management", "024-mail-evidence", "025-mail-summary"].includes(file)
+      ) {
+        // Simulate a custodian with table privileges but without BYPASSRLS.
+        await assert.rejects(
+          root.begin(async (tx) => {
+            await tx`create role limited_custodian nologin nobypassrls`;
+            await tx`grant usage on schema metering,checkout,mail to limited_custodian`;
+            await tx`grant select on metering.journal,checkout.settings,mail.job to limited_custodian`;
+            await tx`set local role limited_custodian`;
+            await tx.unsafe(migration).simple();
+          }),
+          /row-level security/,
+        );
+      }
+      await root.unsafe(migration).simple();
     }
     // Read the old fixture only after expanding all dependencies of the new reader.
     await checkUpgrade();

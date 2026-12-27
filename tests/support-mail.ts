@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { supportMail } from "../apps/api/src/access/support-mail.ts";
+import { SupportMailRetry, supportMail } from "../apps/api/src/access/support-mail.ts";
 import type { Setup } from "./checkout.ts";
 
 const uuid = () => crypto.randomUUID();
@@ -153,6 +153,23 @@ export async function mailSuite(setup: Setup, scope: string, ticket: string, pri
     });
     const box = await channel(root, scope, principal);
     await rejects(root, inbox, box);
+    const waiting = { ...reply(box), topic: "account" };
+    await root.begin(async (tx) => {
+      await tx`select from identity.member where scope=${scope} for update`;
+      await assert.rejects(inbox.receive(waiting), SupportMailRetry);
+    });
+    const recovered = await inbox.receive(waiting);
+    assert(recovered);
+    assert.equal(await inbox.receive(waiting), recovered);
+    // Exercise the capture role directly, independently of the API validator.
+    for (const content of ["\t\n\u00a0", "a\u202eb", "a\u0001b", "a\u{e0001}b", "🎫".repeat(601)]) {
+      const id = uuid();
+      const [row] =
+        await client`select helpdesk.receive_mail(${id},${box.sender},${box.route},'account',${content}) as ticket`;
+      assert.equal(row?.ticket, null);
+      assert.equal((await root`select from helpdesk.quarantine where message=${id}`).length, 1);
+    }
+    assert(await inbox.receive({ ...reply(box), topic: "account", body: "額".repeat(1200) }));
     const [row] = await root`select d.token,d.alias,e.author,e.body,e.refund_order
       from helpdesk.event e join helpdesk.delivery d using(seq) join helpdesk.ticket t on t.id=e.ticket
       where t.id=${ticket} and t.scope=${scope} and e.refund order by e.seq desc limit 1`;

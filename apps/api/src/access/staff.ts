@@ -1,9 +1,9 @@
-import type { StaffAction } from "@portal/contracts/staff";
 import {
   capability,
   type Finance,
   financeReply,
   operationsMail,
+  type StaffAction,
   type StaffChange,
   staffAction,
   staffView,
@@ -160,7 +160,8 @@ async function staffInquiry(
   actor: string,
   revision: number,
 ) {
-  if (input.actor !== actor || input.revision !== revision) return refuse("conflict", 409);
+  if (input.actor !== actor || (input.action === "timeline" && input.revision !== revision))
+    return refuse("conflict", 409);
   return input.action === "inbox"
     ? conversation(db, input, session)
     : timelineView(db, input, session);
@@ -173,7 +174,8 @@ async function readMail(
   revision: number,
   session: string,
 ) {
-  if (!owner || actor !== input.actor || revision !== input.revision) return refuse();
+  if (!owner || actor !== input.actor) return refuse();
+  if (revision !== input.revision) return refuse("conflict", 409);
   const [row] = await db.execute(sql`select mail.summary(${session},null) as items`);
   return row?.items ? reply(operationsMail.parse({ actor, rows: row.items })) : refuse();
 }
@@ -201,9 +203,12 @@ export async function staff(
   if (!login)
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
-  const lock = ["view", "mail-summary", "timeline"].includes(input.action)
-    ? sql`for share`
-    : sql`for update`;
+  const reading =
+    input.action === "manage" && ["access", "terms", "subscription"].includes(input.task.kind);
+  const lock =
+    reading || ["view", "mail-summary", "timeline"].includes(input.action)
+      ? sql`for share`
+      : sql`for update`;
   const [policy] = await db.execute(sql`select revision from workforce.policy ${lock}`);
   const revision = z.int().parse(policy?.revision);
   const [person] =
@@ -376,7 +381,7 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
  exists(select from workforce.finance_refusals where actor=${actor} and operation=${op}) as denied`);
     if (used?.denied || (!finance && used?.recorded)) return refuse("conflict", 409);
     if (input.action === "manage") {
-      if (!schema?.operations || input.actor !== actor) return refuse("conflict", 409);
+      if (!schema?.operations) return refuse("conflict", 409);
       return management(db, input, login.session.id);
     }
     if (

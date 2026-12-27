@@ -1,30 +1,10 @@
-import { immediate, type Subscription, transfer } from "@portal/contracts/checkout";
-import { type PlanRelease, type TermsReview, termsAt } from "@portal/contracts/staff";
-import { anniversary, ceilings } from "../ledger/windows.ts";
+import { immediate, type Subscription } from "@portal/contracts/checkout";
+import { type PlanRelease, planTransfer, type TermsReview, termsAt } from "@portal/contracts/staff";
+import { anniversary } from "../ledger/windows.ts";
 
-// Local rendering only. The notice references the immutable approval, never the latest plan.
-export function planNotice(release: PlanRelease, language: "en" | "tr") {
-  const { terms, plan } = release;
-  const date = new Date(release.effective).toISOString();
-  const usd = new Intl.NumberFormat(language, {
-    currency: "USD",
-    style: "currency",
-    currencyDisplay: "code",
-  });
-  const monthly = usd.format(terms.monthly / 100);
-  const annual = usd.format(terms.annual / 100);
-  const omitted = language === "tr" ? "yok" : "none";
-  const share = (v: number | null) =>
-    v === null ? omitted : new Intl.NumberFormat(language, { style: "percent" }).format(v / 100);
-  const week = share(terms.week);
-  const short = share(terms.short);
-  return language === "tr"
-    ? `${plan} için ${date} itibarıyla aylık ${monthly}, yıllık ${annual}. Aylık hakkın haftalık payı ${week}, haftalık hakkın beş saatlik payı ${short}. Eşzamanlı istek sayısı normalde ${terms.normal}, en fazla ${terms.peak}. Mevcut haklarınız dönem sonuna kadar korunur. Yeni koşullarla yenileme için onayınız gerekir.`
-    : `${plan} from ${date} costs ${monthly} monthly or ${annual} annually. Weekly share of monthly allowance ${week}, five-hour share of weekly allowance ${short}. Concurrent requests ${terms.normal} normally, ${terms.peak} at peak. Your paid rights last through this term. Renewal on changed terms requires your confirmation.`;
-}
-
-function limits({ plan, terms }: PlanRelease) {
-  const monthly = ceilings[plan][0];
+function limits({ terms }: PlanRelease) {
+  // Decision 33 allocates half of the monthly list price, in provider micro-USD.
+  const monthly = terms.monthly * 5000;
   const weekly = terms.week === null ? null : (monthly * terms.week) / 100;
   const five = weekly === null || terms.short === null ? null : (weekly * terms.short) / 100;
   return { monthly, weekly, five, normal: terms.normal, peak: terms.peak };
@@ -44,7 +24,7 @@ type Paid = Offer & { start: number };
 // monthly usage. Time, remaining value and price come from the paid and offered terms.
 function upgrade(prior: Paid, item: Subscription, annual: number, now: number, used: number) {
   const end = anniversary(prior.start, 1);
-  const limit = ceilings[prior.item.plan][0];
+  const limit = limits(prior.revision).monthly;
   if (
     !immediate(prior.item, item) ||
     prior.item.plan !== item.plan ||
@@ -61,9 +41,10 @@ function upgrade(prior: Paid, item: Subscription, annual: number, now: number, u
     future: 0,
     seconds: (end - now) / 1000,
     duration: (end - prior.start) / 1000,
-    usage: (limit - used) * (100000000 / limit),
+    remaining: limit - used,
+    limit,
   };
-  const value = transfer(basis, annual, 0);
+  const value = planTransfer(basis, annual);
   if (!value.total) throw new Error("Review transfer");
   return { source: prior.order, used, basis, ...value };
 }
@@ -75,6 +56,7 @@ export function planExercise(read: () => TermsReview, clock: () => number) {
   const paid = new Map<string, Paid>();
   const drafts = new Map<string, Offer>();
   const claimed = new Set<string>();
+  const failed = new Set<string>();
   function source(order: string) {
     const prior = paid.get(order);
     if (!prior || claimed.has(order)) throw new Error("Purchase unavailable");
@@ -128,11 +110,25 @@ export function planExercise(read: () => TermsReview, clock: () => number) {
     drafts.delete(order);
     submitted.set(order, offer);
   }
+  // Only a definitive processor refusal may release a reserved source.
+  function decline(order: string) {
+    const offer = submitted.get(order);
+    if (!offer || paid.has(order)) throw new Error("Payment mismatch");
+    if (failed.has(order)) return;
+    failed.add(order);
+    if (offer.change) claimed.delete(offer.change.source);
+  }
   function observe(order: string, cents: number) {
     const approved = submitted.get(order);
-    if (!approved || cents !== approved.cents) throw new Error("Payment mismatch");
-    if (!paid.has(order))
-      paid.set(order, { ...approved, start: Math.floor(clock() / 1000) * 1000 });
+    if (approved?.cents !== cents || failed.has(order)) throw new Error("Payment mismatch");
+    if (!paid.has(order)) {
+      const start = Math.floor(clock() / 1000) * 1000;
+      if (approved.change) {
+        const prior = paid.get(approved.change.source);
+        if (!prior || start >= anniversary(prior.start, 1)) throw new Error("Review transfer");
+      }
+      paid.set(order, { ...approved, start });
+    }
     return structuredClone(approved);
   }
   function renewal(order: string) {
@@ -145,5 +141,5 @@ export function planExercise(read: () => TermsReview, clock: () => number) {
       confirm: prior.revision.number !== current.number || prior.item.plan !== current.plan,
     };
   }
-  return { preview, confirm, observe, renewal };
+  return { preview, confirm, decline, observe, renewal };
 }

@@ -26,10 +26,33 @@ function nearest(n: bigint, d: bigint) {
 // Work in rational cents. Display fields never feed a later cash calculation.
 export function transfer(input: Basis, price: number, tax: number) {
   const b = basis.parse(input);
+  return calculate(b, price, tax, BigInt(b.usage), 100000000n);
+}
+
+// Synthetic revisions can have monthly ceilings that do not divide the
+// checkout-1 scale. Keep the actual fraction until the final cent rounding.
+export function planTransfer(
+  input: Omit<Basis, "usage"> & { remaining: number; limit: number },
+  price: number,
+) {
+  const { remaining, limit, ...service } = input;
+  const b = basis.parse({ ...service, usage: 0 });
+  positive.parse(limit);
+  balance.max(limit).parse(remaining);
+  return calculate(b, price, 0, BigInt(remaining), BigInt(limit));
+}
+
+function calculate(
+  b: Omit<Basis, "usage">,
+  price: number,
+  tax: number,
+  remaining: bigint,
+  limit: bigint,
+) {
   const [n, d] =
-    BigInt(b.seconds) * 100000000n < BigInt(b.usage) * BigInt(b.duration)
+    BigInt(b.seconds) * limit < remaining * BigInt(b.duration)
       ? [BigInt(b.seconds), BigInt(b.duration)]
-      : [BigInt(b.usage), 100000000n];
+      : [remaining, limit];
   const credit = BigInt(b.value) * (BigInt(b.future) * d + n);
   const parts = BigInt(b.months) * d;
   const net = BigInt(price) * parts - credit;

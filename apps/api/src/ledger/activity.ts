@@ -113,11 +113,17 @@ export function activity(b: Book, query: ActivityRequest): Activity {
   }
   lines.sort((a, b) => b.at - a.at);
   const rows = lines.slice(offset, offset + activityPage);
-  requireThat(!detail || rows.some((r) => r.operation === detail));
-  const days = edges.slice(0, -1).map((at, i) => {
-    const until = edges[i + 1] ?? end;
-    return { at, ...summarize(lines.filter((r) => r.at >= at && r.at < until)) };
-  });
+  requireThat(!detail || rows.some((r) => r.operation === detail), "stale");
+  // Rows are newest first. Walk the same order once across the local midnight boundaries.
+  let cursor = 0;
+  const days = edges.slice(0, -1).map((at) => ({ at, ...summarize([]) }));
+  for (let i = days.length - 1; i >= 0; i--) {
+    const at = edges[i];
+    requireThat(at !== undefined);
+    const first = cursor;
+    while (cursor < lines.length && (lines[cursor]?.at ?? -1) >= at) cursor++;
+    days[i] = { at, ...summarize(lines.slice(first, cursor)) };
+  }
   return activityView.parse({
     scope,
     revision,

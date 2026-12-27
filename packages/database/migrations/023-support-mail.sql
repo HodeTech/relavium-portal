@@ -86,6 +86,8 @@ DECLARE recipient helpdesk.mailbox; conversation helpdesk.ticket; previous helpd
 BEGIN
  IF session_user<>'p_support' OR current_setting('transaction_isolation')<>'read committed'
  THEN RAISE insufficient_privilege; END IF;
+ -- Acquire the member table before mailbox access, as in the restore fence.
+ LOCK TABLE identity.member IN ROW SHARE MODE;
  -- Serialize even two simultaneous claims to the same provider ID on different accounts.
  PERFORM pg_advisory_xact_lock(hashtextextended(mid::text,23));
  stamp=sha256(convert_to(jsonb_build_array(sender,destination,subject,content)::text,'UTF8'));
@@ -93,8 +95,8 @@ BEGIN
  SELECT b.* INTO recipient FROM helpdesk.mailbox b JOIN identity.member m USING(scope,principal)
  JOIN identity.principal p ON p.id=m.principal
  WHERE b.proof=sender AND m.active AND p."emailVerified" FOR UPDATE OF m FOR SHARE OF b;
- IF FOUND AND mid IS NOT NULL AND length(btrim(content)) BETWEEN 1 AND 1200 AND octet_length(content)<=3600 THEN
-   IF destination=recipient.alias AND subject IN ('account','billing','subscription','usage','technical','feedback') THEN
+ IF FOUND AND mid IS NOT NULL AND helpdesk.valid_body(content) THEN
+   IF destination=recipient.alias AND helpdesk.valid_topic(subject) THEN
      task=jsonb_build_object('kind','open','topic',subject,'body',content);
    ELSIF subject IS NULL THEN
      SELECT t.* INTO conversation FROM helpdesk.delivery d JOIN helpdesk.event e USING(seq)
@@ -116,8 +118,8 @@ BEGIN
  IF previous.message IS NULL AND mid IS NOT NULL THEN
    INSERT INTO helpdesk.inbound(message,binding,ticket) VALUES(mid,stamp,accepted);
  END IF;
- IF accepted IS NULL THEN
-   INSERT INTO helpdesk.quarantine(message) VALUES(coalesce(mid,gen_random_uuid())) ON CONFLICT DO NOTHING;
+ IF accepted IS NULL AND mid IS NOT NULL THEN
+   INSERT INTO helpdesk.quarantine(message) VALUES(mid) ON CONFLICT DO NOTHING;
  END IF;
  RETURN accepted;
 END

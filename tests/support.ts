@@ -35,11 +35,10 @@ async function client(portal: ReturnType<typeof lab>, principal: string) {
     const { scope, revision } = await view.json();
     return { scope: String(scope), revision: Number(revision) };
   };
+  const submit = async (task: Task, messageId = uuid()) =>
+    portal.request({ action: "support", ...(await read()), messageId, task }, cookie);
   const post = async (task: Task, messageId = uuid(), status = 200) => {
-    const response = await portal.request(
-      { action: "support", ...(await read()), messageId, task },
-      cookie,
-    );
+    const response = await submit(task, messageId);
     assert.equal(response.status, status);
     if (status !== 200) return;
     assert.equal(response.headers.get("cache-control"), "no-store");
@@ -50,7 +49,7 @@ async function client(portal: ReturnType<typeof lab>, principal: string) {
     );
     return supportReply.parse(answer);
   };
-  return { post, read, cookie };
+  return { post, read, cookie, submit };
 }
 async function operators(desk: ReturnType<typeof directory>, resource: string) {
   const sign = async (actor: string) => {
@@ -86,6 +85,8 @@ async function assignments(
   staff: Staff,
   personal: User,
   ticket: string,
+  linked: string,
+  foreign: string,
 ) {
   const { root } = setup;
   const task = { kind: "read", ticket } as const;
@@ -99,6 +100,26 @@ async function assignments(
   await root`insert into workforce.assignment values(${id},'staff',${resource})`;
   await staff(task, 409, "staff", refused);
   assert.deepEqual((await staff(task, 200, "staff"))?.orders, []);
+  const payment = await staff({ kind: "read", ticket: linked }, 200, "staff");
+  assert(payment?.selected);
+  assert.deepEqual(payment.orders, []);
+  await staff(
+    {
+      kind: "reply",
+      ticket: linked,
+      expected: payment.selected.version,
+      body: "Options",
+      refund: true,
+    },
+    409,
+    "staff",
+  );
+  await staff({ kind: "read", ticket: foreign }, 403, "staff");
+  await staff(
+    { kind: "reply", ticket: foreign, expected: 1, body: "Other account", refund: false },
+    403,
+    "staff",
+  );
   const before = await personal.post(task);
   const assigned = await staff({ kind: "assign", ticket, expected, assignee: "staff" });
   assert.equal(assigned?.selected?.assignee, "staff");
@@ -127,7 +148,7 @@ async function assignments(
       body: "Options",
       ticket,
       refund: true,
-      order: choice.orders[0],
+      order: choice.orders[0].id,
     },
     200,
     "staff",
@@ -143,7 +164,28 @@ async function assignments(
   } finally {
     await mail.end();
   }
+  const withdrawn = uuid();
+  const response = {
+    kind: "reply",
+    ticket,
+    expected: choice.selected.version + 1,
+    body: "Please review",
+    refund: false,
+  } as const;
+  await staff(response, 200, "staff", withdrawn);
   await root`delete from workforce.assignment where role=${id}`;
+  await staff(response, 403, "staff", withdrawn);
+  const [pending] =
+    await root`select token,seq from helpdesk.delivery join helpdesk.event using(seq) where message_id=${withdrawn}`;
+  assert(pending);
+  const blocked = setup.connect("p_support");
+  try {
+    assert.equal(await supportMail(blocked).capture(String(pending.token)), null);
+    const [state] = await root`select helpdesk.delivery_state(${pending.seq}) as state`;
+    assert.equal(state?.state, "blocked");
+  } finally {
+    await blocked.end();
+  }
   await staff(task, 403, "staff");
   await staff(note, 403, "staff");
 }
@@ -209,10 +251,14 @@ async function paid(customer: User, other: User, order: string, staff: Staff, fr
   assert(privateView?.selected);
   const decision = uuid();
   const reply = { ...work, ticket, expected: privateView.selected.version };
-  assert.deepEqual(privateView.orders, [order]);
+  assert.equal(privateView.orders[0]?.id, order);
+  assert.equal(privateView.orders[0]?.plan, "Plus");
+  assert.equal(privateView.orders[0]?.state, "paid");
+  assert.equal(privateView.orders[0]?.cents, 2000);
   const answered = await staff(reply, 200, "owner", decision);
   assert.equal(answered?.selected?.state, "waiting");
   assert.equal(answered.messages.at(-1)?.mail, "pending");
+  assert.equal(answered.delivery, "pending");
   assert.equal(answered.messages.at(-1)?.order, order);
   assert.equal((await staff(reply, 200, "owner", decision))?.messages.length, 3);
   await staff({ ...reply, body: "Changed" }, 409, "owner", decision);
@@ -224,7 +270,12 @@ async function paid(customer: User, other: User, order: string, staff: Staff, fr
   return ticket;
 }
 
-async function staffReceipts(desk: ReturnType<typeof directory>, resource: string, ticket: string) {
+async function staffReceipts(
+  root: Setup["root"],
+  desk: ReturnType<typeof directory>,
+  resource: string,
+  ticket: string,
+) {
   desk.verify("owner");
   const cookie = sessionCookie(await desk.request({ action: "signin" }), "staff");
   const { revision } = await (await desk.request({ action: "view" }, cookie)).json();
@@ -254,6 +305,105 @@ async function staffReceipts(desk: ReturnType<typeof directory>, resource: strin
     200,
   );
   assert.equal((await grant(c)).status, 409);
+  const read = await desk.request(
+    { ...base, action: "inbox", messageId: uuid(), task: { kind: "read", ticket } },
+    cookie,
+  );
+  const { selected } = inboxReply.parse(await read.json());
+  assert(selected);
+  const sent = {
+    ...base,
+    action: "inbox",
+    messageId: uuid(),
+    task: {
+      kind: "reply",
+      ticket,
+      expected: selected.version,
+      body: "Ödeme ayrıntıları",
+      refund: false,
+    },
+  };
+  // Lose the first response, rotate policy, then check the same intent.
+  assert.equal((await desk.request(sent, cookie)).status, 200);
+  const role = { id: uuid(), label: "Support rehearsal", permissions: ["support"] };
+  assert.equal(
+    (
+      await desk.request(
+        { ...base, resource: undefined, action: "save", operation: uuid(), role },
+        cookie,
+      )
+    ).status,
+    200,
+  );
+  const recovered = await desk.request(sent, cookie);
+  assert.equal(recovered.status, 200);
+  assert.equal(inboxReply.parse(await recovered.json()).delivery, "pending");
+  assert.equal(
+    (
+      await desk.request(
+        { ...sent, messageId: uuid(), task: { ...sent.task, expected: selected.version + 1 } },
+        cookie,
+      )
+    ).status,
+    409,
+  );
+  const receipt = await root`select a.outcome,a.prior_version,a.version from helpdesk.audit a
+    join helpdesk.event e using(message_id) join helpdesk.delivery d using(seq) where a.message_id=${sent.messageId}`;
+  assert.deepEqual(
+    [...receipt],
+    [{ outcome: "allowed", prior_version: selected.version, version: selected.version + 1 }],
+  );
+  assert.equal(
+    (await root`select from helpdesk.audit where message_id=${sent.messageId}`).length,
+    1,
+  );
+  return role.id;
+}
+
+async function competingReplies(
+  setup: Setup,
+  desk: ReturnType<typeof directory>,
+  resource: string,
+  role: string,
+  customer: User,
+) {
+  const { root } = setup;
+  const actor = "inboxagent";
+  await root`insert into workforce.principal(id,name,email,"emailVerified","createdAt","updatedAt")
+    values(${actor},${actor},'inboxagent@staff.invalid',true,now(),now())`;
+  await root`insert into workforce.assignment values(${role},${actor},${resource})`;
+  desk.verify(actor);
+  const cookie = sessionCookie(await desk.request({ action: "signin" }), "staff");
+  const { revision } = await (await desk.request({ action: "view" }, cookie)).json();
+  const thread = await customer.post({ kind: "open", topic: "technical", body: "Check replies" });
+  assert(thread?.selected);
+  const ticket = thread.selected.id;
+  const reply = { kind: "reply", body: "Question", expected: 1, ticket } as const;
+  const answer = (expected: number) => ({
+    action: "inbox",
+    reason: "case-review",
+    messageId: uuid(),
+    actor,
+    revision,
+    resource,
+    task: { ...reply, body: "Answer", refund: false, expected },
+  });
+  const pair = await Promise.all([customer.submit(reply), desk.request(answer(1), cookie)]);
+  assert.deepEqual(pair.map((r) => r.status).sort(), [200, 409]);
+  const last = answer(2);
+  assert.equal((await desk.request(last, cookie)).status, 200);
+  await root`update workforce.principal set active=false where id=${actor}`;
+  assert.equal((await desk.request(last, cookie)).status, 401);
+  const [pending] =
+    await root`select token from helpdesk.delivery join helpdesk.event using(seq) where message_id=${last.messageId}`;
+  assert(pending);
+  const capture = setup.connect("p_support");
+  try {
+    assert.equal(await supportMail(capture).capture(String(pending.token)), null);
+    assert.equal((await root`select from helpdesk.event where ticket=${ticket}`).length, 3);
+  } finally {
+    await capture.end();
+  }
 }
 
 async function listChanges(user: User, staff: Staff, order: string) {
@@ -340,11 +490,24 @@ export async function supportSuite(setup: Setup) {
       topic: "account",
     });
     assert(independent?.selected);
-    await assignments(setup, resource, staff, customer, independent.selected.id);
+    const foreign = await other.post({ kind: "open", topic: "usage", body: "Another account" });
+    assert(foreign?.selected);
+    await assignments(
+      setup,
+      resource,
+      staff,
+      customer,
+      independent.selected.id,
+      ticket,
+      foreign.selected.id,
+    );
     const race = await customer.post({ kind: "open", body: "Distinct actions", topic: "billing" });
     assert(race?.selected);
-    await staffReceipts(desk, resource, race.selected.id);
-    await pagination(customer, staff, race.selected.id);
+    const role = await staffReceipts(root, desk, resource, race.selected.id);
+    await competingReplies(setup, desk, resource, role, customer);
+    const pages = await customer.post({ kind: "open", topic: "feedback", body: "First page" });
+    assert(pages?.selected);
+    await pagination(customer, staff, pages.selected.id);
     await expired(setup, l, resource, ticket, payment.id);
     assert.equal(
       (

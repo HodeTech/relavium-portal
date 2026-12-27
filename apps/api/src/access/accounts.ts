@@ -318,6 +318,7 @@ async function readActivity(
   try {
     return reply(activity(book, input));
   } catch (e) {
+    if (e instanceof Denied && e.message === "stale") return refuse("conflict", 409);
     if (e instanceof Denied) return refuse();
     throw e;
   }

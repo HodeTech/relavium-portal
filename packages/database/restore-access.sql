@@ -8,8 +8,16 @@ BEGIN
   SET LOCAL lock_timeout='2s';
   -- The custodian must see every row, including all FORCE RLS families.
   SET LOCAL row_security=off;
+  IF (to_regclass('helpdesk.mailbox') IS NULL) <> (to_regrole('p_support') IS NULL) THEN
+    RAISE EXCEPTION 'Missing support authority after restore';
+  END IF;
   LOCK TABLE identity.challenge, identity.member, identity.session, identity.verification,
     identity."deviceCode", identity.connection, identity.notice, workforce.session IN ACCESS EXCLUSIVE MODE;
+  IF to_regclass('helpdesk.mailbox') IS NOT NULL THEN
+    -- A concurrent inbound reader may already hold the mailbox and need
+    -- membership next. Abort the fence instead of waiting in reverse order.
+    LOCK TABLE helpdesk.mailbox IN ACCESS EXCLUSIVE MODE NOWAIT;
+  END IF;
   IF to_regnamespace('mail') IS NOT NULL THEN
     LOCK TABLE mail.stream, mail.job, mail.event, mail.review IN ACCESS EXCLUSIVE MODE;
     IF to_regclass('mail.review_completion') IS NOT NULL THEN
@@ -60,8 +68,6 @@ BEGIN
   IF to_regclass('helpdesk.mailbox') IS NOT NULL THEN
     TRUNCATE TABLE helpdesk.mailbox RESTRICT;
     INSERT INTO helpdesk.mailbox(scope,principal) SELECT scope,principal FROM identity.member WHERE active;
-  ELSIF to_regrole('p_support') IS NOT NULL THEN
-    RAISE EXCEPTION 'Missing support authority after restore';
   END IF;
   IF EXISTS (SELECT FROM identity.session) OR EXISTS (SELECT FROM identity.verification)
      OR EXISTS (SELECT FROM workforce.session) OR EXISTS (SELECT FROM identity."deviceCode")

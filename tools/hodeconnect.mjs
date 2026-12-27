@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { git } from "./source.mjs";
+import { git, sourceState, verifySource } from "./source.mjs";
 
 assert.ok(
   process.argv.length === 3 && process.argv[2] === "../HodeConnect",
@@ -29,6 +29,7 @@ const schemaDigest = "910e986c465db221a78cb42680043b0cac8d5ab6aaabe4d472336a6b06
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 assert.equal(git(root, "rev-parse", "HEAD").trim(), producer);
 assert.ok(!git(root, "status", "--porcelain"), "Expected a clean producer checkout");
+const portal = sourceState();
 const lab = mkdtempSync(join(tmpdir(), "portal-pair-"));
 try {
   const env = { HOME: process.env.HOME, PATH: process.env.PATH, COREPACK_ENABLE_NETWORK: "0" };
@@ -36,7 +37,9 @@ try {
   const archive = join(lab, "source.tar");
   git(root, "archive", "--format=tar", `--output=${archive}`, producer);
   assert.equal(sha256(archive), archiveDigest, "Unexpected HodeConnect archive");
-  execFileSync("/usr/bin/tar", ["-xf", archive], {
+  const tar = ["/usr/bin/tar", "/bin/tar"].find(existsSync);
+  assert.ok(tar, "A local tar installation is required");
+  execFileSync(tar, ["-xf", archive], {
     cwd: lab,
     timeout: 30000,
     env: { PATH: "/usr/bin:/bin" },
@@ -62,9 +65,12 @@ try {
   );
   const script = readFileSync(join(lab, "scripts/local.mjs"), "utf8");
   const image = /postgres@sha256:[a-f0-9]{64}/.exec(script)?.[0];
-  assert.ok(
-    image && docker("image", "inspect", "--format", "{{.Id}}", image).startsWith("sha256:"),
+  assert.ok(image);
+  // The image ID hashes the configuration, not the pinned manifest.
+  const digests = JSON.parse(
+    docker("image", "inspect", "--format", "{{json .RepoDigests}}", image),
   );
+  assert.ok(digests.some((digest) => [image, `docker.io/library/${image}`].includes(digest)));
   // Do not consume ignored dependencies or precompiled files from the sibling checkout.
   const pnpm = join(dirname(process.execPath), "../lib/node_modules/corepack/dist/pnpm.js");
   const options = { cwd: lab, timeout: 120000, env, stdio: "inherit" };
@@ -84,6 +90,7 @@ await pair(process.env, ${JSON.stringify(socket)});`,
     );
     await run(process.execPath, ["scripts/local.mjs", "integration"], { cwd: lab, env }, 180000);
   });
+  verifySource(portal);
 } finally {
   rmSync(lab, { recursive: true, force: true });
 }

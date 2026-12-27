@@ -120,7 +120,7 @@ export function aggregate(b: Book, sales: Sales) {
       return { ...row, salesCents, contribution: contribution(row, salesCents) };
     }),
     models: Array.from(models.values(), (row) => ({ ...row, contribution: contribution(row, 0) })),
-    calls: calls.reverse().sort((a, b) => b.at - a.at),
+    calls: calls.toReversed().sort((a, b) => b.at - a.at),
   };
 }
 

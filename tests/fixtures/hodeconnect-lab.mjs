@@ -270,6 +270,7 @@ export async function pair(lab, socket) {
   const billing = await application(routes.billing, api, store);
   test("Identity worker reconciles one mailbox delivery after a lost 202 and early events", async (t) => {
     await identityDelivery(t, socket, identity);
+    assert.equal(identity.mailbox.length, 1);
   });
   test("Discovery refuses the wrong scope and an unrelated mTLS peer", async () => {
     await assert.rejects(identity.misdirected(device.route).discover("messages.write"), {
@@ -282,14 +283,15 @@ export async function pair(lab, socket) {
       },
     );
   });
-  const expected = { language: "tr", deadline: Date.now() + 120000 };
+  const expectation = () => ({ language: "tr", deadline: Date.now() + 120000 });
   for (const peer of [identity, device, billing]) {
     test(`Portal → HodeConnect REST v2 · ${peer.route.family}`, async () => {
-      await familyChecks(peer, expected);
+      await familyChecks(peer, expectation());
     });
   }
 
   test("A shared key is independent across scopes through a pause and a lost cancellation", async () => {
+    const expected = expectation();
     const prior = identity.mailbox.length;
     const key = randomUUID();
     const [body] = samples(identity.route, "tr", expected.deadline);
@@ -340,6 +342,7 @@ export async function pair(lab, socket) {
   });
 
   test("Quota revisions, cancellation during dispatch and late proof at unchanged status revision", async () => {
+    const expected = expectation();
     const { app, client, route } = billing;
     const [body] = samples(route, "tr", expected.deadline);
     const rule = {

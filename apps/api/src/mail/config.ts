@@ -29,13 +29,15 @@ export const senderAddress = z
     return (
       local &&
       local.length <= 64 &&
-      domain?.split(".").every((label) => label.length <= 63 && !label.endsWith("-"))
+      domain
+        ?.split(".")
+        .every((label) => label.length <= 63 && !label.startsWith("-") && !label.endsWith("-"))
     );
   });
 export const classification = z
   .strictObject({
     key: slug,
-    version: z.string().regex(/^[1-9][0-9]{0,8}$/),
+    version: z.string().regex(/^[1-9]\d{0,8}$/),
   })
   .readonly();
 export type Classification = z.infer<typeof classification>;

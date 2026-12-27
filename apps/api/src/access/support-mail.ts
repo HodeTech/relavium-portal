@@ -53,25 +53,44 @@ function render(value: z.infer<typeof captured>) {
   };
 }
 
+// Retry with the same provider ID or delivery token. The underlying SQL
+// error can carry message text and must not escape the capture boundary.
+export class SupportMailRetry extends Error {}
+
+function captureFailure(error: unknown): never {
+  const cause = error instanceof Error ? (error.cause ?? error) : error;
+  if (
+    cause &&
+    typeof cause === "object" &&
+    "code" in cause &&
+    (cause.code === "55P03" || cause.code === "57014" || cause.code === "40P01")
+  )
+    throw new SupportMailRetry("Retry the same support message.");
+  throw new Error("Support capture unavailable.");
+}
+
 // Isolated M8 substitute only. There is no web endpoint, recipient override,
 // SMTP client or REST v2 transport. The transaction itself is the local sink.
 export function supportMail(database: postgres.Sql) {
   const db = drizzle(database);
   function run<T>(query: ReturnType<typeof sql>, read: (result: unknown) => T) {
-    return db.transaction(async (tx) => {
-      await tx.execute(sql`set local lock_timeout='2s'`);
-      await tx.execute(sql`set local statement_timeout='3s'`);
-      const [row] = await tx.execute(query);
-      return read(row?.result);
-    });
+    return db
+      .transaction(async (tx) => {
+        await tx.execute(sql`set local lock_timeout='2s'`);
+        await tx.execute(sql`set local statement_timeout='3s'`);
+        const [row] = await tx.execute(query);
+        return read(row?.result);
+      })
+      .catch(captureFailure);
   }
   return {
     receive(raw: unknown) {
       const message = envelope.safeParse(raw).data;
       const key = message?.messageId ?? z.object({ messageId: id }).safeParse(raw).data?.messageId;
+      if (!key) return Promise.resolve(null);
       // Quarantine malformed events using only their ID. Never persist their contents.
       return run(
-        sql`select helpdesk.receive_mail(${key ?? null},${message?.sender ?? null},
+        sql`select helpdesk.receive_mail(${key},${message?.sender ?? null},
           ${message?.route ?? null},${message?.topic ?? null},${message?.body ?? null}) as result`,
         (result) => id.nullable().parse(result),
       );

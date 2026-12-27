@@ -1414,6 +1414,18 @@ async function outputEvidence(env: Setup) {
   assert.equal(part?.settlement?.safeFailure, undefined);
   assert.equal(part?.settlement?.delivery, "delivered");
   assert.equal(part?.actual?.provider, 1);
+  assert(part);
+  await assert.rejects(
+    g.access.mediaDelivered(
+      {
+        scope: g.scope,
+        operation: part.request.operation,
+        attempt: part.request.attempt,
+      },
+      "cost",
+    ),
+    /delivery/,
+  );
   assert.equal(g.sends.length, 2);
   await assert.rejects(g.access.record(target(bill), success()));
   const original = g.access.status;
@@ -1479,6 +1491,10 @@ async function mediaEvidence(env: Setup) {
     },
   };
   assert.equal((await g.gateway.poll(g.token, dropped, false, broken)).state, "interrupted");
+  // First marker attempt against a successful, settled job must check the receipt.
+  const before = await g.book();
+  await assert.rejects(g.access.mediaDelivered(dropped, "incorrect"), /delivery/);
+  assert.equal((await g.book()).seq, before.seq);
   const recovered = view(await g.make().poll(g.token, dropped, false, g.host));
   assert.equal(recovered.delivery, "interrupted");
   assert(!recovered.pending);
@@ -1527,6 +1543,33 @@ async function mediaEvidence(env: Setup) {
     assert.equal(book.operations.get(op)?.actual?.provider, 7);
     assert.equal(history.rows.find((r) => r.operation === op)?.outcome, "interrupted");
   }
+  // Simulate independent acceptance of the original receipt after the failed host.
+  await g.access.mediaDelivered(dropped, "dropped");
+  assert.equal((await g.book()).operations.get("dropped")?.mediaDelivered, true);
+  await assert.rejects(g.access.mediaDelivered(dropped, "changed"));
+
+  const ack = await setup(env, "media-ack");
+  ack.actions.send = g.actions.send;
+  let lookups = 0;
+  ack.actions.control = async (_id, _cancel, write) => {
+    lookups++;
+    write(Uint8Array.of(1));
+    return complete("ack");
+  };
+  const address = target(view(await ack.run("ack", image)));
+  const delivered = ack.access.mediaDelivered;
+  ack.access.mediaDelivered = async (...args) => {
+    await delivered(...args);
+    throw new Error("Lost acknowledgement");
+  };
+  assert.equal((await ack.gateway.poll(ack.token, address, false, ack.host)).state, "lookup");
+  assert.equal(
+    view(await ack.make().poll(ack.token, address, false, ack.host)).delivery,
+    "delivered",
+  );
+  assert.equal(ack.frames.filter((frame) => frame.event === "progress").length, 1);
+  assert.equal(lookups, 1);
+  assert.equal((await ack.book()).operations.get("ack")?.actual?.provider, 7);
 }
 async function controlAbort(env: Setup) {
   const g = await setup(env, "control");

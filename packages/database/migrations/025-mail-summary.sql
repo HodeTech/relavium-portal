@@ -4,10 +4,12 @@ DO $migration$
 BEGIN
 SET LOCAL lock_timeout='2s';
 SET LOCAL search_path=pg_catalog,pg_temp;
+SET LOCAL row_security=off;
+PERFORM FROM mail.job LIMIT 0;
 CREATE INDEX mail_recent ON mail.job(family,created DESC,event);
 CREATE INDEX mail_personal ON mail.job(recipient,family,created DESC,event) WHERE family IN ('device','billing');
 CREATE FUNCTION mail.summary(sid text,target uuid) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
- SET search_path=pg_catalog,pg_temp AS $$
+ SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 BEGIN
  IF target IS NULL THEN
   IF session_user<>'p_staff' OR NOT EXISTS (
@@ -21,7 +23,7 @@ BEGIN
    THEN RETURN NULL;
  END IF;
  RETURN (WITH sample AS (
-    SELECT f.family,j.* FROM mail.stream f CROSS JOIN LATERAL (
+    SELECT f.family,j.*,j.current_view->>'state' AS status FROM mail.stream f CROSS JOIN LATERAL (
      (SELECT created,event,attempts,stop,done,message,current_view,problem,cancel_started,cancellation_requested,evidence_pending,
        provider_accepted_at,delivered_at FROM mail.job
       WHERE target IS NULL AND family=f.family ORDER BY created DESC,event LIMIT 100)
@@ -34,15 +36,15 @@ BEGIN
  ), results AS (
    SELECT family,CASE
     WHEN evidence_pending OR (message IS NOT NULL AND current_view IS NULL)
+      OR (message IS NULL AND attempts>0 AND NOT done)
       OR (problem IN ('conflict','missing') AND NOT done)
-      OR (current_view->>'state' IN ('queued','scheduled','retry_wait','cancelled')
+      OR (status IN ('queued','scheduled','retry_wait','cancelled')
           AND (provider_accepted_at IS NOT NULL OR delivered_at IS NOT NULL))
       THEN 'unknown'
-    WHEN current_view->>'state'='cancelled' THEN 'cancelled'
-    WHEN current_view->>'state' IN ('bounced','complained','expired','failed','suppressed') THEN 'failed'
-    WHEN current_view->>'state'='unknown' OR (message IS NULL AND attempts>0 AND NOT done) THEN 'unknown'
-    WHEN delivered_at IS NOT NULL OR current_view->>'state'='delivered' THEN 'delivered'
-    WHEN provider_accepted_at IS NOT NULL OR current_view->>'state' IN ('submitted','delayed') THEN 'provider'
+    WHEN status IN ('cancelled','unknown') THEN status
+    WHEN status IN ('bounced','complained','expired','failed','suppressed') THEN 'failed'
+    WHEN delivered_at IS NOT NULL OR status='delivered' THEN 'delivered'
+    WHEN provider_accepted_at IS NOT NULL OR status IN ('submitted','delayed') THEN 'provider'
     WHEN message IS NOT NULL THEN 'accepted'
     WHEN done THEN 'stopped'
     ELSE 'pending' END AS state,

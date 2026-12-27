@@ -88,14 +88,14 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
     history,
   };
   const { sender, scope, policyRevision, classifications } = route;
-  const requestId = `req_${randomBytes(18).toString("base64url")}`;
-  function response(value: unknown, status = 200, wait?: number) {
-    return Response.json(value, {
+  function response(value: object, status = 200, wait?: number) {
+    const requestId = `req_${randomBytes(18).toString("base64url")}`;
+    return Response.json(status >= 400 ? { ...value, requestId } : value, {
       status,
       headers: { "x-request-id": requestId, ...(wait ? { "retry-after": String(wait) } : {}) },
     });
   }
-  const missing = () => response({ requestId, code: "missing" }, 404);
+  const missing = () => response({ code: "missing" }, 404);
   function cancel(m: Message) {
     if (["queued", "scheduled", "retry_wait", "dispatching"].includes(m.state))
       cancellations.add(m.id);
@@ -105,7 +105,7 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
       m.updatedAt = stamp(clock());
     }
   }
-  function cancelResponse(value: unknown) {
+  function cancelResponse(value: object) {
     if (fixture.lostCancel) throw new Error("lost");
     return response(value);
   }
@@ -134,7 +134,7 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
     assert.equal(right, "events.read");
     if (fixture.failEvents) throw new Error("offline");
     assert.equal(url.searchParams.get("limit"), "50");
-    if (fixture.expired) return response({ code: "cursor_expired", requestId }, 410);
+    if (fixture.expired) return response({ code: "cursor_expired" }, 410);
     fixture.after = url.searchParams.get("after") ?? undefined;
     const nextCursor =
       (!fixture.items.length || fixture.stalled) && fixture.after
@@ -160,7 +160,7 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
     }
     const m = messages.get(r.recipients[0].messageId);
     assert.ok(m);
-    if (fixture.tooLate) return response({ requestId, code: "too_late" }, 409);
+    if (fixture.tooLate) return response({ code: "too_late" }, 409);
     cancel(m);
     return cancelResponse({ id: r.id, recipientCount: 1, results: [m] });
   }
@@ -173,9 +173,7 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
     const m = messages.get(path.slice(9, -7));
     if (!m) return missing();
     cancel(m);
-    return m.state === "cancelled"
-      ? cancelResponse(m)
-      : response({ requestId, code: "too_late" }, 409);
+    return m.state === "cancelled" ? cancelResponse(m) : response({ code: "too_late" }, 409);
   }
   function readMessage(path: string, req: Request) {
     assert.equal(req.method, "GET");
@@ -205,14 +203,14 @@ export function sink(family: Family, clock: () => number, route: Route = routes[
     if (path === "messages/validate")
       return response({ selection, valid: true, recipientCount: 1 });
     assert.ok(key);
-    if (barriers.has(key)) return response({ requestId, code: "cancelled" }, 409);
-    if (requests.has(key) && requests.get(key) !== raw)
-      return response({ requestId, code: "conflict" }, 409);
-    if (receipts.has(key)) return response(receipts.get(key), 202);
+    if (barriers.has(key)) return response({ code: "cancelled" }, 409);
+    if (requests.has(key) && requests.get(key) !== raw) return response({ code: "conflict" }, 409);
+    const existing = receipts.get(key);
+    if (existing) return response(existing, 202);
     requests.set(key, raw);
     if (fixture.throttle)
       return response(
-        { requestId, code: fixture.throttle === 503 ? "unavailable" : "throttled" },
+        { code: fixture.throttle === 503 ? "unavailable" : "throttled" },
         fixture.throttle,
         fixture.wait,
       );

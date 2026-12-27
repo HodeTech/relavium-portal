@@ -213,6 +213,12 @@ async function identity() {
   const recover = await send(a, true);
   assert.equal((await request({ ...recover, recovery: false })).status, 400);
   const concurrent = await send(a);
+  for (let i = 0; i < 2; i++)
+    assert.equal(
+      (await request({ ...concurrent, otp: concurrent.otp === "000000" ? "111111" : "000000" }))
+        .status,
+      400,
+    );
   const sibling = cookie(await request(concurrent));
   const recovered = cookie(await request(recover));
   assert.equal((await request(view, sibling)).status, 401);

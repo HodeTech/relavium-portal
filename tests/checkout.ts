@@ -910,6 +910,33 @@ export async function beforeCheckoutGuards({ root, seed, connect, cache }: Setup
     }
   };
 }
+// Hold a real transaction until PostgreSQL confirms that the competing reader
+// has reached its lock. A scheduler delay alone is not evidence of contention.
+export async function whileBlocked<T>(
+  root: Setup["root"],
+  lock: (tx: postgres.TransactionSql) => Promise<unknown>,
+  start: () => Promise<T>,
+  commit: (tx: postgres.TransactionSql) => Promise<unknown>,
+) {
+  let pending: Promise<T> | undefined;
+  await root.begin(async (tx) => {
+    await lock(tx);
+    pending = start();
+    const deadline = performance.now() + 1500;
+    do {
+      const [row] = await tx`select exists (select from pg_locks l where not l.granted
+        and pg_backend_pid()=any(pg_blocking_pids(l.pid))) as blocked`;
+      if (row?.blocked) {
+        await commit(tx);
+        return;
+      }
+    } while (performance.now() < deadline);
+    assert.fail("Competing transaction did not wait for the lock");
+  });
+  assert(pending);
+  return pending;
+}
+
 export async function checkoutSuite(setup: Setup) {
   await reviewCases(setup);
   assert.deepEqual(charge(manual, 5), { principal: 1000, total: 1000, taxBps: 5, rounding: -5000 });

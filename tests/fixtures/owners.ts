@@ -38,6 +38,7 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "helpdesk.ticket",
     "helpdesk.event",
     "helpdesk.audit",
+    "helpdesk.mailbox",
     "helpdesk.inbound",
     "helpdesk.quarantine",
     "helpdesk.delivery",

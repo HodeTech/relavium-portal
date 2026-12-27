@@ -44,13 +44,16 @@ export async function project(db: Tx, m: Message) {
   const prior: Message | null = row.current_view;
   if (prior?.revision === m.revision && !row.same) throw new MailFault("conflict");
   if (!prior || prior.revision < m.revision) {
-    if (row.proven && ["queued", "scheduled", "retry_wait", "cancelled"].includes(m.state))
-      await review(db, row.event, "conflict");
+    const conflict =
+      row.proven && ["queued", "scheduled", "retry_wait", "cancelled"].includes(m.state);
+    if (conflict) await review(db, row.event, "conflict");
     const contradictory = !!prior && row.done && m.state === "unknown";
     const retryStop = row.stop && ["queued", "scheduled", "retry_wait"].includes(m.state);
     await db`update mail.job set current_view=${db.json(m)},done=${finished(m.state)},
       stop=stop or ${contradictory},late=case when ${contradictory} then true when ${retryStop} then false else late end,
-      due=case when ${retryStop || contradictory} then 0 else due end,
+      due=case when ${conflict} then ${Number.MAX_SAFE_INTEGER}
+        when ${retryStop || contradictory} then 0 else due end,
+      problem=case when ${conflict} then 'conflict' else problem end,
       evidence_due=case when evidence_fault='retry' then evidence_due
         when ${followEvidence(m, row.stop)} then 0 else null end,
       observations=0,evidence_pending=false,evidence_checks=0 where message=${m.id}`;
@@ -134,7 +137,8 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
   try {
     if (s.phase === "scan") {
       const [j] =
-        await db`select event,key,message,language,deadline,lease,policy::float8 as policy from mail.job where scan and until_ms<=${now()} order by event limit 1`;
+        await db`select event,key,message,language,deadline,lease,policy::float8 as policy from mail.job
+          where scan and greatest(until_ms,cancel_after)<=${now()} order by event limit 1`;
       if (j) {
         const result = await scan(client, {
           key: j.key,
@@ -146,23 +150,24 @@ export async function poll(db: postgres.Sql, client: Client, now: () => number) 
         return await db.begin(async (tx) => {
           if (!(await owns(tx)).length) return false;
           const [available] =
-            await tx`select from mail.job where event=${j.event} and scan and until_ms<=${now()} and lease is not distinct from ${j.lease} for update skip locked`;
+            await tx`select from mail.job where event=${j.event} and scan and greatest(until_ms,cancel_after)<=${now()}
+              and lease is not distinct from ${j.lease} for update skip locked`;
           if (!available) return false;
-          const missing =
-            result.missing ?? (result.blocked && s.generation > 1 ? "unconfirmed" : undefined);
-          if (missing) await review(tx, j.event, missing);
+          // A key barrier cannot disprove acceptance before a gap or restore.
+          let missing = result.missing ?? (result.blocked ? "unconfirmed" : undefined);
           if (result.receipt) await record(tx, j.event, result.receipt, now());
           if (result.view) {
             try {
               if (!(await project(tx, result.view))) throw new MailFault("conflict");
             } catch (e) {
               if (!(e instanceof MailFault)) throw e;
-              await review(tx, j.event, "conflict");
-              await tx`update mail.job set stop=true,sealed=null where event=${j.event}`;
+              missing = "conflict";
             }
           }
-          await tx`update mail.job set scan=false,lease=null,until_ms=0,done=done or ${!!result.blocked && !missing},
-            stop=stop or ${!!result.blocked || !!missing},sealed=case when ${!!result.blocked || !!missing} then null else sealed end,
+          if (missing) await review(tx, j.event, missing);
+          await tx`update mail.job set scan=false,lease=null,until_ms=0,
+            done=done and not (${!!missing} and message is null),
+            stop=stop or ${!!missing},sealed=case when ${!!missing} then null else sealed end,
             due=case when ${!!missing} then ${Number.MAX_SAFE_INTEGER} else due end,
             problem=coalesce(${missing ?? null},problem)
             where event=${j.event}`;

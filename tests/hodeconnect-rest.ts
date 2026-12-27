@@ -30,6 +30,7 @@ function configurationChecks() {
     { sender: { ...route.sender, class: "notification" } },
     { sender: { ...route.sender, address: undefined } },
     { sender: { ...route.sender, address: "mail@bad-.invalid" } },
+    { sender: { ...route.sender, address: "mail@-bad.invalid" } },
     { sender: { ...route.sender, address: `mail@${"a".repeat(64)}.invalid` } },
     { policyRevision: 0 },
     { classifications: routes.billing.classifications },
@@ -262,6 +263,9 @@ async function directChecks() {
     "\u0085",
     "\u061c",
     "\u200b",
+    "\u200c",
+    "\u200d",
+    "\u2060",
     "\u2028",
     "\u2069",
     "\ufeff",
@@ -306,6 +310,12 @@ async function evidenceChecks() {
         : Response.json(value, { headers: { "x-request-id": "req_evidence" } });
   }
   const reader = rest(routes.identity, credentials, () => now);
+  value = { ...current, reference: "opaque_1" };
+  assert.deepEqual(await reader.status(id), current);
+  value = { ...current, reference: "not a reference" };
+  await assert.rejects(reader.status(id), invalid);
+  value = { ...receipt, recipients: [{ ...receipt.recipients[0], state: "scheduled" }] };
+  assert.deepEqual(await reader.lookup(key, expected), value);
   for (const time of [
     { deliveredAt: new Date(now + 7).toISOString() },
     { providerAcceptedAt: stamp(now) },
@@ -421,6 +431,55 @@ async function refusalChecks() {
   codeName = "too_late";
   await assert.rejects(client.cancel(key), { kind: "late" });
   await assert.rejects(submit(), { kind: "conflict" });
+  for (const refusal of [429, 503]) {
+    status = refusal;
+    codeName = "unavailable";
+    wait = new Date(now + 60000).toUTCString();
+    await assert.rejects(submit(), configuration);
+  }
+}
+
+async function responseChecks() {
+  const { peers } = sink("identity", () => now);
+  const grants = peers();
+  const writerPeer = grants[writer];
+  const discover = writerPeer.exchange;
+  const seen = new Set<string | null>();
+  writerPeer.exchange = async (req) => {
+    const response = await discover(req);
+    seen.add(response.headers.get("x-request-id"));
+    return response;
+  };
+  const client = rest(routes.identity, grants, () => now);
+  await client.discover(writer);
+  await client.discover(writer);
+  assert.equal(seen.size, 2);
+  const headers = { "x-request-id": "req_test" };
+  for (const response of [
+    new Response(null, { status: 302 }),
+    new Response("html", { headers }),
+    new Response(" ".repeat(1048577), {
+      headers: { ...headers, "content-type": "application/json" },
+    }),
+  ]) {
+    writerPeer.exchange = async () => response;
+    await assert.rejects(
+      rest(routes.identity, grants, () => now).discover(writer),
+      response.status === 302 ? configuration : invalid,
+    );
+  }
+  let aborted = false;
+  writerPeer.exchange = (req) =>
+    new Promise((_resolve, reject) => {
+      req.signal.addEventListener("abort", () => {
+        aborted = true;
+        reject(new Error("aborted"));
+      });
+    });
+  await assert.rejects(rest(routes.identity, grants, () => now).discover(writer), {
+    kind: "unconfirmed",
+  });
+  assert.equal(aborted, true);
 }
 
 export async function restChecks() {
@@ -431,4 +490,5 @@ export async function restChecks() {
   await sealedChecks();
   await evidenceChecks();
   await refusalChecks();
+  await responseChecks();
 }
