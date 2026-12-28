@@ -1,6 +1,6 @@
 # Data ownership and recovery
 
-**Product Phase 2 · Build Phase 5 · 2026-12-21 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-21 · Design baseline** · [Private P09 extension · 2026-12-28](../roadmap/p09-evidence.md)
 
 Use this logical model for migration and contract review. [ADR-0009](../decisions/0009-private-recovery.md) and the [SQL migrations](../../packages/database/migrations) cover the isolated subset. See [storage evidence](../roadmap/p01-evidence.md#storage-and-environments) for restore and role tests and the [correction audit](operations.md#isolated-observation-profile) for traceability. Production types, retention and access require separate review.
 
@@ -69,3 +69,13 @@ Compare the new tables with the [restore digest](../../tests/fixtures/owners.ts)
 ## Operations recovery
 
 Use the [ordered recovery procedure](../runbooks/recovery.md#operations-and-mail-recovery). Compare pre-fence owner bindings and policy grants, inspection and management decisions, scoped plan notices and holds, immutable tickets, public messages, private notes, quarantine and outbox records. Compare mailbox routing identities separately from proofs retired by the fence. For each family compare attempted keys, receipts, delivery evidence and retry floors separately from resettable leases and cursors. Retain the comparison privately. Never include message bodies, credentials, addresses or payment data in a review record.
+
+## Campaign recovery
+
+For the [isolated pilot](../decisions/0022-isolated-campaigns.md), drain readers and writers before taking table locks or building indexes. From a fresh disposable writer through 025, apply [026](../../packages/database/migrations/026-campaigns.sql), [027](../../packages/database/migrations/027-campaign-report.sql), [028](../../packages/database/migrations/028-campaign-guards.sql), [029](../../packages/database/migrations/029-campaign-report.sql) and [030](../../packages/database/migrations/030-campaign-integrity.sql) in order. The unpublished 029 report changed in place. If a rehearsal used the earlier draft, preserve that copy and replay 026–030 on a separate fresh baseline. Applying 030 alone cannot update the report. Stop on differing migration bytes, invalid revision history, insufficient limits, missing expense attribution or a failed constraint. Never fabricate missing history.
+
+Compare the [pre-fence snapshot](../../tests/fixtures/owners.ts) at the same revision on both sides. Include all six campaign tables (revisions, decisions, expenses, redemptions, consent and captures), checkout orders, settings, evidence and refusals, journal and source costs. Verify owners, grants, policies, functions, triggers, indexes and constraints against the approved migrations. Check the sole report signature `campaigns.report(text,text,uuid[])`, its 029 snapshot marker, validated `valid_terms` and enabled `limit_revision` before the [restore fence](../../packages/database/restore-access.sql). These readiness checks alone cannot verify migration bytes or all privileges. Compare retained identities and assignments across the fence. Block reopening on any unexpected difference.
+
+The scoped `p_account` writer must post the paid grant redemption and its `promo-<id>` journal entry in **one top-level transaction**. Keep both writes outside savepoints and subtransactions. The [pairing checks](../../packages/database/migrations/026-campaigns.sql) compare each new row's `xmin` with the top-level transaction ID. A subtransaction can assign a different ID even after releasing its savepoint. On failure roll back the entire transaction and recover the original operation.
+
+Install the [matched readers](service-contracts.md#private-checkout-reader) together even before the first offer. A verified pre-expansion copy can resume only before new writes. After any campaign write, retain the complete schema, repair forward and [reconcile the original records](../runbooks/reconciliation.md#private-campaign-comparison). Preserve issued expiry dates and every prior reference.

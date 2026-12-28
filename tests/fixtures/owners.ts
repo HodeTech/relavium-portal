@@ -35,6 +35,12 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "workforce.management",
     "workforce.plan_notice",
     "workforce.suspensions",
+    "campaigns.revision",
+    "campaigns.expense",
+    "campaigns.decision",
+    "campaigns.redemption",
+    "campaigns.consent",
+    "campaigns.capture",
     "helpdesk.ticket",
     "helpdesk.event",
     "helpdesk.audit",
@@ -78,7 +84,19 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     const rows = await db`select to_jsonb(t)::text as item from ${db(table)} t order by 1`;
     digest.update(JSON.stringify([table, rows.map((r) => r.item)]));
   }
-  const schemas = ["pilot", "identity", "workforce", "metering", "checkout", "mail", "helpdesk"];
+  const schemas = [
+    "pilot",
+    "identity",
+    "workforce",
+    "metering",
+    "checkout",
+    "mail",
+    "helpdesk",
+    "campaigns",
+  ];
+  const namespaces =
+    await db`select nspname,nspowner::regrole::text as owner,nspacl::text as privileges
+    from pg_namespace where nspname in ${db(schemas)} order by 1`;
   const definitions = await db`select pg_get_functiondef(p.oid) as body, proacl::text as privileges,
     proowner::regrole::text as owner from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname in ${db(schemas)} order by 1`;
@@ -86,8 +104,10 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace
     where n.nspname in ${db(schemas)} and not tgisinternal order by 1`;
   const privileges = await db`select n.nspname,c.relname,c.relowner::regrole::text as owner,
-    relrowsecurity,relforcerowsecurity,relacl::text,attname,attacl::text,attnotnull
+    relrowsecurity,relforcerowsecurity,relacl::text,attname,attacl::text,attnotnull,attidentity,attgenerated,
+    pg_get_expr(d.adbin,d.adrelid) as expression
     from pg_class c join pg_namespace n on n.oid=c.relnamespace join pg_attribute a on a.attrelid=c.oid
+    left join pg_attrdef d on d.adrelid=c.oid and d.adnum=a.attnum
     where n.nspname in ${db(schemas)} and attnum>0 and not attisdropped order by 1,2,attname`;
   const policies =
     await db`select * from pg_policies where schemaname in ${db(schemas)} order by schemaname,tablename,policyname`;
@@ -101,7 +121,16 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     array(select roleid::regrole::text from pg_auth_members where member=r.oid order by 1) as grants
     from pg_roles r where left(rolname,2)='p_' order by 1`;
   digest.update(
-    JSON.stringify([definitions, triggers, privileges, policies, constraints, indexes, roles]),
+    JSON.stringify([
+      definitions,
+      triggers,
+      privileges,
+      policies,
+      constraints,
+      indexes,
+      roles,
+      namespaces,
+    ]),
   );
   const hash = digest.digest("hex");
   if (seed) writeFileSync(file, hash, { mode: 0o600, flag: "wx" });

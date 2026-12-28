@@ -2,6 +2,39 @@
 
 **2026-12-28 · Portal engineering · Isolated development** under [P00-08](entry-review.md#isolated-development). See the [task register](tracking.md#p08) for external dependencies. All input, identity, delivery and financial records are synthetic.
 
+## PR 9 merge verification
+
+**2026-12-28 · Codex · isolated pilot.** [PR 9](https://github.com/HodeTech/relavium-portal/pull/9) merged at 00:41:21 Istanbul time. [Master `53ff9e2`](https://github.com/HodeTech/relavium-portal/commit/53ff9e211ab6a21b9c116bd505ae5f8447a43d6c) has parents `9a42318` and `fd28185`. The merge and reviewed head share Git tree `874fad806d34c63f6442a66ab5ea2e1a341b0e51` and [workspace input digest](../../tools/source.mjs) prefix `a1eabf8a7831`. All six [P08 deliveries](tracking.md#p08) are complete in isolation. The register identifies the remaining owners and evidence for full acceptance.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| [PR validation](https://github.com/HodeTech/relavium-portal/actions/runs/52173796037) and [analysis](https://github.com/HodeTech/relavium-portal/actions/runs/52173796010) | Code at `fd28185` passed the gate with 94.2% new coverage and 0.0% duplication. Of the 68 original issue IDs, 61 closed. Seven remained and three different IDs appeared. The [ten SQL suggestions](#review-decisions) concern migration 022. | PASS |
+| Clean merge · Darwin arm64 | `pnpm run coverage` ran the full CI suite with Node 22.23.1, pnpm 10.34.10 and Bun 1.5.0. Workspace coverage was 23,460 of 24,472 lines (95.86%) across 125 files. Node tools covered 4,617 of 4,894 lines. Database seed and restore, staff permissions and the customer journeys in EN/TR at 320 and 1180 px passed. | PASS |
+| Local preview and receiver | `pnpm run check:preview` verified six files and both language previews. The isolated receiver suite ran 55 cases with two skips on this platform. | PASS |
+| UptimeFinch · offline | `pnpm run test:status` matched all four [reader revisions](../../tools/status-baseline.mjs) for receipts, scope, recovery and withdrawal. Public status still requires the integrated check. | PASS |
+| HodeConnect · clean siblings | `node tools/hodeconnect.mjs ../HodeConnect` passed all seven cases on the Portal merge against [`5380b20` and the pinned digests](hodeconnect-delivery.md#m4f-delivery-matrix). The lab used separate disposable stores, local mTLS and synthetic mail. | PASS |
+| [Master validation](https://github.com/HodeTech/relavium-portal/actions/runs/52175688983/job/161341045856) · Ubuntu | CI passed. The receiver suite ran 55 cases with one skip. The six [static file digests](p02-evidence.md#pr-2-preview-digests) matched the PR package, local merge build and Master package. This comparison covers build artifacts only. | PASS |
+| [Master quality gate](https://github.com/HodeTech/relavium-portal/actions/runs/52175689103/job/161341045685) · Ubuntu | At `53ff9e2` Sonar reported 88.1% coverage, 0.3% new duplication and 100% hotspot review. Reliability, security and maintainability each rated A. The workspace measurement before LCOV import was 95.86% across 125 files. | PASS |
+| [Master issue comparison](https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&branch=Master) | All 36 [previous issue IDs](p07-evidence.md#pr-8-merge-verification) remained open. The ten additional issues matched the PR by file, rule and text range. All 46 were PostgreSQL literal suggestions. No bugs or vulnerabilities were reported. | PASS |
+| Independent example checks | [F14](verification.md#f14-refund-withdrawal) gives $16.00 restored and $34.00 due monthly, $196.67 restored and $303.33 due annually. In [F17](verification.md#f17-included-dispatch) the 13:55 included dispatch sets the 18:55 reset. Earlier prepaid and BYOK calls leave the clock idle. | PASS |
+| Roadmap review | Checked the mapping of 116 tasks, 34 cross-project handoffs, 136 product questions and 48 scenarios. Both the direct and conditional dependency graphs are acyclic. Checked local links, anchors and rendered tables. | PASS |
+| Helsinki dispatch · P01-05 | GitHub reported public visibility on 2026-12-28. [ADR-0011](../decisions/0011-portal-test-delivery.md#decision) and the [workflow](../../.github/workflows/helsinki-test.yml) require private visibility for probe and publish. The owner must reconcile these before dispatch. | BLOCKED |
+| Connected environments | No deployment, host readback, installed CLI, external delivery, payment or real price change was attempted. | NOT RUN |
+
+**Review record.** After merge, three of 15 GitHub threads still showed as unresolved, two on outdated lines. The fixes and regression checks cover [decision recovery](../../tools/management-journey.mjs), [unavailable and malformed account readback](../../tools/support-journey.mjs) and [unstaged deletions](../../tools/check-inputs.mjs). CodeRabbit skipped the final head due to its review limit. See the [follow-up checks](#pr-9-follow-up-review) for earlier failures and corrections.
+
+## P09 input review
+
+**2026-12-28 · Codex · Portal `53ff9e2`.** [P09-01](p09-campaigns.md#p09-01-define-campaign-terms) can start under [P00-08](entry-review.md#isolated-development). Repeat these input checks on the implementation revision. They establish no campaign permissions, terms or approved budget.
+
+| Isolated prerequisite | Existing behavior to preserve | Verdict |
+| --- | --- | --- |
+| [P02-05 staff grants](p02-evidence.md#device-and-staff-inputs) | Role changes invalidate stale actions. Support and payment inspection grant no authority to change customer terms. Check campaign permissions separately. | PASS |
+| [P06-04 subscriptions](p06-evidence.md#terms-and-funds) | Five monthly and five annual selections retain their cadence. A failed purchase grants no rights. Compare the first monthly charge with the regular renewal and annual price. | PASS |
+| [P04-02 funding](p04-evidence.md#pricing-and-funding) | Replayed funding retains one effect. Keep usage grants distinct from purchases, adjustments and refunds. | PASS |
+
+Use [scenarios 36–48](verification.md#campaigns-and-credit) as future checks. At P09-02 use synthetic cohorts and local capture until [campaign consent and delivery](handoffs.md#hodeconnect-in-parallel) qualify separately. At P09-03 verify pending payments against [P06-03](p06-evidence.md#payment-authority-and-recovery). At P09-04 compare [goodwill](p07-evidence.md#adjustments) and [reservations](p04-evidence.md#pricing-and-funding). At P09-05 reuse [staff reporting](#staff-operations), deduplicate combined purchases and settle the [first-renewal denominator](../decisions/README.md#decisions-still-needed) before publishing that rate.
+
 ## Scope and review
 
 **Baseline.** [Master `9a42318`](p07-evidence.md#pr-8-merge-verification) had a passing gate. The review identified 36 open `plsql:S1192` repeated-literal findings in historical PostgreSQL migrations, including 12 from PR 8. Retain already applied migration text to keep recovery reproducible. No issue suppression, historic rewrite or remote reclassification. New schema changes are additive. Local complexity and conditional checks provide limited feedback before a remote scan.

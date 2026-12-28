@@ -4,6 +4,10 @@ import { type Actions, type Command, localize, Price } from "./checkout-ui.tsx";
 import { itemName, Sheet, when } from "./payments.tsx";
 
 type Decision = "cancel" | "resume" | Subscription | null;
+function reviewCodes(codes: string[]) {
+  if (!codes.length) return {};
+  return { help: "code-help", selection: { codes } };
+}
 export function Choices({
   data,
   tr,
@@ -12,26 +16,30 @@ export function Choices({
   blocked,
   item,
   select,
-}: Actions & { blocked: boolean; item: Subscription; select: (d: Decision) => void }) {
+  codes,
+}: Actions & {
+  blocked: boolean;
+  item: Subscription;
+  select: (d: Decision) => void;
+  codes: string[];
+}) {
   const paid = data.subscription;
+  const promotion = reviewCodes(codes);
   if (!paid)
     return (
       <button
         type="button"
         disabled={blocked || busy}
-        onClick={() => void run({ kind: "preview", item })}
+        aria-describedby={promotion.help}
+        onClick={() => void run({ kind: "preview", item, ...promotion.selection })}
       >
         {tr ? `${item.plan} planını incele` : `Review ${item.plan}`}
       </button>
     );
-  if (
-    (data.retryUntil || data.termPaused) &&
-    paid.item.plan === item.plan &&
-    paid.item.months === item.months
-  )
-    return null;
-  if (paid.item.plan === item.plan && paid.item.months === item.months)
-    return <strong>{tr ? "Mevcut plan" : "Current plan"}</strong>;
+  if (paid.item.plan === item.plan && paid.item.months === item.months) {
+    if (data.retryUntil || data.termPaused) return null;
+    return <strong>{localize(tr, "Current plan", "Mevcut plan")}</strong>;
+  }
   return (
     <div className="row">
       {data.pendingCase?.basis && immediate(paid.item, item) && (

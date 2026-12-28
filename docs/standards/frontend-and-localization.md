@@ -20,6 +20,12 @@ Keep the USD amount authoritative. Label the local amount as approximate before 
 
 Require semantic headings and labels, visible focus, keyboard-complete dialogs, announced async outcomes, comprehensible errors and status cues beyond color. Verify narrow screens, zoom, return focus after closing, and a readable alternative to chart-only data. Avoid repeated announcements for each streamed token. Test disabled actions and recovery with a screen reader.
 
+## Campaign decisions
+
+Label staff date inputs and summaries in UTC. Preserve milliseconds on unrelated edits. Show each plan's cut and the lowest contribution, with enough precision to distinguish zero from a loss. Localize counts and durations. Identify the exact invalid field, move focus to it and announce updated provisional results. A live edit must explain and confirm the pause. Recheck both grants before showing a pending live edit.
+
+Keep a usage credit outside the price calculation. Show its separate lifetime, recipient, eligibility and the effect of confirmation in English and Turkish. An offer review reserves nothing. On changed terms, explain how to review again or continue at the ordinary price. Keep billing history accessible during an interrupted credit check.
+
 ## Customer workspace
 
 The [customer shell](../../apps/portal/src/portal.tsx) owns navigation and page focus. Keep the account type, owner and plan visible before actions. The current rehearsal supports only personal accounts. Review the [organization navigation proposal](customer-workspaces.md) before introducing a scope switcher. On compact displays, use a modal menu with a close button and Escape. Selecting a destination moves focus to its heading. Closing without a selection returns focus to the trigger. Keep the device approval path directly reachable.

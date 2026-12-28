@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireThat, time } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
+import { issue, journalUSD } from "./campaigns.ts";
 import { above } from "./policy.ts";
 import { type Context, closeOrder, type Order, save } from "./store.ts";
 import { activated, canPost } from "./subscriptions.ts";
@@ -67,7 +68,7 @@ async function post(ctx: Context, r: Order, captured: number) {
           origin: `payment-${r.payment}`,
           purpose: "prepaid",
           currency: "USD",
-          amountUSD: `${Math.floor(principal / 100)}.${String(principal % 100).padStart(2, "0")}0000`,
+          amountUSD: journalUSD(principal),
           source: item.kind,
           issued: captured,
         };
@@ -135,7 +136,9 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   } = ctx;
   const q = r.quote;
   const blocked =
-    e.state === "paid" && q.item.kind === "subscription" && !canPost(ctx, r, e.captured ?? now);
+    e.state === "paid" &&
+    q.item.kind === "subscription" &&
+    (!ctx.member.active || !canPost(ctx, r, e.captured ?? now));
   const serial = Math.max(r.serial, e.serial);
   const observed = r.observed ?? e.captured;
   const captureSerial = r.capture_serial ?? (e.captured === null ? null : e.serial);
@@ -147,6 +150,7 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   }
   await db.execute(sql`update checkout.orders set state=${result},serial=${serial},deferred=${deferred},observed=${observed},capture_serial=${captureSerial},captured=${result === "paid" ? e.captured : null}
  where scope=${scope} and id=${q.id}`);
+  if (result === "paid" && q.benefits?.some((b) => b.kind === "grant")) await issue(ctx, q);
   if (result !== "review") {
     await finalizeOrder(ctx, r, result === "paid");
   }

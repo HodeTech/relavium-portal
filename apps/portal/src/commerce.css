@@ -29,6 +29,14 @@
     padding-block: 1.2rem;
     border-bottom: 1px solid var(--border);
   }
+  & .offer-list li {
+    padding-block: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  & .offer-list button {
+    font-family: var(--mono);
+    letter-spacing: 0.04em;
+  }
   & .checkout-row button:where(:not(.info)) {
     justify-self: end;
   }

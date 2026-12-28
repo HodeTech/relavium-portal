@@ -1,0 +1,734 @@
+import { workspaceError } from "@portal/contracts/access";
+import { estimate, estimates } from "@portal/contracts/campaigns";
+import {
+  type CampaignAction,
+  type CampaignEntry,
+  type CampaignReply,
+  campaignReply,
+  expenseKind,
+  expenseReference,
+  type StaffView,
+} from "@portal/contracts/staff";
+import { localize } from "@portal/ui/localize";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Changes, cents, Draft, formText, Overview, usd } from "./campaign-form.tsx";
+import { Report } from "./campaign-report.tsx";
+import "./campaign-desk.css";
+
+export type PendingDecision = Readonly<{ action: CampaignAction; liveEdit: boolean }>;
+type Props = Readonly<{
+  user: StaffView;
+  tr: boolean;
+  busy: boolean;
+  why: CampaignAction["reason"] | undefined;
+  pending: PendingDecision | undefined;
+  remember: (item: PendingDecision | undefined) => void;
+  refresh: (command: CampaignAction, message: string, read: boolean) => Promise<unknown>;
+}>;
+type Task = CampaignAction["task"];
+type Run = (task: Task) => void;
+type Listing = Extract<CampaignReply["result"], { kind: "list" }>;
+type Row = Listing["items"][number];
+type Rights = StaffView["resources"][number]["permissions"];
+const states = {
+  draft: ["Draft", "Taslak"],
+  live: ["Published", "Yayınlandı"],
+  closed: ["Closed", "Kapandı"],
+};
+const expenseLabels = {
+  advertising: ["Advertising", "Reklam"],
+  sponsorship: ["Sponsorship", "Sponsorluk"],
+  partner: ["Partner", "İş ortağı"],
+};
+
+function campaignLabel(row: Pick<Row, "code" | "id">, tr: boolean) {
+  return row.code ?? `${localize(tr, "Campaign", "Kampanya")} · ${row.id}`;
+}
+
+function expenseError(field: string, tr: boolean) {
+  if (field === "category")
+    return localize(tr, "Choose an expense category.", "Bir gider türü seçin.");
+  if (field === "reference")
+    return localize(
+      tr,
+      "Enter a valid UUID or generate one.",
+      "Geçerli bir UUID girin veya oluşturun.",
+    );
+  return localize(
+    tr,
+    "Enter a positive USD amount up to $21,474,836.47 with up to two decimals.",
+    "En çok iki ondalık basamaklı, 21.474.836,47 USD'yi aşmayan pozitif bir tutar girin.",
+  );
+}
+
+function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; readonly run: Run }) {
+  const [stage, setStage] = useState<Extract<Task, { kind: "expense" }>>();
+  const [invalid, setInvalid] = useState("");
+  const [id, setId] = useState("");
+  const category = useRef<HTMLSelectElement>(null);
+  const confirmation = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => category.current?.focus(), []);
+  useLayoutEffect(() => {
+    if (stage) confirmation.current?.focus();
+  }, [stage]);
+  function reset() {
+    setInvalid("");
+    setStage(undefined);
+  }
+  const t = (en: string, local: string) => localize(tr, en, local);
+  return (
+    <form
+      id="campaign-expense"
+      onChange={reset}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const kind = expenseKind.safeParse(data.get("category")).data;
+        if (!kind) {
+          setInvalid("category");
+          category.current?.focus();
+          return;
+        }
+        const amount = cents(formText(data, "amount"));
+        const reference = expenseReference.safeParse(data.get("reference")).data;
+        if (amount <= 0 || amount > 2147483647 || !reference) {
+          const key = amount <= 0 || amount > 2147483647 ? "amount" : "reference";
+          setInvalid(key);
+          e.currentTarget.querySelector<HTMLInputElement>(`[name="${key}"]`)?.focus();
+          return;
+        }
+        setStage({
+          kind: "expense",
+          id: row.id,
+          expected: row.revision,
+          cents: amount,
+          category: kind,
+          reference,
+        });
+      }}
+    >
+      <h3>
+        {t("External expense", "Dış gider")} · {campaignLabel(row, tr)}
+      </h3>
+      <div className="campaign-fields">
+        <label>
+          {t("Expense category", "Gider türü")}
+          <select
+            name="category"
+            ref={category}
+            aria-invalid={invalid === "category"}
+            aria-describedby={invalid === "category" ? "expense-error" : undefined}
+          >
+            {expenseKind.options.map((v) => (
+              <option key={v} value={v}>
+                {expenseLabels[v][tr ? 1 : 0]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t("Expense (USD)", "Gider (USD)")}
+          <input
+            required
+            name="amount"
+            inputMode="decimal"
+            aria-invalid={invalid === "amount"}
+            aria-describedby={invalid === "amount" ? "expense-error" : undefined}
+          />
+        </label>
+        <label>
+          {t("Expense reference (UUID)", "Gider referansı (UUID)")}
+          <input
+            required
+            name="reference"
+            autoComplete="off"
+            value={id}
+            onChange={(e) => setId(e.target.value)}
+            aria-invalid={invalid === "reference"}
+            aria-describedby={invalid === "reference" ? "expense-error" : undefined}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={!!id}
+          onClick={() => {
+            reset();
+            setId(crypto.randomUUID());
+          }}
+        >
+          {t("Generate reference", "Referans oluştur")}
+        </button>
+        <button type="submit">{t("Review expense", "Gideri incele")}</button>
+      </div>
+      <small>
+        {t(
+          "Keep the reference for your records. If confirmation is missing, check the original action before entering another expense.",
+          "Referansı saklayın. Onay gelmezse yeni bir gider girmeden önce ilk işlemi kontrol edin.",
+        )}
+      </small>
+      {invalid && (
+        <p role="alert" id="expense-error">
+          {expenseError(invalid, tr)}
+        </p>
+      )}
+      {stage && (
+        <>
+          <p tabIndex={-1} ref={confirmation}>
+            <strong>
+              {t("Campaign ID", "Kampanya kimliği")} · {stage.id}
+            </strong>
+            <br />
+            <code>{stage.reference}</code> · {expenseLabels[stage.category][tr ? 1 : 0]} ·{" "}
+            {usd(stage.cents, tr)} ·{" "}
+            {t("Does not spend the promotion budget.", "Promosyon bütçesinden düşülmez.")}
+          </p>
+          <button type="button" onClick={() => run(stage)}>
+            {t("Confirm expense", "Gideri onayla")}
+          </button>
+        </>
+      )}
+    </form>
+  );
+}
+
+function Review({
+  entry,
+  decisionId,
+  tr,
+  rights,
+  run,
+}: {
+  readonly entry: CampaignEntry;
+  readonly decisionId: string;
+  readonly tr: boolean;
+  readonly rights: Rights;
+  readonly run: Run;
+}) {
+  const [ack, setAck] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const confirmation = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (closing) confirmation.current?.focus();
+  }, [closing]);
+  const t = (en: string, local: string) => localize(tr, en, local);
+  const contribution = estimate(entry.terms)?.contribution ?? null;
+  const loss = contribution !== null && contribution < 0;
+  const target = { id: entry.id, expected: entry.revision };
+  const publish = rights.includes("campaign.publish");
+  const editable =
+    rights.includes("campaign.edit") &&
+    entry.state !== "closed" &&
+    (publish || entry.state !== "live");
+  return (
+    <>
+      <h3>
+        {states[entry.state][tr ? 1 : 0]} · {t("Revision", "Sürüm")} {entry.revision}
+      </h3>
+      {entry.previous && (
+        <Changes
+          previous={entry.previous}
+          value={entry.terms}
+          revision={entry.revision - 1}
+          tr={tr}
+        />
+      )}
+      <Overview value={entry.terms} tr={tr} />
+      {editing && editable && (
+        <Draft entry={entry} tr={tr} save={(terms) => run({ kind: "draft", ...target, terms })} />
+      )}
+      {closing && publish && entry.state !== "closed" && (
+        <div id="campaign-close">
+          <p tabIndex={-1} ref={confirmation}>
+            {t(
+              "Close permanently? Existing promises and credits keep their terms.",
+              "Kalıcı olarak kapatılsın mı? Ayrılan haklar ve krediler koşullarını korur.",
+            )}
+          </p>
+          <button type="button" onClick={() => run({ kind: "close", ...target })}>
+            {t("Confirm closure", "Kapatmayı onayla")}
+          </button>
+        </div>
+      )}
+      {!editing && !closing && entry.state === "draft" && publish && (
+        <>
+          {loss && (
+            <label className="permission">
+              <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+              {t(
+                "I acknowledge the estimated loss at full usage",
+                "Tam kullanımda tahmini zararı kabul ediyorum",
+              )}{" "}
+              ·{" "}
+              {estimates(entry.terms)
+                .filter((e) => e.contribution < 0)
+                .map((e) => `${e.plan} ${usd(e.contribution, tr)}`)
+                .join(", ")}
+            </label>
+          )}
+          <button
+            className="primary"
+            type="button"
+            disabled={loss && !ack}
+            onClick={() =>
+              run({
+                kind: "publish",
+                ...target,
+                review: decisionId,
+                contribution,
+                acknowledge: ack,
+              })
+            }
+          >
+            {t("Publish in simulation", "Simülasyonda yayınla")}
+          </button>
+        </>
+      )}
+      <div className="actions">
+        {editable && !closing && (
+          <button
+            type="button"
+            aria-expanded={editing}
+            aria-controls={editing ? "campaign-draft" : undefined}
+            onClick={() => {
+              setEditing(!editing);
+              setAck(false);
+            }}
+          >
+            {editing
+              ? t("Discard edits", "Değişiklikleri iptal et")
+              : t("Revise offer", "Teklifi düzenle")}
+          </button>
+        )}
+        {publish && entry.state !== "closed" && !editing && (
+          <button
+            type="button"
+            aria-expanded={closing}
+            aria-controls={closing ? "campaign-close" : undefined}
+            onClick={() => {
+              setClosing(!closing);
+              setAck(false);
+            }}
+          >
+            {closing ? t("Keep open", "Açık tut") : t("Close campaign", "Kampanyayı kapat")}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function CampaignList({
+  list,
+  tr,
+  rights,
+  run,
+  expense,
+  active,
+  selected,
+  setSelected,
+}: {
+  readonly selected: Row[];
+  readonly setSelected: (rows: Row[]) => void;
+  readonly list: Listing;
+  readonly tr: boolean;
+  readonly rights: Rights;
+  readonly run: Run;
+  readonly expense: (row: Row) => void;
+  readonly active: Row | undefined;
+}) {
+  const ids = selected.map((item) => item.id);
+  const t = (en: string, local: string) => localize(tr, en, local);
+  const canReview = rights.includes("campaign.edit") || rights.includes("campaign.publish");
+  if (!list.items.length) return <p>{t("No campaigns found.", "Kampanya bulunamadı.")}</p>;
+  const next = list.next;
+  return (
+    <>
+      <ul>
+        {list.items.map((row) => (
+          <li key={row.id}>
+            <strong>{campaignLabel(row, tr)}</strong> · {states[row.state][tr ? 1 : 0]} · #
+            {row.revision}
+            <div className="actions">
+              {canReview && (
+                <button
+                  type="button"
+                  onClick={() => run({ kind: "review", id: row.id, expected: row.revision })}
+                >
+                  {t("Review offer", "Teklifi incele")} · {row.code}
+                </button>
+              )}
+              {rights.includes("campaign.expense") && (
+                <button
+                  type="button"
+                  aria-expanded={active === row}
+                  aria-controls={active === row ? "campaign-expense" : undefined}
+                  onClick={() => expense(row)}
+                >
+                  {active === row
+                    ? t("Cancel expense", "Gideri iptal et")
+                    : t("Add expense", "Gider ekle")}{" "}
+                  · {campaignLabel(row, tr)}
+                </button>
+              )}
+              {rights.includes("report") && (
+                <label className="permission">
+                  <input
+                    type="checkbox"
+                    checked={ids.includes(row.id)}
+                    disabled={selected.length >= 20 && !ids.includes(row.id)}
+                    onChange={(e) =>
+                      setSelected(
+                        e.target.checked
+                          ? [...selected, row]
+                          : selected.filter((item) => item.id !== row.id),
+                      )
+                    }
+                  />
+                  {t("Report", "Rapor")} · {campaignLabel(row, tr)}
+                </label>
+              )}
+            </div>
+            {active === row && rights.includes("campaign.expense") && (
+              <Expense row={row} tr={tr} run={run} />
+            )}
+          </li>
+        ))}
+      </ul>
+      {!!selected.length && (
+        <p>
+          {t("Selected for reporting (up to 20)", "Rapor seçimi (en fazla 20)")} ·{" "}
+          {selected.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSelected(selected.filter((s) => s.id !== item.id))}
+            >
+              {t("Remove", "Kaldır")} · {campaignLabel(item, tr)}
+            </button>
+          ))}
+          <button type="button" onClick={() => setSelected([])}>
+            {t("Clear selection", "Seçimi temizle")}
+          </button>
+        </p>
+      )}
+      <div className="actions">
+        {rights.includes("report") && (
+          <button
+            type="button"
+            disabled={!selected.length}
+            onClick={() => run({ kind: "report", ids })}
+          >
+            {t("Run report", "Raporu hazırla")} · {selected.length}
+          </button>
+        )}
+        {next && (
+          <button type="button" onClick={() => run({ kind: "list", after: next })}>
+            {t("More campaigns", "Diğer kampanyalar")}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+function intended(message: CampaignAction, result: CampaignReply["result"]) {
+  const task = message.task;
+  if (result.kind === "recorded") {
+    return (
+      ["draft", "publish", "expense", "close"].includes(task.kind) &&
+      "id" in task &&
+      result.id === task.id &&
+      result.revision === task.expected + Number(task.kind !== "expense")
+    );
+  }
+  if (result.kind === "review")
+    return (
+      task.kind === "review" &&
+      result.entry.id === task.id &&
+      result.entry.revision === task.expected
+    );
+  if (result.kind === "report")
+    return (
+      task.kind === "report" &&
+      result.ids.length === task.ids.length &&
+      result.ids.every((id, index) => id === task.ids[index])
+    );
+  return result.kind === task.kind;
+}
+function canCheck(
+  pending: Props["pending"],
+  actor: string,
+  resource?: StaffView["resources"][number],
+) {
+  if (pending?.action.actor !== actor || pending.action.resource !== resource?.id) return false;
+  const rights = resource.permissions;
+  switch (pending.action.task.kind) {
+    case "draft":
+      return (
+        rights.includes("campaign.edit") &&
+        (!pending.liveEdit || rights.includes("campaign.publish"))
+      );
+    case "expense":
+      return rights.includes("campaign.expense");
+    case "publish":
+    case "close":
+      return rights.includes("campaign.publish");
+    default:
+      return false;
+  }
+}
+function Submitted({ task, tr }: { readonly task: Task; readonly tr: boolean }) {
+  if (task.kind === "list" || task.kind === "report" || task.kind === "review") return null;
+  const labels = {
+    draft: ["Save draft", "Taslağı kaydet"],
+    publish: ["Publish", "Yayınla"],
+    close: ["Close", "Kapat"],
+    expense: ["Record expense", "Gider kaydet"],
+  };
+  return (
+    <p>
+      <strong>{labels[task.kind][tr ? 1 : 0]}</strong> · {task.id} · #{task.expected}
+      {task.kind === "draft" && (
+        <>
+          {" "}
+          · {task.terms.code} · {usd(task.terms.budget, tr)}
+        </>
+      )}
+      {task.kind === "expense" && (
+        <>
+          {" "}
+          · {usd(task.cents, tr)} · {task.reference}
+        </>
+      )}
+    </p>
+  );
+}
+function actionError(task: Task, reason: string | undefined, uncertain: boolean) {
+  if (task.kind === "report" && reason === "cap") return "range";
+  if (reason === "denied") return "denied";
+  return uncertain ? "unavailable" : "conflict";
+}
+function deskError(error: string, tr: boolean) {
+  const t = (en: string, local: string) => localize(tr, en, local);
+  switch (error) {
+    case "range":
+      return t(
+        "Report total exceeds the exact amount limit. Review the campaign records separately.",
+        "Toplam, raporun kesin tutar sınırını aşıyor. Kampanya kayıtlarını ayrı ayrı inceleyin.",
+      );
+    case "denied":
+      return t(
+        "Permission denied. Review your access.",
+        "Bu işlem için yetkiniz yok. Erişiminizi kontrol edin.",
+      );
+    case "conflict":
+      return t(
+        "Could not apply. Reload the list and check permissions, terms and limits.",
+        "Uygulanamadı. Listeyi yenileyin, yetkileri, koşulları ve sınırları kontrol edin.",
+      );
+    default:
+      return t("Unavailable. Retry the read.", "Bilgi alınamadı. Okumayı yineleyin.");
+  }
+}
+export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }: Props) {
+  const [selected, setSelected] = useState<Row[]>([]);
+  const [response, setResponse] = useState<CampaignReply>();
+  const [editing, setEditing] = useState(false);
+  const [expense, setExpense] = useState<Row>();
+  const [error, setError] = useState("");
+  const target = useRef<HTMLHeadingElement>(null);
+  const resource = user.resources.find((r) => r.id === user.campaignResource);
+  const t = (en: string, local: string) => localize(tr, en, local);
+  useLayoutEffect(() => {
+    if (error || response) target.current?.focus();
+  }, [error, response]);
+  if (!resource && !pending) return null;
+  const rights = resource?.permissions ?? [];
+  const permitted = canCheck(pending, user.actor, resource);
+  const reset = () => {
+    setExpense(undefined);
+    setResponse(undefined);
+    setEditing(false);
+    setError("");
+  };
+  async function execute(action: CampaignAction) {
+    const writes = ["publish", "draft", "expense", "close"].includes(action.task.kind);
+    // Record before dispatch so a late network failure cannot undo a sign-out.
+    if (writes && !pending)
+      remember({
+        action,
+        liveEdit:
+          action.task.kind === "draft" &&
+          response?.result.kind === "review" &&
+          response.result.entry.state === "live",
+      });
+    reset();
+    const raw = await refresh(action, "", false);
+    const reply = campaignReply.safeParse(raw).data;
+    const ok = reply && intended(action, reply.result);
+    const reason = workspaceError.safeParse(raw).data?.error;
+    // Authority can change before the server reads a prior receipt.
+    const unresolvedCheck =
+      pending?.action.decisionId === action.decisionId && reason !== "conflict";
+    const uncertain =
+      !ok && (!reason || reason === "session" || reason === "unavailable" || unresolvedCheck);
+    if (writes && !uncertain) remember(undefined);
+    if (writes) setSelected([]);
+    if (ok) setResponse(reply);
+    else setError(actionError(action.task, reason, uncertain));
+  }
+  const run = (task: Task) => {
+    if (!why || !resource) return;
+    const action: CampaignAction = {
+      action: "campaign",
+      decisionId: crypto.randomUUID(),
+      actor: user.actor,
+      resource: resource.id,
+      revision: user.revision,
+      reason: why,
+      task,
+    };
+    void execute(action);
+  };
+  const value = response?.result;
+  return (
+    <section className="campaign-desk">
+      <h2 tabIndex={-1} ref={target}>
+        {t("Campaigns · simulation", "Kampanyalar · simülasyon")}
+      </h2>
+      <output>{busy ? t("Updating campaigns…", "Kampanyalar güncelleniyor…") : ""}</output>
+      {!why && !pending && (
+        <small>
+          {t("Select a reason above to continue.", "Devam etmek için yukarıdan bir gerekçe seçin.")}
+        </small>
+      )}
+      {pending ? (
+        <>
+          {permitted && <Submitted task={pending.action.task} tr={tr} />}
+          {!busy && (
+            <p role="alert">
+              {error === "unavailable"
+                ? t(
+                    "No confirmation received. Check the original action again.",
+                    "Onay alınamadı. İlk işlemi tekrar kontrol edin.",
+                  )
+                : t(
+                    "Unconfirmed action. Check its original decision before continuing.",
+                    "İşlem doğrulanamadı. Devam etmeden önce ilk kararı kontrol edin.",
+                  )}
+            </p>
+          )}
+          {permitted && !busy && (
+            <p>
+              {pending.liveEdit
+                ? t(
+                    "If the draft was not saved, checking will save it and pause this live offer.",
+                    "Taslak kaydedilmediyse kontrol sırasında kaydedilecek ve kampanya yayından kalkacak.",
+                  )
+                : t(
+                    "If the original action was not recorded, checking will apply it.",
+                    "İlk işlem kaydedilmediyse kontrol sırasında uygulanacak.",
+                  )}
+            </p>
+          )}
+          {(!permitted || error === "denied") && (
+            <p>
+              {t(
+                "Your current permissions do not allow this check. The outcome is still unknown.",
+                "Mevcut yetkileriniz bu kontrole izin vermiyor. İşlemin sonucu hâlâ belirsiz.",
+              )}
+            </p>
+          )}
+          <button
+            type="button"
+            disabled={busy || !permitted}
+            onClick={() => void execute(pending.action)}
+          >
+            {t("Check campaign action", "Kampanya işlemini kontrol et")}
+          </button>
+        </>
+      ) : (
+        <>
+          {error && <p role="alert">{deskError(error, tr)}</p>}
+          <fieldset disabled={busy || !why}>
+            <legend>{t("Campaign tools", "Kampanya araçları")}</legend>
+            <div className="actions">
+              <button type="button" onClick={() => run({ kind: "list" })}>
+                {error
+                  ? t("Reload list", "Listeyi yenile")
+                  : t("List campaigns", "Kampanyaları listele")}
+              </button>
+              {rights.includes("campaign.edit") && (
+                <button
+                  type="button"
+                  aria-expanded={editing}
+                  aria-controls={editing ? "campaign-draft" : undefined}
+                  onClick={() => {
+                    reset();
+                    setEditing(!editing);
+                  }}
+                >
+                  {editing
+                    ? t("Discard draft", "Taslağı iptal et")
+                    : t("Create campaign", "Kampanya oluştur")}
+                </button>
+              )}
+            </div>
+            {editing && rights.includes("campaign.edit") && (
+              <Draft
+                entry={undefined}
+                tr={tr}
+                save={(terms) =>
+                  run({ kind: "draft", terms, expected: 0, id: crypto.randomUUID() })
+                }
+              />
+            )}
+            {value?.kind === "list" && (
+              <CampaignList
+                key={response?.decisionId}
+                list={value}
+                selected={selected}
+                setSelected={setSelected}
+                tr={tr}
+                rights={rights}
+                run={run}
+                expense={(row) => setExpense(expense === row ? undefined : row)}
+                active={expense}
+              />
+            )}
+            {value?.kind === "review" && response && (
+              <Review
+                key={response.decisionId}
+                entry={value.entry}
+                decisionId={response.decisionId}
+                tr={tr}
+                rights={rights}
+                run={run}
+              />
+            )}
+            {value?.kind === "report" && (
+              <>
+                <p>
+                  {value.ids
+                    .map((id) =>
+                      campaignLabel(selected.find((item) => item.id === id) ?? { id }, tr),
+                    )
+                    .join(", ")}
+                </p>
+                <Report tr={tr} report={value.report} />
+              </>
+            )}
+            {value?.kind === "recorded" && (
+              <p>
+                <output>
+                  {t("Campaign action recorded.", "Kampanya işlemi kaydedildi.")} · {value.id} · #
+                  {value.revision}
+                </output>
+              </p>
+            )}
+          </fieldset>
+        </>
+      )}
+    </section>
+  );
+}

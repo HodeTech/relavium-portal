@@ -3,10 +3,13 @@ import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { deliverNotices } from "../apps/api/src/main.ts";
 import { accountView } from "../packages/contracts/src/access.ts";
+import { campaignDeskSuite } from "./campaign-desk.ts";
 import { catalogSuite } from "./catalog.ts";
+import { whileBlocked } from "./checkout.ts";
 import { deviceSuite } from "./devices.ts";
 import { environment } from "./environment.ts";
 import { priorPreferences } from "./fixtures/account-ca505b8.ts";
+import { browserCampaigns } from "./fixtures/campaigns.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { verifyOwners, verifySnapshot } from "./fixtures/owners.ts";
 import { mailTransport } from "./mail-transport.ts";
@@ -272,8 +275,31 @@ async function identity() {
 }
 async function permissions() {
   const tables =
-    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk')`;
+    await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk','campaigns')`;
   assert.ok(tables.some((t) => t.schema === "checkout" && t.name === "delivery_conflicts"));
+  for (const role of ["p_account", "p_receipts", "p_worker"]) {
+    const functions =
+      await root`select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+      where n.nspname='campaigns' and has_function_privilege(${role},p.oid,'EXECUTE') order by p.proname`;
+    assert.deepEqual(
+      functions.map((row) => row.proname),
+      role === "p_account" ? ["available", "capture_offer", "lock", "reserve"] : [],
+    );
+  }
+  // Check the three exceptions to the cross-schema denial below, including inherited grants.
+  const appendOnly = await root`select c.relname as name from pg_class c
+    join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname='campaigns' and c.relkind='r' and c.relname in ('revision','expense','decision')
+      and has_table_privilege('p_staff',c.oid,'SELECT')
+      and has_table_privilege('p_staff',c.oid,'INSERT')
+      and not has_table_privilege('p_staff',c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+      and not has_any_column_privilege('p_staff',c.oid,
+        'UPDATE,REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+    order by c.relname`;
+  assert.deepEqual(
+    appendOnly.map((table) => table.name),
+    ["decision", "expense", "revision"],
+  );
   for (const [role, schema, fn] of [
     ["p_identity", "identity", null],
     ["p_staff", "workforce", null],
@@ -300,11 +326,18 @@ async function permissions() {
       }
       for (const table of tables) {
         if (table.schema === schema) continue;
+        if (
+          role === "p_staff" &&
+          table.schema === "campaigns" &&
+          ["revision", "expense", "decision"].includes(table.name)
+        )
+          continue;
         const relation = client(`${table.schema}.${table.name}`);
         await assert.rejects(client`select * from ${relation} limit 0`, { code: "42501" });
       }
       const extra =
-        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk')
+        await root`select from pg_class c join pg_namespace n on c.relnamespace=n.oid where n.nspname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk','campaigns')
+      and not (${role}='p_staff' and n.nspname='campaigns' and c.relname in ('revision','expense','decision'))
       and n.nspname is distinct from ${schema} and c.relkind='r' and
       (has_table_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or
       has_any_column_privilege(${role},c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`;
@@ -353,14 +386,45 @@ try {
       ["023-support-mail", "helpdesk.ticket", "helpdesk.mailbox"],
       ["024-mail-evidence", "mail.job", "mail.review_completion"],
       ["025-mail-summary", "mail.job", "mail.mail_recent"],
+      ["026-campaigns", "checkout.orders", "campaigns.revision"],
+      ["027-campaign-report", "campaigns.redemption", "campaigns.paid_sales"],
+      ["028-campaign-guards", "campaigns.revision", "campaigns.expense_anchor"],
+      ["029-campaign-report", "campaigns.redemption", "campaigns.redemption_campaign"],
+      ["030-campaign-integrity", "campaigns.redemption", "campaigns.held_payers"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
         await assert.rejects(migration(file), { code: "55P03" });
       });
       assert.equal((await root`select to_regclass(${table}) as relation`)[0]?.relation, null);
+      if (file === "030-campaign-integrity") {
+        // An earlier 029 rehearsal shared the signature but lacked successor evidence.
+        await assert.rejects(
+          root.begin(async (tx) => {
+            await tx`comment on function campaigns.report(text,text,uuid[]) is null`;
+            await tx
+              .unsafe(
+                readFileSync("packages/database/migrations/030-campaign-integrity.sql", "utf8"),
+              )
+              .simple();
+          }),
+          { code: "42883" },
+        );
+      }
       await assert.rejects(migration(file, true), /interrupted/);
       await migration(file);
+      if (
+        [
+          "026-campaigns",
+          "027-campaign-report",
+          "028-campaign-guards",
+          "029-campaign-report",
+        ].includes(file)
+      )
+        await assert.rejects(
+          root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple(),
+          /Incomplete campaign schema/,
+        );
       if (file === "016-checkout-guards") {
         await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
       }
@@ -390,11 +454,19 @@ try {
     await identity();
     await staffSuite(root, db, staff);
     await catalogSuite(root, staff);
+    await campaignDeskSuite(root, staff);
     await deviceSuite(db, root, signals);
+    await browserCampaigns(root);
     await verifyOwners(root, true);
     await send("pending@example.invalid");
     assert.ok((await db`select from identity.verification where "expiresAt">now()`).length);
     await verifySnapshot(root, true);
+    await root`alter table campaigns.expense alter column recorded set default now()`;
+    try {
+      await assert.rejects(verifySnapshot(root), { code: "ERR_ASSERTION" });
+    } finally {
+      await root`alter table campaigns.expense alter column recorded set default clock_timestamp()`;
+    }
   } else {
     const journal = await staff`select * from workforce.audit order by sequence`;
     assert.ok(journal.length > 0);
@@ -402,7 +474,18 @@ try {
       db`select device from identity.notice where not connected and not delivered and not suppressed`;
     assert.equal((await disconnected()).length, 1);
     const fence = readFileSync("packages/database/restore-access.sql", "utf8");
-    await root.unsafe(fence).simple();
+    await root`create function campaigns.report(integer) returns jsonb language sql as 'select null::jsonb'`;
+    try {
+      await assert.rejects(root.unsafe(fence).simple(), /Incomplete campaign schema/);
+    } finally {
+      await root`drop function campaigns.report(integer)`;
+    }
+    await whileBlocked(
+      root,
+      (tx) => tx`select from identity.member limit 1 for update`,
+      () => root.unsafe(fence).simple(),
+      (tx) => tx`lock table campaigns.redemption in row exclusive mode nowait`,
+    );
     assert.equal((await disconnected()).length, 1);
     await deliverNotices(services);
     await deliverNotices(services);

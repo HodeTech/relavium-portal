@@ -35,6 +35,8 @@ import { fixturePrices, Rail } from "../tests/fixtures/rail.ts";
 import { directory } from "../tests/fixtures/staff.ts";
 import { validate } from "./artifacts.mjs";
 import { checkBrowser } from "./boundaries.mjs";
+import { verifyCampaignDesk } from "./campaign-desk.mjs";
+import { campaignJourney, offersBeforeBilling } from "./campaign-journey.mjs";
 import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
 import { verifyManagement } from "./management-journey.mjs";
@@ -208,6 +210,8 @@ async function privateRequest(route, service, delivery) {
     delivery.arrived.resolve();
     await delivery.view.promise;
   }
+  if (action === "campaign" && delivery.listGate && req.postDataJSON().task.kind === "list")
+    await delivery.listGate.promise;
   if (action === "send") await delivery.readyToSend;
   if (action === "signout" && delivery.signout === "before") return route.abort();
   let body = req.postDataBuffer();
@@ -219,11 +223,32 @@ async function privateRequest(route, service, delivery) {
     body = JSON.stringify(input);
     delivery.priorUsage = false;
   }
+  const dropCampaign =
+    action === "campaign" &&
+    delivery.dropOffer &&
+    req.postDataJSON().task.kind === delivery.dropOffer;
+  if (dropCampaign) {
+    delivery.dropOffer = undefined;
+    delivery.lostDecision = req.postDataJSON();
+  }
   const res = await service.request(req.url(), {
     method: req.method(),
     headers: await req.allHeaders(),
     body,
   });
+  if (
+    delivery.dropCredit &&
+    action === "checkout" &&
+    req.postDataJSON().command.kind === "redeem"
+  ) {
+    delivery.dropCredit = false;
+    assert(res.ok);
+    return route.abort();
+  }
+  if (dropCampaign) {
+    assert(res.ok);
+    return route.abort();
+  }
   return replyToRequest(route, action, delivery, res);
 }
 async function replyToRequest(route, action, delivery, res) {
@@ -489,6 +514,31 @@ async function checkAccountMessages(name, page, button, copy) {
     await page.getByText(copy("No messages to show.", "Gösterilecek ileti yok.")).waitFor();
     await verifyMailReadback(page, button, copy);
   }
+}
+async function signOutBoth({ page, peer, button, heading, copy, email, tr, usage, delivery }) {
+  const exit = button(copy("Sign out", "Çıkış yap"));
+  if (tr) {
+    delivery.signout = "before";
+    await exit.tap();
+    await page.getByRole("alert").waitFor();
+    await heading(usage);
+    await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
+    delivery.signout = "after";
+  }
+  for (const tab of [page, peer])
+    await tab.evaluate(() =>
+      sessionStorage.setItem("portal.credit.synthetic", crypto.randomUUID()),
+    );
+  await exit.tap();
+  await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
+  assert.ok(!(await page.locator("body").innerText()).includes(email));
+  assert.ok(await focused(page.locator("main h1")));
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await peer
+    .getByRole("heading", { name: copy("Sign in or register", "Giriş yap veya kaydol") })
+    .waitFor();
+  for (const tab of [page, peer])
+    assert.equal(await tab.evaluate(() => sessionStorage.getItem("portal.credit.synthetic")), null);
 }
 async function customer(browser, tr, width) {
   const { page, button, heading, fits, close, delivery } = await workspace(
@@ -856,23 +906,7 @@ async function customer(browser, tr, width) {
   await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
   await openMenu(peer);
   await peer.getByRole("button", { name: usage, exact: true }).click();
-  const exit = button(copy("Sign out", "Çıkış yap"));
-  if (tr) {
-    delivery.signout = "before";
-    await exit.tap();
-    await page.getByRole("alert").waitFor();
-    await heading(usage);
-    await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
-    delivery.signout = "after";
-  }
-  await exit.tap();
-  await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
-  assert.ok(!(await page.locator("body").innerText()).includes(email));
-  assert.ok(await focused(page.locator("main h1")));
-  assert.equal(await page.getByRole("alert").count(), 0);
-  await peer
-    .getByRole("heading", { name: copy("Sign in or register", "Giriş yap veya kaydol") })
-    .waitFor();
+  await signOutBoth({ page, peer, button, heading, copy, email, tr, usage, delivery });
   // A successful login changes the shared cookie even if only the initiating tab loses its view.
   const failedView = tr && width === 320;
   const accountPath = `${portal}/private/v1/account`;
@@ -1339,6 +1373,7 @@ async function adminBrowser(browser) {
   await owner.page.getByText("16. sürümü onayla").waitFor();
   await owner.page.getByText("Geri çekilenler · flash").waitFor();
   await owner.page.getByText(/İşlem kapsamı · Model catalog/).waitFor();
+  await verifyCampaignDesk(owner, office.verify);
   await owner.page.getByText(/Dağıtım incelemeleri/).click();
   await owner.fits();
   await owner.button("English").click();
@@ -1597,6 +1632,17 @@ async function reviewFromSupport({ page, button, t, width, root, scope, order, f
   await fits();
   await link.press("Enter");
 }
+async function signInForCheckout(page, email, heading, t) {
+  await page.goto(`${portal}/account${t("", "?lang=tr")}`);
+  const emailField = page.getByLabel(t("Email", "E-posta"), { exact: true });
+  await emailField.fill(email);
+  await emailField.press("Enter");
+  const proof = page.getByLabel(t("Email sign-in code", "E-posta giriş kodu"));
+  await proof.waitFor();
+  await fillProof(proof, messages.at(-1).code);
+  await proof.press("Enter");
+  await heading(t("Get started", "Başlangıç"));
+}
 async function checkoutBrowser(browser, width, routed, tr) {
   const t = (en, local) => (tr ? local : en);
   const { page, button, heading, fits, close, delivery } = await workspace(
@@ -1612,15 +1658,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
   const rail = new Rail(),
     rates = fixturePrices();
   try {
-    await page.goto(`${portal}/account${tr ? "?lang=tr" : ""}`);
-    const emailField = page.getByLabel(t("Email", "E-posta"), { exact: true });
-    await emailField.fill(email);
-    await emailField.press("Enter");
-    const proof = page.getByLabel(t("Email sign-in code", "E-posta giriş kodu"));
-    await proof.waitFor();
-    await fillProof(proof, messages.at(-1).code);
-    await proof.press("Enter");
-    await heading(t("Get started", "Başlangıç"));
+    await signInForCheckout(page, email, heading, t);
     const [{ scope }] =
       await root`select scope from identity.member m join identity.principal p on p.id=m.principal where p.email=${email}`;
     for (const purpose of ["account", "receipts"]) {
@@ -1688,6 +1726,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       assert.equal(secondDownload, false);
     };
+    const offers = routed ? undefined : await offersBeforeBilling(page, tr, root, scope, delivery);
     await page.locator("select[name=kind]").selectOption("business");
     await page.locator("input[name=recipient]").fill("Sample Company");
     await page.locator("select[name=country]").selectOption("DE");
@@ -1771,7 +1810,6 @@ async function checkoutBrowser(browser, width, routed, tr) {
       );
       assert.equal(audit[0].target, audit[1].target);
       await verifyRevocation();
-      await close();
       console.log("Hosted checkout continuation and scoped issuer PDF passed", width);
       return;
     }
@@ -1946,7 +1984,9 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.waitForFunction((order) => document.activeElement?.id === `receipt-${order}`, id);
     assert(await focused(opener));
     await button(t("Explore plans", "Planları incele")).click();
+    await campaignJourney(page, tr, delivery, offers, reload, rates, id);
     await button(t("Annual", "Yıllık")).tap();
+    await button(offers.annual).click();
     await fits();
     const review = button(t("Review Plus", "Plus planını incele"));
     await review.focus();
@@ -1973,6 +2013,8 @@ async function checkoutBrowser(browser, width, routed, tr) {
     rail.event(declined, "declined", Date.now());
     await pending.click();
     await page.getByText(t(/Payment declined/, /Ödeme reddedildi/)).waitFor();
+    const offerCode = page.getByLabel(t("Offer code", "Kampanya kodu"), { exact: true });
+    assert.equal(await offerCode.inputValue(), offers.annual);
     await review.tap();
     await dialog.locator("button.primary").press("Enter");
     await pending.waitFor();
@@ -1985,6 +2027,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await service.poll(scope, order);
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await page.locator(".owner").getByText(/Plus/).waitFor();
+    assert.equal(await offerCode.inputValue(), "");
     const upgrade = button(t("Upgrade now · Pro · Annual", "Şimdi yükselt · Pro · Yıllık"));
     await button(t("Annual", "Yıllık")).tap();
     await upgrade.click();
@@ -2085,11 +2128,10 @@ async function checkoutBrowser(browser, width, routed, tr) {
     }
     // A document already displayed must still require a fresh download check.
     await verifyRevocation();
-    await close();
     console.log("Private checkout and authorized document passed", t("en", "tr"), width);
   } finally {
     delete services.checkout;
-    await Promise.all([root.end(), account.end(), receipts.end()]);
+    await Promise.all([close(), root.end(), account.end(), receipts.end()]);
   }
 }
 

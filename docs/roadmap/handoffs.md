@@ -92,7 +92,7 @@ The 2026-12-22 service choice now uses the name [HodeConnect](#hodeconnect-in-pa
 | Identity and HodeConnect | P02-01/02/04. EN/TR login, recovery and device events. Verify expiry, replacement, access loss, ordering and protected destinations. |
 | Commerce, merchant and HodeConnect | P06-06/07 and P07-03/04. Confirm one sender per event, protected receipts and amounts, pending cancellation before release and refund holds. |
 | Support and HodeConnect | P08-04/05. Require authorized replies and separate verified inbound events, thread routing, duplicate and loop handling, attachment policy and mailbox recovery. |
-| Campaigns and HodeConnect | P09-02. Require opt-in, withdrawal, suppressions and load isolation. Keep campaigns off transactional scopes. |
+| Campaigns and HodeConnect | P09-02. The isolated Portal service fixture [checks consent and eligibility at local capture](p09-evidence.md#terms-and-audience). HodeConnect and Portal must qualify separate authorization, withdrawal, suppressions and eligibility at release, event recovery and load isolation. Keep campaigns off transactional scopes. |
 | UptimeFinch and HodeConnect | P10-03/04. Use independent notifier scope and subscriber controls. Verify escalation outside email. Keep status publishing available during mail outages. |
 
 ## UptimeFinch in parallel

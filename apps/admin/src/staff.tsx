@@ -11,7 +11,8 @@ import type { InboxAction } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
 import { MailSummary } from "@portal/ui/mail";
 import { Frame, useWorkspace } from "@portal/ui/private";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { CampaignDesk, type PendingDecision } from "./campaign-desk.tsx";
 import { Catalog } from "./catalog.tsx";
 import { FinancialDesk } from "./finance.tsx";
 import { Inbox } from "./inbox.tsx";
@@ -46,6 +47,8 @@ const labels = {
   "subscription.edit": ["Edit subscription", "Aboneliği düzenle"],
   "plan.edit": ["Edit plan", "Planı düzenle"],
   suspension: ["Suspend account", "Hesabı askıya al"],
+  "campaign.edit": ["Edit campaign", "Kampanyayı düzenle"],
+  "campaign.publish": ["Publish campaigns", "Kampanyaları yayınla"],
   "campaign.expense": ["Record campaign expense", "Kampanya gideri gir"],
   report: ["Read reports", "Raporları görüntüle"],
 };
@@ -264,11 +267,16 @@ type ConsoleProps = Readonly<{
   elapsed: () => number;
   clearStatus: () => void;
 }>;
+type PendingCampaign = Readonly<{
+  pendingCampaign: PendingDecision | undefined;
+  setPendingCampaign: (value: PendingDecision | undefined) => void;
+  campaignUnavailable: boolean;
+}>;
 type PendingInbox = Readonly<{
   retry: InboxAction | undefined;
   setRetry: (action: InboxAction | undefined) => void;
 }>;
-function StaffSession(props: ConsoleProps) {
+function StaffSession(props: ConsoleProps & PendingCampaign) {
   const decisions = useDecisions();
   const { user, tr } = props;
   const [retry, setRetry] = useState<InboxAction>();
@@ -313,7 +321,13 @@ function Console({
   decisions,
   retry,
   setRetry,
-}: ConsoleProps & PendingInbox & Readonly<{ decisions: ReturnType<typeof useDecisions> }>) {
+  pendingCampaign,
+  setPendingCampaign,
+  campaignUnavailable,
+}: ConsoleProps &
+  PendingCampaign &
+  PendingInbox &
+  Readonly<{ decisions: ReturnType<typeof useDecisions> }>) {
   const [changes, setChanges] = useState(0);
   const [reviewVersion, setReviewVersion] = useState(0);
   const update: typeof refresh = (body, message, read) => {
@@ -358,6 +372,7 @@ function Console({
     );
   };
   const budget = user.budget;
+  const campaign = user.resources.find((r) => r.id === user.campaignResource);
   const cost = (parts: number) => budget && usd(parts, tr, budget.partsPerUSD);
   return (
     <section onChangeCapture={clearStatus}>
@@ -397,6 +412,26 @@ function Console({
         refresh={update}
         why={reason.safeParse(why).data}
       />
+      {campaignUnavailable ? (
+        <p role="alert">
+          {localize(
+            tr,
+            "Campaign access could not be verified. Refresh to check permissions.",
+            "Kampanya erişimi doğrulanamadı. Yetkileri kontrol etmek için sayfayı yenileyin.",
+          )}
+        </p>
+      ) : (
+        <CampaignDesk
+          key={`${why}-${campaign?.id}-${campaign?.permissions.toSorted().join(",")}`}
+          user={user}
+          busy={busy}
+          tr={tr}
+          why={reason.safeParse(why).data}
+          refresh={refresh}
+          pending={pendingCampaign}
+          remember={setPendingCampaign}
+        />
+      )}
       <Operations
         key={`reports-${why}-${changes}`}
         user={user}
@@ -585,16 +620,22 @@ function Console({
         <fieldset key={row.id}>
           <legend>{row.label}</legend>
           <div className="actions">
-            {capability.options.map((permission) => (
-              <button
-                type="button"
-                key={permission}
-                disabled={busy || !why || !row.permissions.includes(permission)}
-                onClick={() => send({ action: "exercise", resource: row.id, permission })}
-              >
-                {labels[permission][index]}
-              </button>
-            ))}
+            {capability.options
+              .filter(
+                (permission) =>
+                  !permission.startsWith("campaign.") ||
+                  (!campaignUnavailable && row.id === user.campaignResource),
+              )
+              .map((permission) => (
+                <button
+                  type="button"
+                  key={permission}
+                  disabled={busy || !why || !row.permissions.includes(permission)}
+                  onClick={() => send({ action: "exercise", resource: row.id, permission })}
+                >
+                  {labels[permission][index]}
+                </button>
+              ))}
           </div>
         </fieldset>
       ))}
@@ -602,28 +643,40 @@ function Console({
   );
 }
 export function Admin() {
-  const state = useWorkspace("staff", decode);
+  // A missing view or expired session does not settle a submitted decision.
+  const [pendingCampaign, setPendingCampaign] = useState<PendingDecision>();
+  const forget = useCallback(() => setPendingCampaign(undefined), []);
+  const state = useWorkspace("staff", decode, forget);
   const { user, lang, busy, setLang, refresh, signout, setDone } = state;
   const tr = lang === "tr";
+  useEffect(() => {
+    if (user && pendingCampaign && pendingCampaign.action.actor !== user.actor) forget();
+  }, [user, pendingCampaign, forget]);
   // Revocation can come from a different operator on a different device.
-  // Revalidate quietly while a delegated support grant is in use.
-  const delegated = user && !user.owner && !!user.queue?.length;
+  // Keep the submitted decision across a failed check, but hide details until
+  // a successful read supplies a new view timer.
+  const delegated = user && !user.owner && (!!user.queue?.length || !!user.campaignResource);
+  const [unverified, setUnverified] = useState<() => number>();
+  const revalidate = useEffectEvent(async () => {
+    if (busy || document.hidden) return;
+    const ok = await refresh(undefined, "", true, true);
+    if (ok === false && user?.campaignResource) setUnverified(() => state.elapsed);
+  });
   useEffect(() => {
     if (!delegated) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh(undefined, "", true, true);
-    }, 30000);
+    const timer = window.setInterval(() => void revalidate(), 30000);
     return () => window.clearInterval(timer);
-  }, [delegated, refresh]);
+  }, [delegated]);
   return (
     <Frame
       {...state}
       staff
+      retryView={pendingCampaign ? () => void refresh() : undefined}
       toggle={() => {
         setDone("");
         setLang(tr ? "en" : "tr");
       }}
-      signout={user ? signout : undefined}
+      signout={user || pendingCampaign ? signout : undefined}
     >
       {user === null && (
         <section className="login">
@@ -649,6 +702,11 @@ export function Admin() {
         <StaffSession
           elapsed={state.elapsed}
           key={user.actor}
+          pendingCampaign={
+            pendingCampaign?.action.actor === user.actor ? pendingCampaign : undefined
+          }
+          setPendingCampaign={setPendingCampaign}
+          campaignUnavailable={unverified === state.elapsed}
           user={user}
           tr={tr}
           busy={busy}

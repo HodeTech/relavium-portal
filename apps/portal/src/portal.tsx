@@ -11,6 +11,7 @@ import { Devices, Warning } from "./devices.tsx";
 import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
 import { Guide, Info, Usage } from "./pages.tsx";
+import { clearCreditCache, readCredit } from "./promotions.tsx";
 import { Support } from "./support.tsx";
 import "./customer.css";
 
@@ -64,8 +65,13 @@ function decode(data: unknown, prev?: AccountView) {
 }
 export type Workspace = ReturnType<typeof useWorkspace<AccountView>>;
 export function Portal() {
-  const state = useWorkspace("account", decode);
+  const state = useWorkspace("account", decode, clearCreditCache);
   return <Customer state={state} />;
+}
+
+function needsRecovery(state: Workspace, support?: SupportAction, scope?: string) {
+  if (!state.recovering || state.user !== undefined) return false;
+  return !!support || !!(scope && readCredit(scope).operation);
 }
 
 type Sample = Readonly<{ asOf: number; summary: ReactNode; activity: ReactNode; enter: ReactNode }>;
@@ -101,9 +107,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     return order;
   }, [link]);
   const prior = useRef(scope);
-  const retainSupport = state.recovering && user === undefined && !!support;
+  const retainRequest = needsRecovery(state, support, prior.current);
   useLayoutEffect(() => {
-    if (retainSupport) return;
+    if (retainRequest) return;
     if (prior.current !== scope) {
       setSupport(undefined);
       receipt.current = null;
@@ -114,7 +120,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
       }
     }
     prior.current = scope;
-  }, [scope, link, retainSupport]);
+  }, [scope, link, retainRequest]);
   useLayoutEffect(() => {
     const button = menuButton.current;
     if (!button || !scope || checking) return;
@@ -339,7 +345,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   <button
                     data-retry
                     type="button"
-                    onClick={() => (retainSupport ? void refresh() : location.reload())}
+                    onClick={() => (retainRequest ? void refresh() : location.reload())}
                   >
                     {localize(tr, "Check status", "Durumu kontrol et")}
                   </button>
@@ -375,7 +381,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   {area === "account" && <Account state={state} preferences={preferences} />}
                   {(area === "plans" || area === "billing") && user.checkoutEnabled && (
                     <Commerce
-                      key={`${user.scope}-${area}-${link}`}
+                      key={user.scope}
+                      pageKey={`${area}-${link}`}
                       area={area}
                       user={user}
                       state={state}

@@ -14,6 +14,7 @@ import { report, resolve } from "../ledger/desks.ts";
 import { Denied } from "../ledger/model.ts";
 import { catalogView, moderate } from "../publication/store.ts";
 import { admin } from "./auth.ts";
+import { campaignDesk, campaignScope, campaignUsed } from "./campaign-desk.ts";
 import { type Auth, type DB, type LocalServices, refuse, reply } from "./common.ts";
 import { management } from "./management.ts";
 import { timelineView } from "./operations.ts";
@@ -66,6 +67,7 @@ async function authorize(
   actor: string,
   owner: boolean,
   revision: number,
+  catalogDesk: boolean,
 ) {
   const target = input.action === "save" ? input.role.id : input.resource;
   const operation = input.operation;
@@ -73,11 +75,21 @@ async function authorize(
   const [prior] = await db.execute(
     sql`select intent=${intent}::jsonb as same,outcome from workforce.audit where actor=${actor} and operation=${operation}`,
   );
+  // The general report grant also applies to account timelines. Only campaign.*
+  // always requires the campaign desk on the global catalog resource.
+  const wrongDesk =
+    input.action === "exercise" &&
+    input.permission.startsWith("campaign.") &&
+    (!catalogDesk || input.resource !== (await campaignScope(db, actor, owner)));
   if (prior) {
     const replay = () => {
       if (!prior.same) return refuse("conflict", 409);
       // Exercises answer a current-policy question. Mutations retain historical receipts.
-      if (input.action === "exercise" && prior.outcome === "allowed" && input.revision !== revision)
+      if (
+        input.action === "exercise" &&
+        prior.outcome === "allowed" &&
+        (input.revision !== revision || wrongDesk)
+      )
         return refuse("conflict", 409);
       if (prior.outcome === "allowed") return reply({ recorded: true, outcome: prior.outcome });
       return prior.outcome === "conflict" ? refuse("conflict", 409) : refuse();
@@ -103,7 +115,7 @@ async function authorize(
   if (input.revision !== revision) return record("conflict");
   if (input.action === "exercise") {
     const exercise = async () => {
-      if (!resource) return record("denied");
+      if (!resource || wrongDesk) return record("denied");
       if (!owner) {
         const [grant] =
           await db.execute(sql`select 1 from workforce.assignment a join workforce.role r on r.id=a.role
@@ -179,6 +191,31 @@ async function readMail(
   const [row] = await db.execute(sql`select mail.summary(${session},null) as items`);
   return row?.items ? reply(operationsMail.parse({ actor, rows: row.items })) : refuse();
 }
+async function checkJournal(db: DB, actor: string, op: string, finance: boolean) {
+  // The P04 authorization rehearsal also runs before expansion 018.
+  const [schema] = await db.execute(
+    sql`select to_regclass('workforce.finance_refusals') is not null as expanded, to_regclass('workforce.management') is not null as operations,to_regprocedure('helpdesk.used(text,uuid)') is not null as support`,
+  );
+  if (schema?.support) {
+    const [mail] = await db.execute(sql`select helpdesk.used(${actor},${op}) as used`);
+    if (mail?.used) return { error: refuse("conflict", 409) };
+  }
+  if (finance && !schema?.expanded) return { error: refuse() };
+  const [used] = !schema?.expanded
+    ? []
+    : await db.execute(sql`select workforce.finance_recorded(${actor},${op}) as recorded,
+ exists(select from workforce.finance_refusals where actor=${actor} and operation=${op}) as denied`);
+  if (used?.denied || (!finance && used?.recorded)) return { error: refuse("conflict", 409) };
+  return { schema, used };
+}
+function policyLock(input: StaffAction) {
+  const reading =
+    (input.action === "manage" && ["access", "terms", "subscription"].includes(input.task.kind)) ||
+    (input.action === "campaign" && ["list", "review", "report"].includes(input.task.kind));
+  return reading || ["view", "mail-summary", "timeline"].includes(input.action)
+    ? sql`for share`
+    : sql`for update`;
+}
 export async function staff(
   db: DB,
   auth: Auth,
@@ -203,12 +240,7 @@ export async function staff(
   if (!login)
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
-  const reading =
-    input.action === "manage" && ["access", "terms", "subscription"].includes(input.task.kind);
-  const lock =
-    reading || ["view", "mail-summary", "timeline"].includes(input.action)
-      ? sql`for share`
-      : sql`for update`;
+  const lock = policyLock(input);
   const [policy] = await db.execute(sql`select revision from workforce.policy ${lock}`);
   const revision = z.int().parse(policy?.revision);
   const [person] =
@@ -219,6 +251,8 @@ export async function staff(
   if (input.action === "mail-summary") {
     return readMail(db, input, owner, actor, revision, login.session.id);
   }
+  if (input.action === "inbox" && (await campaignUsed(db, actor, input.messageId)))
+    return refuse("conflict", 409);
   if (input.action === "inbox" || input.action === "timeline")
     return staffInquiry(db, input, login.session.id, actor, revision);
   if (input.action === "view") {
@@ -246,6 +280,9 @@ export async function staff(
           accounts,
           queue: pending?.tasks,
           planResource: plans?.resource,
+          campaignResource: services.catalogDesk
+            ? await campaignScope(db, actor, owner)
+            : undefined,
           finance: services.finance
             ? list.map((x) => String(x.id)).filter((id) => services.financialResource?.(id) ?? true)
             : [],
@@ -285,7 +322,8 @@ export async function staff(
     { action: "signin" | "view" | "signout" | "timeline" | "inbox" | "mail-summary" }
   >;
   function operation(action: Mutation) {
-    if (action.action === "finance" || action.action === "manage") return action.decisionId;
+    if (action.action === "finance" || action.action === "manage" || action.action === "campaign")
+      return action.decisionId;
     if (action.action === "resolve") return action.decision;
     return action.operation;
   }
@@ -335,7 +373,9 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
       return reject("evidence");
     }
   };
-  const changeResource = async (request: Exclude<Mutation, Finance | { action: "manage" }>) => {
+  const changeResource = async (
+    request: Exclude<Mutation, Finance | { action: "manage" | "campaign" }>,
+  ) => {
     if (request.action === "resolve") {
       if (!services.ledger) return refuse();
       if (
@@ -360,26 +400,20 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
       return refuse("conflict", 409);
     if (request.action === "catalog")
       return services.catalogDesk ? moderate(db, request, actor, owner, revision) : refuse();
-    return authorize(db, request, actor, owner, revision);
+    return authorize(db, request, actor, owner, revision, !!services.catalogDesk);
   };
   const change = async () => {
     if (input.action === "signin") return refuse("conflict", 409);
     const finance = input.action === "finance";
     const op = operation(input);
-    // The P04 authorization rehearsal also runs before expansion 018.
-    const [schema] = await db.execute(
-      sql`select to_regclass('workforce.finance_refusals') is not null as expanded, to_regclass('workforce.management') is not null as operations,to_regprocedure('helpdesk.used(text,uuid)') is not null as support`,
-    );
-    if (schema?.support) {
-      const [mail] = await db.execute(sql`select helpdesk.used(${actor},${op}) as used`);
-      if (mail?.used) return refuse("conflict", 409);
-    }
-    if (finance && !schema?.expanded) return refuse();
-    const [used] = !schema?.expanded
-      ? []
-      : await db.execute(sql`select workforce.finance_recorded(${actor},${op}) as recorded,
- exists(select from workforce.finance_refusals where actor=${actor} and operation=${op}) as denied`);
-    if (used?.denied || (!finance && used?.recorded)) return refuse("conflict", 409);
+    const checked = await checkJournal(db, actor, op, finance);
+    if ("error" in checked) return checked.error;
+    const { schema, used } = checked;
+    if (input.action === "campaign")
+      return services.catalogDesk
+        ? campaignDesk(db, input, actor, revision, owner, login.session.id)
+        : refuse();
+    if (await campaignUsed(db, actor, op)) return refuse("conflict", 409);
     if (input.action === "manage") {
       if (!schema?.operations) return refuse("conflict", 409);
       return management(db, input, login.session.id);

@@ -165,7 +165,7 @@ async function isolated(paired) {
     }
   }
   function browser(file, ...args) {
-    // Six checkout journeys, staff and four customer journeys share one restored writer.
+    // Checkout, campaign, staff and customer journeys share one restored writer.
     // Allow for hosted Chrome with coverage. Each Playwright action keeps its own deadline.
     const accounts = file === "tools/accounts.mjs";
     const browsers =
@@ -195,7 +195,7 @@ async function isolated(paired) {
         },
         stdio: "inherit",
       },
-      accounts ? 480000 : 30000,
+      accounts ? 14 * 60_000 : 30_000,
     );
   }
   async function testArtifacts() {

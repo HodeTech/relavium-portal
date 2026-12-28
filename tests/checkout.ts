@@ -18,8 +18,10 @@ import {
   type Item,
   prices,
   type Quote,
+  quote as readQuote,
   shortcuts,
 } from "../packages/contracts/src/checkout.ts";
+import { campaign } from "./fixtures/campaigns.ts";
 import { DodoFixture } from "./fixtures/dodo.ts";
 import { dispatch, enable, request, settle, term } from "./fixtures/ledger.ts";
 import { fixturePrices, Rail } from "./fixtures/rail.ts";
@@ -263,6 +265,32 @@ async function paymentPosts(root: postgres.Sql, scope: string, order: string) {
   return posts.length;
 }
 
+function campaignQuote(original: Quote) {
+  const discount = {
+    kind: "discount",
+    plan: "Plus",
+    id: crypto.randomUUID(),
+    revision: 1,
+    cents: 399,
+    days: null,
+  } as const;
+  const promoted = (cents: number) => {
+    const b = { ...discount, cents };
+    return readQuote.parse({ ...original, benefits: [b], ...charge(original.item, 5000, b) });
+  };
+  // A 50% synthetic tax on 1601 and 1599 cents rounds opposite half-cent ties to even.
+  const high = promoted(399),
+    low = promoted(401);
+  assert.deepEqual([high.total, high.rounding, low.total, low.rounding], [2402, 5000, 2398, -5000]);
+  assert(!readQuote.safeParse({ ...high, benefits: undefined }).success);
+  assert(!readQuote.safeParse({ ...high, benefits: [discount, discount] }).success);
+  assert(!readQuote.safeParse({ ...high, cycle: undefined }).success);
+  assert(!readQuote.safeParse({ ...high, item: { ...original.item, months: 12 } }).success);
+  assert(!readQuote.safeParse({ ...high, principal: 2000 }).success);
+  const merchant = new DodoFixture(original.scope, () => original.created).adapter();
+  assert.throws(() => merchant.product(high), /merchant/);
+}
+
 async function checkPlan(
   l: Lab,
   root: postgres.Sql,
@@ -281,6 +309,7 @@ async function checkPlan(
     assert.equal((await usage.inspect(scope)).term?.plan, "Free");
   }
   const q = n === 1 ? await blockedCapture(l, root, item) : await l.pay(item);
+  if (plan === "Plus" && months === 1) campaignQuote(q);
   assert.equal(
     q.total,
     Number([1000, 2000, 5000, 10000, 20000][Math.floor((n - 1) / 2)]) * (months === 1 ? 1 : 10),
@@ -921,7 +950,10 @@ export async function whileBlocked<T>(
   let pending: Promise<T> | undefined;
   await root.begin(async (tx) => {
     await lock(tx);
-    pending = start();
+    // Start lazy PostgreSQL queries before observing locks. Retain the original
+    // rejection for the caller even if it happens during the lock probe.
+    pending = Promise.resolve(start());
+    void pending.catch(() => {});
     const deadline = performance.now() + 1500;
     do {
       const [row] = await tx`select exists (select from pg_locks l where not l.granted
@@ -1083,6 +1115,13 @@ export async function restoredCheckout({ root, connect }: Pick<Setup, "root" | "
 }
 async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   const { scope, usage, rail, clock, service } = l;
+  const first = await campaign(root, "FIRSTONLY", {
+    distribution: "email",
+    audience: { kind: "never" },
+  });
+  const listed = async () => (await l.read()).campaigns?.offers.some((o) => o.id === first);
+  await l.submit({ kind: "optIn", enabled: true });
+  assert.equal(await listed(), true);
   const q = await l.order(item);
   await assert.rejects(l.submit({ kind: "remove", method: q.method }));
   const [row] = await root`select device from identity.connection where principal='plan0' limit 1`;
@@ -1094,6 +1133,9 @@ async function blockedCapture(l: Lab, root: postgres.Sql, item: Item) {
   await usage.record(scope, "hold", r);
   const paid = rail.event(q.id, "paid", clock(), 3);
   assert.equal(await service.poll(scope, q.id), "review");
+  // A verified capture waiting on usage is no longer a never-paid account.
+  assert.equal(await listed(), false);
+  assert.equal(await service.captureCampaign(scope, first), false);
   rail.event(q.id, "declined", clock(), 2);
   assert.equal(await service.poll(scope, q.id), "review");
   rail.event(q.id, "unknown", clock(), 4);

@@ -138,6 +138,7 @@ async function send(path: "account" | "staff", body: Action) {
   const input = command.data;
   if (input.action === "view") return data;
   const schema =
+    input.action === "campaign" ||
     input.action === "finance" ||
     input.action === "inbox" ||
     input.action === "manage" ||
@@ -154,6 +155,11 @@ async function send(path: "account" | "staff", body: Action) {
   const result = schema.safeParse(data);
   if (
     !result.success ||
+    (input.action === "campaign" &&
+      (!("decisionId" in result.data && "actor" in result.data && "resource" in result.data) ||
+        result.data.actor !== input.actor ||
+        result.data.resource !== input.resource ||
+        result.data.decisionId !== input.decisionId)) ||
     (input.action === "mail-summary" &&
       (!("actor" in result.data) || result.data.actor !== input.actor)) ||
     (input.action === "inbox" &&
@@ -185,6 +191,7 @@ function reportsFailure(action: Action | undefined) {
     [
       "checkout",
       "finance",
+      "campaign",
       "manage",
       "timeline",
       "activity",
@@ -208,7 +215,10 @@ function updatesUsage(body: Action | undefined, value: unknown) {
       "checkoutEnabled" in value &&
       value.checkoutEnabled === true
     );
-  return body?.action === "checkout" && !["read", "document", "return"].includes(body.command.kind);
+  return (
+    body?.action === "checkout" &&
+    !["read", "document", "return", "checkGrant"].includes(body.command.kind)
+  );
 }
 function sameMembership(action: Extract<Action, { action: "support" }>, view: object | undefined) {
   return (
@@ -234,6 +244,7 @@ function pendingCheckout(body: Action, reason: string, readError: unknown) {
 export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
   decode: (value: unknown, previous?: T) => T,
+  onSignout?: () => void,
 ) {
   const [lang, setLang] = useState<Language>(() =>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
@@ -346,6 +357,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
             body?.action === "mail-summary" ||
             body?.action === "inbox" ||
             body?.action === "support" ||
+            body?.action === "campaign" ||
             body?.action === "manage")
         )
           return;
@@ -431,6 +443,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         sync();
         return;
       }
+      if (event.data === "clear") onSignout?.();
       clear();
       if (event.data === "reset") update();
       else timer = window.setTimeout(update, 18000);
@@ -442,7 +455,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       window.removeEventListener("pagehide", clear);
       window.removeEventListener("pageshow", restore);
     };
-  }, [refresh, path]);
+  }, [refresh, path, onSignout]);
   useEffect(() => {
     if (!user) return;
     const resume = () => {
@@ -462,6 +475,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     };
   }, [refresh, user, busy]);
   function signout() {
+    onSignout?.();
     last.current = undefined;
     setRecovering(false);
     setUser(undefined);
@@ -503,6 +517,7 @@ export function Frame({
   lang,
   checking,
   staff = false,
+  retryView,
   user,
   busy,
   error,
@@ -514,6 +529,7 @@ export function Frame({
   lang: Language;
   checking: boolean;
   staff?: boolean;
+  retryView?: (() => void) | undefined;
   user: unknown;
   busy: boolean;
   error: string;
@@ -569,7 +585,7 @@ export function Frame({
           </p>
         )}
         {error && !busy && user === undefined && (
-          <button data-retry type="button" onClick={() => location.reload()}>
+          <button data-retry type="button" onClick={retryView ?? (() => location.reload())}>
             {localize(tr, "Check status", "Durumu kontrol et")}
           </button>
         )}

@@ -1,6 +1,6 @@
 # Authorization and device state
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline** · [Private P09 extension · 2026-12-28](../roadmap/p09-evidence.md)
 
 ## Scope check
 
@@ -18,7 +18,7 @@ Resolve principal, authenticated session, tenant, billing owner, action, target,
 | Enterprise funding authority | Initiate and inspect a [prepayment](money-and-entitlements.md#enterprise-prepayment) for the explicitly authorized organization | Require the billing grant separately from administration and support. Only verified settlement credits funds. No self-approval of postpayment. |
 | Assisted technical contact | Technical support for that organization | No administrative permissions by designation |
 | Platform owner | Assign staff actions and approve eligible refunds | Financial policy and audit still apply. |
-| Staff | Only explicit actions in authorized scope | Grant payment read, refund, correction, goodwill, plan edit, publication, suspension, campaign expense, report and support actions independently. |
+| Staff | Only explicit actions in authorized scope | Grant payment read, refund, correction, goodwill, plan edit, publication, suspension, campaign edit, campaign publication, campaign expense, report and support actions independently. |
 | Internal service | Its named purpose and scoped event | Worker permission cannot extend the original grant to a new customer action. |
 
 ## Device and account transitions
@@ -72,6 +72,12 @@ The [private finance desk](commerce.md#claims-and-decisions) uses a separate act
 The [isolated operations decision](../decisions/0021-isolated-operations.md) applies to matched private builds. Resolve the active account, membership revision and session again for history, ticket messages and notice summaries. Staff use the current actor, policy and resource grants. An investigation, assignment or public reply grants no payment action. A support link reopens the customer's scoped checkout preview. Recheck eligibility there even when the link was valid at issue. Keep public service status independent from ticket status.
 
 [Support routing](../../packages/database/migrations/023-support-mail.sql) uses a test-only adapter invoked directly by isolated fixtures. There is no inbound runtime worker. A refund reference requires current payment read access, even on an already linked ticket. Refresh delegated support authority while the inbox is open and discard private projections on loss of access. Recheck the sender and destination binding and active membership for each capture. After restore retire previous proofs and reconcile pending deliveries. [Delivery summaries](../../packages/database/migrations/025-mail-summary.sql) count at most the latest 100 intents per family on demand. Active browser members see only their own device and billing counts. A current staff owner can read family totals including identity. Neither reader receives recipient, message identifier, secret or body. See [HodeConnect](hodeconnect.md) for worker custody.
+
+### Private campaign authority
+
+Use the existing global catalog resource for [campaign administration](../../apps/api/src/access/campaign-desk.ts). The private catalog desk must be enabled. Campaign privileges apply only to that resource. Check the live staff identity, resource, policy revision and reason. `campaign.edit` drafts terms. `campaign.publish` can publish a reviewed draft or close it. Editing a live campaign requires both. `campaign.expense` records a manual expense with a distinct reference. `report` reads aggregate results. The API and desk expose no audience lists or codes to an expense or report grant alone. The trusted staff service reads terms and audit data as `p_staff`. Never issue that database login to a desk operator. The report function requires that service role, read committed isolation and a live session bound to the authorized actor. None of these grants authorizes a refund, payment, customer message or product price change.
+
+If the result is unknown, retain the submitted decision in memory for the same operator across temporary view failures and session expiry. Hide it until that operator signs in again. A session lost on the first submission, during a lock wait or before committing the journal returns 401 without consuming the decision. Checking an unknown write can apply it if no decision exists. Explain this before retrying, especially for a live offer. A recorded denial is final for that decision. Give list, review and report reads fresh IDs. Reusing a recorded read ID returns a conflict because the underlying data or authority can change. A denied read cannot confirm a write. Require the applicable grant again before replaying it. Clear drafts on permission changes. End recovery on sign-out or a different operator. After losing the browser session, reconcile the original [decision and records](data-ownership.md#campaign-recovery) before authorizing another action.
 
 ### Integration prerequisites
 

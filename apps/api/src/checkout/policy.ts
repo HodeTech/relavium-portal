@@ -1,3 +1,4 @@
+import { benefit } from "@portal/contracts/campaigns";
 import {
   basis,
   billing,
@@ -65,6 +66,7 @@ export const settings = z.strictObject({
       tax: quote.shape.taxBps.nullable(),
       epoch: z.int().nonnegative(),
       value: z.int().positive(),
+      discount: benefit.optional(),
       eligible: z.boolean(),
       reminders: z.array(z.string()),
     })
@@ -95,7 +97,10 @@ export function initial(now: number): Settings {
     mandate: null,
   };
 }
-export const schedule = z.strictObject({ rates: billing.shape.rates, taxBps: quote.shape.taxBps });
+export const schedule = z.strictObject({
+  rates: billing.shape.rates,
+  taxBps: quote.shape.taxBps,
+});
 export type Schedule = z.infer<typeof schedule>;
 
 export { charge };
