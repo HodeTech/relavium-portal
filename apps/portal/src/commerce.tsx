@@ -870,7 +870,8 @@ function Checkout({
           if (reviewCheck.current) return; // Temporary outage. Keep the review disabled.
           setData((prior) => (prior ? { ...prior, checkedOffers: undefined } : prior));
         }
-        setDismissed(true);
+        if (command.kind !== "creditStatus" || !(data?.document || data?.request))
+          setDismissed(true);
         setLoaded(true);
         if (command.kind !== "read" && command.kind !== "creditStatus") setInvalidated(true);
         return;

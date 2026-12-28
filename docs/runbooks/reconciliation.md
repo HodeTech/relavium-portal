@@ -55,7 +55,7 @@ Use only the [isolated campaign profile](../reference/data-ownership.md#campaign
 
 After preserving the comparison, enable only the payer-bound [checkout service](../../apps/api/src/checkout/service.ts) for recovery. Call `reconcilePending(scope)` for each held payer. Keep ordinary timers and dispatch paused.
 
-- An unsent order can expire only under the payer lock with `state='pending'`, `claimed=false`, `disputed=false` and `quote.expires` at or before the service clock. Verify cancellation and release of each reservation together. Never update a hold directly.
+- An unsent order can expire only under the payer lock with `state='pending'`, `claimed=false`, `disputed=false`, no outstanding `checkout.contested(scope,id)` signal and `quote.expires` at or before the service clock. Verify cancellation and release of each reservation together. Never update a hold directly.
 - For a claimed order use lookup by the original scope and order. Preserve every hold through missing or unknown results and unposted captures. For inactive members, a verified decline or cancellation may release holds. A paid capture stays deferred until membership is active and posting is safe. Escalate disputes and contradictory results. Never retry the charge, remove a benefit or borrow another slot.
 - For a lost standalone response use `creditStatus` with the original operation under the same payer. It can record a refusal. Never issue a replacement while the outcome is unknown.
 

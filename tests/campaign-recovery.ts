@@ -30,8 +30,8 @@ async function redeem(l: Lab, code: string) {
   assert(expected);
   return l.submit({ kind: "redeem", code, expected });
 }
-async function missingClaim(root: postgres.Sql, l: Lab) {
-  const order = await review(l, "SWEEP");
+async function missingClaim(root: postgres.Sql, l: Lab, code = "SWEEP") {
+  const order = await review(l, code);
   await root`create function campaigns.stop_claim() returns trigger language plpgsql as $$begin raise exception 'stop claim'; end$$`;
   await root`create trigger stop_claim before update of claimed on checkout.orders for each row execute function campaigns.stop_claim()`;
   try {
@@ -47,7 +47,8 @@ async function sweep(setup: Setup) {
   const { root } = setup;
   const a = await fixture(setup, "losthold"),
     b = await fixture(setup, "nextbuyer"),
-    c = await fixture(setup, "inactivepaid");
+    c = await fixture(setup, "inactivepaid"),
+    d = await fixture(setup, "contestedhold");
   const id = await campaign(root, "SWEEP", { benefit: discount, count: 1, budget: 400 });
   const run = async (l: Lab) => {
     const controller = new AbortController();
@@ -127,8 +128,26 @@ async function sweep(setup: Setup) {
     assert.deepEqual(await campaignHolders(root), []);
     assert.equal((await c.usage.inspect(c.scope)).term?.plan, "Plus");
     assert.equal(c.rail.sent.size, 1);
+    await campaign(root, "SIGNAL", { benefit: discount, count: 1, budget: 400 });
+    const contested = await missingClaim(root, d, "SIGNAL");
+    const [pending] =
+      await root`select payment from checkout.orders where scope=${d.scope} and id=${contested.id}`;
+    assert(pending);
+    const signal = {
+      order: contested.id,
+      payment: pending.payment,
+      kind: "provider",
+      amount: 100,
+      currency: "USD",
+      reference: uuid(),
+    };
+    assert.equal(await d.service.external(d.scope, signal), "review");
+    d.advance(contested.expires - d.clock());
+    await run(d);
+    assert.deepEqual(await campaignHolders(root), [d.scope]);
+    assert.equal(d.rail.sent.size, 0);
   } finally {
-    await Promise.all([a.close(), b.close(), c.close()]);
+    await Promise.all([a.close(), b.close(), c.close(), d.close()]);
   }
 }
 
@@ -154,12 +173,17 @@ async function fences(setup: Setup) {
       await assert.rejects(routed.submit({ kind: "optIn", enabled: true }), /ineligible/);
       assert.equal(await routed.service.captureCampaign(routed.scope, id), false);
       assert.equal(routed.merchant.creates, 0);
+      await root`insert into campaigns.consent values(${routed.scope},1,false,${l.clock()})`;
+      assert.equal(
+        (await routed.account`select from campaigns.consent where scope=${routed.scope}`).length,
+        1,
+      );
       assert.equal(
         (await l.account`select from campaigns.consent where scope=${routed.scope}`).length,
         0,
       );
       await assert.rejects(
-        l.account`insert into campaigns.consent values(${routed.scope},1,true,${l.clock()})`,
+        l.account`insert into campaigns.consent values(${routed.scope},2,true,${l.clock()})`,
         { code: "42501" },
       );
       await assert.rejects(
@@ -167,7 +191,7 @@ async function fences(setup: Setup) {
         { code: "42501" },
       );
       await assert.rejects(
-        l.account`select campaigns.reserve(${routed.scope},${uuid()},${l.clock()},'Free','[]',true,0)`,
+        l.account`select campaigns.reserve(${routed.scope},${uuid()},${l.clock()},'Free',${JSON.stringify([expected])}::text::jsonb,true,0)`,
         { code: "42501" },
       );
     } finally {

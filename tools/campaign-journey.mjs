@@ -319,21 +319,25 @@ export async function campaignJourney(
       await retry.waitFor();
       await page.locator(`#receipt-${receipt}`).waitFor();
       await page.evaluate((order) => history.replaceState(null, "", `#receipt=${order}`), receipt);
+      await Promise.all([failedCheck(), reload(page)]);
+      // A failed background status read must leave the authorized invoice open.
+      await dialog.getByRole("button", { name: "Kapat", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
       offline = false;
+      await page.evaluate((order) => history.replaceState(null, "", `#receipt=${order}`), receipt);
       await reload(page);
-      await dialog.waitFor();
       await page.waitForFunction(
         (owner) => sessionStorage.getItem(`portal.credit.${owner}`) === null,
         scope,
       );
-      await page.keyboard.press("Escape");
+      await dialog.getByRole("button", { name: "Kapat", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
     }
     await page
       .getByText(text("Usage credit added.", "Kullanım kredisi eklendi."), { exact: true })
       .waitFor();
     assert.equal(attempts.length, 1);
-    assert(checks.length >= (tr ? 3 : 1));
+    assert(checks.length >= (tr ? 4 : 1));
     assert(checks.every((operation) => operation === attempts[0].operation));
     assert.equal(await retry.count(), 0);
     assert.equal(

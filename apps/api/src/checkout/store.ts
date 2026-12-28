@@ -242,7 +242,8 @@ export function transactions(
       // Expiry is safe only before the durable dispatch claim. A later
       // claimant sees the cancellation under this same membership lock.
       const [unclaimed] = await db.execute(sql`select * from checkout.orders where scope=${scope}
-        and state='pending' and not claimed and not disputed and (quote->>'expires')::bigint<=${now}`);
+        and state='pending' and not claimed and not disputed and (quote->>'expires')::bigint<=${now}
+        and not checkout.contested(scope,id)`);
       if (unclaimed) await cancelUnsent(ctx, order.parse(unclaimed));
       return work(ctx);
     });
