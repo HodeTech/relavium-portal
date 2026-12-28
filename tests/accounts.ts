@@ -276,6 +276,20 @@ async function permissions() {
   const tables =
     await root`select schemaname as schema,tablename as name from pg_tables where schemaname in ('pilot','identity','workforce','metering','checkout','mail','helpdesk','campaigns')`;
   assert.ok(tables.some((t) => t.schema === "checkout" && t.name === "delivery_conflicts"));
+  // Check the three exceptions to the cross-schema denial below, including inherited grants.
+  const appendOnly = await root`select c.relname as name from pg_class c
+    join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname='campaigns' and c.relkind='r' and c.relname in ('revision','expense','decision')
+      and has_table_privilege('p_staff',c.oid,'SELECT')
+      and has_table_privilege('p_staff',c.oid,'INSERT')
+      and not has_table_privilege('p_staff',c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      and not has_any_column_privilege('p_staff',c.oid,
+        'UPDATE,REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+    order by c.relname`;
+  assert.deepEqual(
+    appendOnly.map((table) => table.name),
+    ["decision", "expense", "revision"],
+  );
   for (const [role, schema, fn] of [
     ["p_identity", "identity", null],
     ["p_staff", "workforce", null],
