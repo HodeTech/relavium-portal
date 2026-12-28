@@ -64,6 +64,16 @@ async function sweep(setup: Setup) {
     }
   };
   try {
+    const consent = await b.submit({ kind: "optIn", enabled: true });
+    assert.equal(
+      (await b.account`select from campaigns.consent where scope=${b.scope} and enabled`).length,
+      1,
+    );
+    assert.equal((await a.account`select from campaigns.consent where scope=${b.scope}`).length, 0);
+    await assert.rejects(
+      a.account`insert into campaigns.consent values(${b.scope},${consent.revision - 1},false,${a.clock()})`,
+      { code: "42501" },
+    );
     const q = await review(a, "SWEEP");
     await assert.rejects(
       whileBlocked(
@@ -173,19 +183,6 @@ async function fences(setup: Setup) {
       await assert.rejects(routed.submit({ kind: "optIn", enabled: true }), /ineligible/);
       assert.equal(await routed.service.captureCampaign(routed.scope, id), false);
       assert.equal(routed.merchant.creates, 0);
-      await root`insert into campaigns.consent values(${routed.scope},1,false,${l.clock()})`;
-      assert.equal(
-        (await routed.account`select from campaigns.consent where scope=${routed.scope}`).length,
-        1,
-      );
-      assert.equal(
-        (await l.account`select from campaigns.consent where scope=${routed.scope}`).length,
-        0,
-      );
-      await assert.rejects(
-        l.account`insert into campaigns.consent values(${routed.scope},2,true,${l.clock()})`,
-        { code: "42501" },
-      );
       await assert.rejects(
         l.account`select campaigns.capture_offer(${routed.scope},${id},${l.clock()},'Free')`,
         { code: "42501" },
