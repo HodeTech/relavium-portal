@@ -439,7 +439,7 @@ function BillingMessages({
             "Alıcı bilgileri ödeme hizmetiyle eşleşmiyor. Doğrulanmış fatura profilini geri yükleyin.",
           )}
           {plans && (
-            <button type="button" onClick={() => navigate("billing")}>
+            <button type="button" disabled={busy} onClick={() => navigate("billing")}>
               {localize(tr, "Check profile", "Profili kontrol et")}
             </button>
           )}
@@ -543,7 +543,7 @@ function PlanOptions({
         <b>
           {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
         </b>
-        <button type="button" onClick={() => navigate("billing")}>
+        <button type="button" disabled={props.busy} onClick={() => navigate("billing")}>
           {localize(tr, "Manage billing", "Ödemeleri yönet")}
         </button>
       </div>
@@ -990,7 +990,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
                 "Önce fatura profilinizi kaydedin ve bir deneme ödeme yöntemi ekleyin.",
               )}{" "}
           {plans && (
-            <button type="button" onClick={() => navigate("billing")}>
+            <button type="button" disabled={busy} onClick={() => navigate("billing")}>
               {localize(tr, "Set up billing", "Faturalandırmaya git")}
             </button>
           )}
@@ -1020,7 +1020,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
                   : money(user.usage.balances.purchased, tr)}
               </h2>
             </div>
-            <button type="button" onClick={() => navigate("plans")}>
+            <button type="button" disabled={busy} onClick={() => navigate("plans")}>
               {localize(tr, "Explore plans", "Planları incele")}
             </button>
           </div>

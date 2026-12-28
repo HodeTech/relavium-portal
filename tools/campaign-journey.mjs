@@ -164,20 +164,20 @@ export async function campaignJourney(
   page.on("request", capture);
   try {
     delivery.dropCredit = true;
-    const failedCheck =
-      tr &&
+    const failedCheck = () =>
       page.waitForResponse(
         (r) =>
           r.status() === 503 &&
           r.url().endsWith("/private/v1/account") &&
           r.request().postDataJSON()?.command?.kind === "creditStatus",
       );
+    const firstCheck = tr && failedCheck();
     await dialog
       .getByRole("button", { name: text("Redeem credit", "Krediyi kullan") })
       .press("Enter");
     const retry = button(text("Check credit status", "Kredi durumunu kontrol et"));
     if (tr) {
-      await failedCheck;
+      await firstCheck;
       await retry.waitFor();
       assert.equal(checks[0], attempts[0].operation);
       assert.equal(
@@ -187,7 +187,8 @@ export async function campaignJourney(
         ),
         attempts[0].operation,
       );
-      await button("Ödemeleri yönet").click();
+      // The remounted billing page must check the same operation before reload.
+      await Promise.all([failedCheck(), button("Ödemeleri yönet").tap()]);
       await page.getByRole("heading", { name: "Faturalandırma", exact: true }).waitFor();
       await retry.waitFor();
       await page.evaluate(() => history.replaceState(null, "", "#subscription"));
