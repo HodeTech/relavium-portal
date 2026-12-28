@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { campaign } from "../tests/fixtures/campaigns.ts";
+import { campaign, discount } from "../tests/fixtures/campaigns.ts";
 
 function offerFailure(page, tr) {
   return page
@@ -15,6 +15,10 @@ export async function offersBeforeBilling(page, tr, root, scope, delivery) {
   const id = await campaign(root, code, { audience });
   const annual = `YEAR${suffix}`;
   await campaign(root, annual, { audience });
+  const hidden = `SAVE${suffix}`;
+  await campaign(root, hidden, { audience, distribution: "unlisted", benefit: discount });
+  const repeat = `GIFT2${suffix}`;
+  if (tr) await campaign(root, repeat, { audience, perAccount: null });
   await button(tr ? "Planları incele" : "Explore plans").click();
   await page
     .getByText(
@@ -22,6 +26,11 @@ export async function offersBeforeBilling(page, tr, root, scope, delivery) {
     )
     .waitFor();
   await button(code).click();
+  const description = await button(code).evaluate(
+    (el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent,
+  );
+  assert.match(description, /5[.,]00/);
+  assert.match(description, tr ? /Son kullanım/ : /Redeem by/);
   await button(tr ? "Plan almadan krediyi incele" : "Review credit without a plan").click();
   const dialog = page.getByRole("dialog");
   await dialog.waitFor();
@@ -41,10 +50,16 @@ export async function offersBeforeBilling(page, tr, root, scope, delivery) {
   await page.evaluate(() => {
     location.hash = "#billing";
   });
-  return { code, id, annual, root };
+  return { code, id, annual, root, hidden, repeat };
 }
 
-export async function campaignJourney(page, tr, delivery, { code, id, root }) {
+export async function campaignJourney(
+  page,
+  tr,
+  delivery,
+  { code, id, root, hidden, repeat, annual },
+  reload,
+) {
   const text = (en, local) => (tr ? local : en);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const title = text("Offers", "Kampanyalar");
@@ -55,6 +70,7 @@ export async function campaignJourney(page, tr, delivery, { code, id, root }) {
   await button(text("Stop promotional emails", "Kampanya e-postalarını kapat")).tap();
   await allow.waitFor();
   const first = section.getByLabel(text("Offer code", "Kampanya kodu"), { exact: true });
+  const second = section.locator("input").nth(1);
   const review = button(text("Review Plus", "Plus planını incele"));
   const dialog = page.getByRole("dialog");
   // The last benefit disappears between review and confirmation.
@@ -66,9 +82,35 @@ export async function campaignJourney(page, tr, delivery, { code, id, root }) {
   await dialog.locator("button.primary").click();
   await offerFailure(page, tr).waitFor();
   await button(text("Clear codes", "Kodları temizle")).click();
+  await offerFailure(page, tr).waitFor({ state: "hidden" });
   await first.fill("bad");
   assert(await review.isDisabled());
+  assert.equal(await first.getAttribute("aria-invalid"), "false");
+  assert.equal(await section.getByRole("alert").count(), 0);
+  await first.press("Tab");
+  assert.equal(await first.getAttribute("aria-invalid"), "true");
+  assert.equal(await second.getAttribute("aria-invalid"), "false");
+  assert.equal(await button(hidden).count(), 0);
+  await first.fill(hidden);
+  await button(text("Check offer code", "Kampanya kodunu kontrol et")).click();
+  await section.getByText(text(/Select the monthly plan/, /aylık planı seçin/)).waitFor();
+  assert(await review.isEnabled());
   await first.fill("plus4");
+  await second.fill("PLUS4");
+  await section
+    .getByRole("alert")
+    .filter({ hasText: text(/only once/, /yalnızca bir kez/) })
+    .waitFor();
+  assert(await review.isDisabled());
+  await second.fill("CREDIT5");
+  await first.fill(annual);
+  await section
+    .getByRole("alert")
+    .filter({ hasText: text(/cannot be combined/, /birlikte kullanılamıyor/) })
+    .waitFor();
+  assert(await review.isDisabled());
+  await first.fill("plus4");
+  await second.fill("");
   await section.getByRole("button", { name: "CREDIT5" }).tap();
   await review.press("Enter");
   await dialog
@@ -81,6 +123,7 @@ export async function campaignJourney(page, tr, delivery, { code, id, root }) {
     .waitFor();
   assert.match(await dialog.locator("button.primary").innerText(), /16[.,]00/);
   assert.match(await dialog.innerText(), /20[.,]00/);
+  assert.match(await dialog.innerText(), /TRY/);
   assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.textContent?.includes("Plus"));
@@ -97,37 +140,84 @@ export async function campaignJourney(page, tr, delivery, { code, id, root }) {
   assert(await pro.isDisabled());
   await button(text("Monthly", "Aylık")).click();
   await first.fill("");
+  if (tr) await second.fill(repeat.replace("I", "İ"));
   await button(text("Review credit without a plan", "Plan almadan krediyi incele")).click();
   await dialog.getByText(text(/No charge\. Validity/, /Ücret alınmaz\. Süre/)).waitFor();
   assert.match(await dialog.innerText(), /5[.,]00/);
-  // A committed grant with a lost reply keeps its original operation across navigation.
+  // Recover a lost reply automatically. Also interrupt the status check, then
+  // reload with a multi-use code to prove no replacement operation is sent.
   const attempts = [];
+  const checks = [];
   const capture = (request) => {
     if (!request.url().endsWith("/private/v1/account")) return;
     const input = request.postDataJSON();
     if (input.command?.kind === "redeem") attempts.push(input);
+    if (input.command?.kind === "creditStatus") checks.push(input.command.operation);
   };
+  const path = "**/private/v1/account";
+  let offline = tr;
+  const intercept = (route) =>
+    offline && route.request().postDataJSON()?.command?.kind === "creditStatus"
+      ? route.fulfill({ status: 503, json: { error: "unavailable" } })
+      : route.fallback();
+  if (tr) await page.route(path, intercept);
   page.on("request", capture);
   try {
     delivery.dropCredit = true;
+    const failedCheck =
+      tr &&
+      page.waitForResponse(
+        (r) =>
+          r.status() === 503 &&
+          r.url().endsWith("/private/v1/account") &&
+          r.request().postDataJSON()?.command?.kind === "creditStatus",
+      );
     await dialog
       .getByRole("button", { name: text("Redeem credit", "Krediyi kullan") })
       .press("Enter");
-    const retry = button(text("Retry credit request", "Kredi işlemini tekrar dene"));
-    await retry.waitFor();
-    await button(text("Manage billing", "Ödemeleri yönet")).click();
-    await button(text("Explore plans", "Planları incele")).click();
-    await retry.click();
+    const retry = button(text("Check credit status", "Kredi durumunu kontrol et"));
+    if (tr) {
+      await failedCheck;
+      await retry.waitFor();
+      assert.equal(checks[0], attempts[0].operation);
+      assert.equal(
+        await page.evaluate(
+          (scope) => sessionStorage.getItem(`portal.credit.${scope}`),
+          attempts[0].scope,
+        ),
+        attempts[0].operation,
+      );
+      await button("Ödemeleri yönet").click();
+      await page.getByRole("heading", { name: "Faturalandırma", exact: true }).waitFor();
+      await retry.waitFor();
+      await page.evaluate(() => history.replaceState(null, "", "#subscription"));
+      offline = false;
+      await reload(page);
+    }
     await page
       .getByText(text("Promotional credit added.", "Kampanya kredisi eklendi."), { exact: true })
       .waitFor();
-    assert.equal(attempts.length, 2);
-    assert.deepEqual(attempts[0], attempts[1]);
+    assert.equal(attempts.length, 1);
+    assert(checks.length >= (tr ? 3 : 1));
+    assert(checks.every((operation) => operation === attempts[0].operation));
+    assert.equal(await retry.count(), 0);
+    assert.equal(
+      await page.evaluate(
+        (scope) => sessionStorage.getItem(`portal.credit.${scope}`),
+        attempts[0].scope,
+      ),
+      null,
+    );
+    const rows =
+      await root`select id from campaigns.redemption where campaign=${attempts[0].command.expected.id} and scope=${attempts[0].scope} and state='paid'`;
+    assert.equal(rows.length, 1);
     await section
       .getByText(text(/Latest promotional credit/, /Son eklenen kampanya kredisi/))
       .waitFor();
-    assert.equal(await button("CREDIT5").count(), 0);
+    assert.equal(await button(tr ? repeat : "CREDIT5").count(), tr ? 1 : 0);
+    assert.equal(await offerFailure(page, tr).count(), 0);
   } finally {
+    if (tr) await page.unroute(path, intercept);
     delivery.dropCredit = false;
     page.off("request", capture);
   }

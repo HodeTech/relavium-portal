@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireThat, time } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
-import { issue } from "./campaigns.ts";
+import { issue, journalUSD } from "./campaigns.ts";
 import { above } from "./policy.ts";
 import { type Context, closeOrder, type Order, save } from "./store.ts";
 import { activated, canPost } from "./subscriptions.ts";
@@ -68,7 +68,7 @@ async function post(ctx: Context, r: Order, captured: number) {
           origin: `payment-${r.payment}`,
           purpose: "prepaid",
           currency: "USD",
-          amountUSD: `${Math.floor(principal / 100)}.${String(principal % 100).padStart(2, "0")}0000`,
+          amountUSD: journalUSD(principal),
           source: item.kind,
           issued: captured,
         };

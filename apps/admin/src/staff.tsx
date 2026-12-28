@@ -12,7 +12,7 @@ import type { InboxAction } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
 import { MailSummary } from "@portal/ui/mail";
 import { Frame, useWorkspace } from "@portal/ui/private";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CampaignDesk } from "./campaign-desk.tsx";
 import { Catalog } from "./catalog.tsx";
 import { FinancialDesk } from "./finance.tsx";
@@ -625,16 +625,15 @@ function Console({
   );
 }
 export function Admin() {
-  const state = useWorkspace("staff", decode);
+  // A missing view or expired session does not settle a submitted decision.
+  const [pendingCampaign, setCampaign] = useState<CampaignAction>();
+  const forget = useCallback(() => setCampaign(undefined), []);
+  const state = useWorkspace("staff", decode, forget);
   const { user, lang, busy, setLang, refresh, signout, setDone } = state;
   const tr = lang === "tr";
-  // A failed visibility refresh temporarily unmounts the staff workspace.
-  // Keep the original decision only while recovering the same operator.
-  const [pendingCampaign, setCampaign] = useState<CampaignAction>();
-  const retain = state.recovering && user === undefined && !!pendingCampaign;
   useEffect(() => {
-    if (!retain && pendingCampaign && pendingCampaign.actor !== user?.actor) setCampaign(undefined);
-  }, [retain, pendingCampaign, user?.actor]);
+    if (user && pendingCampaign && pendingCampaign.actor !== user.actor) forget();
+  }, [user, pendingCampaign, forget]);
   // Revocation can come from a different operator on a different device.
   // Revalidate quietly while a delegated support grant is in use.
   const delegated = user && !user.owner && (!!user.queue?.length || !!user.campaignResource);
@@ -649,12 +648,12 @@ export function Admin() {
     <Frame
       {...state}
       staff
-      retryView={retain ? () => void refresh() : undefined}
+      retryView={pendingCampaign ? () => void refresh() : undefined}
       toggle={() => {
         setDone("");
         setLang(tr ? "en" : "tr");
       }}
-      signout={user ? signout : undefined}
+      signout={user || pendingCampaign ? signout : undefined}
     >
       {user === null && (
         <section className="login">

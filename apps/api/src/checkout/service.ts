@@ -9,7 +9,7 @@ import { sql } from "drizzle-orm";
 import type postgres from "postgres";
 import { z } from "zod";
 import { current, Denied, requireThat } from "../ledger/model.ts";
-import { captureCampaign, hold, optIn, redeem, select } from "./campaigns.ts";
+import { captureCampaign, checkCode, hold, optIn, redeem, select } from "./campaigns.ts";
 import { exception, release, staffFinance } from "./finance.ts";
 import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
 import {
@@ -101,7 +101,14 @@ async function preparePurchase(
   if (q.benefits) {
     requireThat(!ctx.merchant, "ineligible");
     // A recorded refusal must not commit a partial hold.
-    ctx.now = await ctx.db.transaction((db) => hold({ ...ctx, db }, q));
+    await ctx.db.transaction(async (db) => {
+      const locked = { ...ctx, db };
+      try {
+        await hold(locked, q);
+      } finally {
+        ctx.now = locked.now;
+      }
+    });
   }
   return q;
 }
@@ -123,6 +130,22 @@ async function replay(ctx: Context, c: CheckoutAction) {
   );
   if (refused) return new Denied(refused.same ? String(refused.reason) : "operation");
 }
+// The payer lock orders a status check against the original request. If the check
+// wins, fence the late request with a refusal before reporting a terminal result.
+async function creditStatus(ctx: Context, operation: string) {
+  const { db, scope, member, s } = ctx;
+  requireThat(!ctx.merchant, "ineligible");
+  const [saved] = await db.execute(sql`select intent->>'kind' as kind from checkout.settings
+    where scope=${scope} and operation=${operation}`);
+  if (!saved)
+    await db.execute(sql`insert into checkout.refusals(scope,operation,intent,refused,reason,actor,prior_revision)
+    values(${scope},${operation},'{"kind":"creditStatus"}'::jsonb,${ctx.now},'operation',${member.principal},${s.revision})
+    on conflict do nothing`);
+  return view(ctx, {
+    creditStatus: { operation, state: saved?.kind === "redeem" ? "added" : "refused" },
+  });
+}
+
 async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string | Denied> {
   const op = c.command;
   if (op.kind === "return") {
@@ -133,13 +156,7 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   }
   if (op.kind === "status") return view(ctx);
   if (op.kind === "read") return view(ctx, {}, op.before);
-  if (op.kind === "checkGrant") {
-    checkUpdate(ctx, c);
-    requireThat(!ctx.merchant, "ineligible");
-    const [grantPreview] = await select(ctx, [op.code]);
-    requireThat(grantPreview?.kind === "grant", "ineligible");
-    return view(ctx, { grantPreview });
-  }
+  if (op.kind === "creditStatus") return creditStatus(ctx, op.operation);
   if (op.kind === "document") {
     const r = await find(ctx, op.order);
     requireThat(r.state === "paid" && r.captured && !r.disputed, "document");
@@ -189,9 +206,21 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
   const op = c.command;
   const prior = await replay(ctx, c);
   if (prior) return prior;
+  // Bound failed code lookups per payer. Replays above, status and ordinary
+  // checkout remain available. Throttled requests create no additional rows.
+  if (op.kind === "checkGrant" || op.kind === "redeem" || (op.kind === "preview" && op.codes)) {
+    const [limited] = await db.execute(sql`select 1 from checkout.refusals where scope=${scope}
+      and refused>${now - 60_000} and reason='ineligible' and intent->>'kind' in ('checkGrant','redeem','preview')
+      offset 29 limit 1`);
+    requireThat(!limited, "ineligible");
+  }
   let grant: (() => Promise<void>) | undefined;
   try {
     checkUpdate(ctx, c);
+    if (op.kind === "checkGrant") {
+      requireThat(!ctx.merchant, "ineligible");
+      return view(ctx, { grantPreview: await checkCode(ctx, op.code) });
+    }
     if (op.kind === "file" || op.kind === "withdraw") {
       const { inFlight, dispute } = await exposure(ctx);
       await file(ctx, op, await find(ctx, op.order), !!inFlight || dispute);
@@ -222,7 +251,7 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
   } catch (error) {
     if (!(error instanceof Denied)) throw error;
     await db.execute(
-      sql`insert into checkout.refusals(scope,operation,intent,refused,reason,actor,prior_revision) values(${scope},${c.operation},${auditIntent(c)}::jsonb,${now},${error.message},${member.principal},${s.revision})`,
+      sql`insert into checkout.refusals(scope,operation,intent,refused,reason,actor,prior_revision) values(${scope},${c.operation},${auditIntent(c)}::jsonb,${ctx.now},${error.message},${member.principal},${s.revision})`,
     );
     return error;
   }
@@ -339,7 +368,13 @@ export function checkout(
   }
   return {
     captureCampaign: (scope: string, id: string) =>
-      locked(scope, "term", null, (ctx) => captureCampaign(ctx, id)),
+      locked(
+        scope,
+        "term",
+        null,
+        (ctx) => (ctx.member.active ? captureCampaign(ctx, id) : Promise.resolve(false)),
+        "capture",
+      ),
     comparePeriod: (scope: string, value: unknown) =>
       locked(scope, "term", null, (ctx) => compare(ctx, value), m ? "compare" : "inbox"),
     finance: m ? undefined : staffFinance(locked, clock),
@@ -375,6 +410,15 @@ export function checkout(
         await poll(c.scope, result.inFlight.order);
         return locked(c.scope, "term", sid, (ctx) => view(ctx));
       }
+      if (
+        pool === "purchase" &&
+        !m &&
+        typeof result !== "string" &&
+        (op.kind === "file" || op.kind === "withdraw")
+      )
+        return locked(c.scope, "term", sid, async (ctx) =>
+          view(ctx, { receipt: result.receipt, request: offer(ctx, await find(ctx, op.order)) }),
+        );
       if (typeof result !== "string") return result;
       await send(c.scope, result, sid);
       return locked(c.scope, "term", sid, (ctx) => view(ctx, { receipt: c.expected + 1 }));

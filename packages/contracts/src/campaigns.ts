@@ -12,7 +12,12 @@ export const lastCampaignInstant = Date.UTC(10000, 0, 1) - 1;
 const instant = z.int().positive().max(lastCampaignInstant);
 const paid = planName.exclude(["Free"]);
 const code = z.string().regex(/^[A-Z0-9]{4,20}$/);
-export const promotionCode = z.string().trim().toUpperCase().pipe(code);
+export const promotionCode = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .transform((s) => s.replaceAll("İ", "I"))
+  .pipe(code);
 const unique = (values: string[]) => values.length === new Set(values).size;
 const audience = z.discriminatedUnion("kind", [
   o({ kind: tag("all") }),

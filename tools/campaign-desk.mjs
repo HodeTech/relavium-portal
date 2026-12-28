@@ -1,10 +1,83 @@
 import assert from "node:assert/strict";
 
-export async function verifyCampaignDesk({ page, button, delivery, fits }) {
+const focused = (locator) => locator.evaluate((el) => document.activeElement === el);
+const path = "**/private/v1/staff";
+
+async function temporarilyRemoveAccess(page, button, area, check) {
+  const reply = page.waitForResponse(
+    (r) => r.url().endsWith("/private/v1/staff") && r.request().postDataJSON().action === "view",
+  );
+  await button("Refresh").click();
+  const view = await (await reply).json();
+  delete view.campaignResource;
+  view.revision++;
+  await page.route(path, (route) => route.fulfill({ json: view }), { times: 1 });
+  await button("Refresh").click();
+  await area.getByText(/current permissions do not allow/).waitFor();
+  assert(await check.isDisabled());
+  assert.equal(await area.getByText(/Publish ·/).count(), 0);
+  await button("Refresh").click();
+  await area.getByText(/Publish ·/).waitFor();
+  assert(await check.isEnabled());
+}
+
+async function verifyReport({ page, button, fits }, area, act) {
+  const select = async () => {
+    await area.getByLabel("Report · SPRING50").check();
+    await act("Run report · 1").tap();
+  };
+  const reply = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/private/v1/staff") && r.request().postDataJSON().task?.kind === "report",
+  );
+  await select();
+  await area.getByText("Acquisition report").waitFor();
+  await area.getByText("-$500.00", { exact: true }).waitFor();
+  await fits();
+  await button("Türkçe").tap();
+  await area.getByText("Müşteri kazanım raporu").waitFor();
+  await fits();
+  await button("English").tap();
+  await act("List campaigns").click();
+  await area.getByLabel("Report · SPRING50").waitFor();
+  const unrelated = await (await reply).json();
+  unrelated.result.ids = [crypto.randomUUID()];
+  await page.route(
+    path,
+    (route) => {
+      unrelated.decisionId = route.request().postDataJSON().decisionId;
+      return route.fulfill({ json: unrelated });
+    },
+    { times: 1 },
+  );
+  await select();
+  await area.getByText("Unavailable. Retry the read.").waitFor();
+  assert.equal(await area.getByText("Acquisition report").count(), 0);
+  await act("Reload list").click();
+}
+
+export async function verifyCampaignDesk({ page, button, delivery, fits, heading }, verify) {
   const area = page.locator(".campaign-desk");
   const act = (name) => area.getByRole("button", { name, exact: true });
+  const check = act("Check campaign action");
+  const signin = async (subject) => {
+    await heading("Staff sign-in");
+    assert.equal(await area.count(), 0);
+    verify(subject);
+    await button("Sign in with passkey").tap();
+    await heading("Staff access");
+  };
+  const expire = async (subject) => {
+    // The next real view gets a 401. Keep the page and its submitted decision alive.
+    await page.locator('[aria-busy="false"]').waitFor();
+    await page.context().clearCookies();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await signin(subject);
+  };
   await act("Kampanya oluştur").press("Enter");
-  await area.getByLabel(/Kod \(4/).fill("SPRING50");
+  const code = area.getByLabel(/Kod \(4/);
+  assert(await focused(code));
+  await code.fill("SPRİNG50");
   await area.getByLabel("Plus · İndirim (USD)").fill("4,00");
   await area.getByLabel("Pro · İndirim (USD)").fill("25,00");
   await area.getByLabel("Toplam kullanım sayısı").fill("10");
@@ -15,6 +88,10 @@ export async function verifyCampaignDesk({ page, button, delivery, fits }) {
   await act("Taslağı önizle").click();
   await area.getByRole("alert").waitFor();
   assert.equal(await act("Kampanya taslağını kaydet").count(), 0);
+  assert.equal(await area.getByLabel("Free", { exact: true }).getAttribute("aria-invalid"), "true");
+  await audience.selectOption("all");
+  await audience.selectOption("plans");
+  assert(await area.getByRole("checkbox", { name: "Plus", exact: true }).isChecked());
   await audience.selectOption("new");
   const times = {
     since: "2025-01-23T11:00:59.123",
@@ -25,8 +102,13 @@ export async function verifyCampaignDesk({ page, button, delivery, fits }) {
     await area.locator(`input[name="${key}"]`).fill(value);
   await act("Taslağı önizle").press("Enter");
   await area.getByText(/Zarar bekleniyor/).waitFor();
+  assert(await focused(area.getByRole("heading", { name: "Taslak önizlemesi" })));
   await fits();
+  delivery.dropOffer = "draft";
   await act("Kampanya taslağını kaydet").tap();
+  await area.getByText(/Onay alınamadı/).waitFor();
+  await area.getByText(/SPRING50/).waitFor();
+  await act("Kampanya işlemini kontrol et").tap();
   await area.getByText(/Kampanya işlemi kaydedildi/).waitFor();
   await button("English").tap();
   const inspect = async () => {
@@ -40,6 +122,7 @@ export async function verifyCampaignDesk({ page, button, delivery, fits }) {
     assert.equal(await area.locator(`input[name="${key}"]`).inputValue(), value);
   await area.getByLabel("Promotion budget (USD)").fill("110");
   await act("Preview draft").click();
+  await area.getByText("Changes from revision 1").waitFor();
   const draft = page.waitForRequest(
     (r) => r.url().endsWith("/private/v1/staff") && r.postDataJSON()?.task?.kind === "draft",
   );
@@ -50,28 +133,30 @@ export async function verifyCampaignDesk({ page, button, delivery, fits }) {
   assert.equal(terms.ends, Date.parse(`${times.ends}Z`));
   await area.getByText(/Campaign action recorded/).waitFor();
   await inspect();
+  await area.getByText("Changes from revision 1").waitFor();
   await area.getByText(/Loss expected/).waitFor();
   await area.getByText(/Plus · First month discount .*4\.00/).waitFor();
   await area.getByText(/Pro · First month discount .*25\.00/).waitFor();
   const publish = act("Publish in simulation");
   assert(await publish.isDisabled());
-  await area.getByLabel(/I acknowledge the estimated loss/).press("Space");
+  await area.getByLabel(/I acknowledge the estimated loss.*Pro -\$0\.50/).press("Space");
   assert(await publish.isEnabled());
-  delivery.dropOffer = true;
+  delivery.dropOffer = "publish";
   await publish.press("Enter");
-  const check = act("Check campaign action");
+  await area.getByText(/No confirmation received/).waitFor();
   await check.waitFor();
+  await temporarilyRemoveAccess(page, button, area, check);
   const reason = page.getByLabel("Reason for action");
   await reason.selectOption("case-review");
   const attempts = [];
-  const path = "**/private/v1/staff";
   const denyOnce = (route) => {
     const body = route.request().postDataJSON();
     if (body.task?.kind !== "publish") return route.fallback();
     attempts.push(body);
-    return attempts.length === 1
-      ? route.fulfill({ status: 403, json: { error: "denied" } })
-      : route.fallback();
+    if (attempts.length === 1) return route.fulfill({ status: 403, json: { error: "denied" } });
+    if (attempts.length === 2)
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return route.fallback();
   };
   await page.route(path, denyOnce);
   try {
@@ -81,15 +166,20 @@ export async function verifyCampaignDesk({ page, button, delivery, fits }) {
     delivery.readFailure = false;
     await button("Check status").click();
     await check.waitFor();
+    await check.click();
+    await area.getByText(/No confirmation received/).waitFor();
     delivery.readFailure = true;
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await button("Check status").waitFor();
+    await button("Sign out").waitFor();
     delivery.readFailure = false;
     await button("Check status").click();
+    await check.waitFor();
+    await expire("owner");
     await check.click();
     await area.getByText(/Campaign action recorded/).waitFor();
-    assert.equal(attempts.length, 2);
-    assert.deepEqual(attempts[0], attempts[1]);
+    assert.equal(attempts.length, 3);
+    for (const attempt of attempts) assert.deepEqual(attempt, delivery.lostDecision);
   } finally {
     delivery.readFailure = false;
     await page.unroute(path, denyOnce);
@@ -97,21 +187,44 @@ export async function verifyCampaignDesk({ page, button, delivery, fits }) {
   await reason.selectOption("case-review");
   await act("List campaigns").tap();
   await act("Add expense · SPRING50").tap();
-  await area.getByLabel("Expense (USD)").fill("500");
-  await area.getByLabel("Expense reference (UUID)").fill(crypto.randomUUID());
+  const amount = area.getByLabel("Expense (USD)");
+  assert(await focused(area.getByLabel("Expense category")));
+  await amount.fill("0");
+  await act("Generate reference").click();
+  const reference = await area.getByLabel("Expense reference (UUID)").inputValue();
   await act("Review expense").tap();
+  assert(await focused(amount));
+  assert.equal(await amount.getAttribute("aria-invalid"), "true");
+  await amount.fill("500");
+  await act("Review expense").tap();
+  delivery.dropOffer = "expense";
   await act("Confirm expense").tap();
-  await area.getByText(/Campaign action recorded/).waitFor();
+  await area.getByText(/No confirmation received/).waitFor();
+  await area.getByText(reference, { exact: false }).waitFor();
+  await expire("staff");
+  assert.equal(await page.getByText(reference, { exact: false }).count(), 0);
+  await expire("owner");
+  assert.equal(await check.count(), 0);
+  await reason.selectOption("case-review");
   await act("List campaigns").tap();
-  await area.getByLabel("Report · SPRING50").check();
-  await act("Run report · 1").tap();
-  await area.getByText("Acquisition report").waitFor();
-  await area.getByText("-$500.00", { exact: true }).waitFor();
-  await fits();
+  await verifyReport({ page, button, fits }, area, act);
+  await page.setViewportSize({ width: 1180, height: 850 });
   await inspect();
   await act("Close campaign").tap();
+  assert(await focused(area.getByText(/Close permanently/)));
+  await act("Keep open").press("Enter");
+  assert(await focused(act("Close campaign")));
+  await act("Close campaign").tap();
+  delivery.dropOffer = "close";
   await act("Confirm closure").tap();
-  await area.getByText(/Campaign action recorded/).waitFor();
+  await area.getByText(/No confirmation received/).waitFor();
+  await button("Sign out").tap();
+  await signin("owner");
+  assert.equal(await check.count(), 0);
   await reason.selectOption("access-review");
+  await inspect();
+  await area.getByText(/Closed · Revision 4/).waitFor();
+  await fits();
+  await page.setViewportSize({ width: 320, height: 850 });
   await button("Türkçe").tap();
 }

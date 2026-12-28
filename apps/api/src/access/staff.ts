@@ -205,7 +205,8 @@ export async function staff(
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
   const reading =
-    input.action === "manage" && ["access", "terms", "subscription"].includes(input.task.kind);
+    (input.action === "manage" && ["access", "terms", "subscription"].includes(input.task.kind)) ||
+    (input.action === "campaign" && ["list", "review", "report"].includes(input.task.kind));
   const lock =
     reading || ["view", "mail-summary", "timeline"].includes(input.action)
       ? sql`for share`

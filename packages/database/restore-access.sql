@@ -9,6 +9,15 @@ BEGIN
   SET LOCAL lock_timeout='2s';
   -- The custodian must see every row, including all FORCE RLS families.
   SET LOCAL row_security=off;
+  IF to_regnamespace('campaigns') IS NOT NULL THEN
+    IF to_regprocedure('campaigns.report(text,text,uuid[])') IS NULL OR
+       NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='campaigns.revision'::regclass
+         AND conname='valid_terms' AND convalidated) THEN
+      RAISE EXCEPTION 'Incomplete campaign schema';
+    END IF;
+    LOCK TABLE campaigns.revision,campaigns.decision,campaigns.expense,campaigns.redemption,
+      campaigns.consent,campaigns.capture IN ACCESS EXCLUSIVE MODE;
+  END IF;
   IF (to_regclass(mailbox_name) IS NULL) <> (to_regrole('p_support') IS NULL) THEN
     RAISE EXCEPTION 'Missing support authority after restore';
   END IF;

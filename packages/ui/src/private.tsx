@@ -241,6 +241,7 @@ function pendingCheckout(body: Action, reason: string, readError: unknown) {
 export function useWorkspace<T extends { language?: Language; expires: number }>(
   path: "account" | "staff",
   decode: (value: unknown, previous?: T) => T,
+  onSignout?: () => void,
 ) {
   const [lang, setLang] = useState<Language>(() =>
     new URL(location.href).searchParams.get("lang") === "tr" ? "tr" : "en",
@@ -439,6 +440,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         sync();
         return;
       }
+      if (event.data === "clear") onSignout?.();
       clear();
       if (event.data === "reset") update();
       else timer = window.setTimeout(update, 18000);
@@ -450,7 +452,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       window.removeEventListener("pagehide", clear);
       window.removeEventListener("pageshow", restore);
     };
-  }, [refresh, path]);
+  }, [refresh, path, onSignout]);
   useEffect(() => {
     if (!user) return;
     const resume = () => {
@@ -470,6 +472,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     };
   }, [refresh, user, busy]);
   function signout() {
+    onSignout?.();
     last.current = undefined;
     setRecovering(false);
     setUser(undefined);

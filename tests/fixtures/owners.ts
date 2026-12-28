@@ -94,6 +94,9 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     "helpdesk",
     "campaigns",
   ];
+  const namespaces =
+    await db`select nspname,nspowner::regrole::text as owner,nspacl::text as privileges
+    from pg_namespace where nspname in ${db(schemas)} order by 1`;
   const definitions = await db`select pg_get_functiondef(p.oid) as body, proacl::text as privileges,
     proowner::regrole::text as owner from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname in ${db(schemas)} order by 1`;
@@ -116,7 +119,16 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     array(select roleid::regrole::text from pg_auth_members where member=r.oid order by 1) as grants
     from pg_roles r where left(rolname,2)='p_' order by 1`;
   digest.update(
-    JSON.stringify([definitions, triggers, privileges, policies, constraints, indexes, roles]),
+    JSON.stringify([
+      definitions,
+      triggers,
+      privileges,
+      policies,
+      constraints,
+      indexes,
+      roles,
+      namespaces,
+    ]),
   );
   const hash = digest.digest("hex");
   if (seed) writeFileSync(file, hash, { mode: 0o600, flag: "wx" });

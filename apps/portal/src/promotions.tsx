@@ -1,13 +1,38 @@
 import { type Benefit, type Offer, promotionCode } from "@portal/contracts/campaigns";
-import type { Billing, CheckoutAction } from "@portal/contracts/checkout";
-import { useState } from "react";
+import { type Billing, checkoutAction } from "@portal/contracts/checkout";
+import { useEffect, useState } from "react";
 import { type Actions, localize, usd } from "./checkout-ui.tsx";
 import { Sheet, when } from "./payments.tsx";
 
-export type Redemption = CheckoutAction & {
-  command: Extract<CheckoutAction["command"], { kind: "redeem" }>;
-};
 type Campaigns = NonNullable<Billing["campaigns"]>;
+
+// The tab keeps only a scoped operation reference. Terms, codes and authority
+// never come from browser storage. Only the server can settle this reference.
+const storageKey = (scope: string) => `portal.credit.${scope}`;
+export function pendingCredit(scope: string) {
+  try {
+    const value = sessionStorage.getItem(storageKey(scope));
+    return value === null ? undefined : checkoutAction.shape.operation.parse(value);
+  } catch {
+    return null;
+  }
+}
+export function reserveCredit(scope: string, operation: string) {
+  try {
+    if (pendingCredit(scope) !== undefined) return false;
+    sessionStorage.setItem(storageKey(scope), operation);
+    return pendingCredit(scope) === operation;
+  } catch {
+    return false;
+  }
+}
+export function clearCredit(scope: string, operation: string) {
+  try {
+    if (pendingCredit(scope) === operation) sessionStorage.removeItem(storageKey(scope));
+  } catch {
+    // A retained reference can only trigger another status check.
+  }
+}
 
 function description(offer: Benefit, tr: boolean) {
   const amount = usd(offer.cents, tr);
@@ -20,10 +45,19 @@ function description(offer: Benefit, tr: boolean) {
     : `${amount} usage credit · ${offer.days} ${offer.days === 1 ? "day" : "days"}`;
 }
 
-export function useCodes(campaigns: Billing["campaigns"]) {
+export function useCodes({ campaigns, creditStatus }: Billing, onEdit: () => void) {
   const [entries, set] = useState(["", ""]);
-  const codes = entries.map((text) => text.trim().toUpperCase()).filter(Boolean);
-  const invalid = codes.some((code) => !promotionCode.safeParse(code).success);
+  const [touched, touch] = useState([false, false]);
+  useEffect(() => {
+    if (creditStatus?.state === "added") {
+      set(["", ""]);
+      touch([false, false]);
+    }
+  }, [creditStatus]);
+  const normalized = entries.map((text) => promotionCode.safeParse(text).data);
+  const codes = normalized.filter((code) => code !== undefined);
+  const errors = entries.map((value, i) => !!value.trim() && !normalized[i]);
+  const invalid = errors.some(Boolean);
   const duplicate = codes.length === 2 && codes[0] === codes[1];
   const known = campaigns?.offers.filter((item) => codes.includes(item.code)) ?? [];
   const plans = known.flatMap((item) => (item.plan ? [item.plan] : []));
@@ -33,17 +67,27 @@ export function useCodes(campaigns: Billing["campaigns"]) {
     (known.some((item) => !item.combine) ||
       (unique.size === 2 && new Set(unique.values()).size === 1));
   function edit(index: number, text: string) {
+    onEdit();
+    touch((prev) => prev.map((value, i) => (i === index ? false : value)));
     set((values) => values.map((value, i) => (i === index ? text : value)));
   }
   return {
     entries,
+    normalized,
     codes,
+    filled: entries.some((entry) => entry.trim()),
     invalid,
+    showError: (index: number) => !!touched[index] && !!errors[index],
+    blur: (index: number) => touch((prev) => prev.map((value, i) => i === index || value)),
     duplicate,
     incompatible,
     plans,
     edit,
-    clear: () => set(["", ""]),
+    clear: () => {
+      onEdit();
+      set(["", ""]);
+      touch([false, false]);
+    },
   };
 }
 
@@ -64,14 +108,12 @@ function Listed({
   return (
     <ul className="offer-list">
       {Array.from(groups.values(), ({ offer, labels }) => {
-        const selected = values.entries.findIndex(
-          (entry) => entry.trim().toUpperCase() === offer.code,
-        );
+        const selected = values.normalized.indexOf(offer.code);
         const empty = values.entries.findIndex((entry) => !entry.trim());
         const on = selected >= 0;
         return (
           <li key={offer.id} className="row between">
-            <div>
+            <div id={`offer-${offer.id}`}>
               {labels.map((label) => (
                 <div key={label}>
                   <strong>{label}</strong>
@@ -88,6 +130,7 @@ function Listed({
               type="button"
               disabled={disabled || (!on && empty < 0)}
               aria-pressed={on}
+              aria-describedby={`offer-${offer.id}`}
               onClick={() => values.edit(on ? selected : empty, on ? "" : offer.code)}
             >
               {offer.code}
@@ -106,7 +149,7 @@ function Instructions({
 }: Readonly<{ values: Fields; tr: boolean; paid: boolean }>) {
   if (values.invalid)
     return (
-      <p role="alert">
+      <p role={values.entries.some((_, i) => values.showError(i)) ? "alert" : undefined}>
         {tr
           ? "4–20 karakter girin. Yalnızca A–Z harfleri ve rakamları kullanın."
           : "Use 4–20 letters A–Z or digits."}
@@ -116,19 +159,19 @@ function Instructions({
     return (
       <p role="alert">{tr ? "Aynı kodu yalnızca bir kez girin." : "Enter each code only once."}</p>
     );
-  if (paid)
+  if (values.incompatible)
+    return (
+      <p role="alert">
+        {tr ? "Bu iki kampanya birlikte kullanılamıyor." : "These two offers cannot be combined."}
+      </p>
+    );
+  if (paid && values.filled)
     return (
       <small>
         {tr
           ? "Kullanım kredisini ayrı kullanın. Plan değişikliği için kodları temizleyin."
           : "Redeem usage credit separately. Clear codes before changing plans."}
       </small>
-    );
-  if (values.incompatible)
-    return (
-      <p role="alert">
-        {tr ? "Bu iki kampanya birlikte kullanılamıyor." : "These two offers cannot be combined."}
-      </p>
     );
   if (values.plans.length)
     return (
@@ -147,7 +190,8 @@ function Instructions({
   );
 }
 
-function Receipt({ last, tr }: Readonly<{ last: Campaigns["last"]; tr: boolean }>) {
+function Receipt({ campaigns, tr }: Readonly<{ campaigns: Campaigns; tr: boolean }>) {
+  const { last, nextExpiry } = campaigns;
   if (!last) return null;
   return (
     <div>
@@ -155,8 +199,18 @@ function Receipt({ last, tr }: Readonly<{ last: Campaigns["last"]; tr: boolean }
         {tr ? "Son eklenen kampanya kredisi" : "Latest promotional credit"} · {usd(last.cents, tr)}
       </strong>
       <small>
-        {when(last.issued, tr)} · {tr ? "Bitiş" : "Expires"} {when(last.expires, tr)}
+        {when(last.issued, tr)} ·{" "}
+        {last.active
+          ? localize(tr, "Expires", "Bitiş")
+          : localize(tr, "Used or expired", "Tüketildi veya süresi doldu")}{" "}
+        {last.active && when(last.expires, tr)}
       </small>
+      {nextExpiry && (!last.active || nextExpiry !== last.expires) && (
+        <p>
+          {tr ? "Aktif kampanya kredilerinin en yakın bitişi" : "Next promotional credit expiry"} ·{" "}
+          {when(nextExpiry, tr)}
+        </p>
+      )}
     </div>
   );
 }
@@ -170,50 +224,55 @@ export function Promotions({
   run,
   campaigns,
   values,
-  retry,
+  pending,
+  closeReview,
 }: Actions &
   Readonly<{
     owner: string;
     campaigns: Campaigns;
     values: Fields;
-    retry: Redemption | undefined;
+    pending: string | null | undefined;
+    closeReview: () => void;
   }>) {
   const [checked, setReview] = useState<{ expected: Benefit; code: string; revision: number }>();
   const review = checked?.expected === data.grantPreview ? checked : undefined;
-  const { optedIn, last, offers } = campaigns;
-  const locked = busy || restricted || !!data.inFlight || data.dispute;
+  const { optedIn, offers } = campaigns;
+  const locked = busy || restricted || !!data.inFlight || data.dispute || !!pending;
   const code = values.codes[0];
+  const listed = offers.some((offer) => offer.code === code);
   async function check() {
-    if (!code) return;
+    if (locked || !code) return;
     const b = await run({ kind: "checkGrant", code });
     if (b?.grantPreview && b.revision === data.revision)
       setReview({ expected: b.grantPreview, code, revision: b.revision });
   }
-  async function redeem(command: Redemption["command"]) {
+  async function redeem() {
+    if (locked || review?.expected.kind !== "grant") return;
     setReview(undefined);
+    const command = { kind: "redeem", code: review.code, expected: review.expected } as const;
     if (await run(command, tr ? "Kampanya kredisi eklendi." : "Promotional credit added."))
       values.clear();
+  }
+  function reviewLabel() {
+    if (!listed) return localize(tr, "Check offer code", "Kampanya kodunu kontrol et");
+    return data.subscription
+      ? localize(tr, "Review credit separately", "Krediyi ayrı incele")
+      : localize(tr, "Review credit without a plan", "Plan almadan krediyi incele");
   }
   return (
     <section className="panel stack" aria-labelledby="offers-title">
       <h2 id="offers-title" tabIndex={-1}>
         {tr ? "Kampanyalar" : "Offers"}
       </h2>
-      <Receipt last={last} tr={tr} />
-      {retry && !busy && (
-        <div className="stack">
-          <p role="alert">
-            {tr
-              ? "Kredinin eklendiği doğrulanamadı. Aynı işlemi tekrar deneyebilirsiniz."
-              : "Credit not confirmed. You can retry the original request."}
-          </p>
-          <strong>{description(retry.command.expected, tr)}</strong>
-          <button disabled={restricted} type="button" onClick={() => void redeem(retry.command)}>
-            {tr ? "Kredi işlemini tekrar dene" : "Retry credit request"}
-          </button>
-        </div>
+      <Receipt campaigns={campaigns} tr={tr} />
+      <Listed values={values} offers={offers} tr={tr} disabled={locked} />
+      {values.entries.every((entry) => entry.trim()) && (
+        <small>
+          {tr
+            ? "Başka bir kod seçmek için önce birini kaldırın."
+            : "Remove a code before choosing another."}
+        </small>
       )}
-      <Listed values={values} offers={offers} tr={tr} disabled={busy || restricted} />
       <div className="checkout-form">
         {values.entries.map((value, index) => {
           const label =
@@ -225,17 +284,14 @@ export function Promotions({
               {label}
               <input
                 value={value}
-                aria-invalid={
-                  values.duplicate ||
-                  values.incompatible ||
-                  (!!value.trim() && !promotionCode.safeParse(value).success)
-                }
+                aria-invalid={values.duplicate || values.incompatible || values.showError(index)}
                 aria-describedby="code-help"
-                disabled={busy || restricted}
+                disabled={locked}
                 maxLength={20}
                 autoComplete="off"
                 spellCheck={false}
                 autoCapitalize="characters"
+                onBlur={() => values.blur(index)}
                 onChange={(e) => values.edit(index, e.target.value)}
               />
             </label>
@@ -245,13 +301,23 @@ export function Promotions({
       <div id="code-help">
         <Instructions values={values} tr={tr} paid={!!data.subscription} />
       </div>
-      {values.codes.length > 0 && (
+      {review?.expected.kind === "discount" && review.code === code && !data.subscription && (
+        <output>
+          {description(review.expected, tr)}.{" "}
+          {tr
+            ? "İndirimi incelemek için aylık planı seçin."
+            : "Select the monthly plan to review the discount."}
+        </output>
+      )}
+      {values.filled && (
         <div className="row">
-          {!retry && values.codes.length === 1 && !values.invalid && !values.plans.length && (
-            <button type="button" disabled={locked} onClick={() => void check()}>
-              {data.subscription
-                ? localize(tr, "Review credit separately", "Krediyi ayrı incele")
-                : localize(tr, "Review credit without a plan", "Plan almadan krediyi incele")}
+          {values.codes.length === 1 && !values.invalid && !values.plans.length && (
+            <button
+              type="button"
+              disabled={locked || pending === null}
+              onClick={() => void check()}
+            >
+              {reviewLabel()}
             </button>
           )}
           <button type="button" disabled={busy} onClick={values.clear}>
@@ -280,32 +346,29 @@ export function Promotions({
             : localize(tr, "Allow promotional emails", "Kampanya e-postalarına izin ver")}
         </button>
       </div>
-      {review && !retry && review.revision === data.revision && review.code === code && !locked && (
-        <Sheet
-          title={tr ? "Krediyi incele" : "Review credit"}
-          busy={busy}
-          tr={tr}
-          close={() => setReview(undefined)}
-          returnId="offers-title"
-        >
-          <p>{owner}</p>
-          <strong>{description(review.expected, tr)}</strong>
-          <p>
-            {tr
-              ? "Ücret alınmaz. Süre kredi hesabınıza eklendiğinde başlar. Plan ve harcama izinleriniz değişmez."
-              : "No charge. Validity starts when credit is added. Your plan and spending permissions stay the same."}
-          </p>
-          <button
-            type="button"
-            className="primary"
-            onClick={() =>
-              void redeem({ kind: "redeem", code: review.code, expected: review.expected })
-            }
+      {review?.expected.kind === "grant" &&
+        review.revision === data.revision &&
+        review.code === code &&
+        !locked && (
+          <Sheet
+            title={tr ? "Krediyi incele" : "Review credit"}
+            busy={busy}
+            tr={tr}
+            close={closeReview}
+            returnId="offers-title"
           >
-            {tr ? "Krediyi kullan" : "Redeem credit"}
-          </button>
-        </Sheet>
-      )}
+            <p>{owner}</p>
+            <strong>{description(review.expected, tr)}</strong>
+            <p>
+              {tr
+                ? "Ücret alınmaz. Süre kredi hesabınıza eklendiğinde başlar. Plan ve harcama izinleriniz değişmez."
+                : "No charge. Validity starts when credit is added. Your plan and spending permissions stay the same."}
+            </p>
+            <button type="button" className="primary" onClick={() => void redeem()}>
+              {tr ? "Krediyi kullan" : "Redeem credit"}
+            </button>
+          </Sheet>
+        )}
     </section>
   );
 }

@@ -10,14 +10,14 @@ The [funding rules](money-and-entitlements.md), [consent contract](service-contr
 
 | Private writer | Allowed evidence |
 | --- | --- |
-| Account | Term, renewal, pause, restoration and synthetic spending policy |
+| Account | Term, renewal, pause, restoration, synthetic spending policy and a [checkout-backed promotion](commerce.md#campaign-transactions) in the same transaction |
 | Receipts | Verified prepaid origin, filing and refund |
-| Worker | Promotional or goodwill grant, explicit synthetic incident |
+| Worker | Independent promotional or goodwill grant, explicit synthetic incident |
 | Correction | Verified overcharge on a particular attempt and purchase |
 | Gateway | Reservation, cancellation before submission, dispatch intent and delivery evidence, status and mirror repair |
 | Authenticated customer and staff services | Owner reads and explicit choices. A current staff owner can inspect aggregates and decide an identified incident. |
 
-[The writer](../../apps/api/src/ledger/store.ts) locks the member and checks the calling role against its own scope. New admissions require a live authorized device. The private account desk can open Free on first read even if a verified grant or purchase arrived first. No other existing term is replaced. Service producers are trusted to verify origin, intent, current release, price and proof before issuing commands. The browser supplies none of those records.
+[The writer](../../apps/api/src/ledger/store.ts) locks the member and checks the calling role against its own scope. New admissions require a live authorized device. The private account desk can open Free on first read even if a verified grant or purchase arrived first. No other existing term is replaced. Service producers are trusted to verify origin, intent, current release, price and proof before issuing commands. The browser supplies none of those records. For `p_account`, [the journal guard](../../packages/database/migrations/026-campaigns.sql) requires a paid grant redemption for the same payer and transaction. Match the exact `promo-<id>` lot, origin, USD value and valid days. A standalone redemption must also match the posting instant. A missing journal entry rolls the redemption back.
 
 Each ordered `ledger-1` entry contains actor, time, command identity, typed input and canonical result. [Replay](../../apps/api/src/ledger/journal.ts) requires a continuous sequence, monotonic time and matching bytes. The same intent returns its receipt. Multiple deliveries for one purchase, grant, filing, refund, settlement or correction reference one effect under that owner. Changed intent conflicts. A verified correction restores purchased availability and leaves original usage and eligibility history intact. A filed unused purchase is unavailable pending review. Require zero outstanding exposure before refund. Grant expiry and refund review never turn grants into cash.
 

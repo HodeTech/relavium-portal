@@ -9,6 +9,7 @@ import {
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { campaignReport } from "../checkout/campaign-report.ts";
+import { campaignReady } from "../checkout/campaigns.ts";
 import { Denied } from "../ledger/model.ts";
 import { instant } from "../ledger/store.ts";
 import { type DB, refuse, reply } from "./common.ts";
@@ -22,7 +23,10 @@ const expense = "campaign.expense";
 const grants = [edit, publish, expense, "report"];
 
 async function installed(db: DB) {
-  const [row] = await db.execute(sql`select to_regnamespace('campaigns') is not null as ready`);
+  const [row] = await db.execute(
+    sql`select to_regnamespace('campaigns') is not null as present, ${campaignReady} as ready`,
+  );
+  if (row?.present && !row.ready) throw new Error("Incomplete campaign schema");
   return !!row?.ready;
 }
 export async function campaignUsed(db: DB, actor: string, op: string) {
@@ -133,6 +137,11 @@ async function reviewed(
  and intent @> ${JSON.stringify({ id: t.id, expected: t.expected, revision: input.revision, reason: input.reason })}::jsonb`);
   return !!found;
 }
+async function sessionLive(db: DB, sid: string, actor: string) {
+  const [live] = await db.execute(sql`select 1 from workforce.session
+    where id=${sid} and "userId"=${actor} and "expiresAt">clock_timestamp()`);
+  return !!live;
+}
 async function write(
   db: DB,
   input: CampaignAction,
@@ -142,21 +151,22 @@ async function write(
 ): Promise<Result | undefined> {
   await db.execute(sql`select campaigns.lock(${t.id})`);
   // The session can reach its expiry while the checkout holds the campaign lock.
-  const [live] = await db.execute(sql`select 1 from workforce.session
-    where id=${sid} and "userId"=${input.actor} and "expiresAt">clock_timestamp()`);
-  if (!live) return;
+  if (!(await sessionLive(db, sid, input.actor))) throw new Denied("session");
   const current = await latest(db, t.id);
   if ((current?.revision ?? 0) !== t.expected) return;
   if (t.kind === "expense") {
-    const inserted = await db.execute(sql`insert into campaigns.expense(id,campaign,kind,cents)
-     values(${t.reference},${t.id},${t.category},${t.cents}) on conflict do nothing`);
+    if (!current) return;
+    const inserted =
+      await db.execute(sql`insert into campaigns.expense(id,campaign,kind,cents,actor)
+     values(${t.reference},${t.id},${t.category},${t.cents},${input.actor}) on conflict do nothing`);
     if (!inserted.count) return;
     return { kind: "recorded", id: t.id, revision: t.expected };
   }
   if (current?.state === "closed") return;
   const next = t.kind === "draft" ? t.terms : current?.terms;
   if (!next) return;
-  if (t.kind === "draft" && current?.state === "live" && !allowed.includes(publish)) return;
+  if (t.kind === "draft" && current?.state === "live" && !allowed.includes(publish))
+    throw new Denied("authority");
   if (t.kind === "draft" && !(await fits(db, t.id, next, current?.terms))) return;
   if (
     t.kind === "publish" &&
@@ -181,7 +191,17 @@ async function perform(
   if (task.kind === "list") return list(db, task.after, canReview(allowed));
   if (task.kind === "review") {
     const entry = await latest(db, task.id);
-    return entry?.revision === task.expected ? { kind: "review", entry } : undefined;
+    if (entry?.revision !== task.expected) return;
+    const [prior] =
+      entry.revision === 1
+        ? []
+        : await db.execute(
+            sql`select terms from campaigns.revision where id=${task.id} and revision=${entry.revision - 1}`,
+          );
+    return {
+      kind: "review",
+      entry: { ...entry, previous: prior ? terms.parse(prior.terms) : undefined },
+    };
   }
   if (task.kind === "report") {
     const count = await db.execute(
@@ -191,12 +211,11 @@ async function perform(
       )})`,
     );
     if (count.length !== task.ids.length) return;
-    try {
-      return { kind: "report", report: await campaignReport(db, task.ids, await instant(db), sid) };
-    } catch (error) {
-      if (error instanceof Denied && error.message === "authority") return;
-      throw error;
-    }
+    return {
+      kind: "report",
+      ids: task.ids,
+      report: await campaignReport(db, task.ids, await instant(db), sid, input.actor),
+    };
   }
   return write(db, input, task, allowed, sid);
 }
@@ -235,6 +254,12 @@ export async function campaignDesk(
   union all select from workforce.interventions where actor=${actor} and decision=${op}
   union all select from workforce.management where actor=${actor} and decision=${op}`);
   if (other) return refuse("conflict", 409);
+  // Concurrent readers share policy but never race to record the same operation.
+  const reading = ["list", "review", "report"].includes(input.task.kind);
+  if (reading)
+    await db.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${actor} || '/' || ${op},9002))`,
+    );
   const intent = audit(input);
   const [old] = await db.execute(
     sql`select intent=${intent}::jsonb as same,result from campaigns.decision where actor=${actor} and decision=${op}`,
@@ -263,11 +288,23 @@ export async function campaignDesk(
   try {
     if (revision === input.revision) result = await perform(db, input, scope.allowed, sid);
   } catch (err) {
-    if (input.task.kind !== "report" || !(err instanceof Denied) || err.message !== "cap")
-      throw err;
+    if (!(err instanceof Denied)) throw err;
+    if (err.message === "session") return refuse("session", 401);
+    if (err.message === "authority") {
+      return (await sessionLive(db, sid, actor)) ? refuse() : refuse("session", 401);
+    }
+    if (input.task.kind !== "report" || err.message !== "cap") throw err;
     await record({ kind: "cap" });
     return refuse("cap", 422);
   }
-  await record(result?.kind === "recorded" ? result : { kind: result?.kind ?? "conflict" });
+  if (reading && !(await sessionLive(db, sid, actor))) return refuse("session", 401);
+  await record(
+    result?.kind === "recorded"
+      ? result
+      : {
+          kind: result?.kind ?? "conflict",
+          ...(result?.kind === "report" ? { ids: result.ids } : {}),
+        },
+  );
   return result ? answer(result) : refuse("conflict", 409);
 }

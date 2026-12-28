@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { campaignAction, campaignReply } from "./campaign-desk.ts";
+import { campaignAction, campaignReply, principal, reason } from "./campaign-desk.ts";
 
 export * from "./campaign-desk.ts";
 
@@ -32,8 +32,7 @@ export const capability = z.enum([
   "campaign.expense",
   "report",
 ]);
-export const reason = z.enum(["access-review", "case-review", "training"]);
-const principal = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+
 export const role = z.strictObject({
   id: z.uuid().toLowerCase(),
   label: z

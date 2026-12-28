@@ -19,7 +19,7 @@ inference with local execution.
 | [P06 checks](roadmap/p06-evidence.md#pr-6-merge-verification) | Verify merged [private checkout](roadmap/p06-checkout.md), the [Dodo rehearsal](reference/dodo-payments.md) and [remaining merchant checks](runbooks/merchant-qualification.md). |
 | [P07 checks](roadmap/p07-evidence.md#pr-8-merge-verification) | Trace subscription changes, refunds, adjustments and [connected acceptance](roadmap/p07-evidence.md#connected-acceptance). |
 | [P08 checks](roadmap/p08-evidence.md#pr-9-merge-verification) | Review customer and staff operations, support, [HodeConnect M4f](roadmap/hodeconnect-delivery.md#m4f-delivery-matrix) and the [inputs for campaigns](roadmap/p08-evidence.md#p09-input-review). |
-| [P09 checks](roadmap/p09-evidence.md) | Review the private campaign desk, eligibility, checkout reservations, grant clocks, joint reports and remaining qualification. |
+| [P09 checks](roadmap/p09-evidence.md) | Review the [desk and eligibility](roadmap/p09-evidence.md#terms-and-audience), [reservations and credit](roadmap/p09-evidence.md#reservation-and-spending), [joint reports](roadmap/p09-evidence.md#contribution-and-renewals) and [remaining qualification](roadmap/tracking.md#p09). |
 | [Technology evaluation](tech-stack.md) | Compare candidates and required evidence before adoption. |
 | [Decision records](decisions/README.md) | Separate accepted boundaries, pending choices and product amendments. |
 | [Reference contracts](reference/README.md) | Locate authority, rules, state transitions, units and errors. |

@@ -10,7 +10,7 @@ Both monthly acquisition discounts and promotional usage credits are pilot featu
 
 **For this phase** [Campaign transactions](../reference/commerce.md#campaign-transactions) · [Concurrent effects](../standards/database-and-migrations.md) · [Payment reconciliation](../runbooks/reconciliation.md)
 
-**[Isolated development](entry-review.md#isolated-development).** Use synthetic cohorts and disposable grants. Verify limits and expiry without publishing a promotion, contacting a recipient or issuing any spendable credit.
+**[Isolated development](entry-review.md#isolated-development).** Use synthetic cohorts and disposable grants. Verify limits and expiry without publishing a promotion, contacting a recipient or issuing any real spendable credit.
 
 **Local implementation · 2026-12-28.** [ADR-0022](../decisions/0022-isolated-campaigns.md) covers the five private paths. See [scenario evidence](p09-evidence.md) and the [remaining checks](tracking.md#p09). The desk's publication action affects synthetic cohorts only. Customer codes and credits remain outside the public preview. No connected marketing distribution, issuer qualification or commercial reporting policy is approved.
 

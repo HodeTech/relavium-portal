@@ -102,6 +102,13 @@ async function cohorts(root: postgres.Sql, a: Lab, b: Lab) {
   const c = await direct(a, key);
   const replies = await Promise.all([a.service.customer(a.sid, c), a.service.customer(a.sid, c)]);
   assert.equal(replies[0].receipt, replies[1].receipt);
+  const statusOf = async (operation: string) =>
+    (await a.submit({ kind: "creditStatus", operation })).creditStatus;
+  assert.deepEqual(await statusOf(c.operation), { operation: c.operation, state: "added" });
+  const late = await direct(a, key);
+  assert.deepEqual(await statusOf(late.operation), { operation: late.operation, state: "refused" });
+  await assert.rejects(a.service.customer(a.sid, late), /operation/);
+  assert.equal((await status(root, named)).length, 1);
   for (let i = 0; i < 2; i++) await collect(a, key);
   await assert.rejects(collect(a, key), /ineligible/);
   assert.equal((await status(root, named)).length, 3);
@@ -129,6 +136,13 @@ async function cohorts(root: postgres.Sql, a: Lab, b: Lab) {
   assert.equal(await handoff(), true);
   assert.equal(await handoff(), false);
   const another = await campaign(root, "MAILNEW", { distribution: "email" });
+  await a.submit({ kind: "optIn", enabled: false });
+  assert.equal(await handoff(another), false);
+  await a.submit({ kind: "optIn", enabled: true });
+  await assert.rejects(
+    a.account`insert into campaigns.consent values(${a.scope},2147483647,true,${at})`,
+    { code: "23503" },
+  );
   await revise(root, another, "live", { audience: { kind: "named", accounts: [b.scope] } });
   assert.equal(await handoff(another), false);
   await root`update identity.principal set "createdAt"='2026-12-24' where id in (select principal from identity.member where scope=${a.scope})`;
@@ -254,6 +268,15 @@ async function race(root: postgres.Sql, a: Lab, b: Lab) {
   assert.deepEqual(await status(root, id), [["paid", 400]]);
   assert.deepEqual(await status(root, bonus), [["paid", 500]]);
   assert.equal((await first.usage.inspect(first.scope)).lots.size, 1);
+  const collide = await direct(first, "SOLO");
+  await assert.rejects(
+    first.service.customer(first.sid, { ...collide, operation: order }),
+    /operation/,
+  );
+  assert.deepEqual(await status(root, solo), []);
+  await assert.rejects(root`update campaigns.redemption set cents=cents+1 where id=${order}`, {
+    code: "23514",
+  });
   const doc = await first.submit({ kind: "document", order });
   assert.equal(doc.document?.quote.principal, 1600);
   assert.equal(doc.history[0]?.claim?.amount, 1600);
@@ -344,6 +367,14 @@ async function waits(root: postgres.Sql, l: Lab) {
   l.advance(-1);
   assert.equal(await cross(() => l.service.captureCampaign(l.scope, id)), false);
   assert.deepEqual(await status(root, id), []);
+  const [refusal] =
+    await root`select refused from checkout.refusals where scope=${l.scope} and operation=${request.operation}`;
+  assert.equal(Number(refusal?.refused), end);
+  assert.equal(
+    (await root`select from campaigns.revision where terms->>'code'='FORMER' and state='live'`)
+      .length,
+    1,
+  );
   await assert.rejects(collect(l, "FORMER"), /ineligible/);
   const free = await campaign(root, "ONFREE", { audience: { kind: "plans", plans: ["Free"] } });
   const posted = await campaign(root, "POSTWAIT");
@@ -359,7 +390,7 @@ async function waits(root: postgres.Sql, l: Lab) {
   assert.equal(Number(receipt?.effective), l.clock());
   const directRequest = await direct(l, "ONFREE");
   // Let the real session expire while waiting on the last-slot lock.
-  await root`update identity.session set "expiresAt"=clock_timestamp()+interval '1 second' where id=${l.sid}`;
+  await root`update identity.session set "expiresAt"=clock_timestamp()+interval '1.4 seconds' where id=${l.sid}`;
   await assert.rejects(
     whileBlocked(
       root,
@@ -423,6 +454,20 @@ export async function restoredCampaign({ root, connect }: Pick<Setup, "root" | "
       ).length,
       1,
     );
+    const [restored] = await root`select captured,quote->>'principal' as principal,
+      (select body->'contract' from checkout.settings where scope=${scope} order by revision desc limit 1) as contract
+       from checkout.orders where scope=${scope} and id=${order}`;
+    assert.equal(Number(restored?.captured), at);
+    assert.equal(Number(restored?.principal), 1600);
+    assert.equal(restored?.contract.value, 1600);
+    assert.equal(restored?.contract.discount.cents, 400);
+    const [lot] =
+      await root`select body::jsonb->>'at' as issued,body::jsonb->'input' as grant from metering.journal
+      where scope=${scope} and body::jsonb->>'id'=${`promo-${order}`}`;
+    assert.equal(lot?.grant.amountUSD, "5.000000");
+    assert.equal(lot?.grant.validDays, 30);
+    assert.equal(Number(lot?.issued) + lot?.grant.validDays * day, at + 31 * day);
+    assert.equal((await root`select from checkout.orders where scope=${scope}`).length, 1);
     assert.equal(rail.sent.size, 0);
   } finally {
     await Promise.all([a.end(), r.end()]);
@@ -441,7 +486,41 @@ async function expiry(root: postgres.Sql, l: Lab) {
   assert.deepEqual(valid(close), [Date.UTC(2027, 0, 24)]);
   assert.deepEqual(valid(at + 30 * day), []);
   assert.equal(book.term?.plan, "Free");
+  assert.equal((await l.read()).campaigns?.nextExpiry, close);
   await assert.rejects(collect(l, "WEEK7"), /ineligible/);
+}
+
+async function eligibility(root: postgres.Sql, l: Lab) {
+  const id = await campaign(root, "ONHOLD", { audience: { kind: "never" }, distribution: "email" });
+  const listed = async () => (await l.read()).campaigns?.offers.some((x) => x.id === id);
+  const capture = () => l.service.captureCampaign(l.scope, id);
+  await l.submit({ kind: "optIn", enabled: true });
+  assert.equal(await listed(), true);
+  const order = await l.order(plus);
+  assert.equal(await listed(), false);
+  assert.equal(await capture(), false);
+  l.rail.event(order.id, "unknown", l.clock());
+  assert.equal(await l.service.poll(l.scope, order.id), "review");
+  assert.equal(await listed(), false);
+  assert.equal(await capture(), false);
+  l.rail.event(order.id, "declined", l.clock(), 2);
+  assert.equal(await l.service.poll(l.scope, order.id), "declined");
+  assert.equal(await listed(), true);
+  for (let i = 0; i < 30; i++)
+    await assert.rejects(l.submit({ kind: "checkGrant", code: "UNKNOWN" }), /ineligible/);
+  await assert.rejects(l.submit({ kind: "checkGrant", code: "ONHOLD" }), /ineligible/);
+  await assert.rejects(preview(l, "ONHOLD"), /ineligible/);
+  assert.equal(
+    (await root`select from checkout.refusals where scope=${l.scope} and reason='ineligible'`)
+      .length,
+    30,
+  );
+  assert.equal((await l.preview(plus)).principal, 2000);
+  l.advance(60_000);
+  assert.equal((await l.submit({ kind: "checkGrant", code: "ONHOLD" })).grantPreview?.id, id);
+  await root`update identity.member set active=false where scope=${l.scope}`;
+  assert.equal(await capture(), false);
+  assert.equal((await root`select from campaigns.capture where campaign=${id}`).length, 0);
 }
 
 export async function campaignSuite(setup: Setup) {
@@ -491,6 +570,12 @@ export async function campaignSuite(setup: Setup) {
     await cohorts(root, left, right);
   } finally {
     await Promise.all([left.close(), right.close()]);
+  }
+  const uncertain = await make("historyoffers");
+  try {
+    await eligibility(root, uncertain);
+  } finally {
+    await uncertain.close();
   }
   const suspended = await make("boundaryoffers"),
     restore = await fixture(setup, "restoreoffers", undefined, at - 200);

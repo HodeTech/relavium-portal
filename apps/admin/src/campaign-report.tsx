@@ -1,6 +1,6 @@
 import { type CampaignReport, partsPerDollar } from "@portal/contracts/campaigns";
 import { localize } from "@portal/ui/localize";
-import { usd } from "./campaign-form.tsx";
+import { usd, utc } from "./campaign-form.tsx";
 
 export function Report({
   report: r,
@@ -11,6 +11,13 @@ export function Report({
 }) {
   const t = (en: string, local: string) => localize(tr, en, local);
   const cash = (n: number) => usd(n, tr);
+  const reasons = {
+    held: t("Reserved offers", "Ayrılan haklar"),
+    dispatch: t("Usage in progress", "Devam eden kullanım"),
+    dispute: t("Payment review", "Ödeme incelemesi"),
+    refund: t("Refund review", "İade incelemesi"),
+    renewal: t("Renewal review", "Yenileme incelemesi"),
+  };
   const ratio =
     r.rateBps === null
       ? t("Pending", "Bekliyor")
@@ -19,19 +26,23 @@ export function Report({
           maximumFractionDigits: 2,
         }).format(r.rateBps / 10000);
   const rows = [
-    [t("Redemptions", "Kullanım"), r.redemptions],
+    [t("Redemption limit", "Kampanya kullanım sınırı"), r.count],
+    [t("Redemptions", "Kampanya kullanımları"), r.redemptions],
     [t("Unique accounts", "Tekil hesap"), r.accounts],
-    [t("Held / remaining slots", "Bekleyen / kalan hak"), `${r.held} / ${r.remainingCount}`],
+    [t("Held slots", "Bekleyen haklar"), r.held],
+    [t("Remaining slots", "Kalan haklar"), r.remainingCount],
     [t("Campaign budget", "Kampanya bütçesi"), cash(r.budget)],
     [t("Budget used", "Kullanılan bütçe"), cash(r.used)],
     [t("Reserved", "Ayrılan"), cash(r.reserved)],
     [t("Remaining budget", "Kalan bütçe"), cash(r.remaining)],
     [t("Paid subscriptions", "Ücretli abonelikler"), r.subscriptions],
     [
-      t("First renewal", "İlk yenileme"),
+      t("First renewal rate (pilot)", "İlk yenileme oranı (pilot)"),
       r.resolved ? `${ratio} · ${r.renewed}/${r.resolved}` : ratio,
     ],
-    [t("Unresolved / future", "Sonuçlanmayan / gelecek"), `${r.pending} / ${r.future}`],
+    [t("Unresolved renewals", "Sonuçlanmayan yenilemeler"), r.pending],
+    [t("Future renewals", "Gelecek yenilemeler"), r.future],
+    [t("Refunded before maturity", "Vade öncesi iadeler"), r.refundedEarly],
     [t("Collected before tax", "Vergi hariç tahsilat"), cash(r.collected)],
     [t("Refunds before tax", "Vergi hariç iadeler"), cash(r.refunds)],
     [t("Simulated fees", "Örnek komisyonlar"), cash(r.fees)],
@@ -43,12 +54,16 @@ export function Report({
   return (
     <>
       <h3>{t("Acquisition report", "Müşteri kazanım raporu")}</h3>
+      <p>
+        {t("As of", "Rapor zamanı")} · {utc(r.asOf, tr)}
+      </p>
       {r.uncertain && (
         <p className="error">
           {t(
             "Pending evidence. Financial results are provisional.",
             "Kanıt bekleniyor. Mali sonuçlar geçicidir.",
-          )}
+          )}{" "}
+          {r.reasons.map((reason) => reasons[reason]).join(" · ")}
         </p>
       )}
       <dl className="campaign-fields">
@@ -61,8 +76,8 @@ export function Report({
       </dl>
       <small>
         {t(
-          "Shared sales count once. Renewal rate includes only resolved subscriptions due by today, including cancellations at maturity.",
-          "Ortak satışlar bir kez sayılır. Yenileme oranına yalnızca vadesi gelen ve sonucu bilinen abonelikler, vadesi gelen iptaller dahil edilir.",
+          "Run a joint report to count shared sales once. The pilot rate includes only resolved subscriptions due by the report time, including cancellations at maturity.",
+          "Ortak satışları bir kez saymak için kampanyaları birlikte raporlayın. Pilot oranına yalnızca rapor anında vadesi gelen ve sonucu bilinen abonelikler, vadesi gelen iptaller dahil edilir.",
         )}
       </small>
     </>

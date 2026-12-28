@@ -364,6 +364,8 @@ try {
       ["025-mail-summary", "mail.job", "mail.mail_recent"],
       ["026-campaigns", "checkout.orders", "campaigns.revision"],
       ["027-campaign-report", "campaigns.redemption", "campaigns.paid_sales"],
+      ["028-campaign-guards", "campaigns.revision", "campaigns.expense_anchor"],
+      ["029-campaign-report", "campaigns.redemption", "campaigns.redemption_campaign"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
@@ -372,6 +374,11 @@ try {
       assert.equal((await root`select to_regclass(${table}) as relation`)[0]?.relation, null);
       await assert.rejects(migration(file, true), /interrupted/);
       await migration(file);
+      if (["026-campaigns", "027-campaign-report", "028-campaign-guards"].includes(file))
+        await assert.rejects(
+          root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple(),
+          /Incomplete campaign schema/,
+        );
       if (file === "016-checkout-guards") {
         await root.unsafe(readFileSync("packages/database/restore-access.sql", "utf8")).simple();
       }

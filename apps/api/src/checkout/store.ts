@@ -17,7 +17,7 @@ import type { DB } from "../access/common.ts";
 import { current, day, requireThat, time } from "../ledger/model.ts";
 import { instant, readBook } from "../ledger/store.ts";
 import { anniversary } from "../ledger/windows.ts";
-import { listed } from "./campaigns.ts";
+import { campaignReady, listed } from "./campaigns.ts";
 import { binding, type Merchant, pin } from "./merchant.ts";
 import {
   above,
@@ -178,16 +178,20 @@ export function transactions(
     action: keyof typeof pools,
     sid: string | null,
     work: (ctx: Context) => Promise<T>,
-    mode: "maintain" | "compare" | "inbox" | "refund" = "maintain",
+    mode: "maintain" | "compare" | "inbox" | "refund" | "capture" = "maintain",
   ) {
     scope = z.uuid().toLowerCase().parse(scope);
     return await pools[action].transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
       const [auth] = await db.execute(
-        sql`select session_user as actor,metering.authorize(${scope},null,${action}) as allowed`,
+        sql`select ${campaignReady} as ready, session_user as actor,metering.authorize(${scope},null,${action}) as allowed`,
       );
-      const internal = (mode === "inbox" || mode === "refund") && sid === null && action === "term";
+      if (!merchant && !auth?.ready) throw new Error("Incomplete campaign schema");
+      const internal =
+        (mode === "inbox" || mode === "refund" || mode === "capture") &&
+        sid === null &&
+        action === "term";
       requireThat(auth && (auth.allowed || internal), "owner");
       const [context] = await db.execute(
         sql`select checkout.member_context(${scope},${sid},${internal}) as member`,
@@ -226,7 +230,8 @@ export function transactions(
         merchant,
       };
       await binding(ctx, merchant);
-      if (mode !== "maintain" && (mode !== "refund" || !member.active)) return work(ctx);
+      if (mode !== "maintain" && ((mode !== "refund" && mode !== "capture") || !member.active))
+        return work(ctx);
       if (action === "term") await expire(ctx);
       await maintain(ctx);
       // Expiry is safe only before the durable dispatch claim. A later
@@ -383,9 +388,10 @@ function subscriptionView(ctx: Context) {
       }
     : {};
 }
-function lastPromotion(ctx: Context) {
+function promotions(ctx: Context) {
   // Journal insertion order breaks ties between grants issued at the same instant.
   let last: NonNullable<Billing["campaigns"]>["last"];
+  let nextExpiry: number | undefined;
   for (const lot of ctx.history.book.lots.values()) {
     if (
       lot.source === "promotion" &&
@@ -393,14 +399,22 @@ function lastPromotion(ctx: Context) {
       lot.expires !== null &&
       lot.amount % 100000 === 0 &&
       z.uuid().safeParse(lot.id.slice(6)).success
-    )
-      last = { cents: lot.amount / 100000, issued: lot.issued, expires: lot.expires };
+    ) {
+      const active =
+        lot.issued <= ctx.now && ctx.now < lot.expires && lot.amount + lot.restored > lot.spent;
+      if (active) nextExpiry = Math.min(nextExpiry ?? lot.expires, lot.expires);
+      if (!last || lot.issued >= last.issued)
+        last = { cents: lot.amount / 100000, issued: lot.issued, expires: lot.expires, active };
+    }
   }
-  return last;
+  return { last, nextExpiry };
 }
 export async function view(
   ctx: Context,
-  opts: Pick<Billing, "request" | "preview" | "document" | "receipt" | "grantPreview"> = {},
+  opts: Pick<
+    Billing,
+    "request" | "preview" | "document" | "receipt" | "grantPreview" | "creditStatus"
+  > = {},
   before?: number,
 ) {
   const {
@@ -445,7 +459,7 @@ export async function view(
   const pendingCase = await pendingReturn(ctx);
   return billing.parse({
     ...(!ctx.merchant && ctx.pool === "term"
-      ? { campaigns: { ...(await listed(ctx)), last: lastPromotion(ctx) } }
+      ? { campaigns: { ...(await listed(ctx)), ...promotions(ctx) } }
       : {}),
     pendingCase,
     ...(hosted ? { hosted } : {}),

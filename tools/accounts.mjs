@@ -221,6 +221,14 @@ async function privateRequest(route, service, delivery) {
     body = JSON.stringify(input);
     delivery.priorUsage = false;
   }
+  const dropCampaign =
+    action === "campaign" &&
+    delivery.dropOffer &&
+    req.postDataJSON().task.kind === delivery.dropOffer;
+  if (dropCampaign) {
+    delivery.dropOffer = undefined;
+    delivery.lostDecision = req.postDataJSON();
+  }
   const res = await service.request(req.url(), {
     method: req.method(),
     headers: await req.allHeaders(),
@@ -229,19 +237,14 @@ async function privateRequest(route, service, delivery) {
   if (
     delivery.dropCredit &&
     action === "checkout" &&
-    req.postDataJSON().command.kind === "redeem" &&
-    res.ok
+    req.postDataJSON().command.kind === "redeem"
   ) {
     delivery.dropCredit = false;
+    assert(res.ok);
     return route.abort();
   }
-  if (
-    delivery.dropOffer &&
-    action === "campaign" &&
-    req.postDataJSON().task.kind === "publish" &&
-    res.ok
-  ) {
-    delivery.dropOffer = false;
+  if (dropCampaign) {
+    assert(res.ok);
     return route.abort();
   }
   return replyToRequest(route, action, delivery, res);
@@ -1359,7 +1362,7 @@ async function adminBrowser(browser) {
   await owner.page.getByText("16. sürümü onayla").waitFor();
   await owner.page.getByText("Geri çekilenler · flash").waitFor();
   await owner.page.getByText(/İşlem kapsamı · Model catalog/).waitFor();
-  await verifyCampaignDesk(owner);
+  await verifyCampaignDesk(owner, office.verify);
   await owner.page.getByText(/Dağıtım incelemeleri/).click();
   await owner.fits();
   await owner.button("English").click();
@@ -1968,7 +1971,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.waitForFunction((order) => document.activeElement?.id === `receipt-${order}`, id);
     assert(await focused(opener));
     await button(t("Explore plans", "Planları incele")).click();
-    await campaignJourney(page, tr, delivery, offers);
+    await campaignJourney(page, tr, delivery, offers, reload);
     await button(t("Annual", "Yıllık")).tap();
     await button(offers.annual).click();
     await fits();

@@ -160,7 +160,7 @@ export function Review({
           </div>
         ))}
         <div className="row between sum">
-          <b>{localize(tr, "Due today", "Bugün")}</b>
+          <b>{localize(tr, "Due today", "Bugün ödenecek")}</b>
           <Price tr={tr} data={data} value={q.total} />
         </div>
       </div>
@@ -1089,6 +1089,13 @@ function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing
         {itemName(x.prior, tr)} · {tr ? "Önceki dönem sonu" : "Previous term ends"} ·{" "}
         {when(x.end, tr)}
       </small>
+      {x.priorDiscount && (
+        <p>
+          {tr
+            ? `Aktarım hesabında, ilk ay için ${usd(x.priorDiscount.cents, tr)} indirim düşüldükten sonra ödediğiniz vergisiz ${usd(b.value, tr)} esas alınır.`
+            : `Your transfer uses the ${usd(b.value, tr)} paid before tax after your first-month discount of ${usd(x.priorDiscount.cents, tr)}.`}
+        </p>
+      )}
       <p>
         {tr ? "Kalan süre" : "Time left"} {percent(b.seconds / b.duration)} ·{" "}
         {tr ? "Kalan aylık hak" : "Monthly allowance left"} {percent(b.usage / 100000000)}

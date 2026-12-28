@@ -8,6 +8,17 @@ import { valid } from "../ledger/windows.ts";
 import { lifecycle } from "./policy.ts";
 import type { Context } from "./store.ts";
 
+// The final report signature and terms guard are installed transactionally in 029 and 028.
+// Inspect the catalog without granting the receipts writer campaign access.
+export const campaignReady = sql`exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='campaigns' and p.proname='report' and p.pronargs=3)
+  and exists(select 1 from pg_constraint c join pg_namespace n on n.oid=c.connamespace
+  where n.nspname='campaigns' and c.conname='valid_terms' and c.convalidated)`;
+
+export function journalUSD(cents: number) {
+  return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}0000`;
+}
+
 function plan(ctx: Context) {
   return current(ctx.history.book).plan;
 }
@@ -16,9 +27,10 @@ function plan(ctx: Context) {
 // editors and buyers use this order, independent of the submitted code order.
 async function lock(ctx: Context, ids: string[]) {
   for (const id of [...ids].sort()) await ctx.db.execute(sql`select campaigns.lock(${id})`);
-  await ctx.recheckSession();
   const now = ctx.clock ? time.parse(ctx.clock()) : await instant(ctx.db);
   requireThat(now >= ctx.now, "clock");
+  ctx.now = now;
+  await ctx.recheckSession();
   return now;
 }
 
@@ -51,10 +63,11 @@ async function available(ctx: Context, now: number, listing = false) {
     sql`select * from campaigns.available(${scope},${now},${plan(ctx)})`,
   );
   const offers: Offer[] = [];
+  const suspended = !!book.paused || !!lifecycle(book, s, now).retryUntil;
   for (const raw of rows) {
     const { distribution, benefit: b, ...shared } = row.parse(raw);
     if (listing && distribution === "unlisted") continue;
-    if (b.kind === "discount" && (book.paused || lifecycle(book, s, now).retryUntil)) continue;
+    if (b.kind === "discount" && suspended) continue;
     offers.push(offer.parse({ ...shared, ...b, days: b.days ?? null, plan: b.plan ?? null }));
   }
   return offers;
@@ -95,6 +108,13 @@ function resolve(selected: (Offer | undefined)[], item?: Subscription) {
     const { id, revision, kind, cents, days, plan } = x;
     return benefit.parse({ id, revision, kind, cents, days, plan });
   });
+}
+
+export async function checkCode(ctx: Context, code: string) {
+  const found = (await available(ctx, ctx.now)).find((x) => x.code === code);
+  requireThat(found, "ineligible");
+  const { id, revision, kind, cents, days, plan } = found;
+  return benefit.parse({ id, revision, kind, cents, days, plan });
 }
 
 export async function select(ctx: Context, codes: string[], item?: Subscription) {
@@ -142,7 +162,7 @@ export async function hold(ctx: Context, q: Quote) {
 
 async function credit(ctx: Context, id: string, b: Benefit, at: number) {
   const lot = `promo-${id}`;
-  const amountUSD = `${Math.floor(b.cents / 100)}.${String(b.cents % 100).padStart(2, "0")}0000`;
+  const amountUSD = journalUSD(b.cents);
   const posted = await append(
     ctx.db,
     ctx.scope,
@@ -170,6 +190,10 @@ export async function issue(ctx: Context, q: Quote) {
 }
 
 export async function redeem(ctx: Context, code: string, operation: string, expected: Benefit) {
+  const [order] = await ctx.db.execute(
+    sql`select 1 from checkout.orders where scope=${ctx.scope} and id=${operation}`,
+  );
+  requireThat(!order, "operation");
   const at = await lock(ctx, [expected.id]);
   const live = await available(ctx, at);
   const [b] = resolve([live.find((x) => x.code === code)]);

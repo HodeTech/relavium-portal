@@ -1,9 +1,15 @@
 import { planName } from "@portal/contracts/access";
-import { estimates, lastCampaignInstant, type Terms, terms } from "@portal/contracts/campaigns";
+import {
+  estimates,
+  lastCampaignInstant,
+  promotionCode,
+  type Terms,
+  terms,
+} from "@portal/contracts/campaigns";
 import { prices } from "@portal/contracts/checkout";
 import type { CampaignEntry } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 const audiences = {
   all: ["All eligible accounts", "Uygun tüm hesaplar"],
@@ -22,7 +28,7 @@ function dateInput(at: number) {
   return new Date(at).toISOString().slice(0, -1);
 }
 const utcField = { type: "datetime-local", step: "0.001", max: dateInput(lastCampaignInstant) };
-function utc(at: number, tr: boolean) {
+export function utc(at: number, tr: boolean) {
   return `${new Date(at).toLocaleString(tr ? "tr-TR" : "en-US", {
     timeZone: "UTC",
     year: "numeric",
@@ -45,6 +51,12 @@ export function cents(value: string) {
   const parts = /^(\d{1,8})(?:[.,](\d{1,2}))?$/.exec(value.trim());
   return parts ? Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0")) : 0;
 }
+function inputAmount(amount: number, tr: boolean) {
+  return (amount / 100).toFixed(2).replace(".", tr ? "," : ".");
+}
+function errorFor(bad: string, name: string) {
+  return bad === name ? { "aria-invalid": true, "aria-describedby": "draft-error" } : {};
+}
 function read(data: FormData, old: Terms | undefined) {
   const text = (key: string) => String(data.get(key) ?? "");
   const at = (key: string) => Date.parse(`${text(key)}Z`);
@@ -65,8 +77,8 @@ function read(data: FormData, old: Terms | undefined) {
   const [main, ...alternatives] = Object.keys(prices)
     .filter((plan) => text(plan).trim())
     .map((plan) => ({ plan, cents: cents(text(plan)) }));
-  return terms.safeParse({
-    code: old?.code ?? text("code").trim().toUpperCase(),
+  const draft = {
+    code: old?.code ?? promotionCode.safeParse(text("code")).data,
     format: old?.format ?? text("format"),
     distribution: text("distribution"),
     audience: audience(),
@@ -80,10 +92,35 @@ function read(data: FormData, old: Terms | undefined) {
       kind === "grant"
         ? { kind, cents: cents(text("amount")), days: Number(text("days")) }
         : { kind, ...main, ...(alternatives.length ? { alternatives } : {}) },
-  }).data;
+  };
+  const parsed = terms.safeParse(draft);
+  if (parsed.success) return { value: parsed.data, invalid: "" };
+  const [field, detail, index] = parsed.error.issues[0]?.path ?? [];
+  if (field === "benefit") {
+    const row = typeof index === "number" ? alternatives[index] : main;
+    return { invalid: kind === "grant" ? "amount" : (row?.plan ?? "One") };
+  }
+  if (field === "audience") return { invalid: String(detail ?? "audience") };
+  if (field) return { invalid: field === "perAccount" ? "per" : String(field) };
+  if (draft.ends <= draft.starts) return { invalid: "ends" };
+  if (draft.audience.kind === "new" && at("since") >= draft.ends) return { invalid: "since" };
+  if (draft.format !== "shared" && draft.distribution === "unlisted")
+    return { invalid: "distribution" };
+  return { invalid: "plans" };
 }
-function Audience({ tr, a }: { readonly tr: boolean; readonly a: Terms["audience"] | undefined }) {
+function Audience({
+  tr,
+  a,
+  invalid,
+}: {
+  readonly tr: boolean;
+  readonly a: Terms["audience"] | undefined;
+  readonly invalid: string;
+}) {
   const [kind, setKind] = useState<string>(a?.kind ?? "all");
+  const [since, setSince] = useState(a?.kind === "new" ? dateInput(a.since) : "");
+  const [accounts, setAccounts] = useState(a?.kind === "named" ? a.accounts.join(", ") : "");
+  const [plans, setPlans] = useState(a?.kind === "plans" ? a.plans : []);
   return (
     <>
       <label>
@@ -103,7 +140,9 @@ function Audience({ tr, a }: { readonly tr: boolean; readonly a: Terms["audience
             required
             name="since"
             {...utcField}
-            defaultValue={a?.kind === "new" ? dateInput(a.since) : undefined}
+            value={since}
+            onChange={(e) => setSince(e.target.value)}
+            {...errorFor(invalid, "since")}
           />
         </label>
       )}
@@ -123,7 +162,11 @@ function Audience({ tr, a }: { readonly tr: boolean; readonly a: Terms["audience
                 type="checkbox"
                 name="plans"
                 value={plan}
-                defaultChecked={a?.kind === "plans" && a.plans.includes(plan)}
+                checked={plans.includes(plan)}
+                onChange={(e) =>
+                  setPlans(e.target.checked ? [...plans, plan] : plans.filter((p) => p !== plan))
+                }
+                {...errorFor(invalid, "plans")}
               />
               {plan}
             </label>
@@ -136,7 +179,9 @@ function Audience({ tr, a }: { readonly tr: boolean; readonly a: Terms["audience
           <input
             required
             name="accounts"
-            defaultValue={a?.kind === "named" ? a.accounts.join(", ") : ""}
+            value={accounts}
+            onChange={(e) => setAccounts(e.target.value)}
+            {...errorFor(invalid, "accounts")}
           />
         </label>
       )}
@@ -155,6 +200,56 @@ function audienceText(a: Terms["audience"], tr: boolean) {
     default:
       return title;
   }
+}
+function fields(v: Terms, tr: boolean) {
+  const t = (en: string, local: string) => localize(tr, en, local);
+  const benefit =
+    v.benefit.kind === "grant"
+      ? `${usd(v.benefit.cents, tr)} · ${v.benefit.days} ${t("days", "gün")}`
+      : estimates(v)
+          .map((e) => `${e.plan} ${usd(e.price - e.net, tr)}`)
+          .join(", ");
+  return [
+    [t("Distribution", "Dağıtım"), channels[v.distribution][tr ? 1 : 0]],
+    [t("Audience", "Hedef kitle"), audienceText(v.audience, tr)],
+    [t("Starts", "Başlangıç"), utc(v.starts, tr)],
+    [t("Ends", "Bitiş"), utc(v.ends, tr)],
+    [t("Budget", "Bütçe"), usd(v.budget, tr)],
+    [t("Total limit", "Toplam sınır"), v.count],
+    [t("Per account", "Hesap başına"), v.perAccount ?? t("Unlimited", "Sınırsız")],
+    [t("Combining allowed", "Birleştirilebilir"), v.combine ? t("Yes", "Evet") : t("No", "Hayır")],
+    [t("Benefit", "Avantaj"), benefit],
+  ] as const;
+}
+export function Changes({
+  previous,
+  value,
+  revision,
+  tr,
+}: Readonly<{ previous: Terms; value: Terms; revision: number; tr: boolean }>) {
+  const before = fields(previous, tr);
+  const changes = fields(value, tr).flatMap(([label, next], i) => {
+    const prior = before[i]?.[1];
+    return prior === next
+      ? []
+      : [
+          <li key={label}>
+            {label} · {prior} → <strong>{next}</strong>
+          </li>,
+        ];
+  });
+  return changes.length ? (
+    <>
+      <h4>
+        {localize(
+          tr,
+          `Changes from revision ${revision}`,
+          `${revision}. sürüme göre değişiklikler`,
+        )}
+      </h4>
+      <ul>{changes}</ul>
+    </>
+  ) : null;
 }
 export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr: boolean }) {
   const t = (en: string, local: string) => localize(tr, en, local);
@@ -199,8 +294,9 @@ export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr:
             {t("First charge before tax", "Vergi öncesi ilk tahsilat")} {money(e.net)} ·{" "}
             {t("Regular renewal", "Normal yenileme")} {money(e.price)}
             <br />
-            {t("Full usage cost", "Tam kullanım maliyeti")} {money(e.ceiling)} ·{" "}
-            {t("Simulated payment fee", "Örnek ödeme komisyonu")} {money(e.fee)}
+            {t("Full usage provider cost ceiling", "Tam kullanımda sağlayıcı maliyeti üst sınırı")}{" "}
+            {money(e.ceiling)} · {t("Simulated payment fee", "Örnek ödeme komisyonu")}{" "}
+            {money(e.fee)}
           </p>
           <p className={e.contribution < 0 ? "error" : undefined}>
             <strong>
@@ -221,9 +317,11 @@ export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr:
 function Discounts({
   benefit,
   tr,
+  invalid,
 }: {
   readonly benefit: Terms["benefit"] | undefined;
   readonly tr: boolean;
+  readonly invalid: string;
 }) {
   const prior = benefit?.kind === "discount" ? [benefit, ...(benefit.alternatives ?? [])] : [];
   return (
@@ -245,7 +343,8 @@ function Discounts({
               <input
                 name={plan}
                 inputMode="decimal"
-                defaultValue={value && String(value.cents / 100)}
+                defaultValue={value && inputAmount(value.cents, tr)}
+                {...errorFor(invalid, plan)}
               />
             </label>
           );
@@ -254,6 +353,45 @@ function Discounts({
     </fieldset>
   );
 }
+
+const errors: Record<string, [string, string]> = {
+  code: [
+    "Choose a valid code outside the reserved personal code range.",
+    "Kişiye özel kodlara ayrılan aralığın dışında geçerli bir kod seçin.",
+  ],
+  accounts: [
+    "Enter 1 to 100 distinct account UUIDs.",
+    "1 ile 100 arasında farklı hesap UUID'si girin.",
+  ],
+  plans: [
+    "Choose plans. First-month discounts require Free.",
+    "Planları seçin. İlk ay indirimleri için Free seçili olmalıdır.",
+  ],
+  distribution: [
+    "An unlisted campaign requires a shared code.",
+    "Listelenmeyen kampanyalarda ortak kod kullanın.",
+  ],
+  ends: [
+    "End the campaign after it starts.",
+    "Kampanyanın bitiş tarihi başlangıcından sonra olmalıdır.",
+  ],
+  starts: [
+    "Enter a valid start date after 1970.",
+    "1970 sonrasında geçerli bir başlangıç tarihi girin.",
+  ],
+  since: [
+    "Select a registration date before the end of the campaign.",
+    "Kampanyanın bitişinden önce bir kayıt tarihi seçin.",
+  ],
+  amount: [
+    "Enter a credit of $0.01 to $9,999,999.99.",
+    "0,01 ile 9.999.999,99 USD arasında bir kredi girin.",
+  ],
+  budget: [
+    "Enter a budget of $0.01 to $21,474,836.47.",
+    "0,01 ile 21.474.836,47 USD arasında bir bütçe girin.",
+  ],
+};
 
 export function Draft({
   entry,
@@ -268,18 +406,29 @@ export function Draft({
   const [grant, setGrant] = useState(old?.benefit.kind === "grant");
   const [unlimited, setUnlimited] = useState(old?.perAccount === null);
   const [preview, setPreview] = useState<Terms>();
-  const [invalid, setInvalid] = useState(false);
+  const [invalid, setInvalid] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    form.current?.querySelector<HTMLElement>("input:enabled, select:enabled")?.focus();
+  }, []);
+  useLayoutEffect(() => {
+    if (preview) heading.current?.focus();
+    if (invalid) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [preview, invalid]);
   const [now] = useState(() => Math.floor(Date.now() / 60000) * 60000);
   const t = (en: string, local: string) => localize(tr, en, local);
   function stage(data: FormData) {
     const parsed = read(data, old);
-    setInvalid(!parsed);
-    setPreview(parsed);
+    setInvalid(parsed.invalid);
+    setPreview(parsed.value);
   }
   return (
     <form
+      id="campaign-draft"
+      ref={form}
       onChange={() => {
-        setInvalid(false);
+        setInvalid("");
         setPreview(undefined);
       }}
       onSubmit={(e) => {
@@ -300,6 +449,7 @@ export function Draft({
             minLength={4}
             disabled={!!old}
             defaultValue={old?.code}
+            {...errorFor(invalid, "code")}
           />
         </label>
         <label>
@@ -311,7 +461,11 @@ export function Draft({
         </label>
         <label>
           {t("Distribution", "Dağıtım")}
-          <select name="distribution" defaultValue={old?.distribution}>
+          <select
+            name="distribution"
+            defaultValue={old?.distribution}
+            {...errorFor(invalid, "distribution")}
+          >
             {Object.entries(channels).map(([value, label]) => (
               <option value={value} key={value}>
                 {label[tr ? 1 : 0]}
@@ -319,7 +473,7 @@ export function Draft({
             ))}
           </select>
         </label>
-        <Audience tr={tr} a={old?.audience} />
+        <Audience tr={tr} a={old?.audience} invalid={invalid} />
         <label>
           {t("Benefit", "Avantaj")}
           <select
@@ -351,7 +505,8 @@ export function Draft({
                 name="amount"
                 inputMode="decimal"
                 required
-                defaultValue={old && String(old.benefit.cents / 100)}
+                defaultValue={old && inputAmount(old.benefit.cents, tr)}
+                {...errorFor(invalid, "amount")}
               />
             </label>
           </>
@@ -360,6 +515,7 @@ export function Draft({
           {t("Starts (UTC)", "Başlangıç (UTC)")}
           <input
             name="starts"
+            {...errorFor(invalid, "starts")}
             {...utcField}
             required
             defaultValue={dateInput(old?.starts ?? now)}
@@ -369,6 +525,7 @@ export function Draft({
           {t("Ends (UTC)", "Bitiş (UTC)")}
           <input
             name="ends"
+            {...errorFor(invalid, "ends")}
             {...utcField}
             required
             defaultValue={dateInput(old?.ends ?? now + 30 * 86400000)}
@@ -376,7 +533,14 @@ export function Draft({
         </label>
         <label>
           {t("Total redemptions", "Toplam kullanım sayısı")}
-          <input name="count" type="number" min={1} required defaultValue={old?.count} />
+          <input
+            name="count"
+            type="number"
+            min={1}
+            max={2147483647}
+            required
+            defaultValue={old?.count}
+          />
         </label>
         <label>
           {t("Promotion budget (USD)", "Promosyon bütçesi (USD)")}
@@ -384,7 +548,8 @@ export function Draft({
             name="budget"
             inputMode="decimal"
             required
-            defaultValue={old && String(old.budget / 100)}
+            defaultValue={old && inputAmount(old.budget, tr)}
+            {...errorFor(invalid, "budget")}
           />
         </label>
         <label>
@@ -394,13 +559,14 @@ export function Draft({
             name="per"
             defaultValue={old?.perAccount ?? 1}
             min={1}
+            max={2147483647}
             disabled={unlimited}
             required
           />
           {unlimited && <input name="per" value="unlimited" type="hidden" />}
         </label>
       </div>
-      {!grant && <Discounts benefit={old?.benefit} tr={tr} />}
+      {!grant && <Discounts benefit={old?.benefit} tr={tr} invalid={invalid} />}
       <label className="permission">
         <input
           type="checkbox"
@@ -417,16 +583,29 @@ export function Draft({
         )}
       </label>
       {invalid && (
-        <p role="alert">
-          {t(
-            "Check the details. Use a shared code for unlisted offers, select an audience, leave a positive payment and verify dates and USD amounts.",
-            "Bilgileri kontrol edin. Listelenmeyen teklifler için ortak kod kullanın, hedef kitle seçin, ödeme tutarı sıfırdan büyük olsun. Tarih ve tutarları doğrulayın.",
-          )}
+        <p role="alert" id="draft-error">
+          {errors[invalid]?.[tr ? 1 : 0] ??
+            t(
+              "Enter at least one discount above zero and below the regular price. Use up to two decimals.",
+              "Normal fiyattan düşük, sıfırdan büyük en az bir indirim girin. En fazla iki ondalık basamak kullanın.",
+            )}
         </p>
       )}
-      <button type="submit">{t("Preview draft", "Taslağı önizle")}</button>
+      <button
+        type="submit"
+        aria-expanded={!!preview}
+        aria-controls={preview ? "draft-preview" : undefined}
+      >
+        {t("Preview draft", "Taslağı önizle")}
+      </button>
       {preview && (
-        <>
+        <div id="draft-preview">
+          <h3 tabIndex={-1} ref={heading}>
+            {t("Draft preview", "Taslak önizlemesi")}
+          </h3>
+          {entry && (
+            <Changes previous={entry.terms} value={preview} revision={entry.revision} tr={tr} />
+          )}
           <Overview value={preview} tr={tr} />
           {entry?.state === "live" && (
             <p className="error">
@@ -439,7 +618,7 @@ export function Draft({
           <button type="button" className="primary" onClick={() => save(preview)}>
             {t("Save campaign draft", "Kampanya taslağını kaydet")}
           </button>
-        </>
+        </div>
       )}
     </form>
   );

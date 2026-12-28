@@ -802,6 +802,8 @@ try {
       "025-mail-summary",
       "026-campaigns",
       "027-campaign-report",
+      "028-campaign-guards",
+      "029-campaign-report",
     ]) {
       const migration = readFileSync(`packages/database/migrations/${file}.sql`, "utf8");
       if (
@@ -812,6 +814,8 @@ try {
           "025-mail-summary",
           "026-campaigns",
           "027-campaign-report",
+          "028-campaign-guards",
+          "029-campaign-report",
         ].includes(file)
       ) {
         // Simulate a custodian with table privileges but without BYPASSRLS.
