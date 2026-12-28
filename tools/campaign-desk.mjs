@@ -117,6 +117,36 @@ async function verifyLiveEdit({ page, button, fits }, area, act, inspect, signin
   await area.getByText("Draft · Revision 4").waitFor();
 }
 
+// The isolated buyers and staff create more than one page. Campaign UUIDs
+// determine ordering, so SPRING50 can appear on either page.
+async function findOffer(area, act, verifyPaging = false) {
+  const rows = area.getByRole("listitem");
+  const more = act("More campaigns");
+  const offer = act("Review offer · SPRING50");
+  await rows.first().waitFor();
+  if (verifyPaging) {
+    assert.equal(await rows.count(), 20);
+    const firstPage = await rows.locator("strong").allTextContents();
+    await more.click();
+    await rows.first().waitFor();
+    const nextPage = await rows.locator("strong").allTextContents();
+    assert(nextPage.length > 0 && nextPage.every((code) => !firstPage.includes(code)));
+    if (firstPage.includes("SPRING50")) {
+      await act("List campaigns").click();
+      await offer.waitFor();
+    }
+  }
+  const seen = new Set();
+  while (!(await offer.count())) {
+    const first = await rows.first().locator("strong").innerText();
+    assert(!seen.has(first), "Campaign pagination did not advance");
+    seen.add(first);
+    assert(await more.isVisible(), "Missing SPRING50 in campaign list");
+    await more.click();
+    await rows.first().waitFor();
+  }
+}
+
 async function verifyReport({ page, button, fits, delivery }, area, act) {
   const select = async () => {
     await area.getByLabel("Report · SPRING50").check();
@@ -145,7 +175,7 @@ async function verifyReport({ page, button, fits, delivery }, area, act) {
     delivery.listGate = undefined;
     gate.resolve();
   }
-  await area.getByLabel("Report · SPRING50").waitFor();
+  await findOffer(area, act);
   const unrelated = await (await reply).json();
   const provisional = structuredClone(unrelated);
   Object.assign(provisional.result.report, {
@@ -170,7 +200,7 @@ async function verifyReport({ page, button, fits, delivery }, area, act) {
     .waitFor();
   await area.getByText("$0.00000004", { exact: true }).waitFor();
   await act("List campaigns").click();
-  await area.getByLabel("Report · SPRING50").waitFor();
+  await findOffer(area, act);
   unrelated.result.ids = [crypto.randomUUID()];
   await page.route(
     path,
@@ -184,7 +214,7 @@ async function verifyReport({ page, button, fits, delivery }, area, act) {
   await area.getByText("Unavailable. Retry the read.").waitFor();
   assert.equal(await area.getByText("Acquisition report").count(), 0);
   await act("Reload list").click();
-  await act("Review offer · SPRING50").waitFor();
+  await findOffer(area, act);
 }
 
 export async function verifyCampaignDesk({ page, button, delivery, fits, heading }, verify) {
@@ -243,11 +273,12 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
   await act("Kampanya işlemini kontrol et").tap();
   await area.getByText(/Kampanya işlemi kaydedildi/).waitFor();
   await button("English").tap();
-  const inspect = async () => {
+  const inspect = async (verifyPaging = false) => {
     await act("List campaigns").click();
+    await findOffer(area, act, verifyPaging);
     await act("Review offer · SPRING50").click();
   };
-  await inspect();
+  await inspect(true);
   await area.getByText(/59\.123/).waitFor();
   await act("Revise offer").click();
   for (const [key, value] of Object.entries(times))
@@ -318,6 +349,7 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
   }
   await reason.selectOption("case-review");
   await act("List campaigns").tap();
+  await findOffer(area, act);
   await act("Add expense · SPRING50").tap();
   const amount = area.getByLabel("Expense (USD)");
   assert(await focused(area.getByLabel("Expense category")));
@@ -340,6 +372,7 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
   assert.equal(await check.count(), 0);
   await reason.selectOption("case-review");
   await act("List campaigns").tap();
+  await findOffer(area, act);
   await verifyReport({ page, button, fits, delivery }, area, act);
   await verifyLiveEdit({ page, button, fits }, area, act, inspect, signin);
   await page.setViewportSize({ width: 1180, height: 850 });
