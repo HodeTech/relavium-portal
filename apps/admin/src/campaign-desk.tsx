@@ -45,6 +45,22 @@ function campaignLabel(row: Pick<Row, "code" | "id">, tr: boolean) {
   return row.code ?? `${localize(tr, "Campaign", "Kampanya")} · ${row.id}`;
 }
 
+function expenseError(field: string, tr: boolean) {
+  if (field === "category")
+    return localize(tr, "Choose an expense category.", "Bir gider türü seçin.");
+  if (field === "reference")
+    return localize(
+      tr,
+      "Enter a valid UUID or generate one.",
+      "Geçerli bir UUID girin veya oluşturun.",
+    );
+  return localize(
+    tr,
+    "Enter a positive USD amount up to $21,474,836.47 with up to two decimals.",
+    "En çok iki ondalık basamaklı, 21.474.836,47 USD'yi aşmayan pozitif bir tutar girin.",
+  );
+}
+
 function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; readonly run: Run }) {
   const [stage, setStage] = useState<Extract<Task, { kind: "expense" }>>();
   const [invalid, setInvalid] = useState("");
@@ -152,14 +168,7 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
       </small>
       {invalid && (
         <p role="alert" id="expense-error">
-          {invalid === "category"
-            ? t("Choose an expense category.", "Bir gider türü seçin.")
-            : invalid === "reference"
-              ? t("Enter a valid UUID or generate one.", "Geçerli bir UUID girin veya oluşturun.")
-              : t(
-                  "Enter a positive USD amount up to $21,474,836.47 with up to two decimals.",
-                  "En çok iki ondalık basamaklı, 21.474.836,47 USD'yi aşmayan pozitif bir tutar girin.",
-                )}
+          {expenseError(invalid, tr)}
         </p>
       )}
       {stage && (
@@ -451,13 +460,7 @@ function canCheck(
   actor: string,
   resource?: StaffView["resources"][number],
 ) {
-  if (
-    !pending ||
-    pending.action.actor !== actor ||
-    !resource ||
-    pending.action.resource !== resource.id
-  )
-    return false;
+  if (pending?.action.actor !== actor || pending.action.resource !== resource?.id) return false;
   const rights = resource.permissions;
   switch (pending.action.task.kind) {
     case "draft":
@@ -499,6 +502,11 @@ function Submitted({ task, tr }: { readonly task: Task; readonly tr: boolean }) 
       )}
     </p>
   );
+}
+function actionError(task: Task, reason: string | undefined, uncertain: boolean) {
+  if (task.kind === "report" && reason === "cap") return "range";
+  if (reason === "denied") return "denied";
+  return uncertain ? "unavailable" : "conflict";
 }
 function deskError(error: string, tr: boolean) {
   const t = (en: string, local: string) => localize(tr, en, local);
@@ -567,9 +575,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
     if (writes && !uncertain) remember(undefined);
     if (writes) setSelected([]);
     if (ok) setResponse(reply);
-    else if (action.task.kind === "report" && reason === "cap") setError("range");
-    else if (reason === "denied") setError("denied");
-    else setError(uncertain ? "unavailable" : "conflict");
+    else setError(actionError(action.task, reason, uncertain));
   }
   const run = (task: Task) => {
     if (!why || !resource) return;

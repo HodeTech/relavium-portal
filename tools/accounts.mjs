@@ -515,6 +515,31 @@ async function checkAccountMessages(name, page, button, copy) {
     await verifyMailReadback(page, button, copy);
   }
 }
+async function signOutBoth({ page, peer, button, heading, copy, email, tr, usage, delivery }) {
+  const exit = button(copy("Sign out", "Çıkış yap"));
+  if (tr) {
+    delivery.signout = "before";
+    await exit.tap();
+    await page.getByRole("alert").waitFor();
+    await heading(usage);
+    await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
+    delivery.signout = "after";
+  }
+  for (const tab of [page, peer])
+    await tab.evaluate(() =>
+      sessionStorage.setItem("portal.credit.synthetic", crypto.randomUUID()),
+    );
+  await exit.tap();
+  await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
+  assert.ok(!(await page.locator("body").innerText()).includes(email));
+  assert.ok(await focused(page.locator("main h1")));
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await peer
+    .getByRole("heading", { name: copy("Sign in or register", "Giriş yap veya kaydol") })
+    .waitFor();
+  for (const tab of [page, peer])
+    assert.equal(await tab.evaluate(() => sessionStorage.getItem("portal.credit.synthetic")), null);
+}
 async function customer(browser, tr, width) {
   const { page, button, heading, fits, close, delivery } = await workspace(
     browser,
@@ -881,29 +906,7 @@ async function customer(browser, tr, width) {
   await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
   await openMenu(peer);
   await peer.getByRole("button", { name: usage, exact: true }).click();
-  const exit = button(copy("Sign out", "Çıkış yap"));
-  if (tr) {
-    delivery.signout = "before";
-    await exit.tap();
-    await page.getByRole("alert").waitFor();
-    await heading(usage);
-    await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
-    delivery.signout = "after";
-  }
-  for (const tab of [page, peer])
-    await tab.evaluate(() =>
-      sessionStorage.setItem("portal.credit.synthetic", crypto.randomUUID()),
-    );
-  await exit.tap();
-  await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
-  assert.ok(!(await page.locator("body").innerText()).includes(email));
-  assert.ok(await focused(page.locator("main h1")));
-  assert.equal(await page.getByRole("alert").count(), 0);
-  await peer
-    .getByRole("heading", { name: copy("Sign in or register", "Giriş yap veya kaydol") })
-    .waitFor();
-  for (const tab of [page, peer])
-    assert.equal(await tab.evaluate(() => sessionStorage.getItem("portal.credit.synthetic")), null);
+  await signOutBoth({ page, peer, button, heading, copy, email, tr, usage, delivery });
   // A successful login changes the shared cookie even if only the initiating tab loses its view.
   const failedView = tr && width === 320;
   const accountPath = `${portal}/private/v1/account`;

@@ -3,18 +3,19 @@
 DO $fence$
 DECLARE
   restored_family text;
+  campaign_schema CONSTANT text := 'campaigns';
   mailbox_name CONSTANT text := 'helpdesk.mailbox';
   proof_family CONSTANT text := 'identity';
 BEGIN
   SET LOCAL lock_timeout='2s';
   -- The custodian must see every row, including all FORCE RLS families.
   SET LOCAL row_security=off;
-  IF to_regnamespace('campaigns') IS NOT NULL THEN
+  IF to_regnamespace(campaign_schema) IS NOT NULL THEN
     IF (SELECT count(*)<>1 OR NOT bool_and(pg_catalog.oidvectortypes(p.proargtypes)='text, text, uuid[]'
          AND p.prorettype='jsonb'::regtype
          AND obj_description(p.oid,'pg_proc') IS NOT DISTINCT FROM 'Campaign report with statement time and successor claims')
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-       WHERE n.nspname='campaigns' AND p.proname='report') OR
+       WHERE n.nspname=campaign_schema AND p.proname='report') OR
        NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='campaigns.revision'::regclass
          AND tgname='limit_revision' AND tgenabled IN ('O','A')) OR
        NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='campaigns.revision'::regclass
@@ -27,7 +28,7 @@ BEGIN
   END IF;
   LOCK TABLE identity.challenge, identity.member, identity.session, identity.verification,
     identity."deviceCode", identity.connection, identity.notice, workforce.session IN ACCESS EXCLUSIVE MODE;
-  IF to_regnamespace('campaigns') IS NOT NULL THEN
+  IF to_regnamespace(campaign_schema) IS NOT NULL THEN
     -- Checkout locks membership before writing a hold. Fail fast if a desk
     -- reader still owns a conflicting campaign lock after the writer drain.
     LOCK TABLE campaigns.revision,campaigns.decision,campaigns.expense,campaigns.redemption,

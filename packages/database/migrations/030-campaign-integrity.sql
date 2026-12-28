@@ -1,6 +1,9 @@
 -- Writers are drained. Reject ambiguous history rather than fabricating an
 -- operator, timestamp or funding limit for a previous reservation.
 DO $migration$
+DECLARE
+ draft_state CONSTANT text := 'draft';
+ benefit_kind CONSTANT text[] := ARRAY['benefit','kind'];
 BEGIN
 SET LOCAL lock_timeout='2s';
 SET LOCAL search_path=pg_catalog,pg_temp;
@@ -17,23 +20,24 @@ ALTER TABLE campaigns.expense ALTER COLUMN actor SET NOT NULL, ALTER COLUMN reco
 CREATE FUNCTION campaigns.within_limits(t jsonb, used jsonb) RETURNS boolean
  LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog,pg_temp AS $$
  SELECT (t->'count') >= (used->'count') AND (t->'budget') >= (used->'budget')
-    AND (t->>'perAccount' IS NULL OR (t->'perAccount') >= (used->'perAccount'))
+    AND (cap IS NULL OR cap >= (used->>'perAccount')::bigint)
+ FROM (SELECT (t->>'perAccount')::bigint AS cap) limits
 $$;
 
 IF EXISTS (
  SELECT FROM campaigns.revision r LEFT JOIN campaigns.revision p
    ON p.id=r.id AND p.revision=r.revision-1
- WHERE (r.revision=1 AND r.state<>'draft') OR (r.revision>1 AND (p.id IS NULL
+ WHERE (r.revision=1 AND r.state<>draft_state) OR (r.revision>1 AND (p.id IS NULL
    OR p.state='closed' OR p.terms->'code'<>r.terms->'code' OR p.terms->'format'<>r.terms->'format'
-   OR p.terms#>'{benefit,kind}'<>r.terms#>'{benefit,kind}'
-   OR (r.state='live' AND p.state<>'draft')
-   OR (r.state<>'draft' AND r.terms<>p.terms)))
+   OR p.terms#>benefit_kind<>r.terms#>benefit_kind
+   OR (r.state='live' AND p.state<>draft_state)
+   OR (r.state<>draft_state AND r.terms<>p.terms)))
 ) OR EXISTS (
  SELECT FROM (SELECT DISTINCT ON (id) id,terms FROM campaigns.revision ORDER BY id,revision DESC) r
  WHERE campaigns.within_limits(r.terms,campaigns.exposure(r.id)) IS NOT TRUE
 ) OR EXISTS (
  SELECT FROM campaigns.redemption r JOIN campaigns.revision v ON v.id=r.campaign AND v.revision=r.revision
- WHERE v.state<>'live' OR v.terms#>>'{benefit,kind}'<>r.kind
+ WHERE v.state<>'live' OR v.terms#>>benefit_kind<>r.kind
     OR (v.terms#>>'{benefit,days}')::integer IS DISTINCT FROM r.days
     OR (r.cents<>(v.terms#>>'{benefit,cents}')::integer AND NOT EXISTS (
       SELECT FROM jsonb_array_elements(v.terms#>'{benefit,alternatives}') x WHERE (x->>'cents')::integer=r.cents))

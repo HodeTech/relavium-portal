@@ -29,6 +29,13 @@ export function clearCreditCache() {
   }
 }
 export function reserveCredit(scope: string, operation: string) {
+  if (saveCredit(scope, operation)) return { saved: true, reference: { operation } };
+  const stored = readCredit(scope);
+  const reference = stored.operation ? stored : { problem: stored.problem ?? ("storage" as const) };
+  return { saved: false, reference };
+}
+
+function saveCredit(scope: string, operation: string) {
   try {
     const prior = readCredit(scope);
     if (prior.operation || prior.problem) return false;

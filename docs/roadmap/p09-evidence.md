@@ -30,6 +30,8 @@ Of 51 findings, 27 were PostgreSQL repeated literals. The isolated candidate's n
 
 The subsequent [package run](https://github.com/HodeTech/relavium-portal/actions/runs/52243258996) and [analysis](https://github.com/HodeTech/relavium-portal/actions/runs/52243258971) passed for `9260cde`. Sonar reported 95.5% new coverage and 2.4% duplication. Of the 51 PR findings, 23 remained, all PostgreSQL `S1192` suggestions in migrations 026–029 (7, 1, 14 and 1 respectively). These counts belong to that commit. Consult the [current PR checks](https://github.com/HodeTech/relavium-portal/pull/10/checks) for later revisions.
 
+[Packaging](https://github.com/HodeTech/relavium-portal/actions/runs/52291971408) and [analysis](https://github.com/HodeTech/relavium-portal/actions/runs/52291971410) passed for `4547e83` with 97.6% new coverage and 1.2% duplication. The scan reported no bugs or vulnerabilities. The 38 maintainability findings included the previous 23 and 15 new suggestions. The follow-up separates checkout response validation and review state, simplifies staff form errors and sign-out checks, and names the shared PostgreSQL values in the new migration and restore fence. The [PR checks](https://github.com/HodeTech/relavium-portal/pull/10/checks) carry the result for the latest head.
+
 ## Terms and audience
 
 | Check and environment | Observation | Verdict |

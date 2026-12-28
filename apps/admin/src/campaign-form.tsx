@@ -48,9 +48,8 @@ export function usd(value: number, tr: boolean, unit = 100) {
   }).format(value / unit);
 }
 function quantity(n: number | null, tr: boolean) {
-  return n === null
-    ? localize(tr, "Unlimited", "Sınırsız")
-    : n.toLocaleString(tr ? "tr-TR" : "en-US");
+  if (n === null) return localize(tr, "Unlimited", "Sınırsız");
+  return n.toLocaleString(tr ? "tr-TR" : "en-US");
 }
 function validityText(days: number, tr: boolean) {
   return `${quantity(days, tr)} ${localize(tr, days === 1 ? "day" : "days", "gün")}`;
@@ -105,13 +104,14 @@ function read(data: FormData, old: Terms | undefined): { value?: Terms; invalid:
         ? { kind, cents: cents(text("amount")), days: Number(text("days")) }
         : { kind, ...main, ...(alternatives.length ? { alternatives } : {}) },
   };
+  function benefitField(detail?: PropertyKey, index?: PropertyKey) {
+    if (kind === "grant") return detail === "days" ? "days" : "amount";
+    const row = typeof index === "number" ? alternatives[index] : main;
+    return row?.plan ?? "One";
+  }
   function invalidField(path: PropertyKey[]) {
     const [field, detail, index] = path;
-    if (field === "benefit") {
-      if (kind === "grant") return { invalid: detail === "days" ? "days" : "amount" };
-      const row = typeof index === "number" ? alternatives[index] : main;
-      return { invalid: row?.plan ?? "One" };
-    }
+    if (field === "benefit") return { invalid: benefitField(detail, index) };
     if (field === "audience") return { invalid: String(detail ?? "audience") };
     if (field) return { invalid: field === "perAccount" ? "per" : String(field) };
     if (draft.ends <= draft.starts) return { invalid: "ends" };
