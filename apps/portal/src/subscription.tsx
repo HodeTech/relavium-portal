@@ -25,6 +25,7 @@ export function Choices({
       <button
         type="button"
         disabled={blocked || busy}
+        aria-describedby={codes.length ? "code-help" : undefined}
         onClick={() => void run({ kind: "preview", item, ...(codes.length ? { codes } : {}) })}
       >
         {tr ? `${item.plan} planını incele` : `Review ${item.plan}`}

@@ -10,19 +10,29 @@ BEGIN
   -- The custodian must see every row, including all FORCE RLS families.
   SET LOCAL row_security=off;
   IF to_regnamespace('campaigns') IS NOT NULL THEN
-    IF to_regprocedure('campaigns.report(text,text,uuid[])') IS NULL OR
+    IF (SELECT count(*)<>1 OR NOT bool_and(pg_catalog.oidvectortypes(p.proargtypes)='text, text, uuid[]'
+         AND p.prorettype='jsonb'::regtype
+         AND obj_description(p.oid,'pg_proc') IS NOT DISTINCT FROM 'Campaign report with statement time and successor claims')
+       FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+       WHERE n.nspname='campaigns' AND p.proname='report') OR
+       NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='campaigns.revision'::regclass
+         AND tgname='limit_revision' AND tgenabled IN ('O','A')) OR
        NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='campaigns.revision'::regclass
          AND conname='valid_terms' AND convalidated) THEN
       RAISE EXCEPTION 'Incomplete campaign schema';
     END IF;
-    LOCK TABLE campaigns.revision,campaigns.decision,campaigns.expense,campaigns.redemption,
-      campaigns.consent,campaigns.capture IN ACCESS EXCLUSIVE MODE;
   END IF;
   IF (to_regclass(mailbox_name) IS NULL) <> (to_regrole('p_support') IS NULL) THEN
     RAISE EXCEPTION 'Missing support authority after restore';
   END IF;
   LOCK TABLE identity.challenge, identity.member, identity.session, identity.verification,
     identity."deviceCode", identity.connection, identity.notice, workforce.session IN ACCESS EXCLUSIVE MODE;
+  IF to_regnamespace('campaigns') IS NOT NULL THEN
+    -- Checkout locks membership before writing a hold. Fail fast if a desk
+    -- reader still owns a conflicting campaign lock after the writer drain.
+    LOCK TABLE campaigns.revision,campaigns.decision,campaigns.expense,campaigns.redemption,
+      campaigns.consent,campaigns.capture IN ACCESS EXCLUSIVE MODE NOWAIT;
+  END IF;
   IF to_regclass(mailbox_name) IS NOT NULL THEN
     -- A concurrent inbound reader may already hold the mailbox and need
     -- membership next. Abort the fence instead of waiting in reverse order.

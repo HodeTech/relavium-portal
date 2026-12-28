@@ -1,6 +1,6 @@
 # Reconcile usage, purchases and credits
 
-**Product Phase 2 · Build Phase 5 · 2026-12-23 · Design baseline and isolated comparison**
+**Product Phase 2 · Build Phase 5 · 2026-12-23 · Design baseline and isolated comparison** · [Private P09 extension · 2026-12-28](../roadmap/p09-evidence.md)
 
 Use after an interrupted operation, late event, restoration or scheduled comparison. A billing reviewer and operating owner should have read access to the authorized evidence. Preserve original records and restrict any correction to a separately granted action.
 
@@ -17,7 +17,7 @@ Choose one merchant environment, owner, period, currency and rate revision. Reco
 | Enterprise balance discrepancy · commercial release | [Funding equation](../reference/money-and-entitlements.md#enterprise-prepayment), scoped statement, open holds and original payment mode | Isolate the discrepancy. Preserve disputed exposure and correct only the verified source. Never silently extend credit. |
 | Restored subscription after withdrawal or denial | Original paid duration, unused months, included counters and clocks, Free activity, merchant history and permission changes | Check [F14 calculations](../reference/commerce.md#f14-acceptance-examples). Preserve the original filing deadline. Verify a separate order consent and no automatic collection of paused charges. |
 | Refund with open reservation | Lot allocations, request time, original method, attempts | Hold disputed lot, retain the claim and resolve the original attempt first. |
-| Campaign payment after timeout | Order, merchant finality, account and both campaign reservations | Honor valid reserved benefits once. Quarantine contradictory final events. |
+| Campaign payment after timeout | Order, merchant finality, account and each reserved benefit | Honor valid reserved benefits once. Quarantine contradictory final events. |
 | Credit imbalance | Original grant, source, expiry, use and linked corrections | Restore only the evidenced amount to its eligible source. |
 
 ## Private gateway comparison
@@ -43,7 +43,20 @@ Use [the comparison](../../apps/api/src/checkout/period.ts) and its [controlled 
 
 ## Private campaign comparison
 
-1. Freeze edits and new reservations. Retain revisions, the original quote and payment reference, both holds, journal lots, consent, captures and expense references under the [recovery procedure](recovery.md#operations-and-mail-recovery). Reconcile at one cutoff. Compare post-lock authorization and settings time to the reservation.
-2. Group by payer and order. Confirm that held plus paid units and cents fit both global caps and each account's allowance. Include independently issued credits by operation. Expect one grant lot at most per redemption. After a lost response, look up the original decision before issuing any replacement.
-3. Reconcile a claimed payment by its original reference. Preserve both holds through timeouts and unposted captures after a claim. An expired unclaimed order can release its holds only after `cancelUnsent` confirms non-dispatch under the payer lock. Release only on confirmed failure, cancellation or proven non-dispatch. Escalate a contradictory late success. Never borrow a replacement slot, silently remove a code or retry the charge.
-4. Recompute the [joint report](../reference/commerce.md#private-contribution-report) from actual principal, posted refunds, pinned fees and attributable settled cost. Keep budget consumption outside that cost calculation. Trace expenses by distinct reference. Keep future and unresolved renewals out of the resolved denominator. Compare with the [private examples](../roadmap/p09-evidence.md#contribution-and-renewals).
+Use only the [isolated campaign profile](../reference/data-ownership.md#campaign-recovery). The report reads current data and returns its own `asOf`. It accepts no historical cutoff.
+
+1. **Drain all writers.** Pause customer and staff changes (including standalone credits, consent, local captures and expenses), checkout reservations and settlement, callbacks, subscription timers and retries, refunds, usage dispatch and settlement, and any read that can maintain state. Stop the scheduler and await `drained()`. Keep these paths closed during comparison. Allow only the authorized report and its audit writes.
+2. **Record one selection.** In the private staff desk use an active owner or the catalog resource's `report` grant. Request one joint report for 1–20 distinct campaign IDs with a fresh decision ID. The [report function](../../packages/database/migrations/029-campaign-report.sql) requires `p_staff` and READ COMMITTED. Retain the IDs, returned `asOf`, totals and reasons. Only the isolated custodian compares underlying rows on the frozen synthetic store. Keep codes, identities and payment details out of evidence.
+3. **Check capacity.** Join `campaigns.redemption` to `campaigns.revision` by campaign ID and pinned revision. Match each promised kind, cents and grant days to that revision. Across all revisions per campaign, count `held` plus `paid` rows against the latest `terms.count`, sum their cents against `terms.budget`, and count rows per scope against `terms.perAccount` when set. Exclude released rows. Check held and paid totals separately.
+4. **Trace each effect.** For purchases join `checkout.orders` on `(scope,id)`. Match `quote.benefits` to one reservation per benefit, two for a combined purchase. Compare authorization time, payment evidence and the effective settings revision. A standalone redemption uses the operation ID and posts directly without a hold, payment or fee. Require exactly one `promo-<id>` journal grant per paid grant redemption with its original amount and expiry. Match local captures to their campaign and enabled consent revisions. Match `campaigns.decision` and each distinct `campaigns.expense.id` to the actor and recording time.
+5. **Recompute the [joint report](../reference/commerce.md#private-contribution-report).** Count each payer once and group transactions by `(scope,id,standalone)`. Compare acquisition principal, posted principal refunds, pinned fees and attributable settled costs from `metering.costs` and `metering.journal`. Deduct each expense once after contribution. Follow changes and first renewal attempts for claims and disputes. Keep future, early-refunded and unresolved outcomes outside the resolved denominator. Check the [private examples](../roadmap/p09-evidence.md#contribution-and-renewals).
+
+### Recover outstanding campaign orders
+
+After preserving the comparison, enable only the payer-bound [checkout service](../../apps/api/src/checkout/service.ts) for recovery. Call `reconcilePending(scope)` for each held payer. Keep ordinary timers and dispatch paused.
+
+- An unsent order can expire only under the payer lock with `state='pending'`, `claimed=false`, `disputed=false` and `quote.expires` at or before the service clock. Verify cancellation and release of each reservation together. Never update a hold directly.
+- For a claimed order use lookup by the original scope and order. Preserve every hold through missing or unknown results and unposted captures. For inactive members, a verified decline or cancellation may release holds. A paid capture stays deferred until membership is active and posting is safe. Escalate disputes and contradictory results. Never retry the charge, remove a benefit or borrow another slot.
+- For a lost standalone response use `creditStatus` with the original operation under the same payer. It can record a refusal. Never issue a replacement while the outcome is unknown.
+
+Drain again and repeat the comparison at the new report time. Investigate mismatches before reopening. For routine [private scheduling](../../apps/worker/src/subscriptions.ts) use `scheduleSubscriptions(scopes, signal, holds)` with the host registry. Supply `holds.scopes` from `campaignHolders(custodian)` and resolve missing registry entries through `holds.resolve(scope)` to that payer's own service. Only scope IDs leave the custodian. Check `failures()` and investigate missing bindings or failed passes. Never share the custodian connection with a worker.

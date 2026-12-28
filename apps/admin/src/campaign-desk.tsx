@@ -15,13 +15,14 @@ import { Changes, cents, Draft, formText, Overview, usd } from "./campaign-form.
 import { Report } from "./campaign-report.tsx";
 import "./campaign-desk.css";
 
+export type PendingDecision = Readonly<{ action: CampaignAction; liveEdit: boolean }>;
 type Props = Readonly<{
   user: StaffView;
   tr: boolean;
   busy: boolean;
   why: CampaignAction["reason"] | undefined;
-  pending: CampaignAction | undefined;
-  remember: (item: CampaignAction | undefined) => void;
+  pending: PendingDecision | undefined;
+  remember: (item: PendingDecision | undefined) => void;
   refresh: (command: CampaignAction, message: string, read: boolean) => Promise<unknown>;
 }>;
 type Task = CampaignAction["task"];
@@ -39,6 +40,10 @@ const expenseLabels = {
   sponsorship: ["Sponsorship", "Sponsorluk"],
   partner: ["Partner", "İş ortağı"],
 };
+
+function campaignLabel(row: Pick<Row, "code" | "id">, tr: boolean) {
+  return row.code ?? `${localize(tr, "Campaign", "Kampanya")} · ${row.id}`;
+}
 
 function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; readonly run: Run }) {
   const [stage, setStage] = useState<Extract<Task, { kind: "expense" }>>();
@@ -62,6 +67,12 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
       onSubmit={(e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
+        const kind = expenseKind.safeParse(data.get("category")).data;
+        if (!kind) {
+          setInvalid("category");
+          category.current?.focus();
+          return;
+        }
         const amount = cents(formText(data, "amount"));
         const reference = expenseReference.safeParse(data.get("reference")).data;
         if (amount <= 0 || amount > 2147483647 || !reference) {
@@ -75,18 +86,23 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
           id: row.id,
           expected: row.revision,
           cents: amount,
-          category: expenseKind.parse(data.get("category")),
+          category: kind,
           reference,
         });
       }}
     >
       <h3>
-        {t("External expense", "Dış gider")} · {row.code ?? row.id}
+        {t("External expense", "Dış gider")} · {campaignLabel(row, tr)}
       </h3>
       <div className="campaign-fields">
         <label>
           {t("Expense category", "Gider türü")}
-          <select name="category" ref={category}>
+          <select
+            name="category"
+            ref={category}
+            aria-invalid={invalid === "category"}
+            aria-describedby={invalid === "category" ? "expense-error" : undefined}
+          >
             {expenseKind.options.map((v) => (
               <option key={v} value={v}>
                 {expenseLabels[v][tr ? 1 : 0]}
@@ -136,17 +152,23 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
       </small>
       {invalid && (
         <p role="alert" id="expense-error">
-          {invalid === "reference"
-            ? t("Enter a valid UUID or generate one.", "Geçerli bir UUID girin veya oluşturun.")
-            : t(
-                "Enter a positive USD amount up to $21,474,836.47 with up to two decimals.",
-                "En çok iki ondalık basamaklı, 21.474.836,47 USD'yi aşmayan pozitif bir tutar girin.",
-              )}
+          {invalid === "category"
+            ? t("Choose an expense category.", "Bir gider türü seçin.")
+            : invalid === "reference"
+              ? t("Enter a valid UUID or generate one.", "Geçerli bir UUID girin veya oluşturun.")
+              : t(
+                  "Enter a positive USD amount up to $21,474,836.47 with up to two decimals.",
+                  "En çok iki ondalık basamaklı, 21.474.836,47 USD'yi aşmayan pozitif bir tutar girin.",
+                )}
         </p>
       )}
       {stage && (
         <>
           <p tabIndex={-1} ref={confirmation}>
+            <strong>
+              {t("Campaign ID", "Kampanya kimliği")} · {stage.id}
+            </strong>
+            <br />
             <code>{stage.reference}</code> · {expenseLabels[stage.category][tr ? 1 : 0]} ·{" "}
             {usd(stage.cents, tr)} ·{" "}
             {t("Does not spend the promotion budget.", "Promosyon bütçesinden düşülmez.")}
@@ -203,10 +225,10 @@ function Review({
         />
       )}
       <Overview value={entry.terms} tr={tr} />
-      {editing && (
+      {editing && editable && (
         <Draft entry={entry} tr={tr} save={(terms) => run({ kind: "draft", ...target, terms })} />
       )}
-      {closing && (
+      {closing && publish && entry.state !== "closed" && (
         <div id="campaign-close">
           <p tabIndex={-1} ref={confirmation}>
             {t(
@@ -316,7 +338,7 @@ function CampaignList({
       <ul>
         {list.items.map((row) => (
           <li key={row.id}>
-            <strong>{row.code ?? row.id}</strong> · {states[row.state][tr ? 1 : 0]} · #
+            <strong>{campaignLabel(row, tr)}</strong> · {states[row.state][tr ? 1 : 0]} · #
             {row.revision}
             <div className="actions">
               {canReview && (
@@ -337,7 +359,7 @@ function CampaignList({
                   {active === row
                     ? t("Cancel expense", "Gideri iptal et")
                     : t("Add expense", "Gider ekle")}{" "}
-                  · {row.code ?? row.id}
+                  · {campaignLabel(row, tr)}
                 </button>
               )}
               {rights.includes("report") && (
@@ -354,11 +376,13 @@ function CampaignList({
                       )
                     }
                   />
-                  {t("Report", "Rapor")} · {row.code ?? row.id}
+                  {t("Report", "Rapor")} · {campaignLabel(row, tr)}
                 </label>
               )}
             </div>
-            {active === row && <Expense row={row} tr={tr} run={run} />}
+            {active === row && rights.includes("campaign.expense") && (
+              <Expense row={row} tr={tr} run={run} />
+            )}
           </li>
         ))}
       </ul>
@@ -371,7 +395,7 @@ function CampaignList({
               type="button"
               onClick={() => setSelected(selected.filter((s) => s.id !== item.id))}
             >
-              {t("Remove", "Kaldır")} · {item.code ?? item.id}
+              {t("Remove", "Kaldır")} · {campaignLabel(item, tr)}
             </button>
           ))}
           <button type="button" onClick={() => setSelected([])}>
@@ -422,12 +446,25 @@ function intended(message: CampaignAction, result: CampaignReply["result"]) {
     );
   return result.kind === task.kind;
 }
-function canCheck(pending: Props["pending"], resource?: StaffView["resources"][number]) {
-  if (!pending || !resource || pending.resource !== resource.id) return false;
+function canCheck(
+  pending: Props["pending"],
+  actor: string,
+  resource?: StaffView["resources"][number],
+) {
+  if (
+    !pending ||
+    pending.action.actor !== actor ||
+    !resource ||
+    pending.action.resource !== resource.id
+  )
+    return false;
   const rights = resource.permissions;
-  switch (pending.task.kind) {
+  switch (pending.action.task.kind) {
     case "draft":
-      return rights.includes("campaign.edit");
+      return (
+        rights.includes("campaign.edit") &&
+        (!pending.liveEdit || rights.includes("campaign.publish"))
+      );
     case "expense":
       return rights.includes("campaign.expense");
     case "publish":
@@ -499,7 +536,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
   }, [error, response]);
   if (!resource && !pending) return null;
   const rights = resource?.permissions ?? [];
-  const permitted = canCheck(pending, resource);
+  const permitted = canCheck(pending, user.actor, resource);
   const reset = () => {
     setExpense(undefined);
     setResponse(undefined);
@@ -509,17 +546,26 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
   async function execute(action: CampaignAction) {
     const writes = ["publish", "draft", "expense", "close"].includes(action.task.kind);
     // Record before dispatch so a late network failure cannot undo a sign-out.
-    if (writes && !pending) remember(action);
+    if (writes && !pending)
+      remember({
+        action,
+        liveEdit:
+          action.task.kind === "draft" &&
+          response?.result.kind === "review" &&
+          response.result.entry.state === "live",
+      });
+    reset();
     const raw = await refresh(action, "", false);
     const reply = campaignReply.safeParse(raw).data;
     const ok = reply && intended(action, reply.result);
     const reason = workspaceError.safeParse(raw).data?.error;
     // Authority can change before the server reads a prior receipt.
-    const unresolvedCheck = pending?.decisionId === action.decisionId && reason !== "conflict";
-    const uncertain = !ok && (!reason || reason === "unavailable" || unresolvedCheck);
+    const unresolvedCheck =
+      pending?.action.decisionId === action.decisionId && reason !== "conflict";
+    const uncertain =
+      !ok && (!reason || reason === "session" || reason === "unavailable" || unresolvedCheck);
     if (writes && !uncertain) remember(undefined);
     if (writes) setSelected([]);
-    reset();
     if (ok) setResponse(reply);
     else if (action.task.kind === "report" && reason === "cap") setError("range");
     else if (reason === "denied") setError("denied");
@@ -544,6 +590,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
       <h2 tabIndex={-1} ref={target}>
         {t("Campaigns · simulation", "Kampanyalar · simülasyon")}
       </h2>
+      <output>{busy ? t("Updating campaigns…", "Kampanyalar güncelleniyor…") : ""}</output>
       {!why && !pending && (
         <small>
           {t("Select a reason above to continue.", "Devam etmek için yukarıdan bir gerekçe seçin.")}
@@ -551,7 +598,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
       )}
       {pending ? (
         <>
-          {permitted && <Submitted task={pending.task} tr={tr} />}
+          {permitted && <Submitted task={pending.action.task} tr={tr} />}
           {!busy && (
             <p role="alert">
               {error === "unavailable"
@@ -565,6 +612,19 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
                   )}
             </p>
           )}
+          {permitted && !busy && (
+            <p>
+              {pending.liveEdit
+                ? t(
+                    "If the draft was not saved, checking will save it and pause this live offer.",
+                    "Taslak kaydedilmediyse kontrol sırasında kaydedilecek ve kampanya yayından kalkacak.",
+                  )
+                : t(
+                    "If the original action was not recorded, checking will apply it.",
+                    "İlk işlem kaydedilmediyse kontrol sırasında uygulanacak.",
+                  )}
+            </p>
+          )}
           {(!permitted || error === "denied") && (
             <p>
               {t(
@@ -573,7 +633,11 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
               )}
             </p>
           )}
-          <button type="button" disabled={busy || !permitted} onClick={() => void execute(pending)}>
+          <button
+            type="button"
+            disabled={busy || !permitted}
+            onClick={() => void execute(pending.action)}
+          >
             {t("Check campaign action", "Kampanya işlemini kontrol et")}
           </button>
         </>
@@ -604,7 +668,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
                 </button>
               )}
             </div>
-            {editing && (
+            {editing && rights.includes("campaign.edit") && (
               <Draft
                 entry={undefined}
                 tr={tr}
@@ -640,7 +704,9 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
               <>
                 <p>
                   {value.ids
-                    .map((id) => selected.find((item) => item.id === id)?.code ?? id)
+                    .map((id) =>
+                      campaignLabel(selected.find((item) => item.id === id) ?? { id }, tr),
+                    )
                     .join(", ")}
                 </p>
                 <Report tr={tr} report={value.report} />

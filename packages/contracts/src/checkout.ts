@@ -191,7 +191,12 @@ export const command = z.discriminatedUnion("kind", [
   o({ kind: tag("preview"), item, codes: z.array(promotionCode).min(1).max(2).optional() }),
   o({ kind: tag("optIn"), enabled: z.boolean() }),
   o({ kind: tag("creditStatus"), operation: id }),
-  o({ kind: tag("checkGrant"), code: promotionCode }),
+  o({
+    kind: tag("checkGrant"),
+    code: promotionCode,
+    all: tag(true).optional(),
+    additional: promotionCode.optional(),
+  }).refine((op) => !op.additional || (op.all && op.additional !== op.code)),
   o({ kind: tag("redeem"), code: promotionCode, expected: benefit }),
   o({ kind: tag("confirm"), consent: tag("pay-usd"), order: id }),
 ]);
@@ -256,6 +261,8 @@ export const billing = o({
   }).optional(),
   creditStatus: o({ operation: id, state: z.enum(["added", "refused"]) }).optional(),
   grantPreview: benefit.optional(),
+  // Only for checkGrant with all=true. Two supplied codes, at most five plans each.
+  checkedOffers: z.array(offer).min(1).max(10).optional(),
   request: returnView.optional(),
   pendingCase: returnView.optional(),
   version: tag("checkout-1"),

@@ -8,12 +8,16 @@ import { valid } from "../ledger/windows.ts";
 import { lifecycle } from "./policy.ts";
 import type { Context } from "./store.ts";
 
-// The final report signature and terms guard are installed transactionally in 029 and 028.
-// Inspect the catalog without granting the receipts writer campaign access.
-export const campaignReady = sql`exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-  where n.nspname='campaigns' and p.proname='report' and p.pronargs=3)
-  and exists(select 1 from pg_constraint c join pg_namespace n on n.oid=c.connamespace
-  where n.nspname='campaigns' and c.conname='valid_terms' and c.convalidated)`;
+// Match the restore fence without granting the receipts writer schema access.
+export const campaignReady = sql`(select count(*)=1 and bool_and(
+    pg_catalog.oidvectortypes(p.proargtypes)='text, text, uuid[]' and p.prorettype='jsonb'::regtype
+         AND obj_description(p.oid,'pg_proc') IS NOT DISTINCT FROM 'Campaign report with statement time and successor claims')
+  from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='campaigns' and p.proname='report')
+  and exists(select 1 from pg_class r join pg_namespace n on n.oid=r.relnamespace
+    join pg_constraint c on c.conrelid=r.oid join pg_trigger t on t.tgrelid=r.oid
+    where n.nspname='campaigns' and r.relname='revision' and c.conname='valid_terms' and c.convalidated
+      and t.tgname='limit_revision' and t.tgenabled in ('O','A'))`;
 
 export function journalUSD(cents: number) {
   return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}0000`;
@@ -91,6 +95,7 @@ export async function optIn(ctx: Context, enabled: boolean) {
 // Capture is the complete isolated handoff. There is no queue that can
 // release after withdrawal, and no dependency on transactional email grants.
 export async function captureCampaign(ctx: Context, id: string) {
+  if (ctx.merchant) return false;
   const selected = z.uuid().toLowerCase().parse(id);
   const at = await lock(ctx, [selected]);
   if (!(await available(ctx, at, true)).some((x) => x.id === selected)) return false;
@@ -112,9 +117,19 @@ function resolve(selected: (Offer | undefined)[], item?: Subscription) {
   });
 }
 
+export async function checkOffers(ctx: Context, code: string, additional?: string) {
+  const codes = additional ? [code, additional] : [code];
+  const matches = (await available(ctx, ctx.now)).filter((x) => codes.includes(x.code));
+  requireThat(
+    codes.every((value) => matches.some((x) => x.code === value)),
+    "ineligible",
+  );
+  return matches;
+}
+
 export async function checkCode(ctx: Context, code: string) {
-  const found = (await available(ctx, ctx.now)).find((x) => x.code === code);
-  requireThat(found, "ineligible");
+  const [found, other] = await checkOffers(ctx, code);
+  requireThat(found && !other, "ineligible");
   const { id, revision, kind, cents, days, plan } = found;
   return benefit.parse({ id, revision, kind, cents, days, plan });
 }
@@ -196,9 +211,12 @@ export async function redeem(ctx: Context, code: string, operation: string, expe
     sql`select 1 from checkout.orders where scope=${ctx.scope} and id=${operation}`,
   );
   requireThat(!order, "operation");
-  const at = await lock(ctx, [expected.id]);
+  // The client can confirm a reviewed grant but cannot choose a lock target.
+  const [candidate] = resolve([(await available(ctx, ctx.now)).find((x) => x.code === code)]);
+  requireThat(candidate?.kind === "grant" && candidate.id === expected.id, "ineligible");
+  const at = await lock(ctx, [candidate.id]);
   const live = await available(ctx, at);
-  const [b] = resolve([live.find((x) => x.code === code)]);
+  const [b] = resolve([live.find((x) => x.id === candidate.id && x.code === code)]);
   requireThat(b && JSON.stringify(b) === JSON.stringify(expected), "stale");
   // Run both writes outside the checkout refusal handler. An interrupted
   // append must roll back the reservation as well as the setting receipt.

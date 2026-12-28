@@ -12,7 +12,7 @@ import { campaignReport } from "../checkout/campaign-report.ts";
 import { campaignReady } from "../checkout/campaigns.ts";
 import { Denied } from "../ledger/model.ts";
 import { instant } from "../ledger/store.ts";
-import { type DB, refuse, reply } from "./common.ts";
+import { type DB, refuse, reply, StaffSessionExpired } from "./common.ts";
 
 type Task = CampaignAction["task"];
 type Write = Extract<Task, { kind: "draft" | "publish" | "close" | "expense" }>;
@@ -138,10 +138,10 @@ async function reviewed(
  and intent @> ${JSON.stringify({ id: t.id, expected: t.expected, revision: input.revision, reason: input.reason })}::jsonb`);
   return !!found;
 }
-async function sessionLive(db: DB, sid: string, actor: string) {
+async function requireSession(db: DB, sid: string, actor: string) {
   const [live] = await db.execute(sql`select 1 from workforce.session
     where id=${sid} and "userId"=${actor} and "expiresAt">clock_timestamp()`);
-  return !!live;
+  if (!live) throw new StaffSessionExpired();
 }
 async function recordExpense(
   db: DB,
@@ -162,7 +162,7 @@ async function write(
 ): Promise<Result | undefined> {
   await db.execute(sql`select campaigns.lock(${t.id})`);
   // The session can reach its expiry while the checkout holds the campaign lock.
-  if (!(await sessionLive(db, sid, input.actor))) throw new Denied("session");
+  await requireSession(db, sid, input.actor);
   const current = await latest(db, t.id);
   if ((current?.revision ?? 0) !== t.expected) return;
   if (t.kind === "expense") {
@@ -221,7 +221,7 @@ async function perform(
     return {
       kind: "report",
       ids: task.ids,
-      report: await campaignReport(db, task.ids, await instant(db), sid, input.actor),
+      report: await campaignReport(db, task.ids, sid, input.actor),
     };
   }
   return write(db, input, task, allowed, sid);
@@ -264,6 +264,14 @@ function decisionSummary(result?: Result) {
   return { kind: result?.kind ?? "conflict" };
 }
 
+async function mayReplay(db: DB, task: Task, allowed: string[]) {
+  if (task.kind !== "draft" || !task.expected || allowed.includes(publish)) return true;
+  const [live] = await db.execute(
+    sql`select from campaigns.revision where id=${task.id} and revision=${task.expected} and state='live'`,
+  );
+  return !live;
+}
+
 // staff() holds the live session and policy lock across all decision journals.
 export async function campaignDesk(
   db: DB,
@@ -288,6 +296,8 @@ export async function campaignDesk(
     await db.execute(
       sql`insert into campaigns.decision(actor,decision,intent,result) values(${actor},${op},${intent}::jsonb,${JSON.stringify(value)}::jsonb)`,
     );
+    // Recheck after all waits, including a stalled write to the journal itself.
+    await requireSession(db, sid, actor);
   };
   if (
     scope?.resource !== resource ||
@@ -299,13 +309,17 @@ export async function campaignDesk(
   }
   if (old) {
     const prior = z.object({ kind: z.string() }).parse(old.result);
-    return old.same && prior.kind === "recorded" ? answer(old.result) : refuse("conflict", 409);
+    if (!old.same || prior.kind !== "recorded") return refuse("conflict", 409);
+    if (!(await mayReplay(db, input.task, scope.allowed))) return refuse();
+    await requireSession(db, sid, actor);
+    return answer(old.result);
   }
   async function handleFailure(err: unknown) {
     if (!(err instanceof Denied)) throw err;
     if (err.message === "session") return refuse("session", 401);
     if (err.message === "authority") {
-      return (await sessionLive(db, sid, actor)) ? refuse() : refuse("session", 401);
+      await record({ kind: "denied" });
+      return refuse();
     }
     if (input.task.kind !== "report" || err.message !== "cap") throw err;
     await record({ kind: "cap" });
@@ -317,7 +331,6 @@ export async function campaignDesk(
   } catch (err) {
     return handleFailure(err);
   }
-  if (reading && !(await sessionLive(db, sid, actor))) return refuse("session", 401);
   await record(decisionSummary(result));
   return result ? answer(result) : refuse("conflict", 409);
 }

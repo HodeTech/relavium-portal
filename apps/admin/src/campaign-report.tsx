@@ -29,7 +29,7 @@ export function Report({
   const rows = [
     [t("Redemption limit", "Kampanya kullanım sınırı"), r.count],
     [t("Redemptions", "Kampanya kullanımları"), r.redemptions],
-    [t("Unique accounts", "Tekil hesap"), r.accounts],
+    [t("Unique accounts", "Tekil hesap sayısı"), r.accounts],
     [t("Held slots", "Bekleyen haklar"), r.held],
     [t("Remaining slots", "Kalan haklar"), r.remainingCount],
     [t("Campaign budget", "Kampanya bütçesi"), cash(r.budget)],
@@ -39,7 +39,9 @@ export function Report({
     [t("Paid subscriptions", "Ücretli abonelikler"), r.subscriptions],
     [
       t("First renewal rate (pilot)", "İlk yenileme oranı (pilot)"),
-      r.resolved ? `${ratio} · ${r.renewed}/${r.resolved}` : ratio,
+      r.resolved
+        ? `${ratio} · ${r.renewed.toLocaleString(locale)}/${r.resolved.toLocaleString(locale)}`
+        : ratio,
     ],
     [t("Unresolved renewals", "Sonuçlanmayan yenilemeler"), r.pending],
     [t("Future renewals", "Gelecek yenilemeler"), r.future],
@@ -59,7 +61,7 @@ export function Report({
         {t("As of", "Rapor zamanı")} · {utc(r.asOf, tr)}
       </p>
       {r.uncertain && (
-        <p className="error">
+        <p className="error" role="alert">
           {t(
             "Pending evidence. Financial results are provisional.",
             "Kanıt bekleniyor. Mali sonuçlar geçicidir.",
@@ -71,7 +73,7 @@ export function Report({
         {rows.map(([title, value]) => (
           <div key={title}>
             <dt>{title}</dt>
-            <dd>{value}</dd>
+            <dd>{typeof value === "number" ? value.toLocaleString(locale) : value}</dd>
           </div>
         ))}
       </dl>

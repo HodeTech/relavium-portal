@@ -210,6 +210,8 @@ async function privateRequest(route, service, delivery) {
     delivery.arrived.resolve();
     await delivery.view.promise;
   }
+  if (action === "campaign" && delivery.listGate && req.postDataJSON().task.kind === "list")
+    await delivery.listGate.promise;
   if (action === "send") await delivery.readyToSend;
   if (action === "signout" && delivery.signout === "before") return route.abort();
   let body = req.postDataBuffer();
@@ -888,6 +890,10 @@ async function customer(browser, tr, width) {
     await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
     delivery.signout = "after";
   }
+  for (const tab of [page, peer])
+    await tab.evaluate(() =>
+      sessionStorage.setItem("portal.credit.synthetic", crypto.randomUUID()),
+    );
   await exit.tap();
   await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
   assert.ok(!(await page.locator("body").innerText()).includes(email));
@@ -896,6 +902,8 @@ async function customer(browser, tr, width) {
   await peer
     .getByRole("heading", { name: copy("Sign in or register", "Giriş yap veya kaydol") })
     .waitFor();
+  for (const tab of [page, peer])
+    assert.equal(await tab.evaluate(() => sessionStorage.getItem("portal.credit.synthetic")), null);
   // A successful login changes the shared cookie even if only the initiating tab loses its view.
   const failedView = tr && width === 320;
   const accountPath = `${portal}/private/v1/account`;
@@ -1799,7 +1807,6 @@ async function checkoutBrowser(browser, width, routed, tr) {
       );
       assert.equal(audit[0].target, audit[1].target);
       await verifyRevocation();
-      await close();
       console.log("Hosted checkout continuation and scoped issuer PDF passed", width);
       return;
     }
@@ -1974,7 +1981,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.waitForFunction((order) => document.activeElement?.id === `receipt-${order}`, id);
     assert(await focused(opener));
     await button(t("Explore plans", "Planları incele")).click();
-    await campaignJourney(page, tr, delivery, offers, reload);
+    await campaignJourney(page, tr, delivery, offers, reload, rates, id);
     await button(t("Annual", "Yıllık")).tap();
     await button(offers.annual).click();
     await fits();
@@ -2118,11 +2125,10 @@ async function checkoutBrowser(browser, width, routed, tr) {
     }
     // A document already displayed must still require a fresh download check.
     await verifyRevocation();
-    await close();
     console.log("Private checkout and authorized document passed", t("en", "tr"), width);
   } finally {
     delete services.checkout;
-    await Promise.all([root.end(), account.end(), receipts.end()]);
+    await Promise.all([close(), root.end(), account.end(), receipts.end()]);
   }
 }
 

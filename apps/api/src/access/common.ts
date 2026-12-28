@@ -64,6 +64,8 @@ export async function claim(db: DB, event: string) {
 // Throw to roll back a partially provisioned identity on a concurrent conflict.
 export class IdentityConflict extends Error {}
 export class InactiveMember extends Error {}
+// A campaign journal insert may outlast the session. Roll back the effect with the decision.
+export class StaffSessionExpired extends Error {}
 // Fetch the shared snapshot outside identity locks. Select a plan only in the authorized view.
 // Bound actual work even when a reader ignores abort. A replacement reader
 // starts with its own capacity, independent of the retired reader's promises.
@@ -117,6 +119,7 @@ export function endpoint(
     throw new Error("Invalid identity configuration");
   app.onError((error) => {
     if (error instanceof InactiveMember) return refuse();
+    if (error instanceof StaffSessionExpired) return refuse("session", 401);
     if (error instanceof IdentityConflict) return refuse("conflict", 409);
     if (error instanceof APIError && error.statusCode === 401) return refuse("session", 401);
     if (error instanceof APIError && [400, 403].includes(error.statusCode)) return refuse();

@@ -215,7 +215,10 @@ function updatesUsage(body: Action | undefined, value: unknown) {
       "checkoutEnabled" in value &&
       value.checkoutEnabled === true
     );
-  return body?.action === "checkout" && !["read", "document", "return"].includes(body.command.kind);
+  return (
+    body?.action === "checkout" &&
+    !["read", "document", "return", "checkGrant"].includes(body.command.kind)
+  );
 }
 function sameMembership(action: Extract<Action, { action: "support" }>, view: object | undefined) {
   return (

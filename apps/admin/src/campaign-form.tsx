@@ -47,6 +47,14 @@ export function usd(value: number, tr: boolean, unit = 100) {
     maximumFractionDigits: unit === 100 ? 2 : 8,
   }).format(value / unit);
 }
+function quantity(n: number | null, tr: boolean) {
+  return n === null
+    ? localize(tr, "Unlimited", "Sınırsız")
+    : n.toLocaleString(tr ? "tr-TR" : "en-US");
+}
+function validityText(days: number, tr: boolean) {
+  return `${quantity(days, tr)} ${localize(tr, days === 1 ? "day" : "days", "gün")}`;
+}
 export function cents(value: string) {
   const parts = /^(\d{1,8})(?:[.,](\d{1,2}))?$/.exec(value.trim());
   return parts ? Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0")) : 0;
@@ -100,8 +108,9 @@ function read(data: FormData, old: Terms | undefined): { value?: Terms; invalid:
   function invalidField(path: PropertyKey[]) {
     const [field, detail, index] = path;
     if (field === "benefit") {
+      if (kind === "grant") return { invalid: detail === "days" ? "days" : "amount" };
       const row = typeof index === "number" ? alternatives[index] : main;
-      return { invalid: kind === "grant" ? "amount" : (row?.plan ?? "One") };
+      return { invalid: row?.plan ?? "One" };
     }
     if (field === "audience") return { invalid: String(detail ?? "audience") };
     if (field) return { invalid: field === "perAccount" ? "per" : String(field) };
@@ -212,7 +221,7 @@ function fields(v: Terms, tr: boolean) {
   const t = (en: string, local: string) => localize(tr, en, local);
   const benefit =
     v.benefit.kind === "grant"
-      ? `${usd(v.benefit.cents, tr)} · ${v.benefit.days} ${t("days", "gün")}`
+      ? `${usd(v.benefit.cents, tr)} · ${validityText(v.benefit.days, tr)}`
       : estimates(v)
           .map((e) => `${e.plan} ${usd(e.price - e.net, tr)}`)
           .join(", ");
@@ -222,8 +231,8 @@ function fields(v: Terms, tr: boolean) {
     [t("Starts", "Başlangıç"), utc(v.starts, tr)],
     [t("Ends", "Bitiş"), utc(v.ends, tr)],
     [t("Budget", "Bütçe"), usd(v.budget, tr)],
-    [t("Total limit", "Toplam sınır"), v.count],
-    [t("Per account", "Hesap başına"), v.perAccount ?? t("Unlimited", "Sınırsız")],
+    [t("Total limit", "Toplam sınır"), quantity(v.count, tr)],
+    [t("Per account", "Hesap başına"), quantity(v.perAccount, tr)],
     [t("Combining allowed", "Birleştirilebilir"), v.combine ? t("Yes", "Evet") : t("No", "Hayır")],
     [t("Benefit", "Avantaj"), benefit],
   ] as const;
@@ -279,14 +288,14 @@ export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr:
           <>
             {t("Usage credit", "Kullanım kredisi")} · {money(b.cents)}
             {t(
-              ` · valid for ${b.days} ${b.days === 1 ? "day" : "days"} from issue`,
-              ` · verildiği tarihten itibaren ${b.days} gün geçerli`,
+              ` · valid for ${validityText(b.days, tr)} from issue`,
+              ` · verildiği tarihten itibaren ${validityText(b.days, tr)} geçerli`,
             )}
             <br />
           </>
         )}
-        {t("Budget", "Bütçe")} {money(v.budget)} · {t("Total limit", "Toplam sınır")} {v.count} ·{" "}
-        {t("Per account", "Hesap başına")} {v.perAccount ?? t("Unlimited", "Sınırsız")} ·{" "}
+        {t("Budget", "Bütçe")} {money(v.budget)} · {t("Total limit", "Toplam sınır")}{" "}
+        {quantity(v.count, tr)} · {t("Per account", "Hesap başına")} {quantity(v.perAccount, tr)} ·{" "}
         {v.combine
           ? t("Combining allowed", "Birleştirilebilir")
           : t("Single code only", "Yalnız tek kod")}
@@ -394,6 +403,18 @@ const errors: Record<string, [string, string]> = {
     "Enter a credit of $0.01 to $9,999,999.99.",
     "0,01 ile 9.999.999,99 USD arasında bir kredi girin.",
   ],
+  days: [
+    "Enter a whole number of days from 1 to 3,650.",
+    "Gün sayısı için 1 ile 3.650 arasında bir tam sayı girin.",
+  ],
+  count: [
+    "Enter a total redemption limit from 1 to 2,147,483,647 in whole numbers.",
+    "Toplam kullanım sınırı için 1 ile 2.147.483.647 arasında bir tam sayı girin.",
+  ],
+  per: [
+    "Enter a whole number from 1 to 2,147,483,647 or choose unlimited.",
+    "Hesap başına 1 ile 2.147.483.647 arasında bir tam sayı girin veya sınırsız seçeneğini işaretleyin.",
+  ],
   budget: [
     "Enter a budget of $0.01 to $21,474,836.47.",
     "0,01 ile 21.474.836,47 USD arasında bir bütçe girin.",
@@ -413,6 +434,7 @@ export function Draft({
   const [grant, setGrant] = useState(old?.benefit.kind === "grant");
   const [unlimited, setUnlimited] = useState(old?.perAccount === null);
   const [preview, setPreview] = useState<Terms>();
+  const [pause, setPause] = useState(false);
   const [invalid, setInvalid] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -426,6 +448,7 @@ export function Draft({
   const [now] = useState(() => Math.floor(Date.now() / 60000) * 60000);
   const t = (en: string, local: string) => localize(tr, en, local);
   function stage(data: FormData) {
+    setPause(false);
     const parsed = read(data, old);
     setInvalid(parsed.invalid);
     setPreview(parsed.value);
@@ -433,8 +456,11 @@ export function Draft({
   return (
     <form
       id="campaign-draft"
+      noValidate
       ref={form}
-      onChange={() => {
+      onChange={(e) => {
+        if (e.target instanceof HTMLInputElement && e.target.name === "pause") return;
+        setPause(false);
         setInvalid("");
         setPreview(undefined);
       }}
@@ -503,6 +529,7 @@ export function Draft({
                 min={1}
                 max={3650}
                 required
+                {...errorFor(invalid, "days")}
                 defaultValue={old?.benefit.kind === "grant" ? old.benefit.days : 30}
               />
             </label>
@@ -542,6 +569,7 @@ export function Draft({
           {t("Total redemptions", "Toplam kullanım sayısı")}
           <input
             name="count"
+            {...errorFor(invalid, "count")}
             type="number"
             min={1}
             max={2147483647}
@@ -564,6 +592,7 @@ export function Draft({
           <input
             type="number"
             name="per"
+            {...errorFor(invalid, "per")}
             defaultValue={old?.perAccount ?? 1}
             min={1}
             max={2147483647}
@@ -615,15 +644,28 @@ export function Draft({
           )}
           <Overview value={preview} tr={tr} />
           {entry?.state === "live" && (
-            <p className="error">
+            <label className="permission">
+              <input
+                type="checkbox"
+                name="pause"
+                checked={pause}
+                onChange={(e) => setPause(e.target.checked)}
+              />
               {t(
-                "Saving pauses new redemptions until publication.",
-                "Kayıt, yeniden yayınlanana kadar yeni kullanımları durdurur.",
+                "I agree to take this offer offline immediately until it is published again. Existing reservations and credits keep their terms.",
+                "Yeniden yayınlanana kadar teklifi hemen yayından kaldırmayı onaylıyorum. Mevcut rezervasyonlar ve krediler koşullarını korur.",
               )}
-            </p>
+            </label>
           )}
-          <button type="button" className="primary" onClick={() => save(preview)}>
-            {t("Save campaign draft", "Kampanya taslağını kaydet")}
+          <button
+            type="button"
+            className="primary"
+            disabled={entry?.state === "live" && !pause}
+            onClick={() => save(preview)}
+          >
+            {entry?.state === "live"
+              ? t("Pause offer and save draft", "Yayını durdur ve taslağı kaydet")
+              : t("Save campaign draft", "Kampanya taslağını kaydet")}
           </button>
         </div>
       )}

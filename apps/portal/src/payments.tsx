@@ -48,27 +48,38 @@ function breakdown(q: Quote, tr: boolean) {
     [tr ? "Toplam" : "Total", usd(q.total, tr)],
   ] as const;
 }
-function promotions(q: Quote, tr: boolean) {
+function discountRows(q: Quote, tr: boolean) {
   const discount = q.benefits?.find((x) => x.kind === "discount");
+  if (!discount) return [];
+  return [
+    [tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)],
+    [tr ? "İlk ay indirimi" : "First-month discount", usd(-discount.cents, tr)],
+  ] as const;
+}
+export function PreviewNotice({ tr }: Readonly<{ tr: boolean }>) {
+  return (
+    <small>
+      {localize(
+        tr,
+        "Checking a code does not reserve an offer. We check availability again when you confirm.",
+        "Kodu kontrol etmek kampanyayı sizin için ayırmaz. Onay verdiğinizde kampanyanın hâlâ geçerli olup olmadığını tekrar kontrol ederiz.",
+      )}
+    </small>
+  );
+}
+function grantRows(q: Quote, tr: boolean) {
   const grant = q.benefits?.find((x) => x.kind === "grant");
-  const lines: [string, string][] = [];
-  if (discount) {
-    lines.push(
-      [tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)],
-      [tr ? "İlk ay indirimi" : "First-month discount", usd(-discount.cents, tr)],
-    );
-  }
-  if (grant) {
-    const unit = grant.days === 1 ? "day" : "days";
-    const validity = tr
-      ? `Tanımlandığı andan itibaren ${grant.days} gün`
-      : `${grant.days} ${unit} from issue`;
-    lines.push([
+  if (!grant) return [];
+  const unit = grant.days === 1 ? "day" : "days";
+  const validity = tr
+    ? `Ödemeden düşülmez. Eklendiği andan itibaren ${grant.days} gün geçerlidir. Süre sonunda kullanılmayan kısım silinir.`
+    : `Does not reduce the payment. Valid for ${grant.days} ${unit} from issue. Unused credit expires at the end of this period.`;
+  return [
+    [
       tr ? "Ödeme sonrası kullanım kredisi" : "Usage credit after payment",
       `${usd(grant.cents, tr)} · ${validity}`,
-    ]);
-  }
-  return lines;
+    ],
+  ] as const;
 }
 type Dialog = Readonly<{ close: () => void }>;
 export function Sheet({
@@ -85,8 +96,14 @@ export function Sheet({
   useLayoutEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
+    return () => {
+      dialog?.close();
+      if (returnId)
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) document.getElementById(returnId)?.focus();
+        });
+    };
+  }, [returnId]);
   return (
     <dialog
       className="payment-sheet"
@@ -123,6 +140,7 @@ function renewalTime(q: Quote, months: number) {
 export function Review({
   elapsed,
   restricted,
+  feedback,
   quote: q,
   owner,
   planName,
@@ -156,7 +174,7 @@ export function Review({
       </div>
       <div>
         <Credit q={q} tr={tr} data={data} />
-        {[...promotions(q, tr), ...breakdown(q, tr).slice(0, 2)].map(([k, v]) => (
+        {[...discountRows(q, tr), ...breakdown(q, tr).slice(0, 2)].map(([k, v]) => (
           <div className="row between" key={k}>
             <span>{k}</span>
             {v}
@@ -170,6 +188,13 @@ export function Review({
       <p>
         {localize(tr, "Today’s USD total includes tax.", "Bugünkü USD toplamına vergi dahildir.")}
       </p>
+      {grantRows(q, tr).map(([label, value]) => (
+        <div key={label}>
+          <b>{label}</b>
+          <p>{value}</p>
+        </div>
+      ))}
+      {q.benefits && <PreviewNotice tr={tr} />}
       {q.item.kind === "subscription" ? (
         <>
           <small>{planTerms(q.item.plan, tr)}</small>
@@ -241,6 +266,7 @@ export function Review({
         )}{" "}
         · {localize(tr, "Quote expires", "Teklif sonu")} · {when(q.expires, tr)}
       </small>
+      {restricted && feedback && <p role="alert">{feedback}</p>}
       {expired ? (
         <p role="alert">
           {localize(
@@ -275,8 +301,9 @@ function rows({ quote: q, captured }: Issued, tr: boolean) {
           [tr ? "Aktarılan değer" : "Transfer credit", usd(-q.cycle.credit, tr)],
         ]
       : []),
-    ...promotions(q, tr),
+    ...discountRows(q, tr),
     ...breakdown(q, tr),
+    ...grantRows(q, tr),
   ] as const;
 }
 export function Document({
@@ -1095,7 +1122,7 @@ function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing
       {x.priorDiscount && (
         <p>
           {tr
-            ? `Aktarım hesabında, ilk ay için ${usd(x.priorDiscount.cents, tr)} indirim düşüldükten sonra ödediğiniz vergisiz ${usd(b.value, tr)} esas alınır.`
+            ? `İlk ay indiriminiz ${usd(x.priorDiscount.cents, tr)}. Aktarılacak tutar, indirim sonrası ödediğiniz vergi hariç ${usd(b.value, tr)} üzerinden hesaplanır.`
             : `Your transfer uses the ${usd(b.value, tr)} paid before tax after your first-month discount of ${usd(x.priorDiscount.cents, tr)}.`}
         </p>
       )}

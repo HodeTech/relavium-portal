@@ -78,6 +78,7 @@ export async function campaignDeskSuite(root: postgres.Sql, staff: postgres.Sql)
   async function expireDuring(
     waiting: CampaignAction,
     lock: (tx: postgres.TransactionSql) => Promise<unknown>,
+    retryStatus = 200,
   ) {
     const expiring = await login("owner");
     const [session] =
@@ -97,9 +98,29 @@ export async function campaignDeskSuite(root: postgres.Sql, staff: postgres.Sql)
       (await root`select from campaigns.decision where decision=${waiting.decisionId}`).length,
       0,
     );
-    await send(waiting);
+    if (waiting.task.kind === "draft" && waiting.task.expected === 0) {
+      assert.equal(
+        (await root`select from campaigns.revision where id=${waiting.task.id}`).length,
+        0,
+      );
+    }
+    await send(waiting, retryStatus);
   }
   await expireDuring(waiting, (tx) => tx`select campaigns.lock(${queued})`);
+  // SHARE permits the initial receipt lookup. Block the final INSERT after
+  // writing the revision, then verify rollback and a single clean retry.
+  const blockJournal = (tx: postgres.TransactionSql) =>
+    tx`lock table campaigns.decision in share mode`;
+  await expireDuring(
+    action({
+      kind: "draft",
+      id: uuid(),
+      expected: 0,
+      terms: { ...value, code: "JOURNAL" },
+    }),
+    blockJournal,
+  );
+  await expireDuring({ ...draft, resource: uuid(), decisionId: uuid() }, blockJournal, 403);
   for (const read of [
     action({ kind: "review", id: queued, expected: 1 }),
     action({ kind: "report", ids: [queued] }),
@@ -114,6 +135,29 @@ export async function campaignDeskSuite(root: postgres.Sql, staff: postgres.Sql)
   const [created, replay] = await Promise.all([send(draft), send(draft)]);
   assert.deepEqual(created, { kind: "recorded", revision: 1, id });
   assert.deepEqual(created, replay);
+  // Different campaign IDs share the staff writer lock on workforce.policy.
+  const accountId = uuid();
+  const race = [uuid(), uuid()].map((id) =>
+    action({
+      kind: "draft",
+      id,
+      expected: 0,
+      terms: { ...value, code: "SAMECODE", audience: { kind: "named", accounts: [accountId] } },
+    }),
+  );
+  const outcomes = await Promise.all(race.map((command) => request(command, owner)));
+  assert.deepEqual(
+    outcomes.map((r) => r.status).sort((a, b) => a - b),
+    [200, 409],
+  );
+  const decisions =
+    await root`select intent,result from campaigns.decision where decision in ${root(race.map((r) => r.decisionId))}`;
+  assert.equal(decisions.length, 2);
+  for (const row of decisions) {
+    assert(!JSON.stringify(row).includes(accountId));
+    assert(!JSON.stringify(row).includes("SAMECODE"));
+    assert.match(row.intent.digest, /^[a-f0-9]{64}$/);
+  }
   await send({ ...draft, reason: "case-review" }, 409);
   const target = { id, expected: 1 };
   const review = action({ kind: "review", ...target });
@@ -121,6 +165,7 @@ export async function campaignDeskSuite(root: postgres.Sql, staff: postgres.Sql)
     kind: "review",
     entry: { id, state: "draft", revision: 1, terms: value },
   });
+  await send(review, 409);
   const publish = {
     kind: "publish",
     ...target,
@@ -180,6 +225,13 @@ export async function campaignDeskSuite(root: postgres.Sql, staff: postgres.Sql)
   };
   assert.equal((await request(exercise, owner)).status, 409);
   assert.equal((await request({ ...exercise, operation: uuid() }, owner)).status, 200);
+  const disabled = directory(staff, undefined, false);
+  disabled.verify("owner");
+  const offline = sessionCookie(await disabled.request({ action: "signin" }), "staff");
+  const closed = await disabled.request({ action: "view" }, offline);
+  assert.equal(staffView.parse(await closed.json()).campaignResource, undefined);
+  assert.equal((await disabled.request(action({ kind: "list" }), offline)).status, 403);
+  assert.equal((await disabled.request({ ...exercise, operation: uuid() }, offline)).status, 403);
   const finance = (decisionId: string) =>
     request(
       {
@@ -236,18 +288,32 @@ export async function campaignDeskSuite(root: postgres.Sql, staff: postgres.Sql)
   await send(action({ kind: "review", id, expected: 2 }, "staff"), 403, member);
   await send(action({ ...expense, reference: uuid() }, "staff"), 403, member);
   await setAccess("campaign.edit");
-  await send(action({ kind: "draft", id, expected: 2, terms: value }, "staff"), 403, member);
+  const refusedEdit = action({ kind: "draft", id, expected: 2, terms: value }, "staff");
+  await send(refusedEdit, 403, member);
+  const [denied] =
+    await root`select result from campaigns.decision where actor='staff' and decision=${refusedEdit.decisionId}`;
+  assert.deepEqual(denied?.result, { kind: "denied" });
+  await send(refusedEdit, 409, member);
+  await send(action({ kind: "list" }, "staff", refusedEdit.decisionId), 409, member);
   await send(action({ kind: "close", id, expected: 2 }, "staff"), 403, member);
   await setAccess("campaign.publish");
   await send(action({ kind: "draft", id, expected: 2, terms: value }, "staff"), 403, member);
   await send(action({ kind: "review", id, expected: 2 }, "staff"), 200, member);
+  await send(publishRequest);
+  await setAccess("campaign.edit", "campaign.publish");
+  const revised = action(
+    { kind: "draft", id, expected: 2, terms: { ...value, budget: 10000 } },
+    "staff",
+  );
+  await send(revised, 200, member);
+  await send(revised, 200, member);
+  await setAccess("campaign.edit");
+  await send(revised, 403, member);
   await change({ ...grant, enabled: false });
   await send(more, 403, member);
-  await send(publishRequest);
-  const revised = action({ kind: "draft", id, expected: 2, terms: { ...value, budget: 10000 } });
-  await send(revised);
   const delta = await send(action({ kind: "review", id, expected: 3 }));
   assert(delta?.kind === "review");
+  assert.equal(delta.entry.state, "draft");
   assert.deepEqual(delta.entry.previous, value);
   await send(action({ ...publish, expected: 3 }), 409);
   await send(action({ kind: "close", id, expected: 3 }));

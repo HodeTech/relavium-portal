@@ -67,6 +67,7 @@ async function authorize(
   actor: string,
   owner: boolean,
   revision: number,
+  catalogDesk: boolean,
 ) {
   const target = input.action === "save" ? input.role.id : input.resource;
   const operation = input.operation;
@@ -74,11 +75,21 @@ async function authorize(
   const [prior] = await db.execute(
     sql`select intent=${intent}::jsonb as same,outcome from workforce.audit where actor=${actor} and operation=${operation}`,
   );
+  // The general report grant also applies to account timelines. Only campaign.*
+  // always requires the campaign desk on the global catalog resource.
+  const wrongDesk =
+    input.action === "exercise" &&
+    input.permission.startsWith("campaign.") &&
+    (!catalogDesk || input.resource !== (await campaignScope(db, actor, owner)));
   if (prior) {
     const replay = () => {
       if (!prior.same) return refuse("conflict", 409);
       // Exercises answer a current-policy question. Mutations retain historical receipts.
-      if (input.action === "exercise" && prior.outcome === "allowed" && input.revision !== revision)
+      if (
+        input.action === "exercise" &&
+        prior.outcome === "allowed" &&
+        (input.revision !== revision || wrongDesk)
+      )
         return refuse("conflict", 409);
       if (prior.outcome === "allowed") return reply({ recorded: true, outcome: prior.outcome });
       return prior.outcome === "conflict" ? refuse("conflict", 409) : refuse();
@@ -104,7 +115,7 @@ async function authorize(
   if (input.revision !== revision) return record("conflict");
   if (input.action === "exercise") {
     const exercise = async () => {
-      if (!resource) return record("denied");
+      if (!resource || wrongDesk) return record("denied");
       if (!owner) {
         const [grant] =
           await db.execute(sql`select 1 from workforce.assignment a join workforce.role r on r.id=a.role
@@ -389,7 +400,7 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
       return refuse("conflict", 409);
     if (request.action === "catalog")
       return services.catalogDesk ? moderate(db, request, actor, owner, revision) : refuse();
-    return authorize(db, request, actor, owner, revision);
+    return authorize(db, request, actor, owner, revision, !!services.catalogDesk);
   };
   const change = async () => {
     if (input.action === "signin") return refuse("conflict", 409);

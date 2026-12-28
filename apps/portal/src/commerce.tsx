@@ -23,7 +23,14 @@ import {
 import { money } from "./limits.tsx";
 import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
-import { clearCredit, Promotions, pendingCredit, reserveCredit, useCodes } from "./promotions.tsx";
+import {
+  type CodeDraft,
+  clearCredit,
+  Promotions,
+  readCredit,
+  reserveCredit,
+  useCodes,
+} from "./promotions.tsx";
 import { Refund } from "./refund.tsx";
 import { Choices, Schedule, useSchedule } from "./subscription.tsx";
 import "./commerce.css";
@@ -44,13 +51,25 @@ function resolvedRequest(current: Billing | undefined, next: Billing) {
 }
 function offerChanged(current: Billing, next: Billing) {
   // A staff edit or another buyer's hold does not advance our billing revision.
-  // Unlisted codes have no public row to compare and are rechecked at submission.
-  const benefits = current.grantPreview ? [current.grantPreview] : current.preview?.benefits;
-  return benefits?.some((benefit) => {
-    const matches = (offer: typeof benefit) =>
-      offer.id === benefit.id && offer.plan === benefit.plan && offer.revision === benefit.revision;
-    return current.campaigns?.offers.some(matches) && !next.campaigns?.offers.some(matches);
-  });
+  const benefits = current.preview?.benefits ?? current.checkedOffers;
+  return benefits?.some(
+    (benefit) =>
+      !next.checkedOffers?.some(
+        (offer) =>
+          offer.id === benefit.id &&
+          offer.plan === benefit.plan &&
+          offer.revision === benefit.revision &&
+          offer.kind === benefit.kind &&
+          offer.cents === benefit.cents &&
+          offer.days === benefit.days,
+      ),
+  );
+}
+function checkedDiscounts(current: Billing | undefined, codes?: string[]) {
+  const discounts = current?.checkedOffers?.filter(
+    (offer) => offer.kind === "discount" && (!codes || codes.includes(offer.code)),
+  );
+  return discounts?.length ? discounts : undefined;
 }
 function changeKey(current: Billing) {
   // Stamp the terms shown to the payer, excluding transient notice and cursor fields.
@@ -124,10 +143,12 @@ function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
 }
 type PlanActions = Actions & {
   blocked: boolean;
-  pending: string | null | undefined;
-  closeReview: () => void;
+  pending: string | undefined;
+  closeReview: (codes?: string[]) => void;
 };
-function Plans(props: PlanActions & { owner: string; values: ReturnType<typeof useCodes> }) {
+function Plans(
+  props: PlanActions & { owner: string; plan: string; values: ReturnType<typeof useCodes> },
+) {
   const { data, tr, blocked } = props;
   const options = useSchedule(changeKey(data));
   const { values } = props;
@@ -277,7 +298,15 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
   );
 }
 type Failure =
-  "document" | "return" | "refresh" | "command" | "offer" | "credit" | { reason: string };
+  | "quote"
+  | "changedOffer"
+  | "document"
+  | "return"
+  | "refresh"
+  | "command"
+  | "offer"
+  | "credit"
+  | { reason: string };
 function commandFailure(command: Command, result: unknown, confirmingOffer: boolean): Failure {
   if (command.kind === "document" || command.kind === "return") return command.kind;
   if (command.kind === "read") return "refresh";
@@ -289,18 +318,31 @@ function commandFailure(command: Command, result: unknown, confirmingOffer: bool
     command.kind === "checkGrant" ||
     command.kind === "redeem" ||
     (command.kind === "preview" && command.codes);
-  if (offer && ["ineligible", "conflict", "cap", "stale"].includes(reason)) return "offer";
+  if (reason === "stale" && (command.kind === "confirm" || offer)) return "quote";
+  if (offer && ["ineligible", "conflict", "cap"].includes(reason)) return "offer";
   return { reason };
 }
 function failureText(reason: Failure, tr: boolean) {
   if (typeof reason !== "string") return notice(reason.reason, tr ? "tr" : "en");
   if (reason === "credit")
     return localize(tr, "Credit not confirmed.", "Kredinin eklendiği doğrulanamadı.");
+  if (reason === "quote")
+    return localize(
+      tr,
+      "The quote expired or the terms changed. Review the details again before confirming.",
+      "Teklifin süresi doldu veya koşullar değişti. Onaylamadan önce bilgileri tekrar inceleyin.",
+    );
+  if (reason === "changedOffer")
+    return localize(
+      tr,
+      "Offer terms or availability changed. Check your codes and review again.",
+      "Kampanya koşulları veya kullanılabilirliği değişti. Kodlarınızı kontrol edip tekrar inceleyin.",
+    );
   if (reason === "offer")
     return localize(
       tr,
-      "These codes are unavailable for this choice. Check the offer terms or clear the codes.",
-      "Bu seçimde kodlar kullanılamıyor. Kampanya koşullarını kontrol edin veya kodları temizleyin.",
+      "These codes are unavailable for this choice. No payment was taken. Check the terms or clear the codes to review the regular price.",
+      "Bu seçimde kodlar kullanılamıyor. Ücret alınmadı. Kampanya koşullarını kontrol edin veya normal fiyatı incelemek için kodları temizleyin.",
     );
   if (reason === "return")
     return localize(
@@ -445,7 +487,7 @@ function BillingMessages({
           )}
         </p>
       )}
-      {changed && !failure && (
+      {changed && (
         <div role="alert">
           {localize(
             tr,
@@ -526,14 +568,15 @@ function CurrencySelector({
   );
 }
 function PlanOptions({
+  draft,
   user,
   navigate,
   blocked,
   ...props
-}: PlanActions & Pick<Props, "user" | "navigate">) {
+}: PlanActions & Pick<Props, "user" | "navigate"> & { draft: CodeDraft }) {
   const { tr, data } = props;
   // Keep typed codes through display preference changes, but expire confirmations.
-  const values = useCodes(data, props.closeReview);
+  const values = useCodes(data, props.closeReview, draft);
   const unavailable = user.plan !== "Free" && !data.subscription;
   const { revision } = user;
   const verify = user.sharing === "verify";
@@ -570,6 +613,7 @@ function PlanOptions({
         {...props}
         values={values}
         owner={user.email}
+        plan={user.plan}
         blocked={
           blocked ||
           unavailable ||
@@ -626,12 +670,37 @@ function BillingRetry({
   ) : null;
 }
 
-export function Commerce({ user, state, area, navigate, preferences, clearLocator }: Props) {
+// Retain typed text only within this owner and plan while the customer sets up
+// billing. Each navigation discards the previous review and reads fresh terms.
+export function Commerce({ pageKey, ...props }: Props & { pageKey: string }) {
+  const [entries, setEntries] = useState(["", ""]);
+  const key = `${props.user.sharing}/${props.user.plan}`;
+  const previous = useRef(key);
+  useLayoutEffect(() => {
+    if (previous.current !== key) setEntries(["", ""]);
+    previous.current = key;
+  }, [key]);
+  return <Checkout key={pageKey} {...props} draft={{ entries, setEntries }} />;
+}
+function Checkout({
+  user,
+  state,
+  area,
+  navigate,
+  preferences,
+  clearLocator,
+  draft,
+}: Props & { draft: CodeDraft }) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
   const { scope, revision } = user;
   const [data, setData] = useState<Billing>();
-  const [pending, setPending] = useState(() => pendingCredit(scope));
+  const [{ operation: pending, problem }, setStorage] = useState(() => readCredit(scope));
+  const reviewCheck = useRef<Extract<Command, { kind: "checkGrant" }> | undefined>(undefined);
+  useEffect(() => {
+    if (problem === "invalid") clearCredit(scope);
+  }, [scope, problem]);
+  const { setEntries } = draft;
   const [credit, setCredit] = useState<Billing["creditStatus"]>();
   const [loaded, setLoaded] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -641,7 +710,13 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   const reviewRevision = useRef(revision);
   const poll = useRef(false);
   const request = useCallback(
-    async (command: Command, expected: number, message = "", confirmingOffer = false) => {
+    async (
+      command: Command,
+      expected: number,
+      message = "",
+      confirmingOffer = false,
+      recheck = false,
+    ) => {
       const base = {
         action: "checkout",
         scope,
@@ -652,10 +727,11 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       } as const;
       if (command.kind === "redeem") {
         if (!reserveCredit(scope, base.operation)) {
-          setPending(pendingCredit(scope) ?? null);
+          const stored = readCredit(scope);
+          setStorage(stored.operation ? stored : { problem: stored.problem ?? "storage" });
           return;
         }
-        setPending(base.operation);
+        setStorage({ operation: base.operation });
       }
       const result = await refresh(
         { ...base, command },
@@ -666,22 +742,34 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
       if (
         !parsed.success ||
         parsed.data.scope !== scope ||
+        (command.kind === "checkGrant" &&
+          command.all &&
+          (!parsed.data.checkedOffers?.some((offer) => offer.code === command.code) ||
+            (!!command.additional &&
+              !parsed.data.checkedOffers.some((offer) => offer.code === command.additional)))) ||
         (command.kind === "redeem" && parsed.data.receipt !== expected + 1) ||
         (command.kind === "creditStatus" &&
           parsed.data.creditStatus?.operation !== command.operation)
       ) {
-        setFailure(commandFailure(command, result, confirmingOffer));
+        const failure = commandFailure(command, result, confirmingOffer);
+        if (recheck && failure === "command") {
+          setFailure("refresh");
+        } else {
+          if (recheck) reviewCheck.current = undefined;
+          setFailure(recheck && failure === "offer" ? "changedOffer" : failure);
+        }
         return;
       }
       if (command.kind === "creditStatus" || command.kind === "redeem") {
         const confirmed = command.kind === "redeem" ? base.operation : command.operation;
         clearCredit(scope, confirmed);
-        setPending((prior) => (prior === confirmed ? undefined : prior));
+        setStorage((prior) => (prior.operation === confirmed ? {} : prior));
+        setEntries(["", ""]);
         if (command.kind === "creditStatus") setCredit(parsed.data.creditStatus);
       }
       return parsed.data;
     },
-    [scope, revision, refresh],
+    [scope, revision, refresh, setEntries],
   );
   const sequence = user.usage?.sequence;
   const [invalidated, setInvalidated] = useState(false);
@@ -725,8 +813,10 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     let firstExpiry = Infinity;
     for (const offer of data?.campaigns?.offers ?? [])
       firstExpiry = Math.min(firstExpiry, offer.ends);
+    for (const offer of data?.checkedOffers ?? []) firstExpiry = Math.min(firstExpiry, offer.ends);
     if (data?.campaigns?.nextExpiry) firstExpiry = Math.min(firstExpiry, data.campaigns.nextExpiry);
     const tracking =
+      reviewCheck.current ||
       data?.pendingCase ||
       data?.inFlight ||
       data?.history.some((r) => r.claim && ["submitted", "approved"].includes(r.claim.state));
@@ -763,20 +853,30 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     let command: Command = { kind: "read" };
     if (id !== null) command = id;
     else if (pending) command = { kind: "creditStatus", operation: pending };
+    else if (reviewCheck.current) command = reviewCheck.current;
     else if (!dismissed && data?.request && !failure)
       command = { kind: "return", order: data.request.order };
     else if (poll.current && data?.inFlight) command = { kind: "status" };
     poll.current = false;
-    void request(command, data?.revision ?? 1).then((next) => {
+    const recheck = command.kind === "checkGrant";
+    void request(command, data?.revision ?? 1, "", false, recheck).then(async (next) => {
       if (!next) {
+        // A status outage must not hide invoices and withdrawal controls on remount.
+        if (command.kind === "creditStatus" && !data) {
+          const snapshot = await request({ kind: "read" }, 1);
+          if (snapshot) setData(snapshot);
+        }
+        if (recheck) {
+          if (reviewCheck.current) return; // Temporary outage. Keep the review disabled.
+          setData((prior) => (prior ? { ...prior, checkedOffers: undefined } : prior));
+        }
         setDismissed(true);
         setLoaded(true);
         if (command.kind !== "read" && command.kind !== "creditStatus") setInvalidated(true);
         return;
       }
       const checkingCredit = command.kind === "creditStatus";
-      const changedOffer =
-        !checkingCredit && data && (!dismissed || data.grantPreview) && offerChanged(data, next);
+      const changedOffer = recheck && data && offerChanged(data, next);
       const same =
         data &&
         !changedOffer &&
@@ -784,24 +884,32 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
         (data.preview?.cycle?.kind !== "change" || data.sequence === next.sequence) &&
         !next.dispute &&
         reviewRevision.current === revision;
-      if (data && !same && !checkingCredit) setChanged(true);
+      if (!same || checkingCredit) reviewCheck.current = undefined;
+      if (
+        data &&
+        !same &&
+        !checkingCredit &&
+        (!changedOffer || changeKey(data) !== changeKey(next))
+      )
+        setChanged(true);
       const resolved = resolvedRequest(data, next);
       if (resolved) setDecision(resolved);
       reviewRevision.current = revision;
-      if (changedOffer) setFailure("offer");
+      if (changedOffer) setFailure("changedOffer");
       else if (failure === "refresh" || failure === "command" || failure === "credit")
         setFailure(undefined);
       setData(
-        same && id === null && !checkingCredit
+        same && id === null && (!checkingCredit || data.document || data.request)
           ? {
               ...next,
               preview: data.preview,
-              grantPreview: data.grantPreview,
+              checkedOffers: data.preview ? checkedDiscounts(next) : next.checkedOffers,
               document: data.document,
-              request: next.request,
+              request: checkingCredit ? data.request : next.request,
             }
-          : next,
+          : { ...next, checkedOffers: undefined },
       );
+      if (id && pending) setInvalidated(true);
       setLoaded(true);
     });
   }, [
@@ -818,18 +926,25 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
   ]);
   const origin = useRef<HTMLElement | null>(null);
 
-  function closeReview() {
+  function closeReview(codes?: string[]) {
+    reviewCheck.current = undefined;
     setCredit(undefined);
-    if (failure === "offer") {
+    if (failure === "offer" || failure === "quote" || failure === "changedOffer") {
       setFailure(undefined);
       setChanged(false);
     }
     setData((current) =>
-      current?.grantPreview ? { ...current, grantPreview: undefined } : current,
+      current?.checkedOffers
+        ? {
+            ...current,
+            checkedOffers: checkedDiscounts(current, codes),
+          }
+        : current,
     );
   }
 
   function close() {
+    reviewCheck.current = undefined;
     const opener = origin.current;
     origin.current = null;
     const order = data?.document?.quote.id ?? data?.request?.order;
@@ -843,12 +958,13 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     });
   }
   function beginCommand(command: Command) {
+    reviewCheck.current = undefined;
     setCredit(undefined);
     setChanged(false);
     setDecision(undefined);
     setChecked(false);
     setFailure(undefined);
-    if (command.kind === "preview" || command.kind === "change") {
+    if (command.kind === "preview" || command.kind === "change" || command.kind === "checkGrant") {
       timerStart.current = viewTimer();
       reviewRevision.current = revision;
     }
@@ -884,7 +1000,20 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     const confirmingOffer =
       command.kind === "confirm" && data?.preview?.id === command.order && !!data.preview.benefits;
     const next = await request(command, data?.revision ?? 1, message, confirmingOffer);
-    if (!next) return recoverCommand(command);
+    if (!next) {
+      if (command.kind === "redeem") closeReview();
+      return recoverCommand(command);
+    }
+    if (command.kind === "checkGrant") reviewCheck.current = command;
+    if (command.kind === "preview" && command.codes?.[0]) {
+      reviewCheck.current = {
+        kind: "checkGrant",
+        all: true,
+        code: command.codes[0],
+        additional: command.codes[1],
+      };
+      next.checkedOffers = checkedDiscounts(data, command.codes);
+    }
     setData(next);
     setChecked(command.kind === "status" && next.inFlight?.status === "pending");
     setDismissed(false);
@@ -952,23 +1081,35 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           </button>
         </div>
       )}
-      {pending === null && plans && data.campaigns && (
-        <p role="alert">
-          {tr
-            ? "Bu sekmede kredi işlemi güvenle kaydedilemiyor. Tarayıcı depolama ayarlarını kontrol edin."
-            : "This tab cannot save the credit request safely. Check browser storage settings."}
-        </p>
+      {problem &&
+        plans &&
+        data.campaigns &&
+        (problem === "invalid" || draft.entries.some(Boolean)) && (
+          <output>
+            {problem === "invalid"
+              ? localize(
+                  tr,
+                  "The saved credit reference was damaged. Check your balance before requesting credit again.",
+                  "Kaydedilen kredi işlem bilgisi bozuk. Yeniden kredi istemeden önce bakiyenizi kontrol edin.",
+                )
+              : localize(
+                  tr,
+                  "To add credit safely, allow this tab to save the request. You can still check offer codes.",
+                  "Krediyi güvenle eklemek için bu sekmenin işlem bilgisini kaydetmesine izin verin. Kampanya kodlarını kontrol edebilirsiniz.",
+                )}
+          </output>
+        )}
+      {credit?.state === "added" && (
+        <output>{localize(tr, "Usage credit added.", "Kullanım kredisi eklendi.")}</output>
       )}
-      {credit && (
-        <output>
-          {credit.state === "added"
-            ? localize(tr, "Promotional credit added.", "Kampanya kredisi eklendi.")
-            : localize(
-                tr,
-                "No credit was added. Review the offer again.",
-                "Kredi eklenmedi. Kampanyayı yeniden inceleyin.",
-              )}
-        </output>
+      {credit?.state === "refused" && (
+        <p role="alert">
+          {localize(
+            tr,
+            "The credit request did not complete. No credit was added. Check the offer terms before requesting it again.",
+            "Kredi işlemi tamamlanmadı. Hesabınıza kredi eklenmedi. Yeniden istemeden önce kampanya koşullarını kontrol edin.",
+          )}
+        </p>
       )}
       {decision && (dismissed || !data.request) && (
         <div role="alert">
@@ -1004,6 +1145,7 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
           navigate={navigate}
           blocked={blocked}
           pending={pending}
+          draft={draft}
           closeReview={closeReview}
         />
       ) : (

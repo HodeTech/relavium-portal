@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import type postgres from "postgres";
-import { capability, staffView, timelineReply } from "../packages/contracts/src/staff.ts";
+import {
+  capability,
+  type StaffChange,
+  staffView,
+  timelineReply,
+} from "../packages/contracts/src/staff.ts";
 import { admin, lab, portal, sessionCookie } from "./fixtures/identity.ts";
 import { directory } from "./fixtures/staff.ts";
 export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db: postgres.Sql) {
@@ -185,6 +190,25 @@ export async function staffSuite(root: postgres.Sql, identity: postgres.Sql, db:
   assert.equal((await request(save, worker)).status, 403);
 
   const rev = (await read()).revision;
+  const personalResource = initial.resources.find((row) => row.id !== initial.campaignResource);
+  assert(personalResource);
+  for (const permission of capability.options.filter((name) => name.startsWith("campaign."))) {
+    const operation = crypto.randomUUID();
+    const campaignCheck: StaffChange = {
+      action: "exercise",
+      reason: "access-review",
+      actor: "owner",
+      resource: personalResource.id,
+      revision: rev,
+      permission,
+      operation,
+    };
+    assert.equal((await request(campaignCheck, owner)).status, 403);
+    const [denied] =
+      await root`select outcome,scope from workforce.audit where operation=${operation}`;
+    assert.equal(denied?.outcome, "denied");
+    assert.equal(denied?.scope, null);
+  }
   const snapshot = await read();
   for (const input of [save, { ...grant, resource: two.id }, revoke]) {
     const operation = crypto.randomUUID();

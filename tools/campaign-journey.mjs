@@ -7,6 +7,67 @@ function offerFailure(page, tr) {
     .filter({ hasText: tr ? "Bu seçimde kodlar" : "These codes are unavailable" });
 }
 
+function changedOffer(page, tr) {
+  return page
+    .getByRole("alert")
+    .filter({ hasText: tr ? /Kampanya koşulları veya/ : /Offer terms or availability/ });
+}
+
+async function storageFailure(page, tr, scope, code) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const key = `portal.credit.${scope}`;
+  // A valid reference with no successful write is fenced, announced and cleared.
+  await page.evaluate((name) => sessionStorage.setItem(name, crypto.randomUUID()), key);
+  await button(tr ? "Planları incele" : "Explore plans").click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: tr ? /Kredi işlemi tamamlanmadı/ : /credit request did not complete/ })
+    .waitFor();
+  assert.equal(await page.evaluate((name) => sessionStorage.getItem(name), key), null);
+  await button(tr ? "Faturalandırmaya git" : "Set up billing").click();
+  await button(tr ? "Planları incele" : "Explore plans").waitFor();
+  await page.evaluate((name) => sessionStorage.setItem(name, "broken"), key);
+  await button(tr ? "Planları incele" : "Explore plans").click();
+  await page.getByText(tr ? /işlem bilgisi bozuk/ : /reference was damaged/).waitFor();
+  await page.waitForFunction((name) => sessionStorage.getItem(name) === null, key);
+  await button(code).click();
+  await button(tr ? "Faturalandırmaya git" : "Set up billing").click();
+  await page.evaluate(
+    (method) => {
+      const original = Storage.prototype[method];
+      window.restoreStorage = () => {
+        Storage.prototype[method] = original;
+      };
+      Storage.prototype[method] = function (name, ...args) {
+        if (name.startsWith("portal.credit.")) throw new DOMException("unavailable");
+        return original.call(this, name, ...args);
+      };
+    },
+    tr ? "setItem" : "getItem",
+  );
+  const requests = [];
+  const track = (req) => {
+    if (req.url().endsWith("/private/v1/account") && req.postDataJSON()?.command?.kind === "redeem")
+      requests.push(req);
+  };
+  page.on("request", track);
+  try {
+    await button(tr ? "Planları incele" : "Explore plans").click();
+    const review = button(tr ? "Plan almadan krediyi incele" : "Review credit without a plan");
+    await review.click();
+    await page.getByRole("dialog").locator("button.primary").click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.getByText(tr ? /Krediyi güvenle eklemek/ : /To add credit safely/).waitFor();
+    assert.equal(requests.length, 0);
+  } finally {
+    await page.evaluate(() => {
+      window.restoreStorage();
+      delete window.restoreStorage;
+    });
+    page.off("request", track);
+  }
+}
+
 export async function offersBeforeBilling(page, tr, root, scope, delivery) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const audience = { kind: "named", accounts: [scope] };
@@ -16,16 +77,20 @@ export async function offersBeforeBilling(page, tr, root, scope, delivery) {
   const annual = `YEAR${suffix}`;
   await campaign(root, annual, { audience });
   const hidden = `SAVE${suffix}`;
-  await campaign(root, hidden, { audience, distribution: "unlisted", benefit: discount });
+  const hiddenId = await campaign(root, hidden, {
+    audience,
+    distribution: "unlisted",
+    benefit: { ...discount, alternatives: [{ plan: "Pro", cents: 1000 }] },
+  });
   const repeat = `GIFT2${suffix}`;
   if (tr) await campaign(root, repeat, { audience, perAccount: null });
-  await button(tr ? "Planları incele" : "Explore plans").click();
+  await storageFailure(page, tr, scope, code);
   await page
     .getByText(
       tr ? /Kullanım kredisi için ikisi de gerekmez/ : /redeem usage credit without either/,
     )
     .waitFor();
-  await button(code).click();
+  assert.equal(await button(code).getAttribute("aria-pressed"), "true");
   const description = await button(code).evaluate(
     (el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent,
   );
@@ -34,31 +99,44 @@ export async function offersBeforeBilling(page, tr, root, scope, delivery) {
   await button(tr ? "Plan almadan krediyi incele" : "Review credit without a plan").click();
   const dialog = page.getByRole("dialog");
   await dialog.waitFor();
-  // A failed read temporarily hides the sheet. Recovery must still recheck its terms.
+  assert((await dialog.innerText()).includes(code));
+  assert.match(await dialog.innerText(), /Free/);
+  assert.match(await dialog.innerText(), tr ? /kullanılmayan kısım/ : /unused credit expires/);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() =>
+    document.activeElement?.closest('[aria-labelledby="offers-title"]'),
+  );
+  await button(tr ? "Plan almadan krediyi incele" : "Review credit without a plan").click();
+  await dialog.waitFor();
+  // A failed read disables the review until its terms can be checked.
   delivery.checkoutOffline = true;
   await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
-  await page.getByText(tr ? /Son bilgiler gösteriliyor/ : /Showing the last details/).waitFor();
+  await dialog.getByText(tr ? /Son bilgiler gösteriliyor/ : /Showing the last details/).waitFor();
+  assert(await dialog.locator("button.primary").isDisabled());
   delivery.checkoutOffline = false;
   // Editing the offer leaves the customer's checkout revision unchanged.
   await root`insert into campaigns.revision(id,revision,terms,state)
     select id,2,jsonb_set(terms,'{benefit,cents}','400'::jsonb),'live'
     from campaigns.revision where id=${id} and revision=1`;
   await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
-  await offerFailure(page, tr).waitFor();
+  await changedOffer(page, tr).waitFor();
   await dialog.waitFor({ state: "hidden" });
   // Restore the deep link for the existing billing reload checks.
   await page.evaluate(() => {
     location.hash = "#billing";
   });
-  return { code, id, annual, root, hidden, repeat };
+  return { code, id, annual, root, hidden, hiddenId, repeat, scope };
 }
 
 export async function campaignJourney(
   page,
   tr,
   delivery,
-  { code, id, root, hidden, repeat, annual },
+  { code, id, root, hidden, hiddenId, repeat, annual, scope },
   reload,
+  rates,
+  receipt,
 ) {
   const text = (en, local) => (tr ? local : en);
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -66,13 +144,38 @@ export async function campaignJourney(
   const section = page.getByRole("region", { name: title, exact: true });
   await section.waitFor();
   const allow = button(text("Allow promotional emails", "Kampanya e-postalarına izin ver"));
+  const dialog = page.getByRole("dialog");
   await allow.press("Enter");
+  await dialog.getByText(text(/stop them at any time/, /İstediğiniz zaman/)).waitFor();
+  assert.match(await dialog.innerText(), /Free/);
+  await page.keyboard.press("Escape");
+  await allow.press("Enter");
+  await dialog.locator("button.primary").click();
   await button(text("Stop promotional emails", "Kampanya e-postalarını kapat")).tap();
   await allow.waitFor();
   const first = section.getByLabel(text("Offer code", "Kampanya kodu"), { exact: true });
   const second = section.locator("input").nth(1);
   const review = button(text("Review Plus", "Plus planını incele"));
-  const dialog = page.getByRole("dialog");
+  // Changing tax invalidates the quote without invalidating the code.
+  await first.fill(code);
+  await review.click();
+  await dialog.waitFor();
+  rates.taxBps = 2000;
+  try {
+    await dialog.locator("button.primary").click();
+    await page
+      .getByRole("alert")
+      .filter({ hasText: text(/quote expired or/, /Teklifin süresi doldu veya/) })
+      .waitFor();
+    await page
+      .getByRole("alert")
+      .filter({ hasText: text(/Billing details changed/, /Ödeme bilgileri değişti/) })
+      .waitFor();
+    assert.equal(await offerFailure(page, tr).count(), 0);
+    assert.equal(await first.inputValue(), code);
+  } finally {
+    rates.taxBps = 0;
+  }
   // The last benefit disappears between review and confirmation.
   await first.fill(code);
   await review.click();
@@ -95,6 +198,20 @@ export async function campaignJourney(
   await button(text("Check offer code", "Kampanya kodunu kontrol et")).click();
   await section.getByText(text(/Select the monthly plan/, /aylık planı seçin/)).waitFor();
   assert(await review.isEnabled());
+  assert(await button(text("Review Pro", "Pro planını incele")).isEnabled());
+  assert(await button(text("Review One", "One planını incele")).isDisabled());
+  await button(text("Annual", "Yıllık")).click();
+  assert(await review.isDisabled());
+  await button(text("Monthly", "Aylık")).click();
+  await second.fill("CREDIT5");
+  await review.click();
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), text(/does not reserve an offer/, /sizin için ayırmaz/));
+  await root`insert into campaigns.revision(id,revision,terms,state)
+    select id,2,terms,'closed' from campaigns.revision where id=${hiddenId} and revision=1`;
+  await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
+  await changedOffer(page, tr).waitFor();
+  await dialog.waitFor({ state: "hidden" });
   await first.fill("plus4");
   await second.fill("PLUS4");
   await section
@@ -156,11 +273,15 @@ export async function campaignJourney(
   };
   const path = "**/private/v1/account";
   let offline = tr;
-  const intercept = (route) =>
-    offline && route.request().postDataJSON()?.command?.kind === "creditStatus"
-      ? route.fulfill({ status: 503, json: { error: "unavailable" } })
-      : route.fallback();
-  if (tr) await page.route(path, intercept);
+  const pause = Promise.withResolvers();
+  const intercept = async (route) => {
+    const kind = route.request().postDataJSON()?.command?.kind;
+    if (kind === "redeem") await pause.promise;
+    if (offline && kind === "creditStatus")
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return route.fallback();
+  };
+  await page.route(path, intercept);
   page.on("request", capture);
   try {
     delivery.dropCredit = true;
@@ -172,9 +293,14 @@ export async function campaignJourney(
           r.request().postDataJSON()?.command?.kind === "creditStatus",
       );
     const firstCheck = tr && failedCheck();
-    await dialog
-      .getByRole("button", { name: text("Redeem credit", "Krediyi kullan") })
-      .press("Enter");
+    const redeem = dialog.getByRole("button", {
+      name: text("Redeem credit", "Krediyi hesabıma ekle"),
+    });
+    await redeem.press("Enter");
+    await dialog.locator("button.primary:disabled").waitFor();
+    await page.keyboard.press("Escape");
+    assert(await dialog.isVisible());
+    pause.resolve();
     const retry = button(text("Check credit status", "Kredi durumunu kontrol et"));
     if (tr) {
       await firstCheck;
@@ -191,12 +317,20 @@ export async function campaignJourney(
       await Promise.all([failedCheck(), button("Ödemeleri yönet").tap()]);
       await page.getByRole("heading", { name: "Faturalandırma", exact: true }).waitFor();
       await retry.waitFor();
-      await page.evaluate(() => history.replaceState(null, "", "#subscription"));
+      await page.locator(`#receipt-${receipt}`).waitFor();
+      await page.evaluate((order) => history.replaceState(null, "", `#receipt=${order}`), receipt);
       offline = false;
       await reload(page);
+      await dialog.waitFor();
+      await page.waitForFunction(
+        (owner) => sessionStorage.getItem(`portal.credit.${owner}`) === null,
+        scope,
+      );
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
     }
     await page
-      .getByText(text("Promotional credit added.", "Kampanya kredisi eklendi."), { exact: true })
+      .getByText(text("Usage credit added.", "Kullanım kredisi eklendi."), { exact: true })
       .waitFor();
     assert.equal(attempts.length, 1);
     assert(checks.length >= (tr ? 3 : 1));
@@ -212,13 +346,15 @@ export async function campaignJourney(
     const rows =
       await root`select id from campaigns.redemption where campaign=${attempts[0].command.expected.id} and scope=${attempts[0].scope} and state='paid'`;
     assert.equal(rows.length, 1);
+    if (tr) await button("Planları incele").click();
     await section
-      .getByText(text(/Latest promotional credit/, /Son eklenen kampanya kredisi/))
+      .getByText(text(/Latest usage credit added/, /Son eklenen kullanım kredisi/))
       .waitFor();
     assert.equal(await button(tr ? repeat : "CREDIT5").count(), tr ? 1 : 0);
     assert.equal(await offerFailure(page, tr).count(), 0);
   } finally {
-    if (tr) await page.unroute(path, intercept);
+    pause.resolve();
+    await page.unroute(path, intercept);
     delivery.dropCredit = false;
     page.off("request", capture);
   }

@@ -950,7 +950,10 @@ export async function whileBlocked<T>(
   let pending: Promise<T> | undefined;
   await root.begin(async (tx) => {
     await lock(tx);
-    pending = start();
+    // Start lazy PostgreSQL queries before observing locks. Retain the original
+    // rejection for the caller even if it happens during the lock probe.
+    pending = Promise.resolve(start());
+    void pending.catch(() => {});
     const deadline = performance.now() + 1500;
     do {
       const [row] = await tx`select exists (select from pg_locks l where not l.granted

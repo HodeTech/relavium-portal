@@ -18,12 +18,14 @@ const receipt = z.strictObject({
   cancelled: z.boolean(),
   disputed: z.boolean(),
   claim: caseState.nullable(),
+  successorClaims: z.array(caseState),
   basis: basis.nullable(),
   amount: amount.nullable(),
   renewed: z.boolean(),
   unresolved: z.boolean(),
 });
 const snapshot = z.strictObject({
+  asOf: time,
   campaigns: amount.positive(),
   count: amount,
   budget: amount,
@@ -52,7 +54,11 @@ function postedRefund(r: Receipt) {
 }
 
 function firstRenewal(r: Receipt, now: number, reasons: Set<CampaignReport["reasons"][number]>) {
-  const refundReview = r.claim !== null && !["denied", "withdrawn", "posted"].includes(r.claim);
+  // Successors affect retention only. Their payouts belong to separate sales.
+  const claims = [r.claim, ...r.successorClaims];
+  const refundReview = claims.some(
+    (state) => state !== null && !["denied", "withdrawn", "posted"].includes(state),
+  );
   if (r.disputed) reasons.add("dispute");
   if (refundReview) reasons.add("refund");
   if (r.unresolved || r.due === null) {
@@ -60,9 +66,10 @@ function firstRenewal(r: Receipt, now: number, reasons: Set<CampaignReport["reas
     return "pending";
   }
   if (r.disputed || refundReview) return "pending";
-  if (r.due > now) return r.claim === "posted" ? "refundedEarly" : "future";
+  if (claims.includes("posted")) return r.due > now ? "refundedEarly" : "ended";
+  if (r.due > now) return "future";
   if (r.renewed) return "renewed";
-  if (r.cancelled || r.claim === "posted" || now >= r.due + 3 * day) return "ended";
+  if (r.cancelled || now >= r.due + 3 * day) return "ended";
   reasons.add("renewal");
   return "pending";
 }
@@ -86,8 +93,7 @@ function wire(value: bigint) {
 
 // All rows in the snapshot describe the same statement. SQL has already
 // grouped by (payer,order), independently of how many codes funded it.
-export function contribution(raw: unknown, selected: number, now: number): CampaignReport {
-  time.parse(now);
+export function contribution(raw: unknown, selected: number): CampaignReport {
   const { campaigns, count, receipts, conflict, dispatch, ...s } = readSnapshot(raw);
   requireThat(campaigns === selected && receipts.length === s.subscriptions, "incomplete");
   const outcomes = { renewed: 0, ended: 0, future: 0, pending: 0, refundedEarly: 0 };
@@ -99,7 +105,7 @@ export function contribution(raw: unknown, selected: number, now: number): Campa
     fees = 0n,
     refunds = 0n;
   for (const row of receipts) {
-    outcomes[firstRenewal(row, now, reasons)]++;
+    outcomes[firstRenewal(row, s.asOf, reasons)]++;
     fees += BigInt(row.fee);
     collected += BigInt(row.principal);
     refunds += BigInt(postedRefund(row));
@@ -111,7 +117,6 @@ export function contribution(raw: unknown, selected: number, now: number): Campa
   const after = before - BigInt(s.expenses) * partsPerCent;
   return campaignReportSchema.parse({
     ...s,
-    asOf: now,
     count,
     remainingCount: count - s.redemptions - s.held,
     remaining: s.budget - s.used - s.reserved,
@@ -127,22 +132,16 @@ export function contribution(raw: unknown, selected: number, now: number): Campa
     beforeParts: wire(before),
     afterParts: wire(after),
     uncertain: reasons.size > 0,
-    reasons: [...reasons],
+    reasons: campaignReportSchema.shape.reasons.element.options.filter((r) => reasons.has(r)),
   });
 }
 
-export async function campaignReport(
-  db: DB,
-  ids: string[],
-  now: number,
-  sid: string,
-  actor: string,
-) {
+export async function campaignReport(db: DB, ids: string[], sid: string, actor: string) {
   const selection = z.array(z.uuid().toLowerCase()).min(1).max(20).parse(ids);
   requireThat(new Set(selection).size === ids.length);
   const [row] = await db.execute(
     sql`select campaigns.report(${sid},${actor},array(select jsonb_array_elements_text(${JSON.stringify(selection)}::jsonb)::uuid)) as snapshot`,
   );
   requireThat(row?.snapshot, "authority");
-  return contribution(row.snapshot, selection.length, now);
+  return contribution(row.snapshot, selection.length);
 }

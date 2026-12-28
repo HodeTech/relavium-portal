@@ -74,6 +74,7 @@ export type Context = {
   s: Settings;
   readonly lockedRevision: number;
   prices: Schedule;
+  readPrices: () => Schedule;
   merchant: Merchant | undefined;
 };
 export function auditIntent(c: CheckoutAction) {
@@ -178,7 +179,7 @@ export function transactions(
     action: keyof typeof pools,
     sid: string | null,
     work: (ctx: Context) => Promise<T>,
-    mode: "maintain" | "compare" | "inbox" | "refund" | "capture" = "maintain",
+    mode: "maintain" | "compare" | "inbox" | "refund" | "capture" | "reconcile" = "maintain",
   ) {
     scope = z.uuid().toLowerCase().parse(scope);
     return await pools[action].transaction(async (db) => {
@@ -189,7 +190,7 @@ export function transactions(
       );
       if (!merchant && !auth?.ready) throw new Error("Incomplete campaign schema");
       const internal =
-        (mode === "inbox" || mode === "refund" || mode === "capture") &&
+        (mode === "inbox" || mode === "refund" || mode === "capture" || mode === "reconcile") &&
         sid === null &&
         action === "term";
       requireThat(auth && (auth.allowed || internal), "owner");
@@ -227,10 +228,14 @@ export function transactions(
         actor: String(auth.actor),
         history,
         prices: prices(),
+        readPrices: prices,
         merchant,
       };
       await binding(ctx, merchant);
-      if (mode !== "maintain" && ((mode !== "refund" && mode !== "capture") || !member.active))
+      if (
+        mode !== "maintain" &&
+        (!member.active || !["refund", "capture", "reconcile"].includes(mode))
+      )
         return work(ctx);
       if (action === "term") await expire(ctx);
       await maintain(ctx);
@@ -413,7 +418,13 @@ export async function view(
   ctx: Context,
   opts: Pick<
     Billing,
-    "request" | "preview" | "document" | "receipt" | "grantPreview" | "creditStatus"
+    | "request"
+    | "preview"
+    | "document"
+    | "receipt"
+    | "grantPreview"
+    | "checkedOffers"
+    | "creditStatus"
   > = {},
   before?: number,
 ) {

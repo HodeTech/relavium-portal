@@ -1,36 +1,50 @@
 import { type Benefit, type Offer, promotionCode } from "@portal/contracts/campaigns";
 import { type Billing, checkoutAction } from "@portal/contracts/checkout";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { type Actions, localize, usd } from "./checkout-ui.tsx";
-import { Sheet, when } from "./payments.tsx";
+import { PreviewNotice, Sheet, when } from "./payments.tsx";
 
 type Campaigns = NonNullable<Billing["campaigns"]>;
 
 // The tab keeps only a scoped operation reference. Terms, codes and authority
 // never come from browser storage. Only the server can settle this reference.
 const storageKey = (scope: string) => `portal.credit.${scope}`;
-export function pendingCredit(scope: string) {
+export function readCredit(scope: string) {
   try {
     const value = sessionStorage.getItem(storageKey(scope));
-    return value === null ? undefined : checkoutAction.shape.operation.parse(value);
+    if (value === null) return {};
+    const operation = checkoutAction.shape.operation.safeParse(value).data;
+    return operation ? { operation } : { problem: "invalid" as const };
   } catch {
-    return null;
+    return { problem: "storage" as const };
+  }
+}
+export function clearCreditCache() {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith("portal.credit.")) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Storage is unavailable. A retained reference can only trigger a status check.
   }
 }
 export function reserveCredit(scope: string, operation: string) {
   try {
-    if (pendingCredit(scope) !== undefined) return false;
+    const prior = readCredit(scope);
+    if (prior.operation || prior.problem) return false;
     sessionStorage.setItem(storageKey(scope), operation);
-    return pendingCredit(scope) === operation;
+    return readCredit(scope).operation === operation;
   } catch {
     return false;
   }
 }
-export function clearCredit(scope: string, operation: string) {
+export function clearCredit(scope: string, operation?: string) {
   try {
-    if (pendingCredit(scope) === operation) sessionStorage.removeItem(storageKey(scope));
+    const stored = readCredit(scope);
+    if (operation ? stored.operation === operation : stored.problem === "invalid")
+      sessionStorage.removeItem(storageKey(scope));
   } catch {
-    // A retained reference can only trigger another status check.
+    // Never dispatch a replacement if saving or removing the reference fails.
   }
 }
 
@@ -46,21 +60,22 @@ function description(offer: Benefit, tr: boolean) {
     : `${amount} usage credit · ${offer.days} ${unit}`;
 }
 
-export function useCodes({ campaigns, creditStatus }: Billing, onEdit: () => void) {
-  const [entries, setEntries] = useState(["", ""]);
+export type CodeDraft = { entries: string[]; setEntries: (values: string[]) => void };
+export function useCodes(
+  { campaigns, checkedOffers }: Billing,
+  onEdit: (codes: string[]) => void,
+  { entries, setEntries }: CodeDraft,
+) {
   const [touched, setTouched] = useState([false, false]);
-  useEffect(() => {
-    if (creditStatus?.state === "added") {
-      setEntries(["", ""]);
-      setTouched([false, false]);
-    }
-  }, [creditStatus]);
   const normalized = entries.map((text) => promotionCode.safeParse(text).data);
   const codes = normalized.filter((code) => code !== undefined);
   const errors = entries.map((value, i) => !!value.trim() && !normalized[i]);
   const invalid = errors.some(Boolean);
   const duplicate = codes.length === 2 && codes[0] === codes[1];
-  const known = campaigns?.offers.filter((item) => codes.includes(item.code)) ?? [];
+  const listed = campaigns?.offers ?? [];
+  const checked =
+    checkedOffers?.filter((offer) => !listed.some((item) => item.code === offer.code)) ?? [];
+  const known = [...listed, ...checked].filter((item) => codes.includes(item.code));
   const plans = known.flatMap((item) => (item.plan ? [item.plan] : []));
   const unique = new Map(known.map((item) => [item.code, item.kind]));
   const incompatible =
@@ -68,9 +83,9 @@ export function useCodes({ campaigns, creditStatus }: Billing, onEdit: () => voi
     (known.some((item) => !item.combine) ||
       (unique.size === 2 && new Set(unique.values()).size === 1));
   function edit(index: number, text: string) {
-    onEdit();
+    onEdit(codes.filter((code) => code !== normalized[index]));
     setTouched((prev) => prev.map((value, i) => (i === index ? false : value)));
-    setEntries((values) => values.map((value, i) => (i === index ? text : value)));
+    setEntries(entries.map((value, i) => (i === index ? text : value)));
   }
   return {
     entries,
@@ -85,7 +100,7 @@ export function useCodes({ campaigns, creditStatus }: Billing, onEdit: () => voi
     plans,
     edit,
     clear: () => {
-      onEdit();
+      onEdit([]);
       setEntries(["", ""]);
       setTouched([false, false]);
     },
@@ -178,8 +193,8 @@ function Instructions({
     return (
       <small>
         {tr
-          ? "Kullanım kredisini ayrı kullanın. Plan değişikliği için kodları temizleyin."
-          : "Redeem usage credit separately. Clear codes before changing plans."}
+          ? "İndirimler yalnızca yeni aylık aboneliklerde geçerlidir. Kullanım kredisi kodunu ayrı inceleyin. Plan değişikliği için kodları temizleyin."
+          : "Discounts require a new monthly subscription. Review a usage credit code separately. Clear codes before changing plans."}
       </small>
     );
   if (values.plans.length)
@@ -205,7 +220,7 @@ function Receipt({ campaigns, tr }: Readonly<{ campaigns: Campaigns; tr: boolean
   return (
     <div>
       <strong>
-        {tr ? "Son eklenen kampanya kredisi" : "Latest promotional credit"} · {usd(last.cents, tr)}
+        {tr ? "Son eklenen kullanım kredisi" : "Latest usage credit added"} · {usd(last.cents, tr)}
       </strong>
       <small>
         {when(last.issued, tr)} ·{" "}
@@ -216,7 +231,7 @@ function Receipt({ campaigns, tr }: Readonly<{ campaigns: Campaigns; tr: boolean
       </small>
       {nextExpiry && (!last.active || nextExpiry !== last.expires) && (
         <p>
-          {tr ? "Aktif kampanya kredilerinin en yakın bitişi" : "Next promotional credit expiry"} ·{" "}
+          {tr ? "Kullanım kredilerinin en yakın bitişi" : "Next usage credit expiry"} ·{" "}
           {when(nextExpiry, tr)}
         </p>
       )}
@@ -224,43 +239,119 @@ function Receipt({ campaigns, tr }: Readonly<{ campaigns: Campaigns; tr: boolean
   );
 }
 
-export function Promotions({
+function Consent({
   data,
   owner,
+  plan,
   tr,
   busy,
   restricted,
   run,
-  campaigns,
-  values,
-  pending,
-  closeReview,
-}: Actions &
-  Readonly<{
-    owner: string;
-    campaigns: Campaigns;
-    values: Fields;
-    pending: string | null | undefined;
-    closeReview: () => void;
-  }>) {
-  const [checked, setChecked] = useState<{ expected: Benefit; code: string; revision: number }>();
-  const review = checked?.expected === data.grantPreview ? checked : undefined;
+  feedback,
+  optedIn,
+}: Actions & Readonly<{ owner: string; plan: string; optedIn: boolean }>) {
+  const [review, setReview] = useState<number>();
+  const locked = busy || (restricted && !optedIn);
+  async function save() {
+    if (locked) return;
+    await run(
+      { kind: "optIn", enabled: !optedIn },
+      tr ? "E-posta tercihi kaydedildi." : "Email preference saved.",
+    );
+    setReview(undefined);
+  }
+  const label = optedIn
+    ? localize(tr, "Stop promotional emails", "Kampanya e-postalarını kapat")
+    : localize(tr, "Allow promotional emails", "Kampanya e-postalarına izin ver");
+  return (
+    <div className="row between">
+      <small>
+        {optedIn
+          ? localize(tr, "Promotional emails are on.", "Kampanya e-postaları açık.")
+          : localize(tr, "Promotional emails are off.", "Kampanya e-postaları kapalı.")}{" "}
+        {tr
+          ? "Kampanya e-postaları isteğe bağlıdır. Bu denemede e-posta gönderilmez."
+          : "Promotional emails are optional. This test sends no email."}
+      </small>
+      <button
+        type="button"
+        disabled={locked}
+        onClick={() => (optedIn ? void save() : setReview(data.revision))}
+      >
+        {label}
+      </button>
+      {review === data.revision && !optedIn && (
+        <Sheet
+          title={tr ? "Kampanya e-postaları" : "Promotional emails"}
+          busy={busy}
+          tr={tr}
+          close={() => setReview(undefined)}
+          returnId="offers-title"
+        >
+          <p>
+            {owner} · {plan}
+          </p>
+          <p>
+            {localize(
+              tr,
+              "Promotional emails are off. Turn them on now? You can stop them at any time under Offers. Your plan and payments stay the same. This test sends no email.",
+              "Kampanya e-postaları kapalı. Şimdi açmak istiyor musunuz? İstediğiniz zaman Kampanyalar bölümünden kapatabilirsiniz. Planınız ve ödemeleriniz değişmez. Bu denemede e-posta gönderilmez.",
+            )}
+          </p>
+          {feedback && <p role="alert">{feedback}</p>}
+          <button type="button" className="primary" disabled={locked} onClick={() => void save()}>
+            {label}
+          </button>
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+export function Promotions(
+  props: Actions &
+    Readonly<{
+      owner: string;
+      plan: string;
+      campaigns: Campaigns;
+      values: Fields;
+      pending: string | undefined;
+      closeReview: () => void;
+    }>,
+) {
+  const {
+    data,
+    owner,
+    plan,
+    tr,
+    busy,
+    restricted,
+    run,
+    campaigns,
+    values,
+    pending,
+    closeReview,
+    feedback,
+  } = props;
   const { optedIn, offers } = campaigns;
   const locked = busy || restricted || !!data.inFlight || data.dispute || !!pending;
   const code = values.codes[0];
   const listed = offers.some((offer) => offer.code === code);
+  const checked = data.checkedOffers?.filter((offer) => offer.code === code) ?? [];
+  const review = checked.find((item) => item.kind === "grant");
   async function check() {
     if (locked || !code) return;
-    const b = await run({ kind: "checkGrant", code });
-    if (b?.grantPreview && b.revision === data.revision)
-      setChecked({ expected: b.grantPreview, code, revision: b.revision });
+    await run({ kind: "checkGrant", code, all: true });
   }
   async function redeem() {
-    if (locked || review?.expected.kind !== "grant") return;
-    setChecked(undefined);
-    const command = { kind: "redeem", code: review.code, expected: review.expected } as const;
-    if (await run(command, tr ? "Kampanya kredisi eklendi." : "Promotional credit added."))
-      values.clear();
+    if (locked || !review) return;
+    const { id, revision, kind, cents, days, plan } = review;
+    const command = {
+      kind: "redeem",
+      code: review.code,
+      expected: { id, revision, kind, cents, days, plan },
+    } as const;
+    await run(command, tr ? "Kullanım kredisi eklendi." : "Usage credit added.");
   }
   function reviewLabel() {
     if (!listed) return localize(tr, "Check offer code", "Kampanya kodunu kontrol et");
@@ -308,11 +399,12 @@ export function Promotions({
         })}
       </div>
       <div id="code-help">
+        <PreviewNotice tr={tr} />
         <Instructions values={values} tr={tr} paid={!!data.subscription} />
       </div>
-      {review?.expected.kind === "discount" && review.code === code && !data.subscription && (
+      {checked.some((offer) => offer.kind === "discount") && !data.subscription && (
         <output>
-          {description(review.expected, tr)}.{" "}
+          {checked.map((offer) => description(offer, tr)).join(" · ")}.{" "}
           {tr
             ? "İndirimi incelemek için aylık planı seçin."
             : "Select the monthly plan to review the discount."}
@@ -321,11 +413,7 @@ export function Promotions({
       {values.filled && (
         <div className="row">
           {values.codes.length === 1 && !values.invalid && !values.plans.length && (
-            <button
-              type="button"
-              disabled={locked || pending === null}
-              onClick={() => void check()}
-            >
+            <button type="button" disabled={locked} onClick={() => void check()}>
               {reviewLabel()}
             </button>
           )}
@@ -334,50 +422,33 @@ export function Promotions({
           </button>
         </div>
       )}
-      <div className="row between">
-        <small>
-          {tr
-            ? "Kampanya e-postaları isteğe bağlıdır. Bu denemede e-posta gönderilmez."
-            : "Promotional emails are optional. This test sends no email."}
-        </small>
-        <button
-          type="button"
-          disabled={busy || (restricted && !optedIn)}
-          onClick={() =>
-            void run(
-              { kind: "optIn", enabled: !optedIn },
-              tr ? "E-posta tercihi kaydedildi." : "Email preference saved.",
-            )
-          }
+      <Consent {...props} optedIn={optedIn} />
+      {review && !data.preview && (
+        <Sheet
+          title={tr ? "Krediyi incele" : "Review credit"}
+          busy={busy}
+          tr={tr}
+          close={() => closeReview()}
+          returnId="offers-title"
         >
-          {optedIn
-            ? localize(tr, "Stop promotional emails", "Kampanya e-postalarını kapat")
-            : localize(tr, "Allow promotional emails", "Kampanya e-postalarına izin ver")}
-        </button>
-      </div>
-      {review?.expected.kind === "grant" &&
-        review.revision === data.revision &&
-        review.code === code &&
-        !locked && (
-          <Sheet
-            title={tr ? "Krediyi incele" : "Review credit"}
-            busy={busy}
-            tr={tr}
-            close={closeReview}
-            returnId="offers-title"
-          >
-            <p>{owner}</p>
-            <strong>{description(review.expected, tr)}</strong>
-            <p>
-              {tr
-                ? "Ücret alınmaz. Süre kredi hesabınıza eklendiğinde başlar. Plan ve harcama izinleriniz değişmez."
-                : "No charge. Validity starts when credit is added. Your plan and spending permissions stay the same."}
-            </p>
-            <button type="button" className="primary" onClick={() => void redeem()}>
-              {tr ? "Krediyi kullan" : "Redeem credit"}
-            </button>
-          </Sheet>
-        )}
+          <p>
+            {owner} · {plan}
+          </p>
+          <strong>
+            {review.code} · {description(review, tr)}
+          </strong>
+          <p>
+            {tr
+              ? "Ücret alınmaz. Süre kredi hesabınıza eklendiğinde başlar. Süre sonunda kullanılmayan kısım silinir. Planınız ve harcama izinleriniz değişmez."
+              : "No charge. Validity starts when credit is added. Any unused credit expires at the end of this period. Your plan and spending permissions stay the same."}
+          </p>
+          <PreviewNotice tr={tr} />
+          {feedback && <p role="alert">{feedback}</p>}
+          <button type="button" className="primary" disabled={locked} onClick={() => void redeem()}>
+            {tr ? "Krediyi hesabıma ekle" : "Redeem credit"}
+          </button>
+        </Sheet>
+      )}
     </section>
   );
 }

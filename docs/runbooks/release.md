@@ -1,6 +1,6 @@
 # Candidate, release and rollback
 
-**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline**
+**Product Phase 2 · Build Phase 5 · 2026-12-19 · Design baseline** · [Private P09 extension · 2026-12-28](../roadmap/p09-evidence.md)
 
 Use the [joint release plan](../roadmap/p10-pilot-release.md). No infrastructure action is authorized by this checklist. Until deployable production services exist, use it to identify required evidence.
 
@@ -14,7 +14,7 @@ Trace [Enterprise coverage](../reference/integration-evidence.md#enterprise-rele
 
 ## Execution order for an authorized release
 
-1. Expand storage compatibly. For checkout, follow [reader and writer ordering](recovery.md#operations-and-mail-recovery) and apply migrations 014 through 029 in order before enabling the [paired private readers](../reference/service-contracts.md#private-checkout-reader). Drain checkout, campaign, staff and worker transactions before [026–029](../reference/data-ownership.md#campaign-recovery). The indexes require write-blocking locks. Retire earlier tabs and deploy readers that understand both forms. Keep new effects disabled until incompatible readers are gone or explicitly handled.
+1. Expand storage in [reader and writer order](recovery.md#operations-and-mail-recovery). For private checkout apply migrations 014 through 030 in sequence. Before [026–030](../reference/data-ownership.md#campaign-recovery), stop new effects, retire old tabs and drain checkout, campaign, staff, gateway and worker transactions. The indexes require write-blocking locks. Replace the API serving `/private/v1/account` and `/private/v1/staff`, both private UIs and the worker together. Verify [paired readers](../reference/service-contracts.md#private-checkout-reader) before reopening, even with zero offers. The isolated campaign build has no mixed-version negotiation. Qualify connected compatibility separately.
 2. Validate approved provider and account views without exposing unapproved offers. Check independent gateway drain, queues, merchant delivery and publication rollback.
 3. Run the [candidate checks](../roadmap/verification.md), including review regressions for the target scope. Attach actual results. Hold if versions diverge or required evidence is absent.
 4. At P10-05 obtain specific live authority. Confirm the controlled order, actual entitlement and processor record once. Keep its evidence private. A failed live comparison stops opening sales.
@@ -22,6 +22,10 @@ Trace [Enterprise coverage](../reference/integration-evidence.md#enterprise-rele
 
 ## If a release fails
 
-Stop the affected new effects. Preserve running operations, confirmed postings, revocations and pending payments. Return to compatible application artifacts. For checkout, stop new purchases, retain the compatible reconciler and follow [checkout recovery](recovery.md#private-checkout-recovery). Never downgrade a routed writer to a reader that cannot resolve the original issuer. After writing lifecycle settings or selecting a mail route, retain the 017–029 readers, stop new purchases, timers and mail selection, and reconcile captured payments, return claims and mail by their original identifiers. A pre-019 capture reader cannot distinguish routed jobs. See the [recovery sequence](recovery.md#private-checkout-recovery). For model rollback use [corrective publication](model-publication.md). Avoid database rollback that deletes business history. Reconcile, compare the same readers and collect a new decision. Never use an ordinary purchase retry as a recovery check.
+Stop new effects. Preserve running operations, confirmed postings, revocations and pending payments. Never roll back a database by deleting business history.
 
-For later commercial releases add organization isolation, support duties and credit evidence under P11 and P12. Attach the [release record](../templates/release.md).
+- **Checkout and mail.** Stop purchases, timers and mail selection. Retain readers and reconcilers compatible with all written settings and routes. Follow [checkout recovery](recovery.md#private-checkout-recovery) for captured payments, return claims and mail using their original identifiers. Retain the original issuer binding. A pre-019 capture reader cannot distinguish routed jobs.
+- **Private campaigns.** After any term, decision, consent, capture, expense, redemption or grant write, keep the full schema through 030 and the matched API, Portal, Admin and worker. Repair forward. A pre-026 build may resume only on a verified pre-expansion copy before any new writes. [Freeze writers and reconcile](reconciliation.md#private-campaign-comparison) pending orders, grants, expiry dates and reports before reopening. Preserve unresolved holds for lookup. Never recreate a grant or retry a purchase to test recovery.
+- **Models.** Use [corrective publication](model-publication.md).
+
+Compare the recovered readers and collect a new decision. For later commercial releases add organization isolation, support duties and credit evidence under P11 and P12. Attach the [release record](../templates/release.md).

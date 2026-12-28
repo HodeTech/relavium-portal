@@ -136,7 +136,9 @@ async function settle(ctx: Context, r: Order, e: Outcome) {
   } = ctx;
   const q = r.quote;
   const blocked =
-    e.state === "paid" && q.item.kind === "subscription" && !canPost(ctx, r, e.captured ?? now);
+    e.state === "paid" &&
+    q.item.kind === "subscription" &&
+    (!ctx.member.active || !canPost(ctx, r, e.captured ?? now));
   const serial = Math.max(r.serial, e.serial);
   const observed = r.observed ?? e.captured;
   const captureSerial = r.capture_serial ?? (e.captured === null ? null : e.serial);

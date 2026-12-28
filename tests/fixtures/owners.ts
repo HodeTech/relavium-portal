@@ -104,8 +104,10 @@ export async function verifySnapshot(db: postgres.Sql, seed = false) {
     join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace
     where n.nspname in ${db(schemas)} and not tgisinternal order by 1`;
   const privileges = await db`select n.nspname,c.relname,c.relowner::regrole::text as owner,
-    relrowsecurity,relforcerowsecurity,relacl::text,attname,attacl::text,attnotnull
+    relrowsecurity,relforcerowsecurity,relacl::text,attname,attacl::text,attnotnull,attidentity,attgenerated,
+    pg_get_expr(d.adbin,d.adrelid) as expression
     from pg_class c join pg_namespace n on n.oid=c.relnamespace join pg_attribute a on a.attrelid=c.oid
+    left join pg_attrdef d on d.adrelid=c.oid and d.adnum=a.attnum
     where n.nspname in ${db(schemas)} and attnum>0 and not attisdropped order by 1,2,attname`;
   const policies =
     await db`select * from pg_policies where schemaname in ${db(schemas)} order by schemaname,tablename,policyname`;

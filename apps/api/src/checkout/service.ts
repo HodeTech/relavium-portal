@@ -9,7 +9,15 @@ import { sql } from "drizzle-orm";
 import type postgres from "postgres";
 import { z } from "zod";
 import { current, Denied, requireThat } from "../ledger/model.ts";
-import { captureCampaign, checkCode, hold, optIn, redeem, select } from "./campaigns.ts";
+import {
+  captureCampaign,
+  checkCode,
+  checkOffers,
+  hold,
+  optIn,
+  redeem,
+  select,
+} from "./campaigns.ts";
 import { exception, release, staffFinance } from "./finance.ts";
 import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
 import {
@@ -105,6 +113,12 @@ async function preparePurchase(
       const locked = { ...ctx, db };
       try {
         await hold(locked, q);
+        // A price or window can change while waiting for campaign capacity.
+        // Reject inside the savepoint so neither hold survives a stale quote.
+        requireThat(
+          q.taxBps === ctx.readPrices().taxBps && ready(book, locked.now, q.item),
+          "stale",
+        );
       } finally {
         ctx.now = locked.now;
       }
@@ -132,18 +146,32 @@ async function replay(ctx: Context, c: CheckoutAction) {
 }
 // The payer lock orders a status check against the original request. If the check
 // wins, fence the late request with a refusal before reporting a terminal result.
-async function creditStatus(ctx: Context, operation: string) {
-  const { db, scope, member, s } = ctx;
+async function creditStatus(ctx: Context, operation: string, revision: number) {
+  const { db, scope } = ctx;
   requireThat(!ctx.merchant, "ineligible");
   const [saved] = await db.execute(sql`select intent->>'kind' as kind from checkout.settings
     where scope=${scope} and operation=${operation}`);
-  if (!saved)
-    await db.execute(sql`insert into checkout.refusals(scope,operation,intent,refused,reason,actor,prior_revision)
-    values(${scope},${operation},'{"kind":"creditStatus"}'::jsonb,${ctx.now},'operation',${member.principal},${s.revision})
-    on conflict do nothing`);
+  if (!saved) await fenceUnknownCredit(ctx, operation, revision);
   return view(ctx, {
     creditStatus: { operation, state: saved?.kind === "redeem" ? "added" : "refused" },
   });
+}
+
+async function fenceUnknownCredit(
+  { db, scope, member, s, now }: Context,
+  operation: string,
+  revision: number,
+) {
+  const [known] = await db.execute(
+    sql`select from checkout.refusals where scope=${scope} and operation=${operation}`,
+  );
+  if (known) return;
+  requireThat(!member.verify && member.revision === revision, "owner");
+  const [limited] = await db.execute(sql`select from checkout.refusals where scope=${scope}
+    and refused>${now - 60_000} and intent->>'kind'='creditStatus' offset 29 limit 1`);
+  requireThat(!limited, "ineligible");
+  await db.execute(sql`insert into checkout.refusals(scope,operation,intent,refused,reason,actor,prior_revision)
+    values(${scope},${operation},'{"kind":"creditStatus"}'::jsonb,${now},'operation',${member.principal},${s.revision})`);
 }
 
 async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | string | Denied> {
@@ -156,7 +184,7 @@ async function customer(ctx: Context, c: CheckoutAction): Promise<Billing | stri
   }
   if (op.kind === "status") return view(ctx);
   if (op.kind === "read") return view(ctx, {}, op.before);
-  if (op.kind === "creditStatus") return creditStatus(ctx, op.operation);
+  if (op.kind === "creditStatus") return creditStatus(ctx, op.operation, c.revision);
   if (op.kind === "document") {
     const r = await find(ctx, op.order);
     requireThat(r.state === "paid" && r.captured && !r.disputed, "document");
@@ -199,7 +227,7 @@ async function checkLookupLimit({ db, scope, now }: Context, op: CheckoutAction[
   // checkout remain available. Throttled requests create no additional rows.
   if (op.kind === "checkGrant" || op.kind === "redeem" || (op.kind === "preview" && op.codes)) {
     const [limited] = await db.execute(sql`select 1 from checkout.refusals where scope=${scope}
-      and refused>${now - 60_000} and reason='ineligible' and intent->>'kind' in ('checkGrant','redeem','preview')
+      and refused>${now - 60_000} and (intent->>'kind'='redeem' or (reason='ineligible' and intent->>'kind' in ('checkGrant','preview')))
       offset 29 limit 1`);
     requireThat(!limited, "ineligible");
   }
@@ -251,7 +279,9 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
     checkUpdate(ctx, c);
     if (op.kind === "checkGrant") {
       requireThat(!ctx.merchant, "ineligible");
-      return view(ctx, { grantPreview: await checkCode(ctx, op.code) });
+      return op.all
+        ? view(ctx, { checkedOffers: await checkOffers(ctx, op.code, op.additional) })
+        : view(ctx, { grantPreview: await checkCode(ctx, op.code) });
     }
     if (op.kind === "file" || op.kind === "withdraw") {
       const { inFlight, dispute } = await exposure(ctx);
@@ -309,6 +339,14 @@ async function authorized(
   return r;
 }
 
+// Isolated host inventory only. Never give a payer or the worker the
+// custodian connection. The worker resolves each ID to its own scoped pool.
+export async function campaignHolders(custodian: postgres.Sql) {
+  const rows =
+    await custodian`select distinct scope from campaigns.redemption where state='held' order by scope`;
+  return rows.map((r) => z.uuid().parse(r.scope));
+}
+
 export function checkout(
   account: postgres.Sql,
   receipts: postgres.Sql,
@@ -356,14 +394,40 @@ export function checkout(
       if (refs) await locked(scope, "term", null, (ctx) => remember(ctx, m, id, refs), "inbox");
     }
   }
+  // An inactive account can still have an outstanding payment. Process only
+  // existing campaign evidence. Never grant service or start another charge.
+  async function reconcileCampaign(ctx: Context) {
+    if (!("lookup" in rail)) return;
+    const [pending] = await ctx.db.execute(sql`select id from checkout.orders
+      where scope=${ctx.scope} and state in ('pending','review') and quote ? 'benefits'`);
+    if (!pending) return;
+    const r = await find(ctx, z.uuid().parse(pending.id));
+    if (r.disputed) return;
+    if (!r.claimed) {
+      if (r.state === "pending" && r.quote.expires <= ctx.now) await cancelUnsent(ctx, r);
+      return;
+    }
+    const raw = rail.lookup(ctx.scope, r.quote.id);
+    if (raw != null) await applyOutcome(ctx, r, raw);
+  }
   async function pending(scope: string) {
-    return locked(scope, "term", null, async (ctx) => {
-      if (ctx.merchant) return;
-      const { inFlight, dispute } = await exposure(ctx);
-      if (!inFlight || dispute) return;
-      const r = await find(ctx, inFlight.order);
-      return r.claimed ? inFlight.order : undefined;
-    });
+    return locked(
+      scope,
+      "term",
+      null,
+      async (ctx) => {
+        if (ctx.merchant) return;
+        if (!ctx.member.active) {
+          await reconcileCampaign(ctx);
+          return "inactive";
+        }
+        const { inFlight, dispute } = await exposure(ctx);
+        if (!inFlight || dispute) return;
+        const r = await find(ctx, inFlight.order);
+        return r.claimed ? inFlight.order : undefined;
+      },
+      "reconcile",
+    );
   }
   async function poll(scope: string, id: string) {
     id = z.uuid().toLowerCase().parse(id);
@@ -455,7 +519,7 @@ export function checkout(
         where checkout.ticks.due<=${ctx.now} returning lease`);
           return lease ? token : undefined;
         },
-        "compare",
+        "inbox",
       ),
     finishTick: (scope: string, token: string, failed: boolean) =>
       locked(
@@ -469,11 +533,11 @@ export function checkout(
         due=${ctx.now}::bigint + case when ${failed} then 30000*(1<<failures) else 15000 end
         where scope=${ctx.scope} and lease=${token}`);
         },
-        "compare",
+        "inbox",
       ),
     async reconcilePending(scope: string) {
       const id = await pending(scope);
-      return id ? poll(scope, id) : undefined;
+      return id && id !== "inactive" ? poll(scope, id) : id;
     },
     routed,
     async trigger(scope: string) {

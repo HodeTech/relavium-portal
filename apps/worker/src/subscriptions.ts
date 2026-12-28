@@ -21,6 +21,10 @@ export async function serviceDue(scope: string, jobs: Jobs) {
   }
   // An unresolved collection is lookup-only. Delivery of existing notices is independent.
   const status = await attempt("lookup", () => jobs.reconcilePending(scope));
+  if (status === "inactive") {
+    await jobs.finishTick(scope, token, false);
+    return { failures, skipped: false as const };
+  }
   const order =
     failures.length || status === "review" || status === "pending"
       ? undefined
@@ -33,10 +37,39 @@ export async function serviceDue(scope: string, jobs: Jobs) {
 
 // Tenants come from the host's private registry. Each service owns a separate scoped pool.
 // Drain an active pass on shutdown. An abandoned claim expires in the database.
-export function scheduleSubscriptions(scopes: ReadonlyMap<string, Jobs>, signal: AbortSignal) {
+type HeldPayers = {
+  scopes: () => Promise<readonly string[]>;
+  resolve: (scope: string) => Pick<Jobs, "reconcilePending"> | undefined;
+};
+export function scheduleSubscriptions(
+  scopes: ReadonlyMap<string, Jobs>,
+  signal: AbortSignal,
+  holds?: HeldPayers,
+) {
   signal.throwIfAborted();
   let failures = 0;
+  async function recoverMissing() {
+    if (!holds) return;
+    // The custodian supplies only payer IDs. Each lookup retains its own
+    // account binding. A missing binding must be visible to the operator.
+    for (const scope of await holds.scopes()) {
+      if (signal.aborted) break;
+      if (scopes.has(scope)) continue;
+      try {
+        const jobs = holds.resolve(scope);
+        if (jobs) await jobs.reconcilePending(scope);
+        else failures++;
+      } catch {
+        failures++;
+      }
+    }
+  }
   async function pass() {
+    try {
+      await recoverMissing();
+    } catch {
+      failures++;
+    }
     for (const [scope, jobs] of scopes) {
       if (signal.aborted) break;
       try {

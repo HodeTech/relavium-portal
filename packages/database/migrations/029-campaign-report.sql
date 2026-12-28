@@ -48,20 +48,32 @@ BEGIN
  ), sales AS (
    SELECT p.scope,p.id,o.sequence,o.quote,p.fee,
      o.disputed OR checkout.contested(p.scope,p.id) AS disputed,
-     claim.body->'claims'->p.id::text AS refund
+     claim.body->'claims' AS claims,claim.body->'claims'->p.id::text AS refund
    FROM paid p JOIN checkout.orders o USING(scope,id)
    LEFT JOIN LATERAL (SELECT body FROM checkout.settings WHERE scope=p.scope
                         ORDER BY revision DESC LIMIT 1) claim ON true
    WHERE NOT p.standalone AND o.state=paid_state AND o.quote#>>cycle_kind='start'
  ), chain AS (
    -- Follow changes for renewal status only. A change is a separate sale.
-   SELECT scope,id,id AS current_id,sequence,disputed FROM sales
+   SELECT scope,id,id AS current_id,sequence FROM sales
    UNION ALL
-   SELECT c.scope,c.id,o.id,o.sequence,
-     c.disputed OR o.disputed OR checkout.contested(o.scope,o.id) FROM chain c
+   SELECT c.scope,c.id,o.id,o.sequence FROM chain c
    JOIN checkout.orders o ON o.scope=c.scope AND o.quote ? cycle_key
      AND o.quote#>>cycle_source=c.current_id::text AND o.quote#>>cycle_kind='change'
      AND o.sequence>c.sequence AND o.state=paid_state
+ ), successors AS (
+   -- Include every attempted change and first renewal, even a contested
+   -- attempt superseded by another order. Never follow a renewal's children.
+   SELECT c.scope,c.id,
+     bool_or(o.state=paid_state AND o.quote#>>cycle_kind='renewal') AS renewed,
+     bool_or(workforce.open_order(o.state)) AS unresolved,
+     bool_or(o.disputed OR checkout.contested(o.scope,o.id)) AS disputed,
+     jsonb_agg(s.claims->o.id::text->'state' ORDER BY o.sequence)
+       FILTER (WHERE o.state=paid_state AND s.claims ? o.id::text) AS claims
+   FROM chain c JOIN sales s USING(scope,id)
+   JOIN checkout.orders o ON o.scope=c.scope AND o.quote ? cycle_key
+     AND o.quote#>>cycle_source=c.current_id::text AND o.sequence>c.sequence
+   GROUP BY c.scope,c.id
  ), intervals AS (
    SELECT c.*, (s.body#>>'{paidTerm,end}')::bigint AS due,
      s.body->>'cancelled'=s.body#>>'{contract,term}' AS stopped
@@ -99,20 +111,17 @@ BEGIN
    JOIN grants g ON g.scope=m.scope AND g.lot=part->>'lot'
    WHERE m.promotion>0
  ), receipts AS (
-   SELECT jsonb_build_object(
+   SELECT s.scope,s.id,jsonb_build_object(
      'fee',s.fee,'principal',s.quote->'principal','tax',s.quote->'taxBps','due',i.due,
-     'cancelled',coalesce(i.stopped,false),'disputed',i.disputed,
+     'cancelled',coalesce(i.stopped,false),'disputed',s.disputed OR coalesce(n.disputed,false),
      'claim',s.refund->'state','basis',s.refund->'basis','amount',s.refund->'amount',
+     'successorClaims',coalesce(n.claims,'[]'),
      'renewed',coalesce(n.renewed,false),'unresolved',a.due IS NULL OR coalesce(n.unresolved,false)) AS receipt
    FROM sales s JOIN last_interval i USING(scope,id) JOIN acquisition a USING(scope,id)
-   CROSS JOIN LATERAL (
-     SELECT bool_or(o.state=paid_state AND o.quote#>>cycle_kind='renewal') AS renewed,
-       bool_or(workforce.open_order(o.state) OR o.disputed OR checkout.contested(o.scope,o.id)) AS unresolved
-     FROM checkout.orders o WHERE o.scope=i.scope AND o.quote ? cycle_key
-       AND o.quote#>>cycle_source=i.current_id::text
-   ) n
+   LEFT JOIN successors n USING(scope,id)
  )
  SELECT jsonb_build_object(
+   'asOf',floor(extract(epoch FROM clock_timestamp())*1000)::bigint,
    'campaigns',(SELECT count(*) FROM limits),
    'count',(SELECT sum((terms->>'count')::int) FROM limits),
    'budget',(SELECT sum((terms->>'budget')::int) FROM limits),
@@ -127,12 +136,13 @@ BEGIN
    'conflict',EXISTS(SELECT FROM chosen r JOIN checkout.orders o USING(scope,id)
                     WHERE NOT r.standalone AND (o.disputed OR checkout.contested(o.scope,o.id))),
    'costParts',coalesce((SELECT sum(parts) FROM costs),0),
-   'receipts',coalesce((SELECT jsonb_agg(receipt) FROM receipts),'[]')
+   'receipts',coalesce((SELECT jsonb_agg(receipt ORDER BY scope,id) FROM receipts),'[]')
  ) INTO output FROM chosen;
  IF deadline<=clock_timestamp() THEN RETURN NULL; END IF;
  RETURN output;
 END
 $$;
+COMMENT ON FUNCTION campaigns.report(text,text,uuid[]) IS 'Campaign report with statement time and successor claims';
 REVOKE ALL ON FUNCTION campaigns.report(text,text,uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION campaigns.report(text,text,uuid[]) TO p_staff;
 END

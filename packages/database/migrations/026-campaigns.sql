@@ -183,7 +183,7 @@ CREATE TRIGGER finish_campaign AFTER UPDATE OF state ON checkout.orders
  FOR EACH ROW WHEN (NEW.quote ? 'benefits' AND OLD.state IN ('pending','review') AND NEW.state IN ('paid','declined','cancelled'))
  EXECUTE FUNCTION campaigns.finish();
 
--- A call made by the private worker rechecks current authority, campaign
+-- The private account service (p_account) rechecks current authority, campaign
 -- eligibility and the latest consent at the instant of local capture.
 CREATE FUNCTION campaigns.capture_offer(target uuid,selected uuid,at_ms bigint,plan_name text)
  RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
