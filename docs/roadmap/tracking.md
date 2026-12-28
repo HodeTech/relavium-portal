@@ -175,7 +175,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 **[Promotions and contribution reporting](p09-campaigns.md)** · 5 tasks · [Isolated input review](p08-evidence.md#p09-input-review)
 
-**Isolated implementation complete · 5 of 5 · 2026-12-28.** Codex started the [private implementation](../decisions/0022-isolated-campaigns.md) on 2026-12-28. The [reviewed candidate](p09-evidence.md) remains on development. Full acceptance requires the direct inputs, the checks below and the [phase exit](p09-campaigns.md#phase-exit).
+**Isolated implementation complete · 5 of 5 · 2026-12-28.** Codex started the [private implementation](../decisions/0022-isolated-campaigns.md) on 2026-12-28. [PR 10](p09-evidence.md#pr-10-merge-verification) merged it into Master at `b11b561`. Full acceptance requires the direct inputs, the checks below and the [phase exit](p09-campaigns.md#phase-exit).
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
@@ -187,17 +187,19 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 ## P10
 
-**[Public individual pilot and M6](p10-pilot-release.md)** · 7 tasks
+**[Public individual pilot and M6](p10-pilot-release.md)** · 7 tasks · [Input review](p09-evidence.md#p10-input-review)
+
+Prepare simulations under P00-08. Real qualification requires [P00-07](entry-review.md#real-integration) and the direct inputs below.
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P10-01 Qualify model recommendations](p10-pilot-release.md#p10-01-qualify-model-recommendations) | P05-07, C5-10 | Planned | — |
-| [P10-02 Measure capacity and cost](p10-pilot-release.md#p10-02-measure-capacity-and-cost) | P05-07, P08-03 | Planned | — |
-| [P10-03 Prove recovery and operating readiness](p10-pilot-release.md#p10-03-prove-recovery-and-operating-readiness) | P10-02, P07-07 | Planned | — |
-| [P10-04 Verify the full candidate](p10-pilot-release.md#p10-04-verify-the-full-candidate) | P00-07, P10-01, P10-03, P08-05, P09-05, R5-14, C5-10 | Planned | — |
-| [P10-05 Authorize and verify live checkout](p10-pilot-release.md#p10-05-authorize-and-verify-live-checkout) | P10-04 | Planned | — |
-| [P10-06 Open the public pilot](p10-pilot-release.md#p10-06-open-the-public-pilot) | P10-05 | Planned | — |
-| [P10-07 Review the first operating period](p10-pilot-release.md#p10-07-review-the-first-operating-period) | P10-06 | Later | — |
+| [P10-01 Qualify model recommendations](p10-pilot-release.md#p10-01-qualify-model-recommendations) | P05-07, C5-10 | Planned | Relavium and Catalog · installed CLI run and eligible release offers. |
+| [P10-02 Measure capacity and cost](p10-pilot-release.md#p10-02-measure-capacity-and-cost) | P05-07, P08-03 | Planned | Portal operations · integrated run and verified operational views for load and cost comparisons. |
+| [P10-03 Prove recovery and operating readiness](p10-pilot-release.md#p10-03-prove-recovery-and-operating-readiness) | P10-02, P07-07 | Planned | Portal and UptimeFinch · measured capacity, financial reconciliation and independent recovery drills. |
+| [P10-04 Verify the full candidate](p10-pilot-release.md#p10-04-verify-the-full-candidate) | P00-07, P10-01, P10-03, P08-05, P09-05, R5-14, C5-10 | Planned | Release owners · same candidate across all 48 scenarios, including [campaign qualification](#p09), mail and status evidence. |
+| [P10-05 Authorize and verify live checkout](p10-pilot-release.md#p10-05-authorize-and-verify-live-checkout) | P10-04 | Planned | Owner and billing · separate live authority and a reconciled controlled purchase. |
+| [P10-06 Open the public pilot](p10-pilot-release.md#p10-06-open-the-public-pilot) | P10-05 | Planned | Release owners · signed go decision and public readback of compatible versions. |
+| [P10-07 Review the first operating period](p10-pilot-release.md#p10-07-review-the-first-operating-period) | P10-06 | Later | Operations and billing · first-period cost, settlement, support and incident review. |
 
 ## P11
 

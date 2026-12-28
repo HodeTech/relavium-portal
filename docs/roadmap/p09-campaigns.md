@@ -12,7 +12,7 @@ Both monthly acquisition discounts and promotional usage credits are pilot featu
 
 **[Isolated development](entry-review.md#isolated-development).** Use synthetic cohorts and disposable grants. Verify limits and expiry without publishing a public promotion, contacting a recipient or issuing any real spendable credit.
 
-**Local implementation · 2026-12-28.** [ADR-0022](../decisions/0022-isolated-campaigns.md) covers the five private paths. See [scenario evidence](p09-evidence.md) and the [remaining checks](tracking.md#p09). The desk's publication action affects synthetic cohorts only. Customer codes and credits remain outside the public preview. No connected marketing distribution, issuer qualification or commercial reporting policy is approved.
+**Isolated delivery complete · 2026-12-28.** [PR 10](p09-evidence.md#pr-10-merge-verification) merged all five paths under [ADR-0022](../decisions/0022-isolated-campaigns.md) into Master at `b11b561`. See [scenario evidence](p09-evidence.md) and the [remaining checks](tracking.md#p09). The desk's publication action affects synthetic cohorts only. Customer codes and credits remain outside the public preview. No connected marketing distribution, issuer qualification or commercial reporting policy is approved.
 
 ## Work and acceptance
 
