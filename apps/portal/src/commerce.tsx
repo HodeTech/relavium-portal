@@ -352,7 +352,7 @@ function reviewFailure(failure: Failure) {
 }
 function billingReply(result: unknown, command: Command, scope: string, expected: number) {
   const reply = billing.safeParse(result).data;
-  if (!reply || reply.scope !== scope) return;
+  if (reply?.scope !== scope) return;
   if (command.kind === "checkGrant" && command.all) {
     const codes = new Set(reply.checkedOffers?.map((offer) => offer.code));
     if (!codes.has(command.code) || (command.additional && !codes.has(command.additional))) return;
