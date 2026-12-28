@@ -69,6 +69,11 @@ export function Portal() {
   return <Customer state={state} />;
 }
 
+function needsRecovery(state: Workspace, support?: SupportAction, scope?: string) {
+  if (!state.recovering || state.user !== undefined) return false;
+  return !!support || !!(scope && pendingCredit(scope));
+}
+
 type Sample = Readonly<{ asOf: number; summary: ReactNode; activity: ReactNode; enter: ReactNode }>;
 export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?: Sample }>) {
   const { user, lang, busy, checking, error, done, setLang, setError, setDone, refresh } = state;
@@ -102,10 +107,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     return order;
   }, [link]);
   const prior = useRef(scope);
-  const retainRequest =
-    state.recovering &&
-    user === undefined &&
-    !!(support || (prior.current && pendingCredit(prior.current)));
+  const retainRequest = needsRecovery(state, support, prior.current);
   useLayoutEffect(() => {
     if (retainRequest) return;
     if (prior.current !== scope) {

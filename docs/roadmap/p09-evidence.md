@@ -22,6 +22,12 @@ Before implementation, checked [Master](https://sonarcloud.io/dashboard?id=HodeT
 
 Retained all 46. The repeated values include static predicates, JSON paths and literals in independent routines. A local variable cannot replace these across scopes. Rewriting applied migration files would diverge from installed history and a later migration would leave the flagged source intact. No suppression, reclassification, policy edit or remote status change. See the [original Master gate](p08-evidence.md#pr-9-merge-verification). The P09 candidate needs a separate hosted analysis.
 
+## PR 10 analysis
+
+[Hosted analysis at `b7ef7a1`](https://github.com/HodeTech/relavium-portal/actions/runs/52240191712) completed the browser journeys and measured 95.3% new coverage and 2.5% duplication. The gate failed on the implicit campaign ID sort. The follow-up orders normalized hexadecimal UUIDs with a fixed locale to match PostgreSQL lock order. It also separates decision, permission and checkout steps, handles text fields explicitly and simplifies rendering and state names. The staff permissions test at `e026488` checks the three campaign tables exempt from cross-schema denial for exactly the intended read and append access.
+
+Of 51 findings, 27 were PostgreSQL repeated literals. The isolated candidate's new 028 validator reuses seven common keys across its allowlists and validation expressions. Keep the remaining field names and predicates explicit where they span independent SQL functions, constraints and triggers. In both report versions the grant allocation and refund receipt use the same field name for different amounts. Their units and sources remain separate. No change to Master migrations, analysis rules or remote dispositions.
+
 ## Terms and audience
 
 | Check and environment | Observation | Verdict |

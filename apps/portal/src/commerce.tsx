@@ -884,26 +884,25 @@ export function Commerce({ user, state, area, navigate, preferences, clearLocato
     const confirmingOffer =
       command.kind === "confirm" && data?.preview?.id === command.order && !!data.preview.benefits;
     const next = await request(command, data?.revision ?? 1, message, confirmingOffer);
-    if (next) {
-      setData(next);
-      setChecked(command.kind === "status" && next.inFlight?.status === "pending");
-      setDismissed(false);
-      if (command.kind === "redeem") state.setDone(message);
-      if (command.kind === "file" && next.request?.state === "pending") {
-        state.setDone(tr ? "İade talebiniz alındı." : "Refund requested.");
-        close();
-      }
-      if (command.kind === "withdraw") close();
-      if (
-        command.kind === "status" ||
-        command.kind === "confirm" ||
-        command.kind === "redeem" ||
-        command.kind === "file" ||
-        command.kind === "withdraw"
-      ) {
-        await refresh(undefined, "", true, true);
-      }
-    } else return recoverCommand(command);
+    if (!next) return recoverCommand(command);
+    setData(next);
+    setChecked(command.kind === "status" && next.inFlight?.status === "pending");
+    setDismissed(false);
+    if (command.kind === "redeem") state.setDone(message);
+    if (command.kind === "file" && next.request?.state === "pending") {
+      state.setDone(tr ? "İade talebiniz alındı." : "Refund requested.");
+      close();
+    }
+    if (command.kind === "withdraw") close();
+    if (
+      command.kind === "status" ||
+      command.kind === "confirm" ||
+      command.kind === "redeem" ||
+      command.kind === "file" ||
+      command.kind === "withdraw"
+    ) {
+      await refresh(undefined, "", true, true);
+    }
     return next;
   }
   if (!data)

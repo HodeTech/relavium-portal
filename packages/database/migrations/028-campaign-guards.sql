@@ -20,27 +20,34 @@ CREATE FUNCTION campaigns.valid_offer(t jsonb) RETURNS boolean
  LANGUAGE plpgsql IMMUTABLE STRICT SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
  a jsonb:=t->'audience'; b jsonb:=t->'benefit'; items jsonb;
+ format_key CONSTANT text:='format';
+ distribution_key CONSTANT text:='distribution';
+ start_key CONSTANT text:='starts';
+ limit_key CONSTANT text:='perAccount';
+ since_key CONSTANT text:='since';
+ alternatives_key CONSTANT text:='alternatives';
+ cents_key CONSTANT text:='cents';
  kind_key CONSTANT text:='kind';
  cut jsonb; price integer; seen text[]:='{}';
  plans CONSTANT text[]:=ARRAY['Free','One','Plus','Pro','Ultra','Max'];
  max_time CONSTANT bigint:=253402300799999;
  max_int CONSTANT integer:=2147483647;
 BEGIN
- IF (t - ARRAY['code','format','distribution','audience','starts','ends','combine','count','budget','perAccount','benefit'] = '{}'::jsonb
+ IF (t - ARRAY['code',format_key,distribution_key,'audience',start_key,'ends','combine','count','budget',limit_key,'benefit'] = '{}'::jsonb
    AND t->>'code' ~ '^[A-Z0-9]{4,20}$' AND t->>'code' !~ '^P[A-F0-9]{19}$'
-   AND jsonb_typeof(t->'code')='string' AND t->>'format' IN ('shared','personal')
-   AND t->>'distribution' IN ('portal','email','unlisted')
-   AND (t->>'format'='shared' OR t->>'distribution'<>'unlisted')
+   AND jsonb_typeof(t->'code')='string' AND t->>format_key IN ('shared','personal')
+   AND t->>distribution_key IN ('portal','email','unlisted')
+   AND (t->>format_key='shared' OR t->>distribution_key<>'unlisted')
    AND jsonb_typeof(t->'combine')='boolean'
-   AND campaigns.positive(t->'starts',max_time) AND campaigns.positive(t->'ends',max_time)
-   AND t->'starts'<t->'ends' AND campaigns.positive(t->'budget',max_int)
+   AND campaigns.positive(t->start_key,max_time) AND campaigns.positive(t->'ends',max_time)
+   AND t->start_key<t->'ends' AND campaigns.positive(t->'budget',max_int)
    AND campaigns.positive(t->'count',max_int)
-   AND (t->'perAccount'='null'::jsonb OR campaigns.positive(t->'perAccount',max_int))
+   AND (t->limit_key='null'::jsonb OR campaigns.positive(t->limit_key,max_int))
  ) IS NOT TRUE THEN RETURN false; END IF;
  CASE a->>kind_key
  WHEN 'all','never','former' THEN IF (a-kind_key)<>'{}'::jsonb THEN RETURN false; END IF;
  WHEN 'new' THEN
-   IF (a-ARRAY[kind_key,'since'])<>'{}'::jsonb OR NOT campaigns.positive(a->'since',max_time) OR a->'since'>=t->'ends' THEN RETURN false; END IF;
+   IF (a-ARRAY[kind_key,since_key])<>'{}'::jsonb OR NOT campaigns.positive(a->since_key,max_time) OR a->since_key>=t->'ends' THEN RETURN false; END IF;
  WHEN 'named','plans' THEN
    IF a->>kind_key='named' THEN
      IF (a-ARRAY[kind_key,'accounts'])<>'{}'::jsonb THEN RETURN false; END IF;
@@ -59,18 +66,18 @@ BEGIN
  ELSE RETURN false;
  END CASE;
  IF b->>kind_key='grant' THEN
-   RETURN campaigns.positive(b->'days',3650) AND campaigns.positive(b->'cents',999999999)
-     AND (b-ARRAY[kind_key,'days','cents'])='{}'::jsonb;
+   RETURN campaigns.positive(b->'days',3650) AND campaigns.positive(b->cents_key,999999999)
+     AND (b-ARRAY[kind_key,'days',cents_key])='{}'::jsonb;
  END IF;
  IF b->>kind_key IS DISTINCT FROM 'discount'
-   OR (b-ARRAY[kind_key,'plan','cents','alternatives'])<>'{}'::jsonb
-   OR EXISTS (SELECT FROM jsonb_array_elements(b->'alternatives') x
-              WHERE (x-ARRAY['plan','cents'])<>'{}'::jsonb)
+   OR (b-ARRAY[kind_key,'plan',cents_key,alternatives_key])<>'{}'::jsonb
+   OR EXISTS (SELECT FROM jsonb_array_elements(b->alternatives_key) x
+              WHERE (x-ARRAY['plan',cents_key])<>'{}'::jsonb)
  THEN RETURN false; END IF;
- FOR cut IN SELECT b UNION ALL SELECT value FROM jsonb_array_elements(b->'alternatives') LOOP
+ FOR cut IN SELECT b UNION ALL SELECT value FROM jsonb_array_elements(b->alternatives_key) LOOP
    price:=CASE cut->>'plan' WHEN 'One' THEN 1000 WHEN 'Plus' THEN 2000 WHEN 'Pro' THEN 5000
      WHEN 'Ultra' THEN 10000 WHEN 'Max' THEN 20000 END;
-   IF price IS NULL OR NOT campaigns.positive(cut->'cents',price-1) OR cut->>'plan'=ANY(seen)
+   IF price IS NULL OR NOT campaigns.positive(cut->cents_key,price-1) OR cut->>'plan'=ANY(seen)
       THEN RETURN false; END IF;
    seen:=array_append(seen,cut->>'plan');
  END LOOP;

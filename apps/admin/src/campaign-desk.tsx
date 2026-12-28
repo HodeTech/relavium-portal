@@ -11,7 +11,7 @@ import {
 } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Changes, cents, Draft, Overview, usd } from "./campaign-form.tsx";
+import { Changes, cents, Draft, formText, Overview, usd } from "./campaign-form.tsx";
 import { Report } from "./campaign-report.tsx";
 import "./campaign-desk.css";
 
@@ -62,7 +62,7 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
       onSubmit={(e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
-        const amount = cents(String(data.get("amount")));
+        const amount = cents(formText(data, "amount"));
         const reference = expenseReference.safeParse(data.get("reference")).data;
         if (amount <= 0 || amount > 2147483647 || !reference) {
           const key = amount <= 0 || amount > 2147483647 ? "amount" : "reference";
@@ -422,8 +422,10 @@ function intended(message: CampaignAction, result: CampaignReply["result"]) {
     );
   return result.kind === task.kind;
 }
-function canCheck(task: Task, rights: Rights) {
-  switch (task.kind) {
+function canCheck(pending: Props["pending"], resource?: StaffView["resources"][number]) {
+  if (!pending || !resource || pending.resource !== resource.id) return false;
+  const rights = resource.permissions;
+  switch (pending.task.kind) {
     case "draft":
       return rights.includes("campaign.edit");
     case "expense":
@@ -461,6 +463,28 @@ function Submitted({ task, tr }: { readonly task: Task; readonly tr: boolean }) 
     </p>
   );
 }
+function deskError(error: string, tr: boolean) {
+  const t = (en: string, local: string) => localize(tr, en, local);
+  switch (error) {
+    case "range":
+      return t(
+        "Report total exceeds the exact amount limit. Review the campaign records separately.",
+        "Toplam, raporun kesin tutar sınırını aşıyor. Kampanya kayıtlarını ayrı ayrı inceleyin.",
+      );
+    case "denied":
+      return t(
+        "Permission denied. Review your access.",
+        "Bu işlem için yetkiniz yok. Erişiminizi kontrol edin.",
+      );
+    case "conflict":
+      return t(
+        "Could not apply. Reload the list and check permissions, terms and limits.",
+        "Uygulanamadı. Listeyi yenileyin, yetkileri, koşulları ve sınırları kontrol edin.",
+      );
+    default:
+      return t("Unavailable. Retry the read.", "Bilgi alınamadı. Okumayı yineleyin.");
+  }
+}
 export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }: Props) {
   const [selected, setSelected] = useState<Row[]>([]);
   const [response, setResponse] = useState<CampaignReply>();
@@ -475,7 +499,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
   }, [error, response]);
   if (!resource && !pending) return null;
   const rights = resource?.permissions ?? [];
-  const permitted = pending && pending.resource === resource?.id && canCheck(pending.task, rights);
+  const permitted = canCheck(pending, resource);
   const reset = () => {
     setExpense(undefined);
     setResponse(undefined);
@@ -555,32 +579,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
         </>
       ) : (
         <>
-          {error === "range" && (
-            <p role="alert">
-              {t(
-                "Report total exceeds the exact amount limit. Review the campaign records separately.",
-                "Toplam, raporun kesin tutar sınırını aşıyor. Kampanya kayıtlarını ayrı ayrı inceleyin.",
-              )}
-            </p>
-          )}
-          {error === "denied" && (
-            <p role="alert">
-              {t(
-                "Permission denied. Review your access.",
-                "Bu işlem için yetkiniz yok. Erişiminizi kontrol edin.",
-              )}
-            </p>
-          )}
-          {(error === "unavailable" || error === "conflict") && (
-            <p role="alert">
-              {error === "conflict"
-                ? t(
-                    "Could not apply. Reload the list and check permissions, terms and limits.",
-                    "Uygulanamadı. Listeyi yenileyin, yetkileri, koşulları ve sınırları kontrol edin.",
-                  )
-                : t("Unavailable. Retry the read.", "Bilgi alınamadı. Okumayı yineleyin.")}
-            </p>
-          )}
+          {error && <p role="alert">{deskError(error, tr)}</p>}
           <fieldset disabled={busy || !why}>
             <legend>{t("Campaign tools", "Kampanya araçları")}</legend>
             <div className="actions">

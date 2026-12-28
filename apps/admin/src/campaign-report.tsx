@@ -18,10 +18,11 @@ export function Report({
     refund: t("Refund review", "İade incelemesi"),
     renewal: t("Renewal review", "Yenileme incelemesi"),
   };
+  const locale = tr ? "tr-TR" : "en-US";
   const ratio =
     r.rateBps === null
       ? t("Pending", "Bekliyor")
-      : new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
+      : new Intl.NumberFormat(locale, {
           style: "percent",
           maximumFractionDigits: 2,
         }).format(r.rateBps / 10000);

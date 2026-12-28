@@ -88,9 +88,10 @@ async function latest(db: DB, id: string) {
   return row && rowSchema.parse(row);
 }
 async function list(db: DB, after: string | undefined, details: boolean): Promise<Result> {
+  const cursor = after ? sql`where id>${after}` : sql``;
   const rows =
     await db.execute(sql`select distinct on (id) id,revision,state, terms->>'code' as code
- from campaigns.revision ${after ? sql`where id>${after}` : sql``} order by id,revision desc limit 21`);
+ from campaigns.revision ${cursor} order by id,revision desc limit 21`);
   const items = rows.slice(0, 20).map((r) => ({
     id: String(r.id),
     revision: Number(r.revision),
@@ -142,6 +143,16 @@ async function sessionLive(db: DB, sid: string, actor: string) {
     where id=${sid} and "userId"=${actor} and "expiresAt">clock_timestamp()`);
   return !!live;
 }
+async function recordExpense(
+  db: DB,
+  actor: string,
+  t: Extract<Write, { kind: "expense" }>,
+): Promise<Result | undefined> {
+  const inserted = await db.execute(sql`insert into campaigns.expense(id,campaign,kind,cents,actor)
+     values(${t.reference},${t.id},${t.category},${t.cents},${actor}) on conflict do nothing`);
+  if (!inserted.count) return;
+  return { kind: "recorded", id: t.id, revision: t.expected };
+}
 async function write(
   db: DB,
   input: CampaignAction,
@@ -156,11 +167,7 @@ async function write(
   if ((current?.revision ?? 0) !== t.expected) return;
   if (t.kind === "expense") {
     if (!current) return;
-    const inserted =
-      await db.execute(sql`insert into campaigns.expense(id,campaign,kind,cents,actor)
-     values(${t.reference},${t.id},${t.category},${t.cents},${input.actor}) on conflict do nothing`);
-    if (!inserted.count) return;
-    return { kind: "recorded", id: t.id, revision: t.expected };
+    return recordExpense(db, input.actor, t);
   }
   if (current?.state === "closed") return;
   const next = t.kind === "draft" ? t.terms : current?.terms;
@@ -237,6 +244,26 @@ function audit(input: CampaignAction) {
     digest: createHash("sha256").update(JSON.stringify(input)).digest("hex"),
   });
 }
+async function claimDecision(db: DB, actor: string, op: string, reading: boolean) {
+  const [other] =
+    await db.execute(sql`select from workforce.audit where actor=${actor} and operation=${op}
+  union all select from workforce.reviews where actor=${actor} and operation=${op}
+  union all select from workforce.interventions where actor=${actor} and decision=${op}
+  union all select from workforce.management where actor=${actor} and decision=${op}`);
+  if (other) return false;
+  // Concurrent readers share policy but never race to record the same operation.
+  if (reading)
+    await db.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${actor} || '/' || ${op},9002))`,
+    );
+  return true;
+}
+function decisionSummary(result?: Result) {
+  if (result?.kind === "recorded") return result;
+  if (result?.kind === "report") return { kind: result.kind, ids: result.ids };
+  return { kind: result?.kind ?? "conflict" };
+}
+
 // staff() holds the live session and policy lock across all decision journals.
 export async function campaignDesk(
   db: DB,
@@ -248,18 +275,8 @@ export async function campaignDesk(
 ) {
   const { resource, decisionId: op } = input;
   if (!(await installed(db))) return refuse();
-  const [other] =
-    await db.execute(sql`select from workforce.audit where actor=${actor} and operation=${op}
-  union all select from workforce.reviews where actor=${actor} and operation=${op}
-  union all select from workforce.interventions where actor=${actor} and decision=${op}
-  union all select from workforce.management where actor=${actor} and decision=${op}`);
-  if (other) return refuse("conflict", 409);
-  // Concurrent readers share policy but never race to record the same operation.
   const reading = ["list", "review", "report"].includes(input.task.kind);
-  if (reading)
-    await db.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${actor} || '/' || ${op},9002))`,
-    );
+  if (!(await claimDecision(db, actor, op, reading))) return refuse("conflict", 409);
   const intent = audit(input);
   const [old] = await db.execute(
     sql`select intent=${intent}::jsonb as same,result from campaigns.decision where actor=${actor} and decision=${op}`,
@@ -284,10 +301,7 @@ export async function campaignDesk(
     const prior = z.object({ kind: z.string() }).parse(old.result);
     return old.same && prior.kind === "recorded" ? answer(old.result) : refuse("conflict", 409);
   }
-  let result: Result | undefined;
-  try {
-    if (revision === input.revision) result = await perform(db, input, scope.allowed, sid);
-  } catch (err) {
+  async function handleFailure(err: unknown) {
     if (!(err instanceof Denied)) throw err;
     if (err.message === "session") return refuse("session", 401);
     if (err.message === "authority") {
@@ -297,14 +311,13 @@ export async function campaignDesk(
     await record({ kind: "cap" });
     return refuse("cap", 422);
   }
+  let result: Result | undefined;
+  try {
+    if (revision === input.revision) result = await perform(db, input, scope.allowed, sid);
+  } catch (err) {
+    return handleFailure(err);
+  }
   if (reading && !(await sessionLive(db, sid, actor))) return refuse("session", 401);
-  await record(
-    result?.kind === "recorded"
-      ? result
-      : {
-          kind: result?.kind ?? "conflict",
-          ...(result?.kind === "report" ? { ids: result.ids } : {}),
-        },
-  );
+  await record(decisionSummary(result));
   return result ? answer(result) : refuse("conflict", 409);
 }

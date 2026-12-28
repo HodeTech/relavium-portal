@@ -53,13 +53,16 @@ function promotions(q: Quote, tr: boolean) {
   const grant = q.benefits?.find((x) => x.kind === "grant");
   const lines: [string, string][] = [];
   if (discount) {
-    lines.push([tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)]);
-    lines.push([tr ? "İlk ay indirimi" : "First-month discount", usd(-discount.cents, tr)]);
+    lines.push(
+      [tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)],
+      [tr ? "İlk ay indirimi" : "First-month discount", usd(-discount.cents, tr)],
+    );
   }
   if (grant) {
+    const unit = grant.days === 1 ? "day" : "days";
     const validity = tr
       ? `Tanımlandığı andan itibaren ${grant.days} gün`
-      : `${grant.days} ${grant.days === 1 ? "day" : "days"} from issue`;
+      : `${grant.days} ${unit} from issue`;
     lines.push([
       tr ? "Ödeme sonrası kullanım kredisi" : "Usage credit after payment",
       `${usd(grant.cents, tr)} · ${validity}`,

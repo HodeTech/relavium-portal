@@ -57,8 +57,12 @@ function inputAmount(amount: number, tr: boolean) {
 function errorFor(bad: string, name: string) {
   return bad === name ? { "aria-invalid": true, "aria-describedby": "draft-error" } : {};
 }
-function read(data: FormData, old: Terms | undefined) {
-  const text = (key: string) => String(data.get(key) ?? "");
+export function formText(data: FormData, key: string) {
+  const value = data.get(key);
+  return typeof value === "string" ? value : "";
+}
+function read(data: FormData, old: Terms | undefined): { value?: Terms; invalid: string } {
+  const text = (key: string) => formText(data, key);
   const at = (key: string) => Date.parse(`${text(key)}Z`);
   function audience() {
     const kind = text("audience");
@@ -93,20 +97,23 @@ function read(data: FormData, old: Terms | undefined) {
         ? { kind, cents: cents(text("amount")), days: Number(text("days")) }
         : { kind, ...main, ...(alternatives.length ? { alternatives } : {}) },
   };
+  function invalidField(path: PropertyKey[]) {
+    const [field, detail, index] = path;
+    if (field === "benefit") {
+      const row = typeof index === "number" ? alternatives[index] : main;
+      return { invalid: kind === "grant" ? "amount" : (row?.plan ?? "One") };
+    }
+    if (field === "audience") return { invalid: String(detail ?? "audience") };
+    if (field) return { invalid: field === "perAccount" ? "per" : String(field) };
+    if (draft.ends <= draft.starts) return { invalid: "ends" };
+    if (draft.audience.kind === "new" && at("since") >= draft.ends) return { invalid: "since" };
+    if (draft.format !== "shared" && draft.distribution === "unlisted")
+      return { invalid: "distribution" };
+    return { invalid: "plans" };
+  }
   const parsed = terms.safeParse(draft);
   if (parsed.success) return { value: parsed.data, invalid: "" };
-  const [field, detail, index] = parsed.error.issues[0]?.path ?? [];
-  if (field === "benefit") {
-    const row = typeof index === "number" ? alternatives[index] : main;
-    return { invalid: kind === "grant" ? "amount" : (row?.plan ?? "One") };
-  }
-  if (field === "audience") return { invalid: String(detail ?? "audience") };
-  if (field) return { invalid: field === "perAccount" ? "per" : String(field) };
-  if (draft.ends <= draft.starts) return { invalid: "ends" };
-  if (draft.audience.kind === "new" && at("since") >= draft.ends) return { invalid: "since" };
-  if (draft.format !== "shared" && draft.distribution === "unlisted")
-    return { invalid: "distribution" };
-  return { invalid: "plans" };
+  return invalidField(parsed.error.issues[0]?.path ?? []);
 }
 function Audience({
   tr,

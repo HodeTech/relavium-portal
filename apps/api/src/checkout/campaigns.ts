@@ -26,7 +26,9 @@ function plan(ctx: Context) {
 // READ COMMITTED takes the next statement's snapshot after all waits. Both
 // editors and buyers use this order, independent of the submitted code order.
 async function lock(ctx: Context, ids: string[]) {
-  for (const id of [...ids].sort()) await ctx.db.execute(sql`select campaigns.lock(${id})`);
+  // Canonical hexadecimal order matches PostgreSQL ORDER BY uuid across host locales.
+  const ordered = ids.map((id) => id.toLowerCase()).sort((a, b) => a.localeCompare(b, "en"));
+  for (const id of ordered) await ctx.db.execute(sql`select campaigns.lock(${id})`);
   const now = ctx.clock ? time.parse(ctx.clock()) : await instant(ctx.db);
   requireThat(now >= ctx.now, "clock");
   ctx.now = now;

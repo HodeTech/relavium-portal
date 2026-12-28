@@ -270,7 +270,7 @@ type ConsoleProps = Readonly<{
 }>;
 type PendingCampaign = Readonly<{
   pendingCampaign: CampaignAction | undefined;
-  setCampaign: (value: CampaignAction | undefined) => void;
+  setPendingCampaign: (value: CampaignAction | undefined) => void;
 }>;
 type PendingInbox = Readonly<{
   retry: InboxAction | undefined;
@@ -322,7 +322,7 @@ function Console({
   retry,
   setRetry,
   pendingCampaign,
-  setCampaign,
+  setPendingCampaign,
 }: ConsoleProps &
   PendingCampaign &
   PendingInbox &
@@ -418,7 +418,7 @@ function Console({
         why={reason.safeParse(why).data}
         refresh={refresh}
         pending={pendingCampaign}
-        remember={setCampaign}
+        remember={setPendingCampaign}
       />
       <Operations
         key={`reports-${why}-${changes}`}
@@ -626,8 +626,8 @@ function Console({
 }
 export function Admin() {
   // A missing view or expired session does not settle a submitted decision.
-  const [pendingCampaign, setCampaign] = useState<CampaignAction>();
-  const forget = useCallback(() => setCampaign(undefined), []);
+  const [pendingCampaign, setPendingCampaign] = useState<CampaignAction>();
+  const forget = useCallback(() => setPendingCampaign(undefined), []);
   const state = useWorkspace("staff", decode, forget);
   const { user, lang, busy, setLang, refresh, signout, setDone } = state;
   const tr = lang === "tr";
@@ -680,7 +680,7 @@ export function Admin() {
           elapsed={state.elapsed}
           key={user.actor}
           pendingCampaign={pendingCampaign?.actor === user.actor ? pendingCampaign : undefined}
-          setCampaign={setCampaign}
+          setPendingCampaign={setPendingCampaign}
           user={user}
           tr={tr}
           busy={busy}

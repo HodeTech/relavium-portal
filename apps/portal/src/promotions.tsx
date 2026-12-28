@@ -40,18 +40,19 @@ function description(offer: Benefit, tr: boolean) {
     return tr
       ? `${offer.plan} ilk ay indirimi · ${amount}`
       : `${offer.plan} first month · ${amount} off`;
+  const unit = offer.days === 1 ? "day" : "days";
   return tr
     ? `${amount} kullanım kredisi · ${offer.days} gün`
-    : `${amount} usage credit · ${offer.days} ${offer.days === 1 ? "day" : "days"}`;
+    : `${amount} usage credit · ${offer.days} ${unit}`;
 }
 
 export function useCodes({ campaigns, creditStatus }: Billing, onEdit: () => void) {
-  const [entries, set] = useState(["", ""]);
-  const [touched, touch] = useState([false, false]);
+  const [entries, setEntries] = useState(["", ""]);
+  const [touched, setTouched] = useState([false, false]);
   useEffect(() => {
     if (creditStatus?.state === "added") {
-      set(["", ""]);
-      touch([false, false]);
+      setEntries(["", ""]);
+      setTouched([false, false]);
     }
   }, [creditStatus]);
   const normalized = entries.map((text) => promotionCode.safeParse(text).data);
@@ -68,8 +69,8 @@ export function useCodes({ campaigns, creditStatus }: Billing, onEdit: () => voi
       (unique.size === 2 && new Set(unique.values()).size === 1));
   function edit(index: number, text: string) {
     onEdit();
-    touch((prev) => prev.map((value, i) => (i === index ? false : value)));
-    set((values) => values.map((value, i) => (i === index ? text : value)));
+    setTouched((prev) => prev.map((value, i) => (i === index ? false : value)));
+    setEntries((values) => values.map((value, i) => (i === index ? text : value)));
   }
   return {
     entries,
@@ -78,15 +79,15 @@ export function useCodes({ campaigns, creditStatus }: Billing, onEdit: () => voi
     filled: entries.some((entry) => entry.trim()),
     invalid,
     showError: (index: number) => !!touched[index] && !!errors[index],
-    blur: (index: number) => touch((prev) => prev.map((value, i) => i === index || value)),
+    blur: (index: number) => setTouched((prev) => prev.map((value, i) => i === index || value)),
     duplicate,
     incompatible,
     plans,
     edit,
     clear: () => {
       onEdit();
-      set(["", ""]);
-      touch([false, false]);
+      setEntries(["", ""]);
+      setTouched([false, false]);
     },
   };
 }
@@ -150,19 +151,27 @@ function Instructions({
   if (values.invalid)
     return (
       <p role={values.entries.some((_, i) => values.showError(i)) ? "alert" : undefined}>
-        {tr
-          ? "4–20 karakter girin. Yalnızca A–Z harfleri ve rakamları kullanın."
-          : "Use 4–20 letters A–Z or digits."}
+        {localize(
+          tr,
+          "Use 4–20 letters A–Z or digits.",
+          "4–20 karakter girin. Yalnızca A–Z harfleri ve rakamları kullanın.",
+        )}
       </p>
     );
   if (values.duplicate)
     return (
-      <p role="alert">{tr ? "Aynı kodu yalnızca bir kez girin." : "Enter each code only once."}</p>
+      <p role="alert">
+        {localize(tr, "Enter each code only once.", "Aynı kodu yalnızca bir kez girin.")}
+      </p>
     );
   if (values.incompatible)
     return (
       <p role="alert">
-        {tr ? "Bu iki kampanya birlikte kullanılamıyor." : "These two offers cannot be combined."}
+        {localize(
+          tr,
+          "These two offers cannot be combined.",
+          "Bu iki kampanya birlikte kullanılamıyor.",
+        )}
       </p>
     );
   if (paid && values.filled)
@@ -234,7 +243,7 @@ export function Promotions({
     pending: string | null | undefined;
     closeReview: () => void;
   }>) {
-  const [checked, setReview] = useState<{ expected: Benefit; code: string; revision: number }>();
+  const [checked, setChecked] = useState<{ expected: Benefit; code: string; revision: number }>();
   const review = checked?.expected === data.grantPreview ? checked : undefined;
   const { optedIn, offers } = campaigns;
   const locked = busy || restricted || !!data.inFlight || data.dispute || !!pending;
@@ -244,11 +253,11 @@ export function Promotions({
     if (locked || !code) return;
     const b = await run({ kind: "checkGrant", code });
     if (b?.grantPreview && b.revision === data.revision)
-      setReview({ expected: b.grantPreview, code, revision: b.revision });
+      setChecked({ expected: b.grantPreview, code, revision: b.revision });
   }
   async function redeem() {
     if (locked || review?.expected.kind !== "grant") return;
-    setReview(undefined);
+    setChecked(undefined);
     const command = { kind: "redeem", code: review.code, expected: review.expected } as const;
     if (await run(command, tr ? "Kampanya kredisi eklendi." : "Promotional credit added."))
       values.clear();

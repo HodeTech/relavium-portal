@@ -180,6 +180,31 @@ async function readMail(
   const [row] = await db.execute(sql`select mail.summary(${session},null) as items`);
   return row?.items ? reply(operationsMail.parse({ actor, rows: row.items })) : refuse();
 }
+async function checkJournal(db: DB, actor: string, op: string, finance: boolean) {
+  // The P04 authorization rehearsal also runs before expansion 018.
+  const [schema] = await db.execute(
+    sql`select to_regclass('workforce.finance_refusals') is not null as expanded, to_regclass('workforce.management') is not null as operations,to_regprocedure('helpdesk.used(text,uuid)') is not null as support`,
+  );
+  if (schema?.support) {
+    const [mail] = await db.execute(sql`select helpdesk.used(${actor},${op}) as used`);
+    if (mail?.used) return { error: refuse("conflict", 409) };
+  }
+  if (finance && !schema?.expanded) return { error: refuse() };
+  const [used] = !schema?.expanded
+    ? []
+    : await db.execute(sql`select workforce.finance_recorded(${actor},${op}) as recorded,
+ exists(select from workforce.finance_refusals where actor=${actor} and operation=${op}) as denied`);
+  if (used?.denied || (!finance && used?.recorded)) return { error: refuse("conflict", 409) };
+  return { schema, used };
+}
+function policyLock(input: StaffAction) {
+  const reading =
+    (input.action === "manage" && ["access", "terms", "subscription"].includes(input.task.kind)) ||
+    (input.action === "campaign" && ["list", "review", "report"].includes(input.task.kind));
+  return reading || ["view", "mail-summary", "timeline"].includes(input.action)
+    ? sql`for share`
+    : sql`for update`;
+}
 export async function staff(
   db: DB,
   auth: Auth,
@@ -204,13 +229,7 @@ export async function staff(
   if (!login)
     return input.action === "signin" ? signIn(db, auth, services) : refuse("session", 401);
   const actor = login.user.id;
-  const reading =
-    (input.action === "manage" && ["access", "terms", "subscription"].includes(input.task.kind)) ||
-    (input.action === "campaign" && ["list", "review", "report"].includes(input.task.kind));
-  const lock =
-    reading || ["view", "mail-summary", "timeline"].includes(input.action)
-      ? sql`for share`
-      : sql`for update`;
+  const lock = policyLock(input);
   const [policy] = await db.execute(sql`select revision from workforce.policy ${lock}`);
   const revision = z.int().parse(policy?.revision);
   const [person] =
@@ -376,20 +395,9 @@ where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${
     if (input.action === "signin") return refuse("conflict", 409);
     const finance = input.action === "finance";
     const op = operation(input);
-    // The P04 authorization rehearsal also runs before expansion 018.
-    const [schema] = await db.execute(
-      sql`select to_regclass('workforce.finance_refusals') is not null as expanded, to_regclass('workforce.management') is not null as operations,to_regprocedure('helpdesk.used(text,uuid)') is not null as support`,
-    );
-    if (schema?.support) {
-      const [mail] = await db.execute(sql`select helpdesk.used(${actor},${op}) as used`);
-      if (mail?.used) return refuse("conflict", 409);
-    }
-    if (finance && !schema?.expanded) return refuse();
-    const [used] = !schema?.expanded
-      ? []
-      : await db.execute(sql`select workforce.finance_recorded(${actor},${op}) as recorded,
- exists(select from workforce.finance_refusals where actor=${actor} and operation=${op}) as denied`);
-    if (used?.denied || (!finance && used?.recorded)) return refuse("conflict", 409);
+    const checked = await checkJournal(db, actor, op, finance);
+    if ("error" in checked) return checked.error;
+    const { schema, used } = checked;
     if (input.action === "campaign")
       return services.catalogDesk
         ? campaignDesk(db, input, actor, revision, owner, login.session.id)

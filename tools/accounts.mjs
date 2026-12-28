@@ -1621,6 +1621,17 @@ async function reviewFromSupport({ page, button, t, width, root, scope, order, f
   await fits();
   await link.press("Enter");
 }
+async function signInForCheckout(page, email, heading, t) {
+  await page.goto(`${portal}/account${t("", "?lang=tr")}`);
+  const emailField = page.getByLabel(t("Email", "E-posta"), { exact: true });
+  await emailField.fill(email);
+  await emailField.press("Enter");
+  const proof = page.getByLabel(t("Email sign-in code", "E-posta giriş kodu"));
+  await proof.waitFor();
+  await fillProof(proof, messages.at(-1).code);
+  await proof.press("Enter");
+  await heading(t("Get started", "Başlangıç"));
+}
 async function checkoutBrowser(browser, width, routed, tr) {
   const t = (en, local) => (tr ? local : en);
   const { page, button, heading, fits, close, delivery } = await workspace(
@@ -1636,15 +1647,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
   const rail = new Rail(),
     rates = fixturePrices();
   try {
-    await page.goto(`${portal}/account${tr ? "?lang=tr" : ""}`);
-    const emailField = page.getByLabel(t("Email", "E-posta"), { exact: true });
-    await emailField.fill(email);
-    await emailField.press("Enter");
-    const proof = page.getByLabel(t("Email sign-in code", "E-posta giriş kodu"));
-    await proof.waitFor();
-    await fillProof(proof, messages.at(-1).code);
-    await proof.press("Enter");
-    await heading(t("Get started", "Başlangıç"));
+    await signInForCheckout(page, email, heading, t);
     const [{ scope }] =
       await root`select scope from identity.member m join identity.principal p on p.id=m.principal where p.email=${email}`;
     for (const purpose of ["account", "receipts"]) {

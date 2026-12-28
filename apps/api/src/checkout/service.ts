@@ -194,6 +194,45 @@ function checkUpdate({ member, s }: Context, c: CheckoutAction) {
   requireThat(!member.verify || revoke, "owner");
 }
 
+async function checkLookupLimit({ db, scope, now }: Context, op: CheckoutAction["command"]) {
+  // Bound failed code lookups per payer. Replays, status and ordinary
+  // checkout remain available. Throttled requests create no additional rows.
+  if (op.kind === "checkGrant" || op.kind === "redeem" || (op.kind === "preview" && op.codes)) {
+    const [limited] = await db.execute(sql`select 1 from checkout.refusals where scope=${scope}
+      and refused>${now - 60_000} and reason='ineligible' and intent->>'kind' in ('checkGrant','redeem','preview')
+      offset 29 limit 1`);
+    requireThat(!limited, "ineligible");
+  }
+}
+async function preparePromotion(
+  ctx: Context,
+  op: Extract<CheckoutAction["command"], { kind: "redeem" | "optIn" }>,
+  operation: string,
+) {
+  requireThat(!ctx.merchant, "ineligible");
+  if (op.kind === "optIn") {
+    await optIn(ctx, op.enabled);
+    return;
+  }
+  const { inFlight, dispute } = await exposure(ctx);
+  requireThat(!inFlight && !dispute, "pending");
+  return redeem(ctx, op.code, operation, op.expected);
+}
+
+async function completeUpdate(ctx: Context, c: CheckoutAction, grant?: () => Promise<void>) {
+  const { s } = ctx;
+  const op = c.command;
+  if (grant) await grant();
+  if (ctx.merchant && op.kind === "save") {
+    const method = s.methods.at(-1);
+    requireThat(method);
+    await associate(ctx, ctx.merchant, method);
+  }
+  await save(ctx, c);
+  if (op.kind === "file" || op.kind === "withdraw")
+    return view(ctx, { receipt: s.revision, request: offer(ctx, await find(ctx, op.order)) });
+  return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
+}
 async function updateCheckout(ctx: Context, c: CheckoutAction) {
   const {
     scope,
@@ -206,14 +245,7 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
   const op = c.command;
   const prior = await replay(ctx, c);
   if (prior) return prior;
-  // Bound failed code lookups per payer. Replays above, status and ordinary
-  // checkout remain available. Throttled requests create no additional rows.
-  if (op.kind === "checkGrant" || op.kind === "redeem" || (op.kind === "preview" && op.codes)) {
-    const [limited] = await db.execute(sql`select 1 from checkout.refusals where scope=${scope}
-      and refused>${now - 60_000} and reason='ineligible' and intent->>'kind' in ('checkGrant','redeem','preview')
-      offset 29 limit 1`);
-    requireThat(!limited, "ineligible");
-  }
+  await checkLookupLimit(ctx, op);
   let grant: (() => Promise<void>) | undefined;
   try {
     checkUpdate(ctx, c);
@@ -235,13 +267,7 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
       const quote = await preparePurchase(ctx, op);
       if (quote) return reserve(ctx, quote, c);
     } else if (op.kind === "optIn" || op.kind === "redeem") {
-      requireThat(!ctx.merchant, "ineligible");
-      if (op.kind === "optIn") await optIn(ctx, op.enabled);
-      else {
-        const { inFlight, dispute } = await exposure(ctx);
-        requireThat(!inFlight && !dispute, "pending");
-        grant = await redeem(ctx, op.code, c.operation, op.expected);
-      }
+      grant = await preparePromotion(ctx, op, c.operation);
       s.preview = null;
     } else {
       s.preview = null;
@@ -255,16 +281,7 @@ async function updateCheckout(ctx: Context, c: CheckoutAction) {
     );
     return error;
   }
-  if (grant) await grant();
-  if (ctx.merchant && op.kind === "save") {
-    const method = s.methods.at(-1);
-    requireThat(method);
-    await associate(ctx, ctx.merchant, method);
-  }
-  await save(ctx, c);
-  if (op.kind === "file" || op.kind === "withdraw")
-    return view(ctx, { receipt: s.revision, request: offer(ctx, await find(ctx, op.order)) });
-  return view(ctx, { receipt: s.revision, ...(s.preview ? { preview: s.preview } : {}) });
+  return completeUpdate(ctx, c, grant);
 }
 
 async function authorized(
