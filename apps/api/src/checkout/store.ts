@@ -534,6 +534,21 @@ export async function reserve(ctx: Context, q: Order["quote"], c?: CheckoutActio
   if (ctx.merchant) await pin(ctx, ctx.merchant, q);
   return q.id;
 }
+// Publication is serialized, but a previously approved release can take effect
+// while the transaction is waiting. Re-sample after the final asynchronous read.
+export async function refreshQuoteTime(ctx: Context, q: Order["quote"]) {
+  for (;;) {
+    const now = ctx.clock ? time.parse(ctx.clock()) : await instant(ctx.db);
+    requireThat(now >= ctx.now, "clock");
+    ctx.now = now;
+    if (q.item.kind !== "subscription" || ctx.catalogUntil === null || now < ctx.catalogUntil)
+      return;
+    const { catalog, next } = await readCatalog(ctx.db, now);
+    ctx.catalog = catalog;
+    ctx.catalogAsOf = now;
+    ctx.catalogUntil = next;
+  }
+}
 export function matchesRelease(ctx: Context, q: Order["quote"]) {
   if (q.item.kind !== "subscription") return true;
   const active = ctx.catalog[q.item.plan];

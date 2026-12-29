@@ -301,7 +301,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
     }
   }, []);
   function navigate(id: Area, shortcut = "", refundOrder?: string) {
-    if (busy || (id !== area && !mayLeave(tr))) return;
+    if (busy || (id !== area && !mayLeave(tr))) return false;
     setRecoveredFor(undefined);
     drawer.current?.close();
     receipt.current = refundOrder ? { kind: "return", order: refundOrder } : null;
@@ -321,6 +321,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
       heading.current?.focus();
       window.scrollTo(0, 0);
     }
+    return true;
   }
   function preferences(language: "tr" | "en", code?: string) {
     if (!user) return;

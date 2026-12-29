@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { planExercise } from "../apps/api/src/access/plan-exercise.ts";
+import { checkout } from "../apps/api/src/checkout/service.ts";
 import { termCeilings } from "../apps/api/src/ledger/windows.ts";
 import { annualSavings, type PlanRelease } from "../packages/contracts/src/checkout.ts";
 import {
@@ -22,7 +23,38 @@ type Run = (
   task: Manage["task"],
   options?: { resource?: string; actor?: "staff" | "owner"; decision?: string; error?: number },
 ) => Promise<ManageReply | undefined>;
+async function activationBoundary(setup: Setup, effective: number, samePlan: boolean) {
+  const lab = await fixture(
+    setup,
+    samePlan ? "atpublication" : "otherpublication",
+    undefined,
+    effective - 1,
+  );
+  try {
+    const q = await lab.preview(samePlan ? plus : pro);
+    // Confirm, claim and open the handoff transaction just before activation.
+    // Only its last clock check sees the new terms.
+    let reads = 0;
+    const service = checkout(
+      lab.account,
+      lab.receipts,
+      lab.rail,
+      () => lab.rates,
+      () => (++reads < 4 ? effective - 1 : effective),
+    );
+    const result = await service.customer(
+      lab.sid,
+      lab.action({ kind: "confirm", order: q.id, consent: "pay-usd" }, q.revision),
+    );
+    assert.equal(lab.rail.sent.has(q.id), !samePlan);
+    assert.equal(result.history[0]?.status, samePlan ? "cancelled" : "pending");
+  } finally {
+    await lab.close();
+  }
+}
 async function checkoutRevisions(setup: Setup, release: PlanRelease, successor: PlanRelease) {
+  await activationBoundary(setup, release.effective, true);
+  await activationBoundary(setup, release.effective, false);
   const start = release.effective - 1000;
   const lab = await fixture(setup, "editionbuyer", undefined, start);
   const late = await fixture(setup, "editionlate", undefined, start);

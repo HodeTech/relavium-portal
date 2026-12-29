@@ -27,6 +27,11 @@ export function cents(text: string, tr: boolean) {
   const [whole, fraction = ""] = text.split(/[.,]/);
   return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
 }
+export function localizedAmount(draft: { text: string; tr: boolean }, tr: boolean) {
+  return draft.tr === tr || cents(draft.text, draft.tr) < 0
+    ? draft.text
+    : draft.text.replace(/[.,]/, tr ? "," : ".");
+}
 export function country(code: string, tr: boolean) {
   return new Intl.DisplayNames(tr ? "tr" : "en", { type: "region" }).of(code) ?? code;
 }

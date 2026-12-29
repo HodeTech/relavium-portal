@@ -29,7 +29,10 @@ const audience = z.discriminatedUnion("kind", [
 ]);
 const days = positive.max(3650);
 const grantCents = positive.max(999999999);
-const priceCut = o({ plan: paid, cents: positive }).refine((b) => b.cents < prices[b.plan]);
+// Durable offers and historical benefits must parse independently of later
+// catalog edits. Only the absolute monthly ceiling belongs to the wire shape.
+const maxMonthly = 1_000_000;
+const priceCut = o({ plan: paid, cents: positive.max(maxMonthly - 1) });
 const discount = priceCut
   .safeExtend({ kind: tag("discount"), alternatives: z.array(priceCut).max(4).optional() })
   .refine((b) => unique([b.plan, ...(b.alternatives ?? []).map((v) => v.plan)]));
@@ -58,7 +61,7 @@ export const terms = o({
     (t.format === "shared" || t.distribution !== "unlisted"),
 );
 export type Terms = z.infer<typeof terms>;
-export const monthlyPrices = z.record(paid, positive.max(1000000));
+export const monthlyPrices = z.record(paid, positive.max(maxMonthly));
 export type MonthlyPrices = z.infer<typeof monthlyPrices>;
 
 function projection(b: z.infer<typeof priceCut>, monthly: MonthlyPrices) {
@@ -90,7 +93,7 @@ const fields = {
 function valid(b: z.infer<typeof benefitShape>) {
   return b.kind === "grant"
     ? b.days !== null && b.plan === null
-    : b.days === null && b.plan !== null && b.cents < prices[b.plan];
+    : b.days === null && b.plan !== null && b.cents < maxMonthly;
 }
 const benefitShape = o(fields);
 export const benefit = benefitShape.refine(valid);

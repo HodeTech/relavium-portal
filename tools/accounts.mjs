@@ -2918,6 +2918,22 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await backup.tap();
     await commitSettings();
     await button(t("Revoke backup", "Yedek iznini kaldır")).waitFor();
+    const recipientDraft = page.locator(".profile-fields input[name=recipient]");
+    const priorName = await recipientDraft.inputValue();
+    await recipientDraft.fill("Example Draft");
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await button(t("Explore plans", "Planları incele")).click();
+    assert.equal(await recipientDraft.inputValue(), "Example Draft");
+    await recipientDraft.fill(priorName);
+    assert.equal(await page.locator('[data-unsaved="true"]').count(), 0);
+    const rechargeAmount = page.locator("#auto-cents");
+    await rechargeAmount.fill(t("10.07", "10,07"));
+    await waitForBillingRead(() => button(t("Türkçe", "English")).click());
+    assert.equal(await rechargeAmount.inputValue(), t("10,07", "10.07"));
+    await waitForBillingRead(() => button(t("English", "Türkçe")).click());
+    assert.equal(await rechargeAmount.inputValue(), t("10.07", "10,07"));
+    await rechargeAmount.fill("");
+    assert.equal(await page.locator('[data-unsaved="true"]').count(), 0);
     const peer = await page.context().newPage();
     await peer.goto(`${portal}/account#billing`);
     const enable = t("Authorize auto-recharge", "Otomatik yüklemeye izin ver");
@@ -3327,6 +3343,9 @@ async function checkoutBrowser(browser, width, routed, tr) {
       delivery.waitPreview = undefined;
     }
     await dialog.getByText(t("Transfer credit", "Aktarılan değer")).waitFor();
+    await dialog
+      .getByText(t("Pay the annual price upfront.", "Yıllık tutar peşin ödenir."), { exact: false })
+      .waitFor();
     await dialog.getByText(t("List price", "Liste fiyatı")).waitFor();
     await dialog
       .getByText(t(/Next monthly reset if paid now/, /Şimdi ödenirse sonraki aylık/))

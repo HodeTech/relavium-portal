@@ -560,6 +560,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
   const returning = useRef(false);
   const desk = useRef<HTMLElement>(null);
   const [response, setResponse] = useState<CampaignReply>();
+  const [draftPrices, setDraftPrices] = useState<Listing["monthlyPrices"]>();
   const [editing, setEditing] = useState(false);
   const [expense, setExpense] = useState<Row>();
   const [error, setError] = useState("");
@@ -592,7 +593,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
     setEditing(false);
     setError("");
   };
-  async function execute(action: CampaignAction) {
+  async function execute(action: CampaignAction, create = false) {
     const reportRead =
       reportingOnly && (action.task.kind === "list" || action.task.kind === "report");
     if (pending && !reportRead && (!retryAllowed || action !== pending.action)) return;
@@ -629,10 +630,18 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
             : [...prior, after],
       );
     }
+    if (ok && reply.result.kind === "list") {
+      setDraftPrices(reply.result.monthlyPrices);
+      if (create) {
+        setEditing(true);
+        return;
+      }
+    }
+    if (ok && reply.result.kind === "review") setDraftPrices(reply.result.entry.monthlyPrices);
     if (ok) setResponse(reply);
     else setError(actionError(action.task, reason, uncertain));
   }
-  const run = (task: Task) => {
+  const run = (task: Task, create = false) => {
     if (!why || !resource) return;
     if (
       ["list", "review", "report"].includes(task.kind) &&
@@ -656,7 +665,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
       reason: why,
       task,
     };
-    void execute(action);
+    void execute(action, create);
   };
   const value = response?.result;
   return (
@@ -758,6 +767,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
                   aria-expanded={editing}
                   aria-controls={editing ? "campaign-draft" : undefined}
                   onClick={() => {
+                    if (!editing && !draftPrices) return run({ kind: "list" }, true);
                     if (!editing && desk.current && !mayLeave(tr, desk.current)) return;
                     reset();
                     setEditing(!editing);
@@ -772,7 +782,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
             {editing && rights.includes("campaign.edit") && (
               <Draft
                 entry={undefined}
-                monthly={value?.kind === "list" ? value.monthlyPrices : undefined}
+                monthly={draftPrices}
                 tr={tr}
                 save={(terms) =>
                   run({ kind: "draft", terms, expected: 0, id: crypto.randomUUID() })

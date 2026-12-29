@@ -2,7 +2,7 @@ import type { AccountView } from "@portal/contracts/access";
 import { shortcuts } from "@portal/contracts/checkout";
 import { useState } from "react";
 import { Icon } from "./art.tsx";
-import { type Actions, cents, localize, Price, usd } from "./checkout-ui.tsx";
+import { type Actions, cents, localize, localizedAmount, Price, usd } from "./checkout-ui.tsx";
 import { money } from "./limits.tsx";
 import { RenewalSummary, rechargeStatus } from "./payments.tsx";
 import "./billing-overview.css";
@@ -90,9 +90,7 @@ export function BillingOverview(props: Overview) {
 
 export function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
   const [draft, setDraft] = useState({ text: "10", tr });
-  const parsed = cents(draft.text, draft.tr);
-  const amount =
-    draft.tr === tr || parsed < 0 ? draft.text : draft.text.replace(/[.,]/, tr ? "," : ".");
+  const amount = localizedAmount(draft, tr);
   const value = cents(amount, tr);
   const valid = value >= 500 && value <= 20000;
   return (

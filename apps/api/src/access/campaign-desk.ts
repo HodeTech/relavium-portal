@@ -194,6 +194,11 @@ async function write(
     throw new Denied("authority");
   if (t.kind === "draft" && !(await fits(db, t.id, next, current?.terms))) return;
   let binding = {};
+  if (t.kind === "draft" && next.benefit.kind === "discount") {
+    const monthly = await currentPrices(db);
+    if (estimates(next, monthly).some((e) => e.net <= 0)) return;
+    binding = discountPrices(next, monthly);
+  }
   if (t.kind === "publish") {
     if (current?.state !== "draft" || next.ends <= (await instant(db))) return;
     const monthly = await currentPrices(db);

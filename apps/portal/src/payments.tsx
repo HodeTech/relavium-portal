@@ -7,6 +7,7 @@ import {
   cents,
   country,
   localize,
+  localizedAmount,
   Price,
   planTerms,
   refundStatus,
@@ -280,8 +281,8 @@ export function Review({
             {q.item.months === 12
               ? localize(
                   tr,
-                  "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
-                  "10 aylık tutar peşin ödenir. Haklar 12 ay boyunca her ay yenilenir.",
+                  "Pay the annual price upfront. Allowances refresh each month for 12 months.",
+                  "Yıllık tutar peşin ödenir. Haklar 12 ay boyunca her ay yenilenir.",
                 )
               : localize(tr, "Allowances refresh monthly.", "Kullanım hakkı aylıktır.")}
           </p>
@@ -861,6 +862,7 @@ function Changes({
   }
 }
 function Profile({ tr, busy, data, ask, restricted }: Controls) {
+  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState(false);
   return (
     <section className="panel stack surface-card billing-profile" data-return-id="billing-profile">
@@ -875,6 +877,15 @@ function Profile({ tr, busy, data, ask, restricted }: Controls) {
       </p>
       <form
         className="checkout-form profile-fields"
+        data-unsaved={dirty}
+        onChange={(e) => {
+          const form = new FormData(e.currentTarget);
+          setDirty(
+            form.get("kind") !== (data.profile?.kind ?? "personal") ||
+              form.get("recipient") !== (data.profile?.recipient ?? "") ||
+              form.get("country") !== (data.profile?.country ?? "US"),
+          );
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           if (busy || restricted) return;
@@ -958,7 +969,14 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
   const [error, setError] = useState<string[]>([]);
   const rule = data.recharge;
   const locale = tr ? "tr-TR" : "en-US";
-  const [amount, setAmount] = useState(rule?.cents ?? 0);
+  type Field = "threshold" | "cents" | "cap";
+  const [drafts, setDrafts] = useState<Partial<Record<Field, { text: string; tr: boolean }>>>({});
+  function valueFor(k: Field) {
+    const draft = drafts[k];
+    if (!draft) return rule ? (rule[k] / 100).toLocaleString(locale, { useGrouping: false }) : "";
+    return localizedAmount(draft, tr);
+  }
+  const amount = cents(valueFor("cents"), tr);
   const gross =
     amount >= 500 && amount <= 20000
       ? charge({ kind: "automatic", cents: amount }, data.taxBps).total
@@ -1086,6 +1104,9 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
         <form
           noValidate
           className="checkout-form recharge-fields"
+          data-unsaved={fields.some(([key]) =>
+            rule ? cents(valueFor(key), tr) !== rule[key] : valueFor(key) !== "",
+          )}
           onSubmit={(e) => {
             e.preventDefault();
             if (busy || restricted || data.termPaused || !data.profileEligible) return;
@@ -1122,7 +1143,8 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
                 aria-invalid={error.includes(k)}
                 aria-describedby={`auto-${k}-help auto-format`}
                 onChange={(e) => {
-                  if (k === "cents") setAmount(cents(e.target.value, tr));
+                  const text = e.currentTarget.value;
+                  setDrafts((prior) => ({ ...prior, [k]: { text, tr } }));
                   if (error.length && e.currentTarget.form) {
                     const { invalid } = parse(e.currentTarget.form);
                     setError(error.filter((key) => invalid.includes(key)));
@@ -1130,9 +1152,7 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
                 }}
                 inputMode="decimal"
                 maxLength={8}
-                defaultValue={
-                  rule ? (rule[k] / 100).toLocaleString(locale, { useGrouping: false }) : ""
-                }
+                value={valueFor(k)}
               />
               {error.includes(k) ? (
                 <p className="amount-issue" id={`auto-${k}-help`} role="alert">

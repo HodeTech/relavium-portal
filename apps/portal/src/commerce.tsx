@@ -34,7 +34,7 @@ type Props = Readonly<{
   state: Workspace;
   area: "plans" | "billing";
   clearLocator: () => { kind: "return" | "document"; order: string } | null | undefined;
-  navigate: (id: Area) => void;
+  navigate: (id: Area) => boolean;
   preferences: (lang: Language, code: string) => void;
 }>;
 function resolvedRequest(current: Billing | undefined, next: Billing) {
@@ -710,10 +710,7 @@ function Checkout({
     }
     const target = section === "compare-plans" ? "plans" : "billing";
     if (area === target) focusSection(section);
-    else {
-      destination.current = section;
-      navigate(target);
-    }
+    else if (navigate(target)) destination.current = section;
   }
   useLayoutEffect(() => {
     const target = destination.current;

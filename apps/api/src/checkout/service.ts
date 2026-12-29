@@ -42,7 +42,9 @@ import {
   exposure,
   find,
   matchesRelease,
+  type Order,
   profileEligible,
+  refreshQuoteTime,
   reserve,
   save,
   transactions,
@@ -123,16 +125,21 @@ async function preparePurchase(
       const locked = { ...ctx, db };
       try {
         await hold(locked, q);
+        await refreshQuoteTime(locked, q);
         // A price or window can change while waiting for campaign capacity.
         // Reject inside the savepoint so neither hold survives a stale quote.
         requireThat(
-          matchesRelease(locked, q) &&
+          q.expires > locked.now &&
+            matchesRelease(locked, q) &&
             q.taxBps === ctx.readPrices().taxBps &&
             ready(book, locked.now, q.item),
           "stale",
         );
       } finally {
         ctx.now = locked.now;
+        ctx.catalog = locked.catalog;
+        ctx.catalogAsOf = locked.catalogAsOf;
+        ctx.catalogUntil = locked.catalogUntil;
       }
     });
   }
@@ -353,6 +360,14 @@ async function authorized(
   return r;
 }
 
+function stillAuthorized(ctx: Context, r: Order) {
+  return (
+    eligible(ctx, r) &&
+    r.quote.taxBps === ctx.readPrices().taxBps &&
+    ready(ctx.history.book, ctx.now, r.quote.item, r.quote.cycle?.kind === "change")
+  );
+}
+
 // Isolated host inventory only. Never give a payer or the worker the
 // custodian connection. The worker resolves each ID to its own scoped pool.
 export async function campaignHolders(custodian: postgres.Sql) {
@@ -399,8 +414,11 @@ export function checkout(
     const started = await locked(scope, "term", null, async (ctx) => {
       const r = await authorized(ctx, id, sid, true);
       if (!r) return;
+      const p = m ? await purchase(ctx, m, r) : undefined;
+      await refreshQuoteTime(ctx, r.quote);
+      if (!stillAuthorized(ctx, r)) return cancelUnsent(ctx, r);
       if ("handoff" in rail) return rail.handoff(instruction(r));
-      const p = await purchase(ctx, rail.merchant, r);
+      requireThat(p, "order");
       return { result: rail.merchant.start(p).catch(() => null) };
     });
     if (started && m) {

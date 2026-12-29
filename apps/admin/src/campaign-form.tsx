@@ -71,7 +71,11 @@ export function formText(data: FormData, key: string) {
   const value = data.get(key);
   return typeof value === "string" ? value : "";
 }
-function read(data: FormData, old: Terms | undefined): { value?: Terms; invalid: string[] } {
+function read(
+  data: FormData,
+  old: Terms | undefined,
+  monthly: MonthlyPrices | undefined,
+): { value?: Terms; invalid: string[] } {
   const text = (key: string) => formText(data, key);
   const at = (key: string) => Date.parse(`${text(key)}Z`);
   function audience() {
@@ -113,7 +117,14 @@ function read(data: FormData, old: Terms | undefined): { value?: Terms; invalid:
     return row?.plan ?? "One";
   }
   const parsed = terms.safeParse(draft);
-  if (parsed.success) return { value: parsed.data, invalid: [] };
+  if (parsed.success) {
+    const invalid = monthly
+      ? estimates(parsed.data, monthly)
+          .filter((e) => e.net <= 0)
+          .map((e) => e.plan)
+      : [];
+    return invalid.length ? { invalid } : { value: parsed.data, invalid: [] };
+  }
   const invalid = new Set<string>();
   for (const {
     path: [field, detail, index],
@@ -385,10 +396,12 @@ export function Overview({
 
 function Discounts({
   benefit,
+  monthly,
   tr,
   invalid,
 }: {
   readonly benefit: Terms["benefit"] | undefined;
+  readonly monthly: MonthlyPrices | undefined;
   readonly tr: boolean;
   readonly invalid: readonly string[];
 }) {
@@ -404,11 +417,16 @@ function Discounts({
         )}
       </small>
       <div className="campaign-fields">
-        {Object.keys(prices).map((plan) => {
+        {(Object.keys(prices) as (keyof MonthlyPrices)[]).map((plan) => {
           const value = prior.find((item) => item.plan === plan);
           return (
             <label key={plan}>
               {plan} · {localize(tr, "Discount (USD)", "İndirim (USD)")}
+              {monthly && (
+                <small>
+                  {localize(tr, "Monthly price", "Aylık fiyat")} · {usd(monthly[plan], tr)}
+                </small>
+              )}
               <input
                 name={plan}
                 inputMode="decimal"
@@ -508,10 +526,10 @@ export function Draft({
   useLayoutEffect(() => {
     // Read after conditional audience, benefit and limit controls have changed.
     if (recheck && form.current) {
-      setInvalid(read(new FormData(form.current), old).invalid);
+      setInvalid(read(new FormData(form.current), old, monthly).invalid);
       setRecheck(false);
     }
-  }, [recheck, old]);
+  }, [recheck, old, monthly]);
   const [now] = useState(() => Math.floor(Date.now() / 60000) * 60000);
   const [starts, setStarts] = useState(() => dateInput(old?.starts ?? now));
   const [ends, setEnds] = useState(() => dateInput(old?.ends ?? now + 30 * 86400000));
@@ -520,7 +538,7 @@ export function Draft({
   const t = (en: string, local: string) => localize(tr, en, local);
   function stage(data: FormData) {
     setPause(false);
-    const parsed = read(data, old);
+    const parsed = read(data, old, monthly);
     focusInvalid.current = parsed.invalid.length > 0;
     setInvalid(parsed.invalid);
     setPreview(parsed.value);
@@ -652,7 +670,7 @@ export function Draft({
           </>
         )}
       </div>
-      {!grant && <Discounts benefit={old?.benefit} tr={tr} invalid={invalid} />}
+      {!grant && <Discounts benefit={old?.benefit} monthly={monthly} tr={tr} invalid={invalid} />}
       <h4>{t("Dates and limits", "Tarihler ve sınırlar")}</h4>
       <div className="campaign-fields">
         <label>

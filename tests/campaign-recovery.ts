@@ -340,6 +340,52 @@ async function repricing(
     const fresh = (await preview(offer.code)).preview;
     assert(fresh && fresh.principal === 499);
     await confirm(l, fresh.id);
+
+    // A raised monthly price can support discounts above the old list price.
+    const raised = await fixture(setup, "raisedprice", undefined, effective);
+    try {
+      const campaignId = uuid();
+      const draft = (cents: number) => ({
+        id: campaignId,
+        kind: "draft" as const,
+        expected: 0,
+        terms: terms.parse({
+          ...offer,
+          code: "RAISEDONE",
+          benefit: { kind: "discount", plan: "One", cents },
+        }),
+      });
+      await send(draft(1200), 409);
+      const raisedEdition = await activate("One", 2000);
+      await send(draft(2000), 409);
+      await send(draft(1200));
+      const request = { id: campaignId, expected: 1 };
+      const acceptance = {
+        kind: "publish" as const,
+        ...request,
+        review: await send({ kind: "review", ...request }),
+        contribution: -250,
+      };
+      await send({ ...acceptance, acknowledge: false }, 409);
+      await send({ ...acceptance, acknowledge: true });
+      const { preview: order } = await raised.submit({
+        kind: "preview",
+        item,
+        edition: raisedEdition,
+        codes: ["RAISEDONE"],
+      });
+      assert(order && order.principal === 800 && order.benefits?.[0]?.cents === 1200);
+      await confirm(raised, order.id);
+      await activate("One", 1000);
+      raised.rail.event(order.id, "paid", raised.clock());
+      assert.equal(await raised.service.poll(raised.scope, order.id), "paid");
+      const history = await raised.submit({ kind: "document", order: order.id });
+      assert.equal(history.document?.quote.principal, 800);
+      await send({ kind: "review", id: campaignId, expected: 2 });
+      await send({ kind: "close", id: campaignId, expected: 2 });
+    } finally {
+      await raised.close();
+    }
   } finally {
     await root.unsafe(String(clock.definition));
     await Promise.all([l.close(), held.close()]);
@@ -440,7 +486,7 @@ async function desk(setup: Setup) {
     assert.equal(after.lots.size, 2);
     assert.equal((await l.preview({ ...plus, months: 12 })).principal, 20000);
     for (const [plan, price] of Object.entries(prices)) {
-      for (const cents of [price - 1, price]) {
+      for (const cents of [price - 1, price, 999999, 1000000]) {
         const term = { ...input, benefit: { kind: "discount", plan, cents } };
         const [row] =
           await client`select campaigns.valid_offer(${JSON.stringify(term)}::text::jsonb) as valid`;
