@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { visitStaff } from "./staff-navigation.mjs";
 
 function responseFor(page, action, kind) {
   return page.waitForResponse((response) => {
@@ -160,8 +161,30 @@ export async function supportJourney({ page, button, t, fits, delivery, reauthor
   assert.equal(await draft.inputValue(), "Example technical question");
   await button(t("Send request", "Talep gönder")).click();
   await area.getByRole("alert").waitFor();
+  await area.locator("input[name=reference][aria-invalid=true]:focus").waitFor();
+  await button(t("Türkçe", "English")).click();
+  await area.getByText(t(/Son siparişlerden/, /Choose a recent order/)).waitFor();
+  await button(t("English", "Türkçe")).click();
   await area.locator("select[name=link]").selectOption("");
+  for (const invalid of ["   ", "hidden\u200btext"]) {
+    await draft.fill(invalid);
+    await button(t("Send request", "Talep gönder")).click();
+    await area.locator("textarea[name=body][aria-invalid=true]:focus").waitFor();
+    assert.equal(await draft.inputValue(), invalid);
+  }
+  await draft.fill("ş".repeat(1200));
+  await area.locator("#body-remaining").filter({ hasText: /1200/ }).waitFor();
+  await draft.fill("Example technical question");
+  await button(t("Go to common questions", "Sık sorulan sorulara git")).press("Enter");
+  await page.locator("#common-questions:focus").waitFor();
+  await page.locator(".faq summary").nth(1).click();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await button(t("Manage devices", "Cihazları yönet")).click();
+  assert.equal(await draft.inputValue(), "Example technical question");
   await retryOpen(page, button, t, delivery, visit);
+  await button(t("Türkçe", "English")).click();
+  await area.getByText(t("Mesaj kaydedildi.", "Message saved."), { exact: true }).waitFor();
+  await button(t("English", "Türkçe")).click();
   await thread.locator("textarea[name=reply]").fill("Follow-up from portal");
   const path = "**/private/v1/account";
   const conflict = (route) =>
@@ -356,7 +379,7 @@ async function checkLostReply({ page, button, delivery, fits, heading }, inbox, 
     assert.equal(await page.getByText("Example answer from support").count(), 0);
     verify("owner");
     await button("Sign in with passkey").tap();
-    await heading("Staff access");
+    await visitStaff(page, "inbox");
     await retry.waitFor();
     assert.equal(await pending.getByText("Example answer from support").count(), 1);
     const reason = page.getByLabel("Reason for action");
@@ -516,8 +539,14 @@ export async function inboxJourney(owner, subscription, verify) {
     await inbox.getByText("Example billing question").waitFor();
   };
   const queue = inbox.locator(".inbox-queue").getByRole("button", { name: /Billing example/ });
+  await page.getByLabel("Reason for action").selectOption("case-review");
   await button("Refresh").click();
   await queue.getByText(/Open · 1/).waitFor();
+  await button("Waiting for customer").click();
+  assert.equal(await queue.count(), 0);
+  await button("Assigned to me").press("Enter");
+  assert.equal(await queue.count(), 0);
+  await button("All unresolved").click();
   await queue.click();
   assert.equal(await choose.locator("option:checked").innerText(), "Billing example");
   await open();
@@ -525,11 +554,21 @@ export async function inboxJourney(owner, subscription, verify) {
   const note = inbox.locator("textarea[name=note]");
   const reply = inbox.locator("textarea[name=reply]");
   await note.fill("Staff-only observation");
-  await button("Compare terms").click();
-  await page
-    .locator(".manage")
-    .getByText(/Scheduled · Plus/)
+  await inbox
+    .locator("#note-recipient")
+    .getByText(/Billing example/)
     .waitFor();
+  await inbox
+    .locator("#reply-recipient")
+    .getByText(/Billing example/)
+    .waitFor();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.locator('nav:visible [data-destination="plans"]').click();
+  await page.locator('main h1[data-area="inbox"]').waitFor();
+  assert.equal(await note.inputValue(), "Staff-only observation");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await choose.selectOption("");
+  assert.equal(await choose.locator("option:checked").innerText(), "Billing example");
   assert.equal(await note.inputValue(), "Staff-only observation");
   await reply.fill("Example answer from support");
   const [selectedAgent] = await agent.selectOption({ index: 1 });
@@ -582,6 +621,7 @@ export async function inboxJourney(owner, subscription, verify) {
   await button("Refresh queue").click();
   await queue.waitFor({ state: "hidden" });
   assert.equal(await inbox.locator(".inbox-thread").count(), 0);
+  page.once("dialog", (dialog) => dialog.accept());
   await choose.selectOption("");
   await choose.selectOption({ label: "Billing example" });
   await open();

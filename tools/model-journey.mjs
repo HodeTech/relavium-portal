@@ -41,7 +41,7 @@ export async function modelSpending({
   );
   const usage = copy("Usage", "Kullanım");
   const viewUsage = async () => {
-    await button(copy("Skip for now", "Şimdilik atla")).click();
+    await button(copy("Go to Usage", "Kullanıma git")).click();
     await heading(usage);
   };
   const refresh = page.locator(".limits").getByRole("button", {
@@ -210,6 +210,8 @@ export async function modelSpending({
   await open();
   await expectHint(disabled);
   delivery.modelUsage = undefined;
+  await openMenu(page);
+  await button(copy("Get started", "Başlangıç")).click();
   await reload(page);
   await heading(copy("Get started", "Başlangıç"));
 }

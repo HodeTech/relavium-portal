@@ -41,6 +41,7 @@ import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
 import { verifyManagement } from "./management-journey.mjs";
 import { modelSpending } from "./model-journey.mjs";
+import { visitStaff } from "./staff-navigation.mjs";
 import { checkStatusLink, statusJourney } from "./status-journey.mjs";
 import { inboxJourney, supportJourney } from "./support-journey.mjs";
 import { usageJourney } from "./usage-journey.mjs";
@@ -593,6 +594,22 @@ async function customer(browser, tr, width) {
   pending.resolve();
   await heading(copy("Check your email", "E-postanızı kontrol edin"));
   if (tr) await page.getByRole("alert").waitFor();
+  const resend = button(copy("Resend code", "Yeni kod gönder"));
+  assert(await resend.isDisabled());
+  assert(await button(copy("Back", "Geri dön")).isEnabled());
+  await page.locator("#resend-wait").waitFor();
+  // Virtualize this document's display clock only. A real second request
+  // remains subject to the writer's independent timer.
+  await page.evaluate(() => {
+    const original = Date.now;
+    Date.now = () => original() + 31000;
+    document.dispatchEvent(new Event("visibilitychange"));
+    Date.now = original;
+  });
+  await page
+    .getByText(copy("You can request another code now.", "Şimdi yeniden kod isteyebilirsiniz."))
+    .waitFor();
+  assert(await resend.isEnabled());
   const mail = messages.at(-1);
   assert.ok(mail?.code && mail.to === email && mail.language === copy("en", "tr"));
   assert.equal(mail.purpose, "sign-in");
@@ -623,6 +640,19 @@ async function customer(browser, tr, width) {
     await page.keyboard.press("Escape");
     assert.ok(await button(copy("Menu", "Menü")).evaluate((el) => el === document.activeElement));
   }
+  assert(
+    await page
+      .locator(".intro")
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom <=
+          document.querySelector(".command").getBoundingClientRect().top,
+      ),
+  );
+  await page
+    .locator(".intro")
+    .filter({ hasText: copy(/Local rehearsal only/, /Yalnızca yerel deneme/) })
+    .waitFor();
   // Check both clipboard outcomes without touching the system clipboard.
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -639,7 +669,12 @@ async function customer(browser, tr, width) {
   await page.getByText(copy("Copied", "Kopyalandı"), { exact: true }).waitFor();
   await button(copy("Enter device code", "Cihaz kodu gir")).tap();
   await heading(copy("CLI devices", "CLI cihazları"));
-  await page.getByLabel(copy("CLI device code", "CLI cihaz kodu")).waitFor();
+  const deviceInput = page.getByLabel(copy("CLI device code", "CLI cihaz kodu"));
+  await deviceInput.waitFor();
+  await fillProof(deviceInput, "00000000");
+  await deviceInput.press("Enter");
+  await page.locator("#cli-device-code[aria-invalid=true]:focus").waitFor();
+  assert((await deviceInput.getAttribute("aria-describedby")).includes("account-error"));
   await openMenu(page);
   await button(setup).tap();
   await heading(setup);
@@ -648,6 +683,18 @@ async function customer(browser, tr, width) {
   });
   await fits();
   await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+  await button(copy("Browse included models", "Plana dahil modellere göz at")).tap();
+  await page.locator(".model-list summary").first().waitFor();
+  assert.equal(
+    await button(copy("Included only", "Yalnızca plana dahil")).getAttribute("aria-pressed"),
+    "true",
+  );
+  await page.goBack();
+  await heading(setup);
+  await page.goForward();
+  await heading(copy("Models", "Modeller"));
+  await page.goBack();
+  await heading(setup);
   await modelSpending({ page, button, heading, copy, openMenu, fits, delivery, holdRead, reload });
   await openMenu(page);
   const models = copy("Models", "Modeller");
@@ -718,7 +765,14 @@ async function customer(browser, tr, width) {
   assert.equal(await page.locator(".model-toolbar output").innerText(), "1 model");
   await button(copy("Included only", "Yalnızca plana dahil")).tap();
   await page.getByText(copy("No matching models.", "Eşleşen model yok.")).waitFor();
-  await button(copy("Included only", "Yalnızca plana dahil")).tap();
+  await button(copy("Clear filters", "Filtreleri temizle")).press("Enter");
+  assert(await focused(search));
+  assert.equal(await search.inputValue(), "");
+  assert.equal(
+    await button(copy("Included only", "Yalnızca plana dahil")).getAttribute("aria-pressed"),
+    "false",
+  );
+  await search.fill("   OpUs   ");
   await page.locator(".model-list summary").waitFor();
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { get: () => false, configurable: true });
@@ -734,7 +788,7 @@ async function customer(browser, tr, width) {
   assert.equal(await page.locator(".model-list summary").count(), 0);
   reconnect();
   await page.locator(".model-list summary").waitFor();
-  await button(copy("Skip for now", "Şimdilik atla")).tap();
+  await button(copy("Go to Usage", "Kullanıma git")).tap();
   await heading(usage);
   const theme = button(copy("Dark theme", "Koyu tema"));
   await theme.tap();
@@ -826,6 +880,12 @@ async function customer(browser, tr, width) {
     await checkAccountMessages(name, page, button, copy);
     await fits();
   }
+  await page.goBack();
+  await heading(copy("Support", "Destek"));
+  assert(await focused(page.locator("main h1")));
+  await page.goForward();
+  await heading(copy("Account", "Hesap"));
+  assert.deepEqual(await page.evaluate(() => history.state), { section: "account" });
   await openMenu(page);
   const active = page.locator("nav:visible [aria-current]");
   const background = await active.evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -866,8 +926,10 @@ async function customer(browser, tr, width) {
   await peerCurrency.selectOption("GBP");
   await peer.getByText(copy("Tercihler kaydedildi.", "Preferences saved.")).waitFor();
   await reload(page);
-  await heading(copy("Başlangıç", "Get started"));
+  await heading(copy("Hesap", "Account"));
   await button(copy("English", "Türkçe")).click();
+  await heading(copy("Account", "Hesap"));
+  await navigate(page, `${portal}/account`);
   await heading(setup);
   const [{ scope }] =
     await db`select scope from identity.member join identity.principal on id=principal where email=${email}`;
@@ -877,7 +939,7 @@ async function customer(browser, tr, width) {
       (await completion`select identity.confirm_success(${scope}) as ok`)[0].ok,
       expected,
     );
-  await reload(page);
+  await navigate(page, `${portal}/account`);
   await heading(usage);
   await statusJourney(page, tr);
   await usageJourney({ page, button, t: copy, fits });
@@ -909,6 +971,25 @@ async function customer(browser, tr, width) {
       await reload(page);
       await heading(usage);
       await page.getByText(expected).first().waitFor();
+      if (example === "full") {
+        const shortcut = page.getByRole("link", {
+          name: copy("Review spending settings", "Harcama ayarlarını incele"),
+        });
+        if (width === 320) await shortcut.tap();
+        else await shortcut.press("Enter");
+        await page.locator("#spending:focus").waitFor();
+        await heading(usage);
+        await page.goBack();
+        assert.equal(new URL(page.url()).hash, "");
+        await navigate(page, `${portal}/device#spending`);
+        await heading(usage);
+        await page.locator("#spending:focus").waitFor();
+        await openMenu(page);
+        await button(copy("CLI devices", "CLI cihazları")).click();
+        await heading(copy("CLI devices", "CLI cihazları"));
+        await navigate(page, `${portal}/account`);
+        await heading(usage);
+      }
       await fits();
     }
     delivery.example = undefined;
@@ -927,10 +1008,10 @@ async function customer(browser, tr, width) {
     assert.doesNotMatch(await page.locator("main").innerText(), /Free/);
     await fits();
     delivery.paid = false;
-    await reload(page);
+    await navigate(page, `${portal}/account`);
     await heading(usage);
   }
-  await peer.reload();
+  await peer.goto(`${portal}/account`);
   await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
   await openMenu(peer);
   await peer.getByRole("button", { name: usage, exact: true }).click();
@@ -1013,6 +1094,8 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
     await fillProof(code, user_code);
     await code.press("Enter");
     await page.getByRole("alert").waitFor();
+    await page.locator("#cli-device-code:focus").waitFor();
+    assert((await code.getAttribute("aria-describedby")).includes("account-error"));
     assert.ok(!(await approval.refresh(() => approve.isVisible())));
     // Exercise another signed-out page during the outage, independently of the approval view.
     const probe = await workspace(page.context().browser(), "portal", 320);
@@ -1231,9 +1314,13 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
         !document.querySelector('[role="alert"] button'),
     ),
   );
+  const reviewDevices = button(copy("Review connected devices", "Bağlı cihazları incele"));
+  await reviewDevices.press("Enter");
+  await page.locator("#connected-devices:focus").waitFor();
   await button(copy("I understand", "Anladım")).tap();
   await status(/Warning acknowledged|Uyarıyı gördüğünüz/);
-  assert.equal(await warning.getByRole("button").count(), 0);
+  assert.equal(await warning.getByRole("button").count(), 1);
+  assert.equal(await button(copy("I understand", "Anladım")).count(), 0);
   await report();
   await refresh.tap();
   await page.getByText(copy("Verify your account", "Hesabınızı doğrulayın")).waitFor();
@@ -1382,10 +1469,24 @@ async function verifyFinance(owner) {
     assert.equal(await orderInput.inputValue(), q.id);
     assert(await focused(orderInput));
     const adjustment = desk.locator("form").filter({ hasText: "Service recovery ID" });
+    await adjustment.getByLabel("Service recovery ID").fill("missing");
+    await adjustment.getByLabel("USD").fill("0");
+    await button("Review goodwill").click();
+    assert(await focused(adjustment.getByLabel("Service recovery ID")));
+    assert.equal(await adjustment.locator('[aria-invalid="true"]').count(), 2);
     await adjustment.getByLabel("Service recovery ID").fill(gift);
+    assert.equal(await adjustment.locator('[aria-invalid="true"]').count(), 1);
+    await adjustment.getByLabel("USD").fill("5.0000001");
+    await button("Review goodwill").click();
+    assert(await focused(adjustment.getByLabel("USD")));
+    assert.equal(requests.length, 0);
     await adjustment.getByLabel("USD").fill("5");
     await button("Review goodwill").click();
     await record.waitFor();
+    page.once("dialog", (d) => d.dismiss());
+    await button("Inspect refund request").click();
+    assert(await record.isVisible());
+    page.once("dialog", (d) => d.accept());
     await button("Inspect refund request").click();
     assert.equal(await record.count(), 0);
     assert(await focused(orderInput));
@@ -1463,6 +1564,12 @@ async function verifyFinance(owner) {
       if (id === reference) {
         // Only a confirmed refusal retires this ID.
         await form.getByLabel(label).fill(crypto.randomUUID());
+        await form.getByLabel("USD").fill("0.0000001");
+        await button(action).click();
+        await desk.getByRole("button", { name: "Cancel", exact: true }).click();
+        await form.getByLabel("USD").fill("1.00000001");
+        await button(action).click();
+        assert(await focused(form.getByLabel("USD")));
         await form.getByLabel("USD").fill(amount);
         await button(action).click();
         await record.click();
@@ -1552,7 +1659,7 @@ async function verifyFinance(owner) {
     await operations.getByRole("button", { name: "Billing example" }).click();
     await operations.getByText("Payments and refunds").waitFor();
     await operations.getByText("Unspent prepaid funds").waitFor();
-    assert.equal(await operations.getByText("Provider cost").count(), 2);
+    assert.equal(await operations.getByText("Provider cost").filter({ visible: true }).count(), 2);
     // The approved $5 refund retired its lot. Goodwill is not prepaid.
     assert.equal(book.lots.get(`paid-${q.id}`).refunded, `return-${q.id}`);
     assert.equal(
@@ -1650,9 +1757,11 @@ async function verifyFinance(owner) {
       messageId: crypto.randomUUID(),
       task: { kind: "open", topic: "billing", body: "Example billing question" },
     })}::jsonb)`;
+    await visitStaff(page, "reports");
     await owner.button("Check email status").click();
     await owner.page.getByText("No messages to show.").waitFor();
     await verifyMailReadback(owner.page, owner.button, (en) => en, true);
+    await visitStaff(page, "inbox");
     await inboxJourney(owner, subscription.id, office.verify);
   } finally {
     decide = undefined;
@@ -1669,7 +1778,9 @@ async function adminBrowser(browser) {
     await view.page.goto(`${admin}/staff${tr ? "?lang=tr" : ""}`);
     office.verify(subject);
     await view.button(tr ? "Geçiş anahtarı ile giriş yap" : "Sign in with passkey").tap();
-    await view.heading(tr ? "Personel erişimi" : "Staff access");
+    await view.page.locator("h1[data-area]").waitFor();
+    if (!tr) await view.heading("My work");
+    assert.equal(await view.page.locator("header").getByText("Admin", { exact: true }).count(), 1);
     await view.fits();
   }
   owner.delivery.incident = {
@@ -1682,6 +1793,13 @@ async function adminBrowser(browser) {
   };
   await login(owner, "owner", false);
   await login(worker, "staff", true);
+  await visitStaff(owner.page, "catalog");
+  assert(await focused(owner.page.locator("h1")));
+  await owner.page.goBack();
+  await owner.heading("My work");
+  await owner.page.goForward();
+  await owner.heading("Model catalog");
+  assert.deepEqual(await owner.page.evaluate(() => history.state), { section: "catalog" });
   await owner.page.getByRole("heading", { name: "Model review" }).waitFor();
   await owner.page.getByText("64,000", { exact: true }).waitFor();
   await owner.page.getByText("Withdrawn · flash").waitFor();
@@ -1690,30 +1808,59 @@ async function adminBrowser(browser) {
     await worker.page.getByRole("heading", { name: "Sağlayıcı maliyetleri" }).count(),
     0,
   );
+  await visitStaff(owner.page, "reports");
   await owner.page.getByText(/January 2025/).waitFor();
   await owner.page.getByText(/Repeated requests · Sample account/).waitFor();
   owner.page.once("dialog", (dialog) => dialog.accept());
   await owner.page.getByRole("button", { name: /Loop stopped/ }).click();
-  await owner.page.getByText(/Cancel queued work/).waitFor();
+  await owner.page
+    .locator(".incident")
+    .getByRole("alert")
+    .filter({ hasText: /Cancel queued work/ })
+    .waitFor();
   const reason = owner.page.getByLabel("Reason for action");
-  await reason.selectOption("access-review");
   await owner.page.setViewportSize({ width: 320, height: 850 });
   await owner.button("Türkçe").click();
-  await owner.page.getByRole("heading", { name: "Model incelemesi" }).waitFor();
-  await owner.page.getByText("64.000", { exact: true }).waitFor();
+  const trigger = owner.page.locator("[data-staff-menu]");
+  await trigger.click();
+  await owner.page.keyboard.press("Escape");
+  assert(await focused(trigger));
   await owner.page.getByText(/Ocak 2025/).waitFor();
   await owner.fits();
   owner.page.once("dialog", (dialog) => dialog.accept());
   await owner.page.getByRole("button", { name: /Yanlış alarm/ }).click();
   await owner.page.getByText("İnceleme tamamlandı.").waitFor();
+  await visitStaff(owner.page, "catalog");
+  await owner.page.getByRole("heading", { name: "Model incelemesi" }).waitFor();
+  await owner.page.getByText("64.000", { exact: true }).waitFor();
+  await owner.page.getByLabel("İşlem gerekçesi").selectOption("access-review");
   await owner.page.getByText("16. sürümü onayla").waitFor();
   await owner.page.getByText("Geri çekilenler · flash").waitFor();
   await owner.page.getByText(/İşlem kapsamı · Model catalog/).waitFor();
+  await visitStaff(owner.page, "campaigns");
   await verifyCampaignDesk(owner, office.verify);
+  await visitStaff(owner.page, "catalog");
+  await owner.page.getByLabel("İşlem gerekçesi").selectOption("access-review");
   await owner.page.getByText(/Dağıtım incelemeleri/).click();
+  const model = owner.page.getByRole("combobox", { name: "Dağıtım modeli", exact: true });
+  const deployment = owner.page.getByRole("combobox", { name: "Dağıtım durumu", exact: true });
+  await model.selectOption({ index: 1 });
+  await deployment.selectOption({ index: 1 });
+  assert(await deployment.inputValue());
+  await model.selectOption("");
+  await deployment.selectOption("");
   await owner.fits();
   await owner.button("English").click();
   await owner.page.setViewportSize({ width: 1180, height: 850 });
+  const accessPanel = owner.page.locator(".model-access");
+  await accessPanel.locator("summary").click();
+  const suspend = accessPanel.getByRole("button", { name: /^Suspend / }).first();
+  await suspend.click();
+  const cancelAccess = owner.button("Cancel access change");
+  assert(await focused(cancelAccess));
+  await cancelAccess.click();
+  assert(await focused(suspend));
+  await accessPanel.locator("summary").click();
   const approve = owner.button("Approve revision 16");
   await approve.press("Enter");
   await owner.page.getByText("Catalog decision recorded.").waitFor();
@@ -1728,6 +1875,7 @@ async function adminBrowser(browser) {
   await transient.check();
   owner.delivery.clockOffset = 0;
   owner.delivery.extraChoice = false;
+  owner.page.once("dialog", (d) => d.accept());
   await owner.button("Refresh").click();
   await transient.waitFor({ state: "detached" });
   await owner.button("Stage release").click();
@@ -1741,6 +1889,7 @@ async function adminBrowser(browser) {
   await owner.button("Activate private release").click();
   await owner.page.getByRole("heading", { name: "Private release · 5", exact: true }).waitFor();
   await owner.page.getByText("Previous choices restored as a new release.").waitFor();
+  await visitStaff(worker.page, "checks");
   const pick = worker.page.getByLabel("İşlem gerekçesi");
   await pick.selectOption("case-review");
   const capability = worker.page.getByLabel("Sınanacak izin");
@@ -1751,6 +1900,7 @@ async function adminBrowser(browser) {
   await capability.selectOption("payment.read");
   await check.click();
   await worker.page.getByText("İzin doğrulandı. Gerçek işlem yapılmadı.").waitFor();
+  await visitStaff(owner.page, "roles");
   await reason.selectOption("access-review");
   const role = owner.page.getByRole("combobox", { name: "Role", exact: true });
   await role.selectOption({ label: "Customer care" });
@@ -1767,8 +1917,10 @@ async function adminBrowser(browser) {
   await confirmAccess.click();
   await owner.page.getByText("Access updated.").waitFor();
   await check.tap();
-  await worker.page.getByRole("alert").waitFor();
-  await worker.page.getByText("Atanmış erişim yok.").waitFor();
+  await worker.heading("Atanmış erişim yok.");
+  assert.equal(await pick.count(), 0);
+  assert(await focused(worker.page.locator("h1")));
+  assert.equal(await worker.page.locator("[data-staff-menu]").count(), 0);
   await reason.selectOption("access-review");
   const name = owner.page.getByLabel("Role name");
   for (const [value, pattern] of [
@@ -1846,6 +1998,8 @@ async function adminBrowser(browser) {
   await confirmAccess.click();
   await owner.page.getByText("Access updated.").waitFor();
   await worker.button("Yenile").click();
+  await worker.page.locator("h1[data-area]:not([data-area=empty])").waitFor();
+  await visitStaff(worker.page, "checks");
   await capability.waitFor();
   await pick.selectOption("training");
   await worker.page.getByText(/Eğitim bir denetim gerekçesidir/).waitFor();
@@ -1862,7 +2016,7 @@ async function adminBrowser(browser) {
   assert.equal(await check.count(), 0);
   worker.delivery.readFailure = false;
   await worker.button("Durumu kontrol et").click();
-  await worker.heading("Personel erişimi");
+  await worker.heading("İzin kontrolü");
   await worker.page.clock.install();
   worker.delivery.skew = true;
   const views = worker.delivery.views;
@@ -1889,6 +2043,7 @@ async function adminBrowser(browser) {
   await reload(worker.page);
   await worker.heading("Staff sign-in");
   await worker.close();
+  await visitStaff(owner.page, "accounts");
   await verifyFinance(owner);
   await owner.close();
 }
@@ -2120,6 +2275,23 @@ async function verifyRenewalLabels({ page, button, t, width, refreshBilling, wai
       .waitFor();
     assert.equal(await next.count(), 0);
     assert(await button(t("Check payment status", "Ödeme durumunu kontrol et")).isEnabled());
+    projection = {
+      ...active,
+      termPaused: true,
+      renewal: null,
+      inFlight: { ...projection.inFlight, item: topUp.item, total: topUp.total },
+    };
+    await waitForBillingRead(refreshBilling);
+    await page
+      .getByText(t(/Plan purchases and auto-recharge/, /Aboneliğiniz incelenirken/))
+      .waitFor();
+    assert.equal(
+      await page
+        .getByText(t(/Manual top-ups remain available/, /Manuel yükleme yapabilirsiniz/))
+        .count(),
+      0,
+    );
+    assert.equal(await button(t("Check payment status", "Ödeme durumunu kontrol et")).count(), 1);
     for (const line of [paid, topUp]) {
       projection = {
         ...active,
@@ -2149,6 +2321,123 @@ async function verifyRenewalLabels({ page, button, t, width, refreshBilling, wai
   }
   await waitForBillingRead(refreshBilling);
   await page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/)).waitFor();
+}
+async function verifySpendingErrors(page, button, t) {
+  await navigate(page, `${portal}/account#spending`);
+  const daily = page.locator("#daily"),
+    fallback = page.locator("#fallback");
+  const update = button(t("Set daily limit", "Limiti düzenle"));
+  for (const value of ["", "0", t("1,000", "1.000"), t("2.1234567", "2,1234567")]) {
+    await daily.fill(value);
+    await update.click();
+    assert(await focused(daily));
+    assert.equal(await daily.getAttribute("aria-invalid"), "true");
+  }
+  await fallback.fill("05");
+  await button(t("Enable with limit", "Limitle etkinleştir")).click();
+  assert(await focused(fallback));
+  assert.match(await page.locator("#fallback-error").innerText(), /05/);
+  for (const field of [daily, fallback]) {
+    assert(
+      await field.evaluate((input) => {
+        const alert = document.getElementById(input.getAttribute("aria-describedby"));
+        return alert.getBoundingClientRect().top >= input.getBoundingClientRect().bottom + 6;
+      }),
+    );
+  }
+  await daily.fill(t("2.123456", "2,123456"));
+  assert.equal(await fallback.getAttribute("aria-invalid"), "true");
+  await update.press("Enter");
+  await page.locator(".spend-review").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".spend-review").waitFor({ state: "hidden" });
+}
+async function verifyPresetLayout(page, width) {
+  const viewport = page.viewportSize();
+  const presets = page.locator(".options button");
+  assert.equal(await presets.count(), 6);
+  for (const size of width === 320 ? [320, 390, 600] : [width]) {
+    await page.setViewportSize({ ...viewport, width: size });
+    for (const scale of ["", "200%"]) {
+      await page.evaluate((value) => {
+        document.documentElement.style.fontSize = value;
+      }, scale);
+      assert(
+        await presets.evaluateAll((buttons) =>
+          buttons.every((button) => {
+            const range = document.createRange();
+            range.selectNodeContents(button.querySelector("span"));
+            return range.getClientRects().length === 1 && button.scrollWidth <= button.clientWidth;
+          }),
+        ),
+      );
+    }
+    await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+  }
+  await page.setViewportSize(viewport);
+  await presets.last().click();
+  assert.equal(await presets.last().getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(".options + .row input").inputValue(), "200");
+  await presets.nth(1).click();
+}
+async function verifyRechargeErrors(page, button, t, enable) {
+  const threshold = page.locator("input[name=threshold]"),
+    cap = page.locator("input[name=cap]"),
+    amount = page.locator("input[name=cents]");
+  const grouped = t("10,000", "10.000");
+  await threshold.fill(grouped);
+  await amount.fill("5");
+  await cap.fill(grouped);
+  await button(enable).press("Enter");
+  assert(await focused(threshold));
+  await amount.fill("10");
+  for (const input of [threshold, cap])
+    assert.equal(await input.getAttribute("aria-invalid"), "true");
+  await threshold.fill("10000");
+  await cap.fill("10");
+  await button(enable).press("Enter");
+  assert(await focused(cap));
+  assert.match(await page.locator("#auto-cap-help").innerText(), /12[.,]00/);
+  await threshold.fill("0");
+  await amount.fill("200");
+  await cap.fill("10000");
+  await button(enable).press("Enter");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+}
+async function verifyDetailRetry(page, button, t, order, kind) {
+  const path = "**/private/v1/account";
+  let failed = false;
+  const commands = [];
+  const failOnce = (route) => {
+    const command = route.request().postDataJSON()?.command;
+    if (command && command.kind !== "read") commands.push(command);
+    if (!failed && command?.kind === kind) {
+      failed = true;
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    }
+    return route.fallback();
+  };
+  await page.route(path, failOnce);
+  try {
+    const id = kind === "document" ? "receipt" : "return";
+    await page.locator(`#${id}-${order}`).click();
+    const name =
+      kind === "document"
+        ? t("Try opening the document again", "Belgeyi yeniden açmayı dene")
+        : t("Try opening the refund again", "İadeyi yeniden açmayı dene");
+    await button(name).click();
+    await page.getByRole("dialog").waitFor();
+    assert.deepEqual(commands, [
+      { kind, order },
+      { kind, order },
+    ]);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((key) => document.activeElement?.id === key, `${id}-${order}`);
+  } finally {
+    await page.unroute(path, failOnce);
+  }
 }
 async function checkoutBrowser(browser, width, routed, tr) {
   const t = (en, local) => (tr ? local : en);
@@ -2199,6 +2488,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await reload(page);
     await heading(t("Get started", "Başlangıç"));
     assert.equal(priorView.safeParse(await readAccount()).success, false);
+    if (!routed) await verifySpendingErrors(page, button, t);
     await navigate(page, `${portal}/account#billing`);
     await heading(t("Billing", "Faturalandırma"));
     if (!tr) await button("Dark theme").click();
@@ -2242,6 +2532,14 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.locator("select[name=country]").selectOption("DE");
     await saveProfile();
     await page.waitForFunction(() => document.activeElement?.id === "billing-profile");
+    assert.equal(
+      await button(t("Complete billing profile", "Fatura profilini tamamla")).count(),
+      0,
+    );
+    await button(t("Choose a payment method", "Ödeme yöntemi seç")).click();
+    assert(await focused(page.locator("#billing-methods")));
+    assert.match(await page.locator(".commerce select option").first().innerText(), /^EUR ·/);
+    await verifyPresetLayout(page, width);
     const info = button(t("Exchange rate information", "Kur bilgisi"));
     await page.locator(".estimate").filter({ hasText: "EUR" }).waitFor();
     await info.hover();
@@ -2378,6 +2676,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     rates.taxBps = 2000;
     await page.evaluate(() => window.dispatchEvent(new Event("private-checkout")));
     await discarded();
+    await verifyRechargeErrors(page, button, t, enable);
     rates.taxBps = 0;
     await waitForBillingRead(refreshBilling);
     await draft();
@@ -2473,6 +2772,12 @@ async function checkoutBrowser(browser, width, routed, tr) {
       (el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent,
     );
     assert(description?.includes(id.slice(-6)) && description.includes("USD"));
+    assert.equal(
+      await page.locator(".order-actions").filter({ has: receiptButton }).locator("button").count(),
+      2,
+    );
+    await verifyDetailRetry(page, button, t, id, "document");
+    await verifyDetailRetry(page, button, t, id, "return");
     await service.deliver(scope);
     const notice = rail.notices.get(`${scope}/${id}`);
     assert.equal(rail.sent.get(id).total, 1000);
@@ -2482,6 +2787,9 @@ async function checkoutBrowser(browser, width, routed, tr) {
     assert.equal(notice.language, t("en", "tr"));
     await navigate(page, `${portal}/account#receipt=invalid`);
     await page.getByText(t(/Could not open the document/, /Belge açılamadı/)).waitFor();
+    assert.equal(await button(t("Refresh status", "Durumu yenile")).count(), 0);
+    await button(t("Go to payment history", "Ödeme geçmişine git")).press("Enter");
+    assert(await focused(page.locator("#billing-history")));
     assert.equal(new URL(page.url()).hash, "#billing");
     await navigate(page, notice.link);
     await dialog.getByText("Sample Company", { exact: false }).waitFor();
@@ -2597,7 +2905,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     assert.equal(await offerCode.inputValue(), "");
     await page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/)).waitFor();
     assert.equal(await annual.getAttribute("aria-pressed"), "false");
-    const upgrade = button(t("Upgrade now · Pro · Annual", "Şimdi yükselt · Pro · Yıllık"));
+    const upgrade = button(t("Review upgrade · Pro · Annual", "Yükseltmeyi incele · Pro · Yıllık"));
     await button(t("Annual", "Yıllık")).tap();
     const waitPreview = Promise.withResolvers();
     delivery.waitPreview = waitPreview;
@@ -2669,6 +2977,8 @@ async function checkoutBrowser(browser, width, routed, tr) {
     {
       await navigate(page, `${portal}/account#refund=invalid`);
       await page.getByText(t(/Could not open this refund/, /Bu iade talebi açılamadı/)).waitFor();
+      await button(t("Go to payment history", "Ödeme geçmişine git")).click();
+      assert(await focused(page.locator("#billing-history")));
       await reviewFromSupport({ page, button, t, width, root, scope, order, fits });
       await dialog.getByText(t("Refund preview", "İade önizlemesi")).waitFor();
       await dialog.getByText(email, { exact: false }).waitFor();
@@ -2704,6 +3014,8 @@ async function checkoutBrowser(browser, width, routed, tr) {
         await dates.last().innerText(),
         `${t("Original filing deadline", "İlk başvuru için son tarih")} · ${deadline}`,
       );
+      assert.equal(await dialog.locator("details[open]").count(), 0);
+      await dialog.locator("details summary").press("Enter");
       await dialog
         .locator("details[open] .row")
         .filter({ hasText: /Pro · .*USD/ })
@@ -2719,7 +3031,12 @@ async function checkoutBrowser(browser, width, routed, tr) {
       assert(await button(enable).isDisabled());
       assert(await button(t("Review top-up", "Yüklemeyi incele")).isEnabled());
       await button(t("Explore plans", "Planları incele")).click();
-      const scheduled = button(t("At renewal · Pro · Monthly", "Dönem sonunda · Pro · Aylık"));
+      const scheduled = button(
+        t(
+          "Review change at renewal · Pro · Monthly",
+          "Dönem sonu değişikliğini incele · Pro · Aylık",
+        ),
+      );
       await scheduled.waitFor();
       assert(await scheduled.isDisabled());
       await button(t("Annual", "Yıllık")).tap();
@@ -2733,6 +3050,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
         .waitFor();
       assert.equal(rail.sent.size, sent);
       await checkRateHelp(amount, refundHelp, width === 320 ? "tap" : "focus");
+      await dialog.locator("details summary").click();
       await checkRateHelp(dialog.locator("details .money").first(), purchaseHelp, "focus");
       let withdrawals = 0;
       page.on("request", (request) => {

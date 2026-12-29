@@ -1,4 +1,4 @@
-import type { AccountView } from "@portal/contracts/access";
+import { type AccountView, reference } from "@portal/contracts/access";
 import { localize } from "@portal/ui/localize";
 import { Status, StatusLink } from "@portal/ui/status";
 import { type ReactNode, useRef, useState } from "react";
@@ -52,14 +52,22 @@ function Command({ value, tr }: Readonly<{ value: string; tr: boolean }>) {
     </>
   );
 }
-export function Guide({ tr, busy, navigate, plan, active }: Page) {
+export function Guide({
+  tr,
+  busy,
+  navigate,
+  plan,
+  active,
+  catalogEnabled,
+  browseIncluded,
+}: Page & { catalogEnabled: boolean; browseIncluded: () => void }) {
   return (
     <div className="stack">
       <p className="intro">
         {localize(
           tr,
-          "Send your first Relavium Access request from the terminal. Signing in leaves your provider unchanged.",
-          "Relavium Access ile ilk isteğinizi terminalden gönderin. Giriş yapmak mevcut sağlayıcınızı değiştirmez.",
+          "Local rehearsal only. The commands below are examples. This portal does not connect to the released CLI or model providers. Signing in leaves your provider unchanged.",
+          "Yalnızca yerel deneme. Aşağıdaki komutlar örnektir. Bu portal gerçek CLI veya model sağlayıcılarına bağlanmaz. Giriş yapmak mevcut sağlayıcınızı değiştirmez.",
         )}
       </p>
       <div className="columns">
@@ -69,8 +77,8 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
             <p>
               {localize(
                 tr,
-                "Open a terminal on a device with Node.js and run this command.",
-                "Node.js yüklü bir cihazda terminali açın ve bu komutu çalıştırın.",
+                "Installation example for a terminal with Node.js.",
+                "Node.js yüklü bir cihaz için örnek kurulum komutu.",
               )}
             </p>
             <Command tr={tr} value="npm install -g relavium" />
@@ -97,7 +105,11 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
           </li>
           <li>
             <h2>
-              {tr ? `${plan} planınıza uygun bir model seçin` : `Pick a model included in ${plan}`}
+              {!active
+                ? localize(tr, "Check model availability", "Model erişimini kontrol edin")
+                : tr
+                  ? `${plan} planınıza uygun bir model seçin`
+                  : `Pick a model included in ${plan}`}
             </h2>
             <p>
               {!active
@@ -108,21 +120,35 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
                   )
                 : localize(
                     tr,
-                    "Select Relavium in the model picker and choose an included model. Skip this step to keep your current provider.",
-                    "Model seçicisinde Relavium’u ve ardından planınıza dahil bir modeli seçin. Bu adımı atlarsanız mevcut sağlayıcınızla devam edersiniz.",
+                    "Select Relavium in the CLI model picker and choose an included model. Skip this step to keep your current provider.",
+                    "CLI model seçicisinde Relavium’u ve ardından planınıza dahil bir modeli seçin. Bu adımı atlarsanız mevcut sağlayıcınızla devam edersiniz.",
                   )}
             </p>
+            {active && catalogEnabled && (
+              <button type="button" disabled={busy} onClick={browseIncluded}>
+                {localize(tr, "Browse included models", "Plana dahil modellere göz at")}
+              </button>
+            )}
           </li>
-          <li>
-            <h2>{localize(tr, "Make your first request", "İlk isteği gönderin")}</h2>
-            <p>
-              {localize(
-                tr,
-                "Send a request to the selected model from the CLI. After your first successful Relavium Access request, the portal opens on Usage.",
-                "CLI üzerinden seçtiğiniz modele istek gönderin. Relavium Access ile ilk başarılı isteğinizden sonra portal Kullanım sayfasıyla açılır.",
-              )}
-            </p>
-          </li>
+          {active ? (
+            <li>
+              <h2>{localize(tr, "Make your first request", "İlk isteği gönderin")}</h2>
+              <p>
+                {localize(
+                  tr,
+                  "Send a request to the selected model from the CLI. After your first successful Relavium Access request, new visits open on Usage. The allowance clock starts with your first included request.",
+                  "CLI üzerinden seçtiğiniz modele istek gönderin. Relavium Access ile ilk başarılı isteğinizden sonra yeni ziyaretlerde Kullanım açılır. Limit süresi plana dahil ilk istekle başlar.",
+                )}
+              </p>
+            </li>
+          ) : (
+            <li>
+              <h2>{localize(tr, "Check plan access", "Plan erişimini kontrol edin")}</h2>
+              <button disabled={busy} type="button" onClick={() => navigate("plans")}>
+                {localize(tr, "View plan", "Planı incele")}
+              </button>
+            </li>
+          )}
         </ol>
         <div className="stack">
           <section className="panel">
@@ -146,13 +172,6 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
             </button>
           </section>
           <Status tr={tr} />
-          <p className="aside-note">
-            {localize(
-              tr,
-              "This local rehearsal does not connect to the released CLI or model providers.",
-              "Bu yerel deneme gerçek CLI veya model sağlayıcılarına bağlanmaz.",
-            )}
-          </p>
         </div>
       </div>
     </div>
@@ -175,6 +194,7 @@ export function Usage({
   activity: ReactNode;
 }) {
   const tr = user.language === "tr";
+  const moreDevices = user.devices.length > 3 || !!user.next;
   const date = new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "short" });
   return (
     <div className="stack dashboard">
@@ -269,12 +289,17 @@ export function Usage({
                     <Icon name="terminal" />
                   </span>
                   <div>
-                    <b>{device.label}</b>
+                    <b>
+                      {device.label} · {reference(device.device)}
+                    </b>
                     <small>{date.format(device.activity)}</small>
                   </div>
                 </li>
               ))}
             </ul>
+          )}
+          {moreDevices && (
+            <small>{localize(tr, "Showing the first 3 devices", "İlk 3 cihaz gösteriliyor")}</small>
           )}
           <button
             className="text-button"
@@ -282,7 +307,9 @@ export function Usage({
             type="button"
             onClick={() => navigate("devices")}
           >
-            {localize(tr, "Manage devices", "Cihazları yönet")}
+            {moreDevices
+              ? localize(tr, "View all devices", "Tüm cihazları görüntüle")
+              : localize(tr, "Manage devices", "Cihazları yönet")}
             <Icon name="arrow" size={16} />
           </button>
         </section>
@@ -419,11 +446,27 @@ export function Info({
   if (area === "support")
     return (
       <section className="panel faq">
-        <h2>{localize(tr, "Frequently asked questions", "Sık sorulan sorular")}</h2>
+        <h2 id="common-questions" tabIndex={-1}>
+          {localize(tr, "Frequently asked questions", "Sık sorulan sorular")}
+        </h2>
         {questions.map((q) => (
           <details key={q[0]}>
             <summary>{q[i]}</summary>
             <p>{q[tr ? 3 : 2]}</p>
+            {q === questions[1] && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  navigate("devices");
+                  requestAnimationFrame(() =>
+                    document.getElementById("connected-devices")?.focus(),
+                  );
+                }}
+              >
+                {localize(tr, "Manage devices", "Cihazları yönet")}
+              </button>
+            )}
           </details>
         ))}
         <details>

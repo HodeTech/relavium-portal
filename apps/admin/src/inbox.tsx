@@ -7,6 +7,7 @@ import {
   inboxReply,
 } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
+import { mayLeave } from "@portal/ui/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import { reasonLabel } from "./management-reason.ts";
 import { Operations } from "./operations.tsx";
@@ -91,6 +92,8 @@ function canReview(user: StaffView, input: InboxAction) {
   );
 }
 type ThreadProps = Readonly<{
+  account: string;
+  saved: boolean;
   ticket: Ticket;
   tr: boolean;
   busy: boolean;
@@ -163,10 +166,11 @@ function Handling({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
     </div>
   );
 }
-function Compose({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
+function Compose({ ticket, view, busy, tr, send, draft, edit, account, saved }: ThreadProps) {
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
   const target = { ticket: ticket.id, expected: ticket.version };
   const order = view.orders.some((o) => o.id === draft.order) ? draft.order : "";
+  const destination = `${account} · ${label(ticket, tr)}`;
   return (
     <>
       <p id="inbox-guidance">
@@ -187,10 +191,15 @@ function Compose({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
           });
         }}
       >
+        <div className="inbox-recipient" id="reply-recipient">
+          <strong>{t("Customer-visible reply", "Müşterinin göreceği yanıt")}</strong>
+          {destination}
+        </div>
+        {saved && view.delivery && <Saved delivery={view.delivery} tr={tr} />}
         <label>
           {t("Reply to customer", "Müşteriye yanıt")}
           <textarea
-            aria-describedby="inbox-guidance"
+            aria-describedby="reply-recipient inbox-guidance"
             name="reply"
             value={draft.reply}
             onChange={(e) => edit({ ...draft, reply: e.target.value })}
@@ -256,10 +265,14 @@ function Compose({ ticket, view, busy, tr, send, draft, edit }: ThreadProps) {
           });
         }}
       >
+        <div className="inbox-recipient" id="note-recipient">
+          <strong>{t("Staff only", "Yalnızca personel")}</strong>
+          {destination}
+        </div>
         <label>
           {t("Internal note · staff only", "İç not · yalnızca personel")}
           <textarea
-            aria-describedby="inbox-guidance"
+            aria-describedby="note-recipient inbox-guidance"
             name="note"
             value={draft.note}
             onChange={(e) => edit({ ...draft, note: e.target.value })}
@@ -656,8 +669,17 @@ function Desk({
       task,
     });
   }
+  const unsent = Array.from(drafts).some(([id, draft]) => {
+    const action = retry?.task.ticket === id ? retry.task.kind : undefined;
+    return (
+      (action !== "reply" && (draft.reply || draft.order)) ||
+      (action !== "note" && draft.note) ||
+      (action !== "assign" && draft.agent !== undefined) ||
+      (action !== "status" && draft.state)
+    );
+  });
   return (
-    <>
+    <div data-unsaved={unsent}>
       <button type="button" disabled={locked} onClick={() => send({ kind: "read" })}>
         {t("Load inbox", "Gelen kutusunu yükle")}
       </button>
@@ -684,7 +706,7 @@ function Desk({
           submit={() => void invoke(retry)}
         />
       )}
-      {current?.saved && !error && !busy && !retry && (
+      {current?.saved && !current.data.delivery && !error && !busy && !retry && (
         <Saved delivery={current.data.delivery} tr={tr} />
       )}
       {view && !masked && (
@@ -692,6 +714,8 @@ function Desk({
       )}
       {view?.selected && !masked && (
         <Thread
+          account={account}
+          saved={!!current?.saved && !busy && !error && !retry}
           key={view.selected.id}
           view={view}
           ticket={view.selected}
@@ -704,13 +728,15 @@ function Desk({
           busy={locked}
         />
       )}
-    </>
+    </div>
   );
 }
 export function Inbox(props: Props) {
   const { user, busy, tr, why } = props;
   const [selection, setSelection] = useState(props.retry?.resource ?? "");
   const [limit, setLimit] = useState(8);
+  const area = useRef<HTMLElement>(null);
+  const [filter, setFilter] = useState<"all" | "assigned" | "waiting">("all");
   const accounts = new Set(user.accounts);
   const allowed = user.resources.filter(
     (r) => accounts.has(r.id) && r.permissions.includes("support"),
@@ -722,10 +748,17 @@ export function Inbox(props: Props) {
   if (!candidates.length) return null;
   const labels = accountLabels(candidates);
   const row = candidates.find((r) => r.id === (props.retry?.resource ?? selection));
-  const pending = queue.filter((item) => item.open > 0 || item.waiting > 0);
+  const pending = queue.filter((item) =>
+    filter === "all" ? item.open > 0 || item.waiting > 0 : item[filter] > 0,
+  );
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
+  function choose(id: string) {
+    if (id === row?.id) return;
+    if (area.current && !mayLeave(tr, area.current)) return;
+    setSelection(id);
+  }
   return (
-    <section className="inbox">
+    <section className="inbox" ref={area}>
       <h2>{localize(tr, "Support inbox", "Destek kutusu")}</h2>
       <p>
         {t(
@@ -736,15 +769,40 @@ export function Inbox(props: Props) {
       <button type="button" disabled={busy} onClick={() => void props.refresh()}>
         {t("Refresh queue", "Sırayı yenile")}
       </button>
+      <div className="actions inbox-filters">
+        {(["all", "assigned", "waiting"] as const).map((mode) => (
+          <button
+            type="button"
+            key={mode}
+            aria-pressed={filter === mode}
+            onClick={() => {
+              setLimit(8);
+              setFilter(mode);
+            }}
+          >
+            {mode === "all"
+              ? t("All unresolved", "Tüm açık talepler")
+              : mode === "assigned"
+                ? t("Assigned to me", "Bana atanan")
+                : t("Waiting for customer", "Müşteri yanıtı bekleniyor")}
+          </button>
+        ))}
+      </div>
       <div className="inbox-queue">
-        {pending.length === 0 && <p>{t("No pending requests.", "Bekleyen talep yok.")}</p>}
+        {pending.length === 0 && (
+          <p role="status">
+            {filter === "all"
+              ? t("No pending requests.", "Bekleyen talep yok.")
+              : t("No accounts match this filter.", "Bu filtreye uyan hesap yok.")}
+          </p>
+        )}
         {pending.slice(0, limit).map((item) => (
           <button
             type="button"
             key={item.resource}
             disabled={busy || !why || !!props.retry}
             aria-pressed={item.resource === row?.id}
-            onClick={() => setSelection(item.resource)}
+            onClick={() => choose(item.resource)}
           >
             <strong>{labels.get(item.resource)?.display}</strong>
             <span>
@@ -768,7 +826,7 @@ export function Inbox(props: Props) {
           name="customer"
           disabled={busy || !why || !!props.retry}
           value={row?.id ?? ""}
-          onChange={(e) => setSelection(e.target.value)}
+          onChange={(e) => choose(e.target.value)}
         >
           <option value="">{localize(tr, "Select an account", "Hesap seçin")}</option>
           {candidates.map((r) => (
@@ -786,7 +844,7 @@ export function Inbox(props: Props) {
       {row && (
         <Desk
           {...props}
-          key={row.id}
+          key={`${row.id}/${row.permissions.includes("payment.read")}`}
           resource={row.id}
           account={labels.get(row.id)?.reference ?? row.id}
         />

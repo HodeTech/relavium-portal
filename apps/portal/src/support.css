@@ -56,3 +56,21 @@
     text-decoration: underline;
   }
 }
+
+.customer .support + .faq {
+  margin-top: 1.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1.75rem;
+}
+.customer #common-questions,
+.customer #connected-devices,
+.customer .support [aria-invalid="true"] {
+  scroll-margin-top: 6rem;
+}
+.customer .support [aria-invalid="true"] {
+  border-color: var(--caution);
+}
+.customer .support [id$="-remaining"] {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}

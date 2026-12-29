@@ -6,11 +6,20 @@ async function verifyPages(page, delivery) {
   const requests = [];
   delivery.timeline = requests;
   try {
+    const query = area.getByRole("searchbox");
+    await query.fill("zz-no-matching-account");
+    await area.getByText("No matching accounts.").waitFor();
+    await area.getByRole("button", { name: "Clear search" }).click();
+    assert(await query.evaluate((el) => el === document.activeElement));
     await select.click();
+    await area.getByText("All activity by plan", { exact: true }).waitFor();
+    const totals = await area.locator(".ops-totals:not(.current-page)").innerText();
     const advance = area.getByRole("button", { name: "Next page" });
     await advance.press("Enter");
     await area.getByText(/Active · Page 2/).waitFor();
     assert(await advance.isDisabled());
+    assert.equal(await area.locator(".ops-totals:not(.current-page)").innerText(), totals);
+    await area.getByText(/Models on page 2/).waitFor();
     assert(await area.locator("h3[tabindex]").evaluate((el) => el === document.activeElement));
     await area.getByText(requests[1].payments[0].order, { exact: false }).waitFor();
     assert.equal(await area.getByText(requests[0].payments[0].order, { exact: false }).count(), 0);
@@ -24,6 +33,10 @@ async function verifyPages(page, delivery) {
     assert.equal(fresh.input.snapshot, undefined);
     assert.equal(next.input.snapshot, fresh.snapshot);
     assert.equal(back.input.snapshot, fresh.snapshot);
+    await area.getByRole("button", { name: "Close account history" }).click();
+    assert(await select.evaluate((el) => el === document.activeElement));
+    await select.click();
+    await area.getByText(/Active · Page 1/).waitFor();
   } finally {
     delivery.timeline = undefined;
   }
@@ -161,10 +174,31 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   await area
     .getByLabel("Effective from (UTC)")
     .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
-  await area.getByLabel("Annual USD").fill("300");
+  const annual = area.getByLabel("Annual USD");
+  await annual.fill("288.01");
+  await area.getByLabel("Week (% of month)").fill("");
+  await area.getByLabel("5 hours (% of week)").fill("50");
+  await area.getByLabel("Normal concurrency").fill("10");
+  await area.getByLabel("Peak concurrency").fill("9");
+  await area.getByLabel("Effective from (UTC)").fill("2000-01-01T00:00");
   await button("Review draft").click();
   await area.locator("input[name=annual][aria-invalid=true]").waitFor();
-  await area.getByLabel("Annual USD").fill("240");
+  assert(await annual.evaluate((el) => el === document.activeElement));
+  await area.getByText(/Annual price.*288/).waitFor();
+  assert.equal(await area.locator('[aria-invalid="true"]').count(), 4);
+  await annual.fill("23.99");
+  assert.equal(await annual.getAttribute("aria-invalid"), "true");
+  await annual.fill("24.00");
+  assert.equal(await annual.getAttribute("aria-invalid"), "false");
+  await annual.fill("288.00");
+  assert.equal(await area.locator('[aria-invalid="true"]').count(), 3);
+  await area.getByLabel("Week (% of month)").fill("50");
+  await area.getByLabel("Peak concurrency").fill("10");
+  await area
+    .getByLabel("Effective from (UTC)")
+    .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
+  await area.locator(".utc-value").waitFor();
+  await annual.fill("240");
   await button("Review draft").click();
   await area.getByText("Proposed · Plus", { exact: true }).waitFor();
   await confirm();

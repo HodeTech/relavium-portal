@@ -9,6 +9,7 @@ import { type StaffAction, staffAction, staffReplies } from "@portal/contracts/s
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { localize } from "./localize.ts";
+import { PortalMark } from "./portal-mark.tsx";
 import "./private.css";
 
 export function renderWorkspace(view: ReactNode, surface: "workspace" | "customer" = "workspace") {
@@ -64,8 +65,8 @@ const errors = {
     "Çok fazla deneme yaptınız. Bir dakika bekleyin.",
   ],
   delivery: [
-    "Delivery is unconfirmed. Enter the code if received, or request a new one in 30 seconds.",
-    "Gönderim doğrulanamadı. Kod geldiyse girin veya 30 saniye sonra yenisini isteyin.",
+    "Delivery is unconfirmed. Enter the code if received, or wait to request a new one.",
+    "Gönderim doğrulanamadı. Kod geldiyse girin veya yenisini istemek için bekleyin.",
   ],
   unavailable: [
     "We couldn’t confirm the result. Refresh to check before trying again.",
@@ -93,8 +94,8 @@ const errors = {
   ],
   session: ["Your session ended. Sign in again.", "Oturumunuz sona erdi. Yeniden giriş yapın."],
   wait: [
-    "Wait 30 seconds before requesting another code.",
-    "Yeni bir kod istemeden önce 30 saniye bekleyin.",
+    "Codes can be requested every 30 seconds. Try again shortly.",
+    "30 saniyede bir kod isteyebilirsiniz. Biraz sonra yeniden deneyin.",
   ],
   link: [
     "Sign in by email first. Then link this method in Account.",
@@ -210,6 +211,7 @@ function reportsFailure(action: Action | undefined) {
       "checkout",
       "finance",
       "finance-status",
+      "resolve",
       "campaign",
       "manage",
       "timeline",
@@ -398,6 +400,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (
           reason === "unavailable" &&
           (body?.action === "notices" ||
+            body?.action === "activity" ||
             body?.action === "mail-summary" ||
             body?.action === "inbox" ||
             body?.action === "support" ||
@@ -590,15 +593,22 @@ export function Frame({
   const tr = lang === "tr";
   return (
     <>
+      {staff && !!user && (
+        <button
+          type="button"
+          className="skip-work"
+          onClick={() => document.querySelector<HTMLElement>("main h1")?.focus()}
+        >
+          {localize(tr, "Skip to work", "İşlem alanına geç")}
+        </button>
+      )}
       <header>
         <div className="brand">
-          <svg width="26" height="26" aria-hidden="true" viewBox="0 0 28 28">
-            <path
-              fill="currentColor"
-              d="M2 3h14a9 9 0 0 1 2 17l7 6h-9L4 15h12a3 3 0 0 0 0-6H2zM2 20l7 6H2z"
-            />
-          </svg>
-          Relavium Access
+          <PortalMark />
+          <span>
+            Relavium <span className="brand-access">Access</span>
+          </span>
+          {staff && <strong lang="en">Admin</strong>}
         </div>
         <div className="actions">
           <button
@@ -622,8 +632,7 @@ export function Frame({
       </header>
       <main>
         <div className="bar">
-          {staff ? localize(tr, "Admin", "Yönetim") : "Portal"} ·{" "}
-          {localize(tr, "Local rehearsal", "Yerel deneme")}
+          {(!staff || !user) && localize(tr, "Local rehearsal", "Yerel deneme")}
         </div>
         <output className="message" tabIndex={-1}>
           {busy ? localize(tr, "Checking…", "Kontrol ediliyor…") : done}

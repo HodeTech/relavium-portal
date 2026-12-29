@@ -28,6 +28,7 @@ type Props = Readonly<{
     background: boolean,
   ) => Promise<unknown>;
   skip: () => void;
+  includedOnly?: boolean;
   busy: boolean;
 }>;
 const statusText = {
@@ -132,10 +133,28 @@ function useAvailability({
     status: availability(offline, failed, invalid, !data),
   };
 }
-export function Models({ data, usage, tr, refresh, skip, busy, elapsed }: Props) {
+function term(value: string) {
+  return value
+    .trim()
+    .normalize("NFKC")
+    .toLowerCase()
+    .replaceAll("i\u0307", "i")
+    .replaceAll("ı", "i");
+}
+export function Models({
+  data,
+  usage,
+  tr,
+  refresh,
+  skip,
+  busy,
+  elapsed,
+  includedOnly = false,
+}: Props) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const [query, setQuery] = useState("");
-  const [included, setIncluded] = useState(false);
+  const [included, setIncluded] = useState(includedOnly);
+  const search = useRef<HTMLInputElement>(null);
   const { age, check, loading, fresh, offline, unavailable, status } = useAvailability({
     data,
     elapsed,
@@ -153,9 +172,7 @@ export function Models({ data, usage, tr, refresh, skip, busy, elapsed }: Props)
     data?.offers.filter(
       (m) =>
         (!included || m.access === "included") &&
-        [m.name, m.family, m.developer, m.id].some((s) =>
-          s.toLowerCase().includes(query.trim().toLowerCase()),
-        ),
+        [m.name, m.family, m.developer, m.id].some((s) => term(s).includes(term(query))),
     ) ?? [];
   return (
     <section className="model-list" aria-busy={loading}>
@@ -165,14 +182,35 @@ export function Models({ data, usage, tr, refresh, skip, busy, elapsed }: Props)
           : "Explore models, then choose in the CLI. Browsing uses no allowance."}
       </p>
       <div className="model-toolbar">
-        <small>
-          {data && <>{tr ? `${age} dk önce kontrol edildi` : `Checked ${age} min ago`}</>}
-        </small>
+        <div className="model-state" role="status">
+          {!fresh && <strong>{status[index]}</strong>}
+          {fresh && loading && <strong>{statusText.checking[index]}</strong>}
+          {fresh && !loading && (
+            <strong>
+              {age === 0
+                ? tr
+                  ? "Az önce kontrol edildi"
+                  : "Just checked"
+                : tr
+                  ? `${age} dk önce kontrol edildi`
+                  : `Checked ${age} min ago`}
+            </strong>
+          )}
+          {!fresh && data && (
+            <small>
+              {tr ? "Önceki başarılı kontrol" : "Last successful check"} ·{" "}
+              {new Date(data.checked).toLocaleString(tr ? "tr-TR" : "en-US", {
+                dateStyle: "short",
+                timeStyle: "short",
+              })}
+            </small>
+          )}
+        </div>
         <button type="button" disabled={busy || offline || loading} onClick={() => void check()}>
           {tr ? "Yenile" : "Refresh"}
         </button>
         <button type="button" disabled={busy} onClick={skip}>
-          {tr ? "Şimdilik atla" : "Skip for now"}
+          {tr ? "Kullanıma git" : "Go to Usage"}
         </button>
       </div>
       <div className="model-toolbar">
@@ -181,6 +219,7 @@ export function Models({ data, usage, tr, refresh, skip, busy, elapsed }: Props)
           <input
             disabled={unavailable}
             type="search"
+            ref={search}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -199,12 +238,30 @@ export function Models({ data, usage, tr, refresh, skip, busy, elapsed }: Props)
           </output>
         )}
       </div>
-      {!fresh ? (
-        <output>{status[index]}</output>
-      ) : (
+      {fresh && (
         <>
-          {offers.length === 0 && (
-            <p>{(data?.offers.length ? statusText.filtered : statusText.empty)[index]}</p>
+          {data?.offers.length === 0 && <p>{statusText.empty[index]}</p>}
+          {(query.trim() || included) && (
+            <div className="model-filters">
+              {!offers.length && !!data?.offers.length && (
+                <strong>{statusText.filtered[index]}</strong>
+              )}
+              <span>
+                {[query.trim(), included && (tr ? "Yalnızca plana dahil" : "Included only")]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setIncluded(false);
+                  search.current?.focus();
+                }}
+              >
+                {tr ? "Filtreleri temizle" : "Clear filters"}
+              </button>
+            </div>
           )}
           {offers.map((model) => (
             <details
@@ -231,6 +288,10 @@ export function Models({ data, usage, tr, refresh, skip, busy, elapsed }: Props)
                 {tr ? "Geliştirici" : "Developer"} {model.developer} · {tr ? "Bağlam" : "Context"}{" "}
                 {number(model.context)} {tr ? "belirteç" : "tokens"} · {tr ? "Çıktı" : "Output"}{" "}
                 {number(model.output)} {tr ? "belirteç" : "tokens"}
+              </p>
+              <p>
+                {tr ? "Model ailesi" : "Family"} · {model.family} ·{" "}
+                {tr ? "Model kimliği" : "Model ID"} · {model.id}
               </p>
               <p>
                 {Object.entries(capabilities)

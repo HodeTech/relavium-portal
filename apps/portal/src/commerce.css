@@ -1,6 +1,10 @@
 .customer .commerce {
-  --gap: 1.2rem;
+  --gap: 1rem;
   font-variant-numeric: tabular-nums;
+  & button,
+  & select {
+    min-height: 2.75rem;
+  }
   & .shortcuts {
     gap: 0.25rem 1.1rem;
   }
@@ -61,10 +65,121 @@
     display: block;
     width: 100%;
   }
+  & .options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr));
+    gap: 0.5rem;
+    align-items: stretch;
+  }
   & .options button {
-    flex: 1 1 5rem;
-    flex-wrap: wrap;
-    gap: 0.25rem;
+    flex-direction: column;
+    padding-inline: 0.375rem;
+    gap: 0.2rem;
+    min-height: 3.75rem;
+    white-space: nowrap;
+  }
+  & .options small {
+    color: inherit;
+    font-weight: 500;
+  }
+  & .order-actions,
+  & .payment-decision,
+  & .setup-billing,
+  & .offer-panel {
+    display: grid;
+    min-width: 0;
+    gap: 0.5rem;
+  }
+  & .order-actions:empty,
+  & .offer-picker[hidden],
+  & > output:empty {
+    display: none;
+  }
+  & .order-actions button {
+    width: 100%;
+  }
+  & .checkout-row > * {
+    min-width: 0;
+  }
+  & .payment-state,
+  & .checkout-row:has(.payment-state) {
+    align-items: start;
+  }
+  & .payment-link {
+    color: var(--accent);
+    background: var(--selected);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    text-align: center;
+    padding: 0.75rem;
+    border: 1px solid currentColor;
+    border-radius: 0.625rem;
+  }
+  & .payment-link:hover {
+    text-decoration-thickness: 0.15em;
+  }
+  & .setup-billing,
+  & .payment-decision {
+    padding: 1rem;
+    border: 1px solid var(--border);
+    background: var(--tint);
+    border-radius: 0.75rem;
+  }
+  & .recharge-fields {
+    align-items: start;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  & .recharge-fields button,
+  & #auto-format {
+    grid-column: 1 / -1;
+  }
+  & .recharge-fields button {
+    justify-self: start;
+  }
+  & .recharge-fields input[aria-invalid="true"] {
+    border-color: var(--caution);
+  }
+  & #currency-hint {
+    flex-basis: 100%;
+  }
+  & section.offer-panel {
+    border: 0;
+    padding: 0;
+  }
+  & .comparison {
+    gap: 0.75rem;
+  }
+  & .plan-terms {
+    display: grid;
+    gap: 0.125rem;
+    margin-top: 0.375rem;
+  }
+  & .plan-credit,
+  & .plan-saving small,
+  & .plan-saving strong {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  & .offer-selection {
+    padding: 0.75rem;
+    border-left: 0.2rem solid var(--accent);
+    background: var(--selected);
+  }
+  & #offers-title {
+    color: var(--accent);
+  }
+  & .offer-picker {
+    background: var(--tint);
+    padding: 1rem;
+    border-radius: 0.75rem;
+  }
+  & .email-consent {
+    border-top: 1px solid var(--border);
+    padding-block: 1rem;
+  }
+  & .email-consent small {
+    flex: 1 1 15rem;
   }
   & .money {
     display: grid;
@@ -113,12 +228,50 @@
     width: 100%;
     max-height: 90dvh;
     margin: auto;
-    padding: clamp(1rem, 4vw, 2rem);
+    padding: 0;
     background: var(--sheet);
     color: var(--ink);
     border: 1px solid var(--border);
     border-radius: 1rem;
     overflow: auto;
+  }
+  & .payment-layout {
+    --gap: 0.75rem;
+    --inset: clamp(0.875rem, 4vw, 1.5rem);
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    max-height: calc(90dvh - 2px);
+  }
+  & .payment-heading {
+    padding: 0.75rem var(--inset);
+    border-bottom: 1px solid var(--border);
+  }
+  & .payment-heading h2 {
+    flex: 1 1 7rem;
+    min-width: 0;
+  }
+  & .payment-layout > output:not(:empty) {
+    padding: 0.5rem var(--inset);
+    color: var(--accent);
+    background: var(--selected);
+  }
+  & .payment-body {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scroll-padding: 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--inset);
+  }
+  & .payment-body p {
+    margin-block: 0;
+  }
+  & .upgrade-estimates summary {
+    color: var(--accent);
+    padding-block: 0.6rem;
+    min-height: 2.75rem;
   }
   & .payment-sheet::backdrop {
     background: rgb(10 26 21 / 0.48);
@@ -151,12 +304,37 @@
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 0.75rem;
     }
-    & .checkout-row button:where(:not(.info)) {
+    & .checkout-row > .order-actions,
+    & .checkout-row > button:where(:not(.info)) {
       grid-column: 1 / -1;
       justify-self: stretch;
     }
     & .checkout-form {
       grid-template-columns: minmax(0, 1fr);
+    }
+    & .recharge-fields button {
+      justify-self: stretch;
+    }
+  }
+
+  @media (max-width: 24rem) {
+    & .checkout-row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.5rem;
+    }
+  }
+  @media (max-height: 25rem) {
+    & .payment-layout {
+      max-height: none;
+    }
+    & .payment-body {
+      overflow: visible;
+    }
+  }
+  @media (forced-colors: active) {
+    & button[aria-pressed="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -5px;
     }
   }
 }

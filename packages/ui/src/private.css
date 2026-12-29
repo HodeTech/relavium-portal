@@ -233,3 +233,19 @@ body:has(.workspace) {
 .workspace section + section {
   margin-top: 1rem;
 }
+:is(.workspace, .customer) button.skip-work {
+  position: fixed;
+  z-index: 10;
+  inset-block-start: 0.5rem;
+  inset-inline-start: 0.5rem;
+  background: #fff;
+  color: #125a45;
+}
+:is(.workspace, .customer) button.skip-work:not(:focus) {
+  clip-path: inset(100%);
+  height: 1px;
+  min-height: 0;
+  width: 1px;
+  padding: 0;
+  border: 0;
+}

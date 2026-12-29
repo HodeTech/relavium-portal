@@ -92,6 +92,7 @@ export function Editor({ user, busy, tr, send, why }: Props) {
         </select>
       </label>
       <form
+        data-unsaved={dirty}
         data-dirty={dirty || undefined}
         key={role}
         onChange={() => setDirty(true)}

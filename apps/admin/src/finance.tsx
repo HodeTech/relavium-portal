@@ -4,6 +4,7 @@ import {
   type FinanceStatus,
   financeReply,
   financeStatusReply,
+  role,
   type StaffView,
   staffAction,
 } from "@portal/contracts/staff";
@@ -83,6 +84,7 @@ function ReviewSummary({
         {new Date(review.filed).toLocaleString(localize(tr, "en-US", "tr-TR"), {
           dateStyle: "medium",
           timeStyle: "long",
+          timeZone: "UTC",
         })}
       </span>
       {review.waiting && (
@@ -225,6 +227,127 @@ type Receipt = {
   refund?: keyof typeof refundStates;
 };
 
+function Adjustment({
+  kind,
+  hidden,
+  tr,
+  prepare,
+}: Readonly<{
+  kind: "correction" | "goodwill";
+  hidden: boolean;
+  tr: boolean;
+  prepare: (task: Decision) => void;
+}>) {
+  const [errors, setErrors] = useState<string[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const credit = kind === "goodwill";
+  const precision = credit ? 6 : 7;
+  const t = (en: string, turkish: string) => localize(tr, en, turkish);
+  const hints: Record<string, string> = {
+    reference: t(
+      "Enter the complete UUID including hyphens.",
+      "Tireler dahil UUID'nin tamamını girin.",
+    ),
+    amount: t(
+      `Enter a positive USD amount below 10,000,000 with up to ${precision} decimal places.`,
+      `10.000.000 USD’den küçük, pozitif ve en çok ${precision} ondalık basamaklı tutar girin.`,
+    ),
+    days: t("Enter 1 to 3,650 whole days.", "1 ile 3.650 arasında tam gün girin."),
+  };
+  const props = (key: string) => ({
+    name: key,
+    required: true,
+    "aria-invalid": errors.includes(key),
+    "aria-describedby": `${kind}-${key}`,
+  });
+  const hint = (key: string) => (
+    <small className={errors.includes(key) ? "field-error" : undefined} id={`${kind}-${key}`}>
+      {hints[key]}
+    </small>
+  );
+  function parse(form: HTMLFormElement) {
+    const data = new FormData(form);
+    const reference = field(data, "reference");
+    const amount = field(data, "amount");
+    const [whole, part = ""] = amount.split(t(".", ","));
+    const validDays = Number(data.get("days"));
+    const problems: string[] = [];
+    if (!role.shape.id.safeParse(reference).success) problems.push("reference");
+    if (
+      !new RegExp(`^(0|[1-9][0-9]{0,6})([${t(".", ",")}][0-9]{1,${precision}})?$`).test(amount) ||
+      Number(amount.replace(",", ".")) <= 0
+    )
+      problems.push("amount");
+    if (credit && (!Number.isInteger(validDays) || validDays < 1 || validDays > 3650))
+      problems.push("days");
+    setErrors(problems);
+    return {
+      reference,
+      validDays,
+      amountUSD: `${whole}.${part.padEnd(6, "0")}`,
+      first: problems[0],
+    };
+  }
+  return (
+    <form
+      className="adjustment"
+      noValidate
+      hidden={hidden}
+      data-unsaved={dirty}
+      onChange={(e) => {
+        setDirty(true);
+        if (errors.length) parse(e.currentTarget);
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const { first, reference, amountUSD, validDays } = parse(e.currentTarget);
+        if (first) {
+          e.currentTarget.querySelector<HTMLInputElement>(`[name="${first}"]`)?.focus();
+          return;
+        }
+        prepare(
+          credit
+            ? { kind: "goodwill", amountUSD, reference, reason: "service-recovery", validDays }
+            : { kind: "correction", amountUSD, reference, reason: "meter-error" },
+        );
+      }}
+    >
+      <h3>{kindLabel(kind, tr)}</h3>
+      {errors.length > 0 && (
+        <p role="alert" className="error">
+          {errors.map((key) => hints[key]).join(" ")}
+        </p>
+      )}
+      <label>
+        {credit
+          ? t("Service recovery ID", "Telafi kaydı kimliği")
+          : t("Verified error ID", "Doğrulanmış hata kimliği")}
+        <input {...props("reference")} autoComplete="off" />
+      </label>
+      {hint("reference")}
+      <label>
+        {t("USD (decimal point)", "USD (ondalık virgül)")}
+        <input {...props("amount")} inputMode="decimal" autoComplete="off" />
+      </label>
+      {hint("amount")}
+      {credit && (
+        <>
+          <label>
+            {t("Valid days", "Geçerlilik (gün)")}
+            <input {...props("days")} type="number" defaultValue="30" min="1" max="3650" />
+          </label>
+          {hint("days")}
+        </>
+      )}
+      <button type="submit">
+        {credit
+          ? t("Review goodwill", "Telafi kredisini incele")
+          : t("Review correction", "Düzeltmeyi incele")}
+      </button>
+    </form>
+  );
+}
+
 function Desk({
   user,
   tr,
@@ -236,8 +359,10 @@ function Desk({
   inspect,
 }: Readonly<{ row: Row }> & Props) {
   const [review, setReview] = useState<Snapshot>();
+  const [cleared, setCleared] = useState(0);
   const [draft, setDraft] = useState<Instruction>();
   const [invalid, setInvalid] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<Status>();
   const [receipt, setReceipt] = useState<Receipt>();
   const [sending, setSending] = useState(false);
@@ -284,7 +409,21 @@ function Desk({
     }
     // Reset the staged decision first so React can re-enable the order input.
     if (draft) {
+      if (
+        !window.confirm(
+          localize(
+            tr,
+            "Discard this decision review and inspect the selected order?",
+            "Bu karar incelemesinden vazgeçip seçilen sipariş incelensin mi?",
+          ),
+        )
+      ) {
+        handedOff.current = inspect;
+        prompt.current?.focus();
+        return;
+      }
       reset();
+      setCleared((n) => n + 1);
       return;
     }
     if (!order.current || !disclosure.current) return;
@@ -293,7 +432,7 @@ function Desk({
     disclosure.current.open = true;
     order.current.value = inspect.order;
     order.current.focus();
-  }, [inspect, row.id, reset, draft, pendingId]);
+  }, [inspect, row.id, reset, draft, pendingId, tr]);
 
   async function inspectOrder(c: Finance) {
     const response = financeReply.safeParse(await refresh(c, "", false));
@@ -386,6 +525,8 @@ function Desk({
     };
     const ok = staffAction.safeParse(c).success;
     setInvalid(!ok);
+    if (!ok && task.kind === "inspect") order.current?.focus();
+    if (ok) setDirty(false);
     if (!ok) return;
     if (task.kind === "inspect") void inspectOrder(c);
     else if (task.kind !== "dismiss") {
@@ -495,7 +636,12 @@ function Desk({
           <fieldset disabled={busy || !why || status === "storage"}>
             {allows("refund") && (
               <form
-                onChange={reset}
+                noValidate
+                data-unsaved={dirty || !!draft}
+                onChange={() => {
+                  setDirty(true);
+                  reset();
+                }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const order = field(new FormData(e.currentTarget), "order");
@@ -504,8 +650,27 @@ function Desk({
               >
                 <label>
                   {localize(tr, "Order ID", "Ödeme kaydı kimliği")}
-                  <input ref={order} name="order" required autoComplete="off" disabled={!!draft} />
+                  <input
+                    ref={order}
+                    name="order"
+                    required
+                    autoComplete="off"
+                    disabled={!!draft}
+                    aria-invalid={invalid}
+                    aria-describedby="finance-id"
+                  />
                 </label>
+                <small
+                  id="finance-id"
+                  role={invalid ? "alert" : undefined}
+                  className={invalid ? "field-error" : undefined}
+                >
+                  {localize(
+                    tr,
+                    "Enter the order UUID including hyphens.",
+                    "Tireler dahil sipariş UUID’sini girin.",
+                  )}
+                </small>
                 <button type="submit" disabled={!!draft}>
                   {localize(tr, "Inspect request", "Talebi incele")}
                 </button>
@@ -543,7 +708,7 @@ function Desk({
               </>
             )}
             {draft && (
-              <div className="finance-confirm">
+              <div className="finance-confirm" data-unsaved="true">
                 <h3 ref={prompt} tabIndex={-1}>
                   {localize(tr, "Confirm decision", "Kararı onayla")}
                 </h3>
@@ -563,7 +728,7 @@ function Desk({
                   >
                     {localize(tr, "Cancel", "Vazgeç")}
                   </button>
-                  <button type="button" onClick={() => void commit(draft)}>
+                  <button className="primary" type="button" onClick={() => void commit(draft)}>
                     {localize(tr, "Record decision", "Kararı kaydet")}
                   </button>
                 </div>
@@ -572,71 +737,14 @@ function Desk({
             {(["correction", "goodwill"] as const).map(
               (kind) =>
                 allows(kind) && (
-                  <form
-                    key={kind}
+                  <Adjustment
+                    key={kind + cleared}
+                    kind={kind}
                     hidden={!!draft}
-                    onChange={() => setInvalid(false)}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const form = new FormData(e.currentTarget);
-                      const reference = field(form, "reference");
-                      const [whole, part = ""] = field(form, "amount").split(
-                        localize(tr, ".", ","),
-                      );
-                      const amountUSD = `${whole}.${part.padEnd(6, "0")}`;
-                      prepare(
-                        kind === "correction"
-                          ? { kind, amountUSD, reason: "meter-error", reference }
-                          : {
-                              kind,
-                              amountUSD,
-                              reason: "service-recovery",
-                              reference,
-                              validDays: Number(form.get("days")),
-                            },
-                      );
-                    }}
-                  >
-                    <label>
-                      {kind === "correction"
-                        ? localize(tr, "Verified error ID", "Doğrulanmış hata kimliği")
-                        : localize(tr, "Service recovery ID", "Telafi kaydı kimliği")}
-                      <input name="reference" required autoComplete="off" />
-                    </label>
-                    <label>
-                      {localize(tr, "USD (decimal point)", "USD (ondalık virgül)")}
-                      <input
-                        name="amount"
-                        required
-                        pattern={`[0-9]+([${localize(tr, ".", ",")}][0-9]{1,${kind === "correction" ? 7 : 6}})?`}
-                        inputMode="decimal"
-                      />
-                    </label>
-                    {kind === "goodwill" && (
-                      <label>
-                        {localize(tr, "Valid days", "Geçerlilik (gün)")}
-                        <input
-                          name="days"
-                          required
-                          type="number"
-                          defaultValue="30"
-                          min="1"
-                          max="3650"
-                        />
-                      </label>
-                    )}
-                    <button type="submit">
-                      {kind === "correction"
-                        ? localize(tr, "Review correction", "Düzeltmeyi incele")
-                        : localize(tr, "Review goodwill", "Telafi kredisini incele")}
-                    </button>
-                  </form>
+                    tr={tr}
+                    prepare={prepare}
+                  />
                 ),
-            )}
-            {invalid && (
-              <p role="alert">
-                {localize(tr, "Check the ID and amount.", "Kimliği ve tutarı kontrol edin.")}
-              </p>
             )}
           </fieldset>
         </details>

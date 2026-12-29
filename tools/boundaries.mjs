@@ -18,6 +18,8 @@ export function checkBrowser(id, root) {
     throw new Error(`Module outside browser scope ${id}`);
   }
   const path = realpathSync(id.split("?")[0]);
+  const font = relative(resolve(root, "../../packages/ui/brand"), path);
+  if (["dm-sans.woff2", "dm-sans-extended.woff2", "dm-sans-license.txt"].includes(font)) return;
   const allowed = [
     root,
     resolve(root, "../../packages/ui/src"),

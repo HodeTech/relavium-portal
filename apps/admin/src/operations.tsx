@@ -60,7 +60,7 @@ function displays(tr: boolean) {
     state: (v: keyof typeof states) => states[v][tr ? 1 : 0],
   };
 }
-function Results({ report, tr }: { readonly report: Report; readonly tr: boolean }) {
+function Results({ report, tr, page }: Readonly<{ report: Report; tr: boolean; page: number }>) {
   const { money, state, at } = displays(tr);
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
   return (
@@ -89,66 +89,93 @@ function Results({ report, tr }: { readonly report: Report; readonly tr: boolean
       {report.plans.length === 0 && (
         <p>{t("No settled activity yet.", "Henüz kesinleşmiş işlem yok.")}</p>
       )}
-      {[report.plans, report.models].map(
-        (rows, index) =>
-          rows.length > 0 && (
-            <section key={index === 0 ? "plans" : "models"}>
-              <h4>
-                {index === 0
-                  ? t("Plan totals · all pages", "Plan toplamları · tüm sayfalar")
-                  : t("By model · this page", "Model bazında · bu sayfa")}
-              </h4>
-              {rows.map((row) => (
-                <article
-                  className="ops-group"
-                  key={JSON.stringify([row.plan, "model" in row && row.model])}
-                >
-                  <b>
-                    {row.plan}
-                    {"model" in row && <> · {row.model}</>}
-                  </b>
+      {[report.plans, report.models].map((rows, index) => {
+        const label =
+          index === 0
+            ? t("All activity by plan", "Tüm hareketler · plan")
+            : t(`Models on page ${page}`, `${page}. sayfadaki modeller`);
+        if (!rows.length)
+          return index === 0 ? null : (
+            <p key="empty">
+              {label} · {t("No model activity on this page.", "Bu sayfada model hareketi yok.")}
+            </p>
+          );
+        const columns = rows.map((r) => {
+          const title = "model" in r ? `${r.plan} · ${r.model}` : r.plan;
+          const metrics = [
+            ...("salesCents" in r
+              ? [[t("Subscriptions", "Abonelikler"), money(r.salesCents, 100)]]
+              : []),
+            [t("Billed usage", "Ücretli kullanım"), money(r.purchased)],
+            [t("Promotions", "Promosyon"), money(r.promotion)],
+            [t("Goodwill", "Hediye"), money(r.goodwill)],
+            [t("Corrections applied", "Düşülen düzeltme"), money(r.corrected)],
+            [t("Provider cost", "Sağlayıcı maliyeti"), money(r.providerMicroUSD, 1_000_000)],
+            [t("Net contribution", "Net katkı"), money(r.contribution)],
+            [
+              t("Settled attempts", "Kesinleşen deneme"),
+              r.attempts.toLocaleString(tr ? "tr" : "en"),
+            ],
+          ];
+          return { title, metrics };
+        });
+        return (
+          <div className={index === 0 ? "ops-totals" : "ops-totals current-page"} key={label}>
+            <h4>{label}</h4>
+            <div className="ops-comparison">
+              <table aria-label={label}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t("Measure", "Ölçüt")}</th>
+                    {columns.map((c) => (
+                      <th key={c.title} scope="col">
+                        {c.title}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {columns[0]?.metrics.map(([key], n) => (
+                    <tr key={key}>
+                      <th scope="row">{key}</th>
+                      {columns.map((c) => (
+                        <td key={c.title}>{c.metrics[n]?.[1]}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="ops-cards">
+              {columns.map(({ title, metrics }) => (
+                <article className="ops-group" key={title}>
+                  <strong>
+                    {title} ·{" "}
+                    {index === 0
+                      ? t("All pages", "Tüm sayfalar")
+                      : t(`Page ${page}`, `Sayfa ${page}`)}
+                  </strong>
                   <dl>
-                    {"salesCents" in row && (
-                      <div>
-                        <dt>{t("Subscriptions", "Abonelikler")}</dt>
-                        <dd>{money(row.salesCents, 100)}</dd>
+                    {metrics.map(([key, value]) => (
+                      <div key={key}>
+                        <dt>{key}</dt>
+                        <dd>{value}</dd>
                       </div>
-                    )}
-                    <div>
-                      <dt>{t("Billed usage", "Ücretli kullanım")}</dt>
-                      <dd>{money(row.purchased)}</dd>
-                    </div>
-                    <div>
-                      <dt>{t("Promotions", "Promosyon")}</dt>
-                      <dd>{money(row.promotion)}</dd>
-                    </div>
-                    <div>
-                      <dt>{t("Goodwill", "Hediye")}</dt>
-                      <dd>{money(row.goodwill)}</dd>
-                    </div>
-                    <div>
-                      <dt>{t("Corrections applied", "Düşülen düzeltme")}</dt>
-                      <dd>{money(row.corrected)}</dd>
-                    </div>
-                    <div>
-                      <dt>{t("Provider cost", "Sağlayıcı maliyeti")}</dt>
-                      <dd>{money(row.providerMicroUSD, 1_000_000)}</dd>
-                    </div>
-                    <div>
-                      <dt>{t("Net contribution", "Net katkı")}</dt>
-                      <dd>{money(row.contribution)}</dd>
-                    </div>
-                    <div>
-                      <dt>{t("Settled attempts", "Kesinleşen deneme")}</dt>
-                      <dd>{row.attempts}</dd>
-                    </div>
+                    ))}
                   </dl>
                 </article>
               ))}
-            </section>
-          ),
-      )}
+            </div>
+          </div>
+        );
+      })}
       <h3>{t("Dispatch history", "İstek geçmişi")}</h3>
+      <p>
+        {t(
+          "One request can have several attempts. Each line shows the request ID for that attempt.",
+          "Bir istek için birden çok deneme olabilir. Her satır o denemeye ait istek kimliğini gösterir.",
+        )}
+      </p>
       {report.calls.length === 0 ? (
         <p>{t("No dispatches on this page.", "Bu sayfada istek yok.")}</p>
       ) : (
@@ -220,6 +247,8 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
   const [limit, setLimit] = useState(8);
   const [failed, setFailed] = useState(false);
   const t = (en: string, turkish: string) => localize(tr, en, turkish);
+  const source = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const pageTitle = useRef<HTMLHeadingElement>(null);
   const scope = JSON.stringify([
     user.actor,
@@ -299,6 +328,7 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
           {t("Search by account label", "Hesap adına göre ara")}
           <input
             type="search"
+            ref={search}
             value={query}
             disabled={busy}
             onChange={(e) => {
@@ -318,7 +348,22 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
           )}
         </small>
       )}
-      {matches.length === 0 && <output>{t("No matching accounts.", "Eşleşen hesap yok.")}</output>}
+      {matches.length === 0 && (
+        <>
+          <output>{t("No matching accounts.", "Eşleşen hesap yok.")}</output>
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                search.current?.focus();
+              }}
+            >
+              {t("Clear search", "Aramayı temizle")}
+            </button>
+          )}
+        </>
+      )}
       <div className="actions">
         {matches.slice(0, limit).map((row) => (
           <button
@@ -326,7 +371,10 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
             aria-pressed={selected === row}
             type="button"
             disabled={busy || !why}
-            onClick={() => void load(row.id)}
+            onClick={(e) => {
+              source.current = e.currentTarget;
+              void load(row.id);
+            }}
           >
             {only ? t("View account activity", "Hesap hareketlerini görüntüle") : row.label}
             {!only && records.some((r) => r.label === row.label && r.id !== row.id) && (
@@ -354,7 +402,7 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
             {selected.label} · {result.active ? t("Active", "Etkin") : t("Suspended", "Askıda")} ·{" "}
             {t("Page", "Sayfa")} {1 + result.offset / pageSize}
           </h3>
-          {result.payments && (
+          {result.payments && selected.permissions.includes("payment.read") && (
             <Payments
               payments={result.payments}
               tr={tr}
@@ -368,7 +416,9 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
               }
             />
           )}
-          {result.report && <Results report={result.report} tr={tr} />}
+          {result.report && selected.permissions.includes("report") && (
+            <Results report={result.report} tr={tr} page={1 + result.offset / pageSize} />
+          )}
           <div className="actions">
             <button
               disabled={busy || !result.offset}
@@ -384,7 +434,14 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
             >
               {t("Next page", "Sonraki sayfa")}
             </button>
-            <button disabled={busy} type="button" onClick={() => setResult(undefined)}>
+            <button
+              disabled={busy}
+              type="button"
+              onClick={() => {
+                setResult(undefined);
+                source.current?.focus();
+              }}
+            >
               {t("Close account history", "Hesap geçmişini kapat")}
             </button>
           </div>

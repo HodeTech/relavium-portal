@@ -8,7 +8,7 @@ import {
   transfer,
 } from "@portal/contracts/checkout";
 import { useLayoutEffect, useRef, useState } from "react";
-import { type Actions, localize, Price, refundStatus } from "./checkout-ui.tsx";
+import { type Actions, localize, Price, refundStatus, usd } from "./checkout-ui.tsx";
 import { itemName, Sheet, when } from "./payments.tsx";
 
 function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data: Billing }>) {
@@ -28,7 +28,7 @@ function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data:
           : `Withdrawal restores ${prior.plan} and your remaining allowances. Any new payment requires a fresh price and separate confirmation. If payment fails you keep ${prior.plan}.`}
       </p>
       {options.length > 0 && (
-        <details open>
+        <details className="upgrade-estimates">
           <summary>
             {tr
               ? "Geri çekme sonrası tahmini yükseltme fiyatları"
@@ -270,10 +270,17 @@ export function Refund({
       </p>
       <RefundConditions v={v} tr={tr} options={options} />
       {plan && state === "pending" && !confirm && <Estimates v={v} tr={tr} data={data} />}
+      {(canFile || pending) && (
+        <strong id="refund-decision">
+          {itemName(v.item, tr)}
+          {amount > 0 && ` · ${label} · ${usd(amount, tr)}`}
+        </strong>
+      )}
       {canFile && !confirm && (
         <button
           type="button"
           disabled={blocked}
+          aria-describedby="refund-decision refund-dates"
           onClick={() =>
             void run({ kind: "file", order, sequence, amount, consent: "request-return" })
           }
@@ -294,7 +301,7 @@ export function Refund({
                 ref={consequence}
                 tabIndex={-1}
                 id="withdraw-consequence"
-                aria-describedby="refund-dates"
+                aria-describedby="refund-decision refund-dates"
               >
                 {plan &&
                   state === "pending" &&
@@ -318,7 +325,7 @@ export function Refund({
               <button
                 type="button"
                 disabled={blocked}
-                aria-describedby="withdraw-consequence refund-dates"
+                aria-describedby="withdraw-consequence refund-decision refund-dates"
                 onClick={() =>
                   void run(
                     { kind: "withdraw", order, amount, consent: "close-request" },

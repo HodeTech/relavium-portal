@@ -13,6 +13,15 @@ function changedOffer(page, tr) {
     .filter({ hasText: tr ? /Kampanya koşulları veya/ : /Offer terms or availability/ });
 }
 
+async function openOffers(page, tr) {
+  const button = page.getByRole("button", {
+    name: tr ? "Kampanyalar ve kodlar" : "Offers and codes",
+    exact: true,
+  });
+  await button.waitFor();
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.press("Enter");
+  await page.locator("#offer-picker").waitFor();
+}
 async function storageFailure(page, tr, scope, code) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const key = `portal.credit.${scope}`;
@@ -24,14 +33,17 @@ async function storageFailure(page, tr, scope, code) {
     .filter({ hasText: tr ? /Kredi işlemi tamamlanmadı/ : /credit request did not complete/ })
     .waitFor();
   assert.equal(await page.evaluate((name) => sessionStorage.getItem(name), key), null);
-  await button(tr ? "Faturalandırmaya git" : "Set up billing").click();
+  await button(tr ? "Fatura profilini tamamla" : "Complete billing profile").click();
+  await page.waitForFunction(() => document.activeElement?.id === "billing-profile");
   await button(tr ? "Planları incele" : "Explore plans").waitFor();
   await page.evaluate((name) => sessionStorage.setItem(name, "broken"), key);
   await button(tr ? "Planları incele" : "Explore plans").click();
   await page.getByText(tr ? /işlem bilgisi bozuk/ : /reference was damaged/).waitFor();
   await page.waitForFunction((name) => sessionStorage.getItem(name) === null, key);
+  await openOffers(page, tr);
   await button(code).click();
-  await button(tr ? "Faturalandırmaya git" : "Set up billing").click();
+  await button(tr ? "Fatura profilini tamamla" : "Complete billing profile").click();
+  await page.waitForFunction(() => document.activeElement?.id === "billing-profile");
   await page.evaluate(
     (method) => {
       const original = Storage.prototype[method];
@@ -140,9 +152,32 @@ export async function campaignJourney(
 ) {
   const text = (en, local) => (tr ? local : en);
   const button = (name) => page.getByRole("button", { name, exact: true });
-  const title = text("Offers", "Kampanyalar");
+  const title = text("Offers and codes", "Kampanyalar ve kodlar");
   const section = page.getByRole("region", { name: title, exact: true });
   await section.waitFor();
+  assert(
+    await page
+      .locator("#compare-plans")
+      .evaluate(
+        (heading) =>
+          !!(
+            heading.compareDocumentPosition(document.getElementById("offers-title")) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+          ),
+      ),
+  );
+  assert(
+    await page
+      .locator("#option-Max")
+      .evaluate(
+        (heading) =>
+          !!(
+            heading.compareDocumentPosition(document.getElementById("offer-email")) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+          ),
+      ),
+  );
+  await openOffers(page, tr);
   const allow = button(text("Allow promotional emails", "Kampanya e-postalarına izin ver"));
   const dialog = page.getByRole("dialog");
   await allow.press("Enter");
@@ -229,6 +264,17 @@ export async function campaignJourney(
   await first.fill("plus4");
   await second.fill("");
   await section.getByRole("button", { name: "CREDIT5" }).tap();
+  await button(text("Back to plan comparison", "Plan karşılaştırmasına dön")).click();
+  assert.equal(await button(title).getAttribute("aria-expanded"), "false");
+  await section
+    .locator(".offer-selection")
+    .getByText(/CREDIT5/)
+    .waitFor();
+  const plus = page.locator(".checkout-row").filter({ has: page.locator("#option-Plus") });
+  assert.match(await plus.locator(".plan-saving").innerText(), /16[.,]00/);
+  assert.match(await plus.locator(".plan-credit").innerText(), /5[.,]00/);
+  assert.match(await plus.innerText(), /20[.,]00/);
+  await openOffers(page, tr);
   await review.press("Enter");
   await dialog
     .getByText(text("First-month discount", "İlk ay indirimi"), { exact: true })
@@ -351,6 +397,7 @@ export async function campaignJourney(
       await root`select id from campaigns.redemption where campaign=${attempts[0].command.expected.id} and scope=${attempts[0].scope} and state='paid'`;
     assert.equal(rows.length, 1);
     if (tr) await button("Planları incele").click();
+    await openOffers(page, tr);
     await section
       .getByText(text(/Latest usage credit added/, /Son eklenen kullanım kredisi/))
       .waitFor();

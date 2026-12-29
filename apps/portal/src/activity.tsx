@@ -8,7 +8,7 @@ import {
 import { type Billing, billing } from "@portal/contracts/checkout";
 import { localize } from "@portal/ui/localize";
 import { readBilling } from "@portal/ui/private";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { money } from "./limits.tsx";
 import { rechargeStatus, renewalText, Sheet, when } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
@@ -280,56 +280,101 @@ function Breakdown({ item, label, tr }: Readonly<{ item: Summary; label: string;
 function Trends({ view, tr }: Readonly<{ view: Activity; tr: boolean }>) {
   const fmt = new Intl.DateTimeFormat(tr ? "tr" : "en", { day: "numeric", month: "short" });
   const max = Math.max(1, ...view.days.map((d) => d.requests));
+  const peak = view.days.find((d) => d.requests === max);
+  const first = view.days[0],
+    last = view.days.at(-1);
+  function jump(id: string) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (el.parentElement instanceof HTMLDetailsElement) el.parentElement.open = true;
+    el.focus();
+    el.scrollIntoView({ block: "start" });
+  }
   return (
-    <div className="columns">
-      <div>
-        <h3>{localize(tr, "Daily requests", "Günlük istekler")}</h3>
-        <small>
-          {localize(
-            tr,
-            "Local time · day length may vary",
-            "Yerel saat · gün uzunluğu değişebilir",
-          )}
-        </small>
-        <div className="activity-bars" aria-hidden="true">
-          {view.days.map((d) => (
-            <div
-              key={d.at}
-              title={`${fmt.format(d.at)} · ${d.requests}`}
-              style={{ height: `${(100 * d.requests) / max}%` }}
+    <>
+      <div className="row report-links">
+        <button type="button" onClick={() => jump("request-history")}>
+          {localize(tr, "History", "Geçmiş")}
+        </button>
+        <button type="button" onClick={() => jump("daily-breakdown")}>
+          {localize(tr, "Daily data", "Günlük veriler")}
+        </button>
+        <button type="button" onClick={() => jump("model-breakdown")}>
+          {localize(tr, "Models in this period", "Dönemdeki modeller")}
+        </button>
+        <button type="button" onClick={() => jump("spending")}>
+          {localize(tr, "Spending settings", "Harcama ayarları")}
+        </button>
+      </div>
+      <div className="columns">
+        <div>
+          <h3>{localize(tr, "Daily requests", "Günlük istekler")}</h3>
+          <small>
+            {localize(
+              tr,
+              "Local time · day length may vary",
+              "Yerel saat · gün uzunluğu değişebilir",
+            )}
+          </small>
+          <div className="activity-bars" aria-hidden="true">
+            {view.days.map((d) => (
+              <div
+                key={d.at}
+                title={`${fmt.format(d.at)} · ${d.requests}`}
+                style={{ height: `${(100 * d.requests) / max}%` }}
+              />
+            ))}
+          </div>
+          <div className="row between activity-scale">
+            <small>{first && fmt.format(first.at)}</small>
+            {peak && (
+              <strong>
+                {localize(tr, "Peak", "En yüksek")} · {fmt.format(peak.at)} · {peak.requests}
+              </strong>
+            )}
+            <small>{last && fmt.format(last.at)}</small>
+          </div>
+          <details>
+            <summary id="daily-breakdown">
+              {localize(tr, "Daily breakdown", "Günlük döküm")}
+            </summary>
+            {view.days.map((d) => (
+              <Breakdown key={d.at} item={d} label={fmt.format(d.at)} tr={tr} />
+            ))}
+          </details>
+        </div>
+        <div>
+          <h3 id="model-breakdown" tabIndex={-1}>
+            {localize(tr, "Requests by model", "Modele göre istekler")}
+          </h3>
+          <small>
+            {localize(tr, "A request can use two models.", "Bir istekte iki model kullanılabilir.")}
+          </small>
+          {view.models.map((m) => (
+            <Breakdown
+              key={m.model ?? ""}
+              item={m}
+              label={m.model ?? localize(tr, "Other models", "Diğer modeller")}
+              tr={tr}
             />
           ))}
         </div>
-        <details>
-          <summary>{localize(tr, "Daily breakdown", "Günlük döküm")}</summary>
-          {view.days.map((d) => (
-            <Breakdown key={d.at} item={d} label={fmt.format(d.at)} tr={tr} />
-          ))}
-        </details>
       </div>
-      <div>
-        <h3>{localize(tr, "By model", "Modele göre")}</h3>
-        <small>
-          {localize(tr, "A request can use two models.", "Bir istekte iki model kullanılabilir.")}
-        </small>
-        {view.models.map((m) => (
-          <Breakdown
-            key={m.model ?? ""}
-            item={m}
-            label={m.model ?? localize(tr, "Other models", "Diğer modeller")}
-            tr={tr}
-          />
-        ))}
-      </div>
-    </div>
+    </>
   );
 }
 
 function Detail({
+  selected,
   detail,
   tr,
   close,
-}: Readonly<{ detail: NonNullable<Activity["detail"]>; tr: boolean; close: () => void }>) {
+}: Readonly<{
+  selected: number;
+  detail: NonNullable<Activity["detail"]>;
+  tr: boolean;
+  close: () => void;
+}>) {
   return (
     <Sheet
       title={localize(tr, "Request details", "İstek ayrıntıları")}
@@ -341,7 +386,12 @@ function Detail({
         {localize(tr, "Support reference", "Destek kodu")} · {detail.operation}
       </small>
       {detail.attempts.map((r) => (
-        <div key={r.index}>
+        <div key={r.index} aria-current={r.index === selected}>
+          <strong>
+            {localize(tr, "Attempt", "Deneme")} {r.index}
+            {r.index === selected && localize(tr, " · Selected", " · Seçili")}
+          </strong>
+          <br />
           <b>
             {r.model} · {r.plan}
           </b>
@@ -382,7 +432,17 @@ function Detail({
 }
 
 type Period = { anchor?: number; days: number; skip: number; offset: number };
-type Browse = (query: Period, detail?: string) => void;
+type Selection = Pick<Row, "operation" | "index">;
+type Browse = (query: Period, detail?: Selection) => void;
+function rowId(r: Selection) {
+  return `history-${r.operation}-${r.index}`;
+}
+function reference(r: Row, rows: Row[]) {
+  const short = r.operation.slice(0, 12);
+  return rows.some((other) => other.operation !== r.operation && other.operation.startsWith(short))
+    ? r.operation
+    : short;
+}
 function dateRange(edges: number[], tr: boolean) {
   const start = edges[0],
     end = edges.at(-1);
@@ -448,13 +508,23 @@ function List({
   view,
 }: Readonly<{ tr: boolean; busy: boolean; browse: Browse; period: Period; view: Activity }>) {
   const { offset, rows, totals } = view;
-  if (!rows.length)
-    return <p>{localize(tr, "No requests in this period.", "Bu dönemde istek yok.")}</p>;
   return (
     <>
       <Trends view={view} tr={tr} />
       <div>
-        <h3>{localize(tr, "Request history", "İstek geçmişi")}</h3>
+        <h3 id="request-history" tabIndex={-1}>
+          {localize(tr, "Request history", "İstek geçmişi")}
+        </h3>
+        {rows.length ? (
+          <small role="status">
+            {localize(tr, "Attempts", "Denemeler")} · {offset + 1}–{offset + rows.length} /{" "}
+            {totals.attempts}
+          </small>
+        ) : (
+          <p role="status">
+            {localize(tr, "No requests in this period.", "Bu dönemde istek yok.")}
+          </p>
+        )}
         {rows.map((r) => (
           <button
             type="button"
@@ -462,10 +532,16 @@ function List({
             aria-haspopup="dialog"
             disabled={busy}
             key={`${r.operation}-${r.index}`}
-            onClick={() => browse(period, r.operation)}
+            id={rowId(r)}
+            onClick={() => browse(period, { operation: r.operation, index: r.index })}
           >
             <span>
               <strong>{r.model}</strong> · {r.plan}
+              <br />
+              <small>
+                {localize(tr, "Request", "İstek")} · {reference(r, rows)} ·{" "}
+                {localize(tr, "Attempt", "Deneme")} {r.index}
+              </small>
               <br />
               <small>{when(r.at, tr)}</small>
             </span>
@@ -478,10 +554,7 @@ function List({
         ))}
       </div>
       {totals.attempts > activityPage && (
-        <div className="row between">
-          <small aria-live="polite">
-            {offset + 1}–{offset + rows.length} / {totals.attempts}
-          </small>
+        <div data-return-id="request-history" className="row between">
           <div className="row">
             <button
               type="button"
@@ -516,17 +589,29 @@ function matches(request: ActivityRequest, value: Activity) {
   );
 }
 
+type Report = {
+  period: Period;
+  selected: Selection | undefined;
+  revision: number;
+  sequence: number;
+  view: Activity | undefined;
+  message?: "adjusted" | "removed";
+};
+function hasAttempt(attempts: Row[], selection: Selection) {
+  return attempts.some((a) => a.operation === selection.operation && a.index === selection.index);
+}
+
 export function ActivityPanel({ user, data, refresh, busy }: Props) {
-  const [report, setReport] = useState<{ period: Period; view: Activity }>();
-  const [detail, setDetail] = useState<Activity["detail"]>();
-  const [failed, setFailed] = useState(false);
-  const restore = useRef<HTMLElement | null>(null);
+  const [report, setReport] = useState<Report>();
+  const [loading, setLoading] = useState(false);
+  const focus = useRef<string | undefined>(undefined);
   const tr = user.language === "tr";
-  async function browse(period: Period, id?: string) {
-    if (busy) return;
-    if (id && document.activeElement instanceof HTMLElement)
-      restore.current = document.activeElement;
-    setFailed(false);
+  const stale =
+    !!report && (report.sequence !== data.sequence || report.revision !== user.revision);
+  const view = stale ? undefined : report?.view;
+  const failed = !!report && !view && !loading && !stale;
+
+  async function read(period: Period, selected?: Selection) {
     const request: ActivityRequest = {
       action: "activity",
       scope: user.scope,
@@ -534,31 +619,80 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
       sequence: data.sequence,
       edges: localDays(period.anchor ?? data.asOf, period.days, period.skip),
       offset: period.offset,
-      ...(id ? { detail: id } : {}),
+      ...(selected ? { detail: selected.operation } : {}),
     };
-    const view = activityView.safeParse(await refresh(request, "", false)).data;
-    if (!view || !matches(request, view)) {
-      setReport(undefined);
-      setFailed(true);
+    const value = activityView.safeParse(await refresh(request, "", false)).data;
+    if (!value || !matches(request, value)) return;
+    if (
+      selected &&
+      (!hasAttempt(value.rows, selected) || !hasAttempt(value.detail?.attempts ?? [], selected))
+    )
       return;
-    }
-    if (view.detail) setDetail(view.detail);
-    else setReport({ period: { ...period, anchor: period.anchor ?? data.asOf }, view });
+    return value;
   }
+
+  async function browse(query: Period, selected?: Selection, recover = false) {
+    if (busy || loading) return;
+    setLoading(true);
+    const period = { ...query, anchor: query.anchor ?? data.asOf };
+    const next: Report = {
+      period,
+      selected,
+      revision: user.revision,
+      sequence: data.sequence,
+      view: undefined,
+    };
+    if (recover || !selected) {
+      next.view = await read(period);
+      if (next.view && !next.view.rows.length && period.offset > 0) {
+        period.offset = Math.max(
+          0,
+          Math.floor((next.view.totals.attempts - 1) / activityPage) * activityPage,
+        );
+        next.view = await read(period);
+        next.message = "adjusted";
+      }
+      if (selected && next.view && !hasAttempt(next.view.rows, selected)) {
+        next.selected = undefined;
+        next.message = "removed";
+      }
+    }
+    if (next.selected && (!recover || next.view)) next.view = await read(period, next.selected);
+    if (!next.view) focus.current = "report-retry";
+    else if (!next.selected && (recover || (report && query.offset !== report.period.offset)))
+      focus.current = next.view.rows.length ? "request-history" : "report-title";
+    setReport(next);
+    setLoading(false);
+  }
+  const renew = useEffectEvent(() => {
+    if (report) void browse(report.period, report.selected, true);
+  });
+  useEffect(() => {
+    if (stale && !busy && !loading) renew();
+  }, [stale, busy, loading]);
+  useLayoutEffect(() => {
+    if (busy || loading || stale || !focus.current) return;
+    document.getElementById(focus.current)?.focus();
+    focus.current = undefined;
+  }, [busy, loading, stale]);
   function close() {
-    setDetail(undefined);
-    requestAnimationFrame(() => restore.current?.focus());
+    if (!report?.selected) return;
+    const id = rowId(report.selected);
+    setReport({ ...report, selected: undefined });
+    requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
   return (
-    <section className="panel stack activity">
+    <section className="panel stack activity" aria-busy={loading}>
       <div className="row between">
-        <h2>{localize(tr, "Usage report", "Kullanım raporu")}</h2>
+        <h2 tabIndex={-1} id="report-title">
+          {localize(tr, "Usage report", "Kullanım raporu")}
+        </h2>
         <div className="row">
           {[7, 30].map((days) => (
             <button
               key={days}
               type="button"
-              disabled={busy}
+              disabled={busy || loading}
               aria-pressed={report?.period.days === days && !report.period.skip}
               onClick={() => void browse({ days, skip: 0, offset: 0 })}
             >
@@ -567,18 +701,59 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
           ))}
         </div>
       </div>
-      {failed && (
-        <p role="alert">
-          {localize(tr, "Refresh and open the report again.", "Yenileyin ve raporu tekrar açın.")}
-        </p>
+      {failed && report && (
+        <div className="row between">
+          <p role="alert" id="report-failure">
+            {localize(tr, "Could not verify this report.", "Rapor doğrulanamadı.")}{" "}
+            {dateRange(
+              localDays(report.period.anchor ?? data.asOf, report.period.days, report.period.skip),
+              tr,
+            )}{" "}
+            · {localize(tr, "Page", "Sayfa")} {Math.floor(report.period.offset / activityPage) + 1}
+          </p>
+          <button
+            type="button"
+            id="report-retry"
+            aria-describedby="report-failure"
+            disabled={busy}
+            onClick={() => void browse(report.period, report.selected, true)}
+          >
+            {report.selected
+              ? localize(tr, "Retry details", "Ayrıntıları yeniden yükle")
+              : localize(tr, "Retry report", "Raporu yeniden yükle")}
+          </button>
+        </div>
       )}
-      {report && (
+      {view && report && (
         <>
-          <PeriodControls {...report} busy={busy} tr={tr} browse={browse} />
-          <List {...report} busy={busy} tr={tr} browse={browse} />
+          {report.message && (
+            <p role="status">
+              {report.message === "removed"
+                ? localize(
+                    tr,
+                    "The selected attempt is no longer on this page. Review the updated history.",
+                    "Seçili deneme artık bu sayfada değil. Güncel geçmişi inceleyin.",
+                  )
+                : localize(
+                    tr,
+                    "The report changed. Showing the last available page.",
+                    "Rapor değişti. Son geçerli sayfa gösteriliyor.",
+                  )}
+            </p>
+          )}
+          <PeriodControls
+            period={report.period}
+            view={view}
+            busy={busy || loading}
+            tr={tr}
+            browse={browse}
+          />
+          <List period={report.period} view={view} busy={busy || loading} tr={tr} browse={browse} />
+          {view.detail && report.selected && (
+            <Detail detail={view.detail} selected={report.selected.index} tr={tr} close={close} />
+          )}
         </>
       )}
-      {detail && <Detail tr={tr} detail={detail} close={close} />}
     </section>
   );
 }

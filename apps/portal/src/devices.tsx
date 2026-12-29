@@ -14,7 +14,12 @@ type Props = Readonly<{
   busy: boolean;
   refresh: (body?: CustomerAction, message?: string, read?: boolean) => Promise<unknown>;
 }>;
-export function Warning({ user, busy, refresh }: Props) {
+export function Warning({
+  user,
+  busy,
+  refresh,
+  navigate,
+}: Props & { navigate: (page: "devices") => void }) {
   const tr = user.language === "tr";
   if (user.sharing === "clear") return null;
   const verify = user.sharing === "verify";
@@ -41,26 +46,46 @@ export function Warning({ user, busy, refresh }: Props) {
       {!verify && user.acknowledged && (
         <p>{localize(tr, "You acknowledged this warning.", "Uyarıyı gördünüz.")}</p>
       )}
-      {!verify && !user.acknowledged && (
+      <div className="actions">
         <button
           type="button"
           disabled={busy}
-          onClick={() =>
-            void refresh(
-              { action: "acknowledge", scope: user.scope, revision: user.revision },
-              localize(tr, "Warning acknowledged.", "Uyarıyı gördüğünüz kaydedildi."),
-            )
-          }
+          onClick={() => {
+            navigate("devices");
+            requestAnimationFrame(() => document.getElementById("connected-devices")?.focus());
+          }}
         >
-          {localize(tr, "I understand", "Anladım")}
+          {localize(tr, "Review connected devices", "Bağlı cihazları incele")}
         </button>
-      )}
+        {!verify && !user.acknowledged && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void refresh(
+                { action: "acknowledge", scope: user.scope, revision: user.revision },
+                localize(tr, "Warning acknowledged.", "Uyarıyı gördüğünüz kaydedildi."),
+              )
+            }
+          >
+            {localize(tr, "I understand", "Anladım")}
+          </button>
+        )}
+      </div>
     </section>
   );
 }
-export function Devices({ user, busy, refresh, offline = false }: Props & { offline?: boolean }) {
+export function Devices({
+  user,
+  busy,
+  refresh,
+  offline = false,
+  error,
+}: Props & { offline?: boolean; error: string }) {
   const [pending, setPending] = useState<ReturnType<typeof review.parse>>();
+  const [failed, setFailed] = useState(false);
   const [expired, setExpired] = useState(false);
+  const issue = failed && !!error;
   const deny = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const focusCode = useRef(false);
@@ -81,11 +106,11 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
   }, [user]);
   useLayoutEffect(() => {
     if (pending) deny.current?.focus();
-    else if (!busy && (expired || focusCode.current)) {
+    else if (!busy && (expired || issue || focusCode.current)) {
       focusCode.current = false;
       input.current?.focus();
     }
-  }, [pending, expired, busy]);
+  }, [pending, expired, busy, issue]);
   useEffect(() => {
     if (!pending) return;
     const timer = window.setTimeout(
@@ -105,13 +130,14 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
   );
   async function inspect(raw: FormDataEntryValue | null) {
     if (typeof raw !== "string") return;
+    setFailed(false);
     const result = review.safeParse(
       await refresh({ action: "review", ...owned, code: raw.trim().replace("-", "") }, "", false),
     );
     if (result.success) {
       setExpired(false);
       setPending(result.data);
-    }
+    } else setFailed(true);
   }
   async function decide(approve: boolean) {
     if (!pending) return;
@@ -129,7 +155,7 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
   return (
     <div className="stack">
       {expired && (
-        <p role="alert">
+        <p role="alert" id="expired-device">
           {localize(
             tr,
             "Request expired. Start again in the CLI.",
@@ -201,6 +227,15 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
             <h2>
               <Icon name="devices" /> {localize(tr, "Connect a device", "Yeni cihaz bağla")}
             </h2>
+            {user.sharing === "verify" && (
+              <p className="warning">
+                {localize(
+                  tr,
+                  "You can review and deny a connection. To approve one, sign out and recover your account first.",
+                  "Bağlantıyı inceleyebilir ve reddedebilirsiniz. Onaylamak için önce çıkış yapıp hesabınızı kurtarın.",
+                )}
+              </p>
+            )}
             <label>
               {localize(tr, "CLI device code", "CLI cihaz kodu")}
               <input
@@ -215,7 +250,14 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
                 maxLength={9}
                 autoComplete="off"
                 spellCheck={false}
-                aria-describedby="hint"
+                aria-invalid={expired || (issue && ["device", "invalid"].includes(error))}
+                aria-describedby={
+                  issue ? "hint account-error" : expired ? "hint expired-device" : "hint"
+                }
+                onChange={() => {
+                  setFailed(false);
+                  setExpired(false);
+                }}
               />
             </label>
             <p id="hint">
@@ -303,7 +345,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   return (
     <section className="panel sessions">
       <div className="row between">
-        <h2 tabIndex={-1} ref={title}>
+        <h2 id="connected-devices" tabIndex={-1} ref={title}>
           {localize(tr, "Connected devices", "Bağlı cihazlar")}
         </h2>
         <button

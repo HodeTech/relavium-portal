@@ -186,15 +186,15 @@ export function Sheet({
         if (!busy) close();
       }}
     >
-      <div className="stack">
-        <div className="row between">
+      <div className="payment-layout">
+        <div className="row between payment-heading">
           <h2 id={id}>{title}</h2>
           <button type="button" onClick={close} disabled={busy}>
             {tr ? "Kapat" : "Close"}
           </button>
         </div>
         <output>{busy && (tr ? "İşlem kontrol ediliyor…" : "Checking the result…")}</output>
-        <div aria-busy={busy} className="stack">
+        <div aria-busy={busy} className="stack payment-body">
           {children}
         </div>
       </div>
@@ -269,7 +269,7 @@ export function Review({
       {q.benefits && <PreviewNotice tr={tr} />}
       {q.item.kind === "subscription" ? (
         <>
-          <small>{planTerms(q.item.plan, tr)}</small>
+          <small className="plan-terms">{planTerms(q.item.plan, tr)}</small>
           <p>
             {q.item.months === 12
               ? localize(
@@ -369,14 +369,24 @@ export function Review({
           )}
         </p>
       ) : (
-        <button
-          type="button"
-          className="primary"
-          disabled={busy || restricted}
-          onClick={() => void run({ kind: "confirm", order: q.id, consent: "pay-usd" })}
-        >
-          {localize(tr, "Confirm test payment", "Deneme ödemesini onayla")} · {usd(q.total, tr)}
-        </button>
+        <div className="payment-decision">
+          <strong id="payment-selection">
+            {itemName(q.item, tr)} ·{" "}
+            {localize(tr, "Pay now including tax", "Şimdi ödenecek, vergi dahil")}
+          </strong>
+          <button
+            type="button"
+            className="primary"
+            aria-describedby="payment-selection"
+            disabled={busy || restricted}
+            onClick={() => {
+              if (elapsed() >= lifetime) setExpired(true);
+              else void run({ kind: "confirm", order: q.id, consent: "pay-usd" });
+            }}
+          >
+            {localize(tr, "Confirm test payment", "Deneme ödemesini onayla")} · {usd(q.total, tr)}
+          </button>
+        </div>
       )}
     </Sheet>
   );
@@ -540,17 +550,14 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
                   </span>
                 )}
                 <small>
-                  {r.captured
-                    ? localize(tr, "Paid", "Ödendi")
-                    : localize(tr, "Created", "Oluşturuldu")}{" "}
-                  ·{" "}
+                  {!r.captured && localize(tr, "Created · ", "Oluşturuldu · ")}
                   <time dateTime={new Date(r.captured ?? r.created).toISOString()}>
                     {when(r.captured ?? r.created, tr)}
                   </time>
                 </small>
               </div>
-              <div>
-                {usd(r.total, tr)}
+              <div className="payment-state">
+                <strong>{usd(r.total, tr)}</strong>
                 <small>
                   {states[r.status]}
                   {r.claim &&
@@ -569,32 +576,34 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
                   )}
                 </small>
               </div>
-              {r.captured && r.status !== "review" && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  id={`receipt-${r.order}`}
-                  aria-describedby={`receipt-info-${r.order}`}
-                  onClick={() => void run({ kind: "document", order: r.order })}
-                >
-                  {r.item.kind === "subscription"
-                    ? localize(tr, "Open invoice", "Faturayı aç")
-                    : localize(tr, "Open receipt", "Makbuzu aç")}
-                </button>
-              )}
-              {r.claim && (
-                <button
-                  type="button"
-                  id={`return-${r.order}`}
-                  aria-describedby={`receipt-info-${r.order}`}
-                  disabled={busy || restricted}
-                  onClick={() => void run({ kind: "return", order: r.order })}
-                >
-                  {r.claim.state === "available"
-                    ? localize(tr, "Review refund", "İadeyi incele")
-                    : localize(tr, "Refund details", "İade ayrıntıları")}
-                </button>
-              )}
+              <div className="order-actions">
+                {r.captured && r.status !== "review" && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    id={`receipt-${r.order}`}
+                    aria-describedby={`receipt-info-${r.order}`}
+                    onClick={() => void run({ kind: "document", order: r.order })}
+                  >
+                    {r.item.kind === "subscription"
+                      ? localize(tr, "Open invoice", "Faturayı aç")
+                      : localize(tr, "Open receipt", "Makbuzu aç")}
+                  </button>
+                )}
+                {r.claim && (
+                  <button
+                    type="button"
+                    id={`return-${r.order}`}
+                    aria-describedby={`receipt-info-${r.order}`}
+                    disabled={busy || restricted}
+                    onClick={() => void run({ kind: "return", order: r.order })}
+                  >
+                    {r.claim.state === "available"
+                      ? localize(tr, "Review refund", "İadeyi incele")
+                      : localize(tr, "Refund details", "İade ayrıntıları")}
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -846,6 +855,46 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
     amount >= 500 && amount <= 20000
       ? charge({ kind: "automatic", cents: amount }, data.taxBps).total
       : 0;
+  const fields = [
+    ["threshold", localize(tr, "Threshold", "Eşik")],
+    ["cents", localize(tr, "Amount", "Yükleme")],
+    ["cap", localize(tr, "Monthly cap", "Aylık yükleme tavanı")],
+  ] as const;
+  function parse(form: HTMLFormElement) {
+    const values = new FormData(form);
+    const input = Object.fromEntries(
+      fields.map(([key]) => [key, cents(String(values.get(key) ?? ""), tr)]),
+    );
+    const result = recharge.safeParse(input);
+    const invalid = result.success
+      ? []
+      : result.error.issues.map((i) => String(i.path[0] ?? "cap"));
+    const value = input.cents ?? -1;
+    if (
+      value >= 500 &&
+      value <= 20000 &&
+      (input.cap ?? -1) < charge({ kind: "automatic", cents: value }, data.taxBps).total
+    )
+      invalid.push("cap");
+    return { result, invalid };
+  }
+  const guidance = {
+    threshold: localize(
+      tr,
+      "Enter 0–10000 USD without grouping.",
+      "0–10000 USD girin. Binlik ayırıcı kullanmayın.",
+    ),
+    cents: localize(tr, "Enter 5–200 USD, for example 5.25.", "5–200 USD girin, örneğin 5,25."),
+    cap: gross
+      ? tr
+        ? `Vergi dahil en az ${usd(gross, tr)}, en fazla 10000 USD girin.`
+        : `Enter at least ${usd(gross, tr)} including tax, up to 10000 USD.`
+      : localize(
+          tr,
+          "Cover one charge including tax, up to 10000 USD.",
+          "Vergi dahil bir yüklemeyi karşılayan, en fazla 10000 USD girin.",
+        ),
+  };
   return (
     <section className="panel stack" data-return-id="billing-auto">
       <div className="row between">
@@ -893,44 +942,49 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
       )}
       {(rule || (data.primary && data.profile)) && (
         <form
-          className="checkout-form"
+          noValidate
+          className="checkout-form recharge-fields"
           onSubmit={(e) => {
             e.preventDefault();
-            const fields = new FormData(e.currentTarget);
-            const result = recharge.safeParse(
-              Object.fromEntries(
-                Array.from(fields, ([k, v]) => [k, typeof v === "string" ? cents(v, tr) : -1]),
-              ),
-            );
-            if (!result.success || result.data.cap < gross) {
-              if (result.success) setError(["cap"]);
-              else setError(result.error.issues.map((i) => String(i.path[0] ?? "cap")));
+            if (busy || restricted || data.termPaused || !data.profileEligible) return;
+            const { result, invalid } = parse(e.currentTarget);
+            setError(invalid);
+            if (!result.success || invalid.length) {
+              const first = fields.find(([key]) => invalid.includes(key));
+              if (first)
+                e.currentTarget
+                  .querySelector<HTMLInputElement>(`input[name="${first[0]}"]`)
+                  ?.focus();
               return;
             }
-            setError([]);
             ask(
               { kind: "recharge", rule: result.data, taxBps: data.taxBps },
               localize(tr, "Recharge authorized.", "Yükleme izni kaydedildi."),
             );
           }}
         >
-          {(
-            [
-              ["threshold", localize(tr, "Threshold", "Eşik")],
-              ["cents", localize(tr, "Amount", "Yükleme")],
-              ["cap", localize(tr, "Monthly cap", "Aylık yükleme tavanı")],
-            ] as const
-          ).map(([k, title]) => (
-            <label key={k}>
-              {title} (USD)
+          <small id="auto-format">
+            {localize(
+              tr,
+              "Enter 10000 without a thousands separator. Use up to two decimal places.",
+              "10000 değerini binlik ayırıcı olmadan yazın. Virgülden sonra en fazla iki basamak girin.",
+            )}
+          </small>
+          {fields.map(([k, title]) => (
+            <div key={k}>
+              <label htmlFor={`auto-${k}`}>{title} (USD)</label>
               <input
+                id={`auto-${k}`}
                 required
                 name={k}
                 aria-invalid={error.includes(k)}
-                aria-describedby={error.includes(k) ? "auto-error" : undefined}
+                aria-describedby={`auto-${k}-help auto-format`}
                 onChange={(e) => {
                   if (k === "cents") setAmount(cents(e.target.value, tr));
-                  setError([]);
+                  if (error.length && e.currentTarget.form) {
+                    const { invalid } = parse(e.currentTarget.form);
+                    setError(error.filter((key) => invalid.includes(key)));
+                  }
                 }}
                 inputMode="decimal"
                 maxLength={8}
@@ -938,7 +992,14 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
                   rule ? (rule[k] / 100).toLocaleString(locale, { useGrouping: false }) : ""
                 }
               />
-            </label>
+              {error.includes(k) ? (
+                <p className="amount-issue" id={`auto-${k}-help`} role="alert">
+                  {guidance[k]}
+                </p>
+              ) : (
+                <small id={`auto-${k}-help`}>{guidance[k]}</small>
+              )}
+            </div>
           ))}
           <button
             type="submit"
@@ -949,15 +1010,6 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
               : localize(tr, "Authorize auto-recharge", "Otomatik yüklemeye izin ver")}
           </button>
         </form>
-      )}
-      {error.length > 0 && (
-        <p role="alert" id="auto-error">
-          {localize(
-            tr,
-            "Use a decimal point. Enter a threshold of 0–10,000 USD, an amount of 5–200 USD and a cap covering the total with tax up to 10,000 USD.",
-            "Ondalık ayırıcı virgüldür. 0–10.000 USD eşik, 5–200 USD yükleme ve vergi dahil tutarı karşılayan en fazla 10.000 USD limit girin.",
-          )}
-        </p>
       )}
       {rule && (
         <button

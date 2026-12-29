@@ -55,6 +55,7 @@
       }
     }
     & .activity-line {
+      overflow-wrap: anywhere;
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 1rem;
@@ -80,5 +81,25 @@
         }
       }
     }
+  }
+}
+
+.customer .activity {
+  & .activity-scale {
+    font-size: 0.86rem;
+    gap: 0.4rem;
+    margin-bottom: 0.5rem;
+  }
+  & .report-links {
+    padding-block: 0.7rem;
+    border-block: 1px solid var(--border);
+  }
+  & :is(#request-history, #report-title, #daily-breakdown, #model-breakdown) {
+    scroll-margin-top: 5.5rem;
+  }
+  & [aria-current="true"] {
+    background: var(--selected);
+    padding: 0.8rem;
+    border-radius: 0.6rem;
   }
 }

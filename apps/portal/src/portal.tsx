@@ -1,6 +1,7 @@
 import { type AccountView, accountView, currency, readLimits } from "@portal/contracts/access";
 import type { SupportAction } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
+import { mayLeave, savedPage, useTraversal, visit } from "@portal/ui/navigation";
 import { notice, useWorkspace } from "@portal/ui/private";
 import {
   type ComponentProps,
@@ -36,9 +37,18 @@ const titles = {
 export type Area = keyof typeof titles;
 const groups = [
   ["usage", "models", "devices", "setup"],
-  ["plans", "billing", "account", "privacy"],
-  ["support"],
+  ["plans", "billing"],
+  ["account", "privacy", "support"],
 ] as const;
+const captions = [
+  ["Workspace", "Çalışma alanı"],
+  ["Plan and payments", "Plan ve ödemeler"],
+  ["Account and help", "Hesap ve yardım"],
+];
+const sections = groups.flat();
+function currentSection() {
+  return location.hash ? undefined : savedPage(sections);
+}
 function selectedArea(
   user: AccountView | null | undefined,
   page: Area | undefined,
@@ -46,9 +56,11 @@ function selectedArea(
 ): Area {
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
   if (currentPage) return currentPage;
+  if (link === "#spending") return "usage";
   if (user?.checkoutEnabled) {
     if (link === "#subscription") return "plans";
-    if (link === "#billing" || /^#(?:receipt|refund)=/.test(link)) return "billing";
+    if (link === "#billing" || link === "#billing-auto" || /^#(?:receipt|refund)=/.test(link))
+      return "billing";
   }
   if (location.pathname === "/device") return "devices";
   return user?.success ? "usage" : "setup";
@@ -99,7 +111,8 @@ type CustomerProps = Readonly<{
 }>;
 export function Customer({ state, sample, supportRecovery }: CustomerProps) {
   const { user, lang, busy, checking, error, done, setLang, setError, setDone, refresh } = state;
-  const [page, setPage] = useState<Area>();
+  const [page, setPage] = useState<Area | undefined>(currentSection);
+  const [included, setIncluded] = useState(false);
   const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
   const heading = useRef<HTMLHeadingElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -137,10 +150,11 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
   const retainRequest = needsRecovery(state, support, prior.current);
   useLayoutEffect(() => {
     if (retainRequest) return;
-    if (prior.current !== scope) {
+    if (prior.current && prior.current !== scope) {
       receipt.current = null;
+      setIncluded(false);
       setPage(undefined);
-      if (prior.current && link) {
+      if (link || history.state) {
         setLink("");
         history.replaceState(null, "", location.pathname + location.search);
       }
@@ -198,16 +212,51 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
     };
   }, [user, busy, checking, state.elapsed, refresh]);
 
-  useLayoutEffect(() => {
-    function update() {
-      receipt.current = null;
-      setLink(location.hash);
-      setPage(undefined);
-    }
-    window.addEventListener("hashchange", update);
-    return () => window.removeEventListener("hashchange", update);
-  }, []);
   const area = selectedArea(user, page, link);
+  useTraversal(() => {
+    const next = currentSection();
+    const hash = location.hash;
+    if (user && (busy || (area !== selectedArea(user, next, hash) && !mayLeave(tr)))) {
+      visit(area, true, link === "#spending" || link === "#billing-auto" ? link : "");
+      return;
+    }
+    drawer.current?.close();
+    receipt.current = null;
+    setDone("");
+    setError("");
+    setLink(hash);
+    setIncluded(false);
+    setPage(next);
+    if (!hash && area === selectedArea(user, next, hash)) heading.current?.focus();
+  });
+  useLayoutEffect(() => {
+    if (!scope || checking || page !== "models" || (user?.catalogEnabled && !sample)) return;
+    setPage(undefined);
+    history.replaceState(null, "", location.pathname + location.search);
+  }, [scope, checking, page, user?.catalogEnabled, sample]);
+  useLayoutEffect(() => {
+    if (!scope || checking) return;
+    const id =
+      link === "#spending" && area === "usage"
+        ? "spending"
+        : link === "#billing-auto" && area === "billing"
+          ? "billing-auto"
+          : undefined;
+    if (!id) return;
+    const find = () => {
+      const el = document.getElementById(id);
+      if (!el) return false;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "start" });
+      return true;
+    };
+    if (find()) return;
+    const observer = new MutationObserver(() => {
+      if (find()) observer.disconnect();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [area, link, scope, checking]);
   const focusTitle = useCallback((title: HTMLHeadingElement | null) => {
     heading.current = title;
     if (title) {
@@ -215,20 +264,23 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
       window.scrollTo(0, 0);
     }
   }, []);
-  function navigate(id: Area) {
-    if (busy) return;
+  function navigate(id: Area, shortcut = "") {
+    if (busy || (id !== area && !mayLeave(tr))) return;
     setRecoveredFor(undefined);
     drawer.current?.close();
-    if (link) {
-      receipt.current = null;
-      history.replaceState(null, "", location.pathname + location.search);
-      setLink("");
+    receipt.current = null;
+    if (id !== area || link !== shortcut) {
+      visit(id, false, shortcut);
     }
+    setLink(shortcut);
+    if (id !== "models") setIncluded(false);
     setPage(id);
-
     setDone("");
     setError("");
-    if (id === area) heading.current?.focus();
+    if (id === area && !shortcut) {
+      heading.current?.focus();
+      window.scrollTo(0, 0);
+    }
   }
   function preferences(language: "tr" | "en", code?: string) {
     if (!user) return;
@@ -323,8 +375,9 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
         </button>
       </div>
       <nav className="navigation" aria-label="Portal">
-        {groups.map((items) => (
+        {groups.map((items, i) => (
           <div key={items[0]}>
+            <span className="nav-group">{captions[i]?.[tr ? 1 : 0]}</span>
             {items
               .filter((id) => id !== "models" || (!sample && user.catalogEnabled))
               .map((id) => (
@@ -332,6 +385,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                   type="button"
                   key={id}
                   disabled={busy}
+                  data-area={id}
                   aria-current={id === area ? "page" : undefined}
                   onClick={() => navigate(id)}
                 >
@@ -350,6 +404,11 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
       <span id="language-description" hidden>
         {localize(tr, "Dili Türkçe yap", "Switch language to English")}
       </span>
+      {showHeader && (
+        <button type="button" className="skip-work" onClick={() => heading.current?.focus()}>
+          {localize(tr, "Skip to content", "İçeriğe geç")}
+        </button>
+      )}
       <header className={showHeader ? "compact-head" : undefined}>
         <div className="mast">
           {showHeader && (
@@ -359,7 +418,10 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
               aria-label={menu}
               ref={menuButton}
               aria-haspopup="dialog"
-              onClick={() => drawer.current?.showModal()}
+              onClick={(e) => {
+                e.currentTarget.focus({ preventScroll: true });
+                drawer.current?.showModal();
+              }}
             >
               <Icon name="menu" size={21} />
             </button>
@@ -425,7 +487,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                       </div>
                     )}
                   </div>
-                  <Warning {...controls} />
+                  <Warning navigate={navigate} {...controls} />
                   {user.email === recoveredFor && (
                     <section className="sample-notice">
                       <p role="status">
@@ -469,7 +531,12 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                     </div>
                   )}
                   {area === "devices" && (
-                    <Devices offline={Boolean(sample)} key={user.scope} {...controls} />
+                    <Devices
+                      error={state.error}
+                      offline={Boolean(sample)}
+                      key={user.scope}
+                      {...controls}
+                    />
                   )}
                   {area === "account" && <Account state={state} preferences={preferences} />}
                   {(area === "plans" || area === "billing") && user.checkoutEnabled && (
@@ -487,6 +554,11 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                   )}
                   {area === "setup" && (
                     <Guide
+                      browseIncluded={() => {
+                        setIncluded(true);
+                        navigate("models");
+                      }}
+                      catalogEnabled={!!user.catalogEnabled}
                       plan={user.plan}
                       active={user.usage?.active ?? true}
                       tr={tr}
@@ -496,6 +568,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                   )}
                   {area === "models" && (
                     <Models
+                      includedOnly={included}
                       key={user.scope}
                       tr={tr}
                       data={user.inventory}
@@ -510,7 +583,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                     <Usage
                       {...controls}
                       usageStale={usageStale}
-                      navigate={navigate}
+                      navigate={(id) => navigate(id, id === "billing" ? "#billing-auto" : "")}
                       summary={
                         sample?.summary ??
                         (user.usage && (
@@ -528,7 +601,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                         (user.usage && (
                           <>
                             <ActivityPanel
-                              key={`${user.scope}/${user.usage.sequence}`}
+                              key={user.scope}
                               user={user}
                               data={user.usage}
                               busy={busy}

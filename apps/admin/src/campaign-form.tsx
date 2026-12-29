@@ -160,6 +160,7 @@ function Audience({
             onChange={(e) => setSince(e.target.value)}
             {...errorFor(invalid, "since")}
           />
+          {since && <small className="utc-value">{since.replace("T", " ")} UTC</small>}
         </label>
       )}
       {kind === "plans" && (
@@ -272,6 +273,7 @@ export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr:
   const b = v.benefit;
   const money = (n: number) => usd(n, tr);
   const rows = estimates(v);
+  const lowest = rows.toSorted((a, b) => a.contribution - b.contribution)[0];
   return (
     <>
       <p>
@@ -300,6 +302,14 @@ export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr:
           ? t("Combining allowed", "Birleştirilebilir")
           : t("Single code only", "Yalnız tek kod")}
       </p>
+      {lowest && (
+        <p className={lowest.contribution < 0 ? "error" : "campaign-impact"}>
+          <strong>
+            {t("Lowest first-month contribution", "En düşük ilk ay katkısı")} · {lowest.plan} ·{" "}
+            {money(lowest.contribution)}
+          </strong>
+        </p>
+      )}
       {rows.map((e) => (
         <div key={e.plan}>
           <p>
@@ -446,6 +456,10 @@ export function Draft({
     if (invalid) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [preview, invalid]);
   const [now] = useState(() => Math.floor(Date.now() / 60000) * 60000);
+  const [starts, setStarts] = useState(() => dateInput(old?.starts ?? now));
+  const [ends, setEnds] = useState(() => dateInput(old?.ends ?? now + 30 * 86400000));
+  const [distribution, setDistribution] = useState(old?.distribution ?? "portal");
+  const [dirty, setDirty] = useState(false);
   const t = (en: string, local: string) => localize(tr, en, local);
   function stage(data: FormData) {
     setPause(false);
@@ -456,9 +470,11 @@ export function Draft({
   return (
     <form
       id="campaign-draft"
+      data-unsaved={dirty || !!preview}
       noValidate
       ref={form}
       onChange={(e) => {
+        setDirty(true);
         if (e.target instanceof HTMLInputElement && e.target.name === "pause") return;
         setPause(false);
         setInvalid("");
@@ -472,6 +488,7 @@ export function Draft({
       <h3>
         {entry ? t("Revise campaign", "Kampanyayı düzenle") : t("New campaign", "Yeni kampanya")}
       </h3>
+      <h4>{t("Audience and delivery", "Kitle ve dağıtım")}</h4>
       <div className="campaign-fields">
         <label>
           {t("Code (4–20 letters A–Z or digits)", "Kod (4–20 karakter, A–Z veya rakam)")}
@@ -496,7 +513,11 @@ export function Draft({
           {t("Distribution", "Dağıtım")}
           <select
             name="distribution"
-            defaultValue={old?.distribution}
+            value={distribution}
+            onChange={(e) => {
+              const choice = Object.keys(channels).find((k) => k === e.target.value);
+              if (choice) setDistribution(choice as keyof typeof channels);
+            }}
             {...errorFor(invalid, "distribution")}
           >
             {Object.entries(channels).map(([value, label]) => (
@@ -507,6 +528,12 @@ export function Draft({
           </select>
         </label>
         <Audience tr={tr} a={old?.audience} invalid={invalid} />
+      </div>
+      <small>
+        {t("Delivery", "Dağıtım yöntemi")} · {channels[distribution][tr ? 1 : 0]}
+      </small>
+      <h4>{t("Customer benefit", "Müşteri avantajı")}</h4>
+      <div className="campaign-fields">
         <label>
           {t("Benefit", "Avantaj")}
           <select
@@ -545,6 +572,10 @@ export function Draft({
             </label>
           </>
         )}
+      </div>
+      {!grant && <Discounts benefit={old?.benefit} tr={tr} invalid={invalid} />}
+      <h4>{t("Dates and limits", "Tarihler ve sınırlar")}</h4>
+      <div className="campaign-fields">
         <label>
           {t("Starts (UTC)", "Başlangıç (UTC)")}
           <input
@@ -552,8 +583,10 @@ export function Draft({
             {...errorFor(invalid, "starts")}
             {...utcField}
             required
-            defaultValue={dateInput(old?.starts ?? now)}
+            defaultValue={starts}
+            onChange={(e) => setStarts(e.target.value)}
           />
+          {starts && <small className="utc-value">{starts.replace("T", " ")} UTC</small>}
         </label>
         <label>
           {t("Ends (UTC)", "Bitiş (UTC)")}
@@ -562,8 +595,10 @@ export function Draft({
             {...errorFor(invalid, "ends")}
             {...utcField}
             required
-            defaultValue={dateInput(old?.ends ?? now + 30 * 86400000)}
+            defaultValue={ends}
+            onChange={(e) => setEnds(e.target.value)}
           />
+          {ends && <small className="utc-value">{ends.replace("T", " ")} UTC</small>}
         </label>
         <label>
           {t("Total redemptions", "Toplam kullanım sayısı")}
@@ -602,7 +637,7 @@ export function Draft({
           {unlimited && <input name="per" value="unlimited" type="hidden" />}
         </label>
       </div>
-      {!grant && <Discounts benefit={old?.benefit} tr={tr} invalid={invalid} />}
+
       <label className="permission">
         <input
           type="checkbox"
@@ -625,6 +660,15 @@ export function Draft({
               "Enter at least one discount above zero and below the regular price. Use up to two decimals.",
               "Normal fiyattan düşük, sıfırdan büyük en az bir indirim girin. En fazla iki ondalık basamak kullanın.",
             )}
+        </p>
+      )}
+      <h4>{t("Review impact", "Etkileri inceleyin")}</h4>
+      {entry?.state === "live" && (
+        <p className="warn">
+          {t(
+            "Saving pauses this offer immediately until it is published again.",
+            "Kaydettiğinizde kampanya yeniden yayınlanana kadar durur.",
+          )}
         </p>
       )}
       <button

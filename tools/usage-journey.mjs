@@ -160,9 +160,16 @@ async function funding(page, t) {
 export async function usageJourney({ page, button, t, fits }) {
   const empty = await emptyReport(page, button, t);
   await fits();
+  let loseDetail = false;
+  const attempts = [];
   const render = (route) => {
     const query = route.request().postDataJSON();
     if (query.action !== "activity") return route.fallback();
+    attempts.push(query);
+    if (query.detail && loseDetail) {
+      loseDetail = false;
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    }
     return route.fulfill({ json: example(empty, query) });
   };
   await page.route(`**${path}`, render);
@@ -172,6 +179,13 @@ export async function usageJourney({ page, button, t, fits }) {
     const row = page.locator(".activity-line").first();
     await row.waitFor();
     await funding(page, t);
+    assert.equal(new Set(await page.locator(".activity-line").allTextContents()).size, 8);
+    await button(t("Models in this period", "Dönemdeki modeller")).press("Enter");
+    await page.locator("#model-breakdown:focus").waitFor();
+    await button(t("Spending settings", "Harcama ayarları")).tap();
+    await page.locator("#spending:focus").waitFor();
+    await button(t("History", "Geçmiş")).press("Enter");
+    await page.locator("#request-history:focus").waitFor();
     assert.equal(await page.locator(".activity-bars > div").count(), 30);
     const tokens = t(/Input tokens · 17,123/, /Girdi belirteçleri · 17\.123/);
     assert.equal(await page.getByText(tokens).count(), 0);
@@ -180,6 +194,10 @@ export async function usageJourney({ page, button, t, fits }) {
     await page.keyboard.press("Enter");
     const sheet = page.getByRole("dialog", { name: t("Request details", "İstek ayrıntıları") });
     await sheet.getByText(tokens).waitFor();
+    await sheet
+      .locator('[aria-current="true"]')
+      .getByText(t(/Attempt 2/, /Deneme 2/))
+      .waitFor();
     await sheet.getByText(/prior-request/).waitFor();
     await sheet
       .getByText(t(/Debit reduced by correction/, /Kesintiden düşülen düzeltme/))
@@ -190,21 +208,91 @@ export async function usageJourney({ page, button, t, fits }) {
     await page.waitForFunction(() => document.activeElement?.classList.contains("activity-line"));
     const next = button(t("Next page", "Sonraki sayfa"));
     await next.click();
-    await page.getByText("9–9 / 9", { exact: true }).waitFor();
+    await page.getByText(t("Attempts · 9–9 / 9", "Denemeler · 9–9 / 9"), { exact: true }).waitFor();
+    await page.locator("#request-history:focus").waitFor();
+    await page.keyboard.press("Tab");
+    assert(await row.evaluate((el) => el === document.activeElement));
     assert(await next.isDisabled());
     await row.getByText(t(/Failed/, /Başarısız/)).waitFor();
+    loseDetail = true;
     await row.press("Enter");
+    const retry = button(t("Retry details", "Ayrıntıları yeniden yükle"));
+    await retry.waitFor();
+    assert.equal(await row.count(), 0);
+    const first = attempts.at(-1);
+    await retry.press("Enter");
     await sheet.getByText("older-6", { exact: false }).waitFor();
     await sheet
       .getByText(t("Token counts unavailable", "Belirteç sayıları mevcut değil"))
       .waitFor();
     await page.keyboard.press("Escape");
+    assert.deepEqual(attempts.at(-1), first);
     await button(t("Previous page", "Önceki sayfa")).click();
-    await page.getByText("1–8 / 9", { exact: true }).waitFor();
+    await page.getByText(t("Attempts · 1–8 / 9", "Denemeler · 1–8 / 9"), { exact: true }).waitFor();
+    await page.locator("#request-history:focus").waitFor();
   } finally {
     await page.unroute(`**${path}`, render);
   }
   await billingRefresh(page, button, t);
+  await inspectDevices(page, button, t, fits);
+}
+
+async function inspectDevices(page, button, t, fits) {
+  const account = await page.evaluate(
+    async (path) =>
+      (
+        await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "view" }),
+        })
+      ).json(),
+    path,
+  );
+  const examples = Array.from({ length: 20 }, () => ({
+    device: crypto.randomUUID(),
+    label: "Same workstation",
+    activity: Date.now(),
+  }));
+  let count = 0;
+  const sample = (route) =>
+    route.request().postDataJSON().action === "view"
+      ? route.fulfill({
+          json: {
+            ...account,
+            devices: examples.slice(0, count),
+            next: count > 20 ? crypto.randomUUID() : null,
+          },
+        })
+      : route.fallback();
+  const connections = page.locator(".connections");
+  const rows = connections.locator("li");
+  await page.route(`**${path}`, sample);
+  try {
+    for (count of [1, 3, 4, 6, 21, 0]) {
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.url().endsWith(path) && r.request().postDataJSON().action === "view",
+        ),
+        button(t("Refresh", "Yenile")).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      await page.locator('[aria-busy="false"] .connections').waitFor();
+      assert.equal(await rows.count(), Math.min(3, count));
+      for (const [index, device] of examples.slice(0, Math.min(count, 3)).entries()) {
+        assert(
+          (await rows.nth(index).innerText()).includes(device.device.slice(0, 13).toUpperCase()),
+        );
+      }
+      assert.equal(
+        await button(t("View all devices", "Tüm cihazları görüntüle")).count(),
+        count > 3 ? 1 : 0,
+      );
+      await fits();
+    }
+  } finally {
+    await page.unroute(`**${path}`, sample);
+  }
 }
 
 // The same owner and ledger can have different billing settings between

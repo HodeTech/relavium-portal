@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { visitStaff } from "./staff-navigation.mjs";
 
 const focused = (locator) => locator.evaluate((el) => document.activeElement === el);
 const path = "**/private/v1/staff";
@@ -54,10 +55,12 @@ async function temporarilyRemoveAccess(page, button, area, check) {
   view.revision++;
   await page.route(path, (route) => route.fulfill({ json: view }), { times: 1 });
   await button("Refresh").click();
-  await area.getByText(/current permissions do not allow/).waitFor();
-  assert(await check.isDisabled());
+  await page.locator('nav [data-destination="campaigns"]').first().waitFor({ state: "detached" });
+  assert.equal(await check.count(), 0);
   assert.equal(await area.getByText(/Publish ·/).count(), 0);
   await button("Refresh").click();
+  await page.locator('nav [data-destination="campaigns"]').first().waitFor({ state: "attached" });
+  await visitStaff(page, "campaigns");
   await area.getByText(/Publish ·/).waitFor();
   assert(await check.isEnabled());
 }
@@ -71,6 +74,7 @@ async function verifyLiveEdit({ page, button, fits }, area, act, inspect, signin
   resource.permissions = ["campaign.edit"];
   for (const action of ["Revise offer", "Close campaign"]) {
     await act(action).click();
+    if (action === "Close campaign") page.once("dialog", (d) => d.accept());
     await page.route(path, (route) => route.fulfill({ json: view }), { times: 1 });
     await button("Refresh").click();
     await area.getByText(/Published · Revision 3/).waitFor({ state: "detached" });
@@ -127,10 +131,23 @@ async function findOffer(area, act, verifyPaging = false) {
   if (verifyPaging) {
     assert.equal(await rows.count(), 20);
     const firstPage = await rows.locator("strong").allTextContents();
+    const choices = rows.getByRole("checkbox");
+    for (let i = 0; i < 19; i++) await choices.nth(i).check();
     await more.click();
     await rows.first().waitFor();
     const nextPage = await rows.locator("strong").allTextContents();
     assert(nextPage.length > 0 && nextPage.every((code) => !firstPage.includes(code)));
+    await choices.first().check();
+    await area.getByText("Selected campaigns · 20 / 20").waitFor();
+    await act("Previous campaigns").click();
+    await rows.first().waitFor();
+    assert.deepEqual(await rows.locator("strong").allTextContents(), firstPage);
+    assert(await choices.nth(19).isDisabled());
+    await choices.first().uncheck();
+    assert(await choices.nth(19).isEnabled());
+    await act("Clear selection").click();
+    await more.click();
+    await rows.first().waitFor();
     if (firstPage.includes("SPRING50")) {
       await act("List campaigns").click();
       await offer.waitFor();
@@ -165,6 +182,12 @@ async function verifyReport({ page, button, fits, delivery }, area, act) {
   await area.getByText("Tekil hesap sayısı").waitFor();
   await fits();
   await button("English").tap();
+  await area.getByRole("button", { name: /Return to list/ }).click();
+  await area.getByText("Selected campaigns · 1 / 20").waitFor();
+  assert(await area.getByLabel("Report · SPRING50").isChecked());
+  assert(await focused(act("Run report · 1")));
+  await select();
+  await area.getByText("Contribution and expenses").waitFor();
   const gate = Promise.withResolvers();
   delivery.listGate = gate;
   try {
@@ -226,7 +249,8 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
     assert.equal(await area.count(), 0);
     verify(subject);
     await button("Sign in with passkey").tap();
-    await heading("Staff access");
+    await page.locator("main h1[data-area]").waitFor();
+    if (subject === "owner") await visitStaff(page, "campaigns");
   };
   const expire = async (subject) => {
     // The next real view gets a 401. Keep the page and its submitted decision alive.
@@ -235,6 +259,19 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await signin(subject);
   };
+  await page.getByLabel("İşlem gerekçesi").selectOption("case-review");
+  await page.route(
+    path,
+    (route) => {
+      const { actor, resource, decisionId } = route.request().postDataJSON();
+      return route.fulfill({
+        json: { actor, resource, decisionId, result: { kind: "list", items: [], next: null } },
+      });
+    },
+    { times: 1 },
+  );
+  await act("Kampanyaları listele").click();
+  await area.getByText("Kampanya bulunamadı.").waitFor();
   await verifyGrantDraft({ button, fits }, area, act);
   await act("Kampanya oluştur").press("Enter");
   const code = area.getByLabel(/Kod \(4/);
@@ -255,6 +292,12 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
   await audience.selectOption("plans");
   assert(await area.getByRole("checkbox", { name: "Plus", exact: true }).isChecked());
   await audience.selectOption("new");
+  const starts = area.locator("input[name=starts]");
+  await starts.fill("2025-12-31T23:59");
+  await area.getByText("2025-12-31 23:59 UTC", { exact: true }).waitFor();
+  await starts.fill("2026-01-01T00:00");
+  await area.getByText("2026-01-01 00:00 UTC", { exact: true }).waitFor();
+  await fits();
   const times = {
     since: "2025-01-23T11:00:59.123",
     starts: "2026-01-01T02:03:04.456",
@@ -262,8 +305,11 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
   };
   for (const [key, value] of Object.entries(times))
     await area.locator(`input[name="${key}"]`).fill(value);
+  for (const value of Object.values(times))
+    await area.getByText(`${value.replace("T", " ")} UTC`, { exact: true }).waitFor();
   await act("Taslağı önizle").press("Enter");
   await area.getByText(/Zarar bekleniyor/).waitFor();
+  await area.getByText(/En düşük ilk ay katkısı · Pro/).waitFor();
   assert(await focused(area.getByRole("heading", { name: "Taslak önizlemesi" })));
   await fits();
   delivery.dropOffer = "draft";
@@ -328,6 +374,7 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
     await button("Check status").waitFor();
     delivery.readFailure = false;
     await button("Check status").click();
+    await visitStaff(page, "campaigns");
     await check.waitFor();
     await check.click();
     await area.getByText(/No confirmation received/).waitFor();
@@ -337,6 +384,7 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
     await button("Sign out").waitFor();
     delivery.readFailure = false;
     await button("Check status").click();
+    await visitStaff(page, "campaigns");
     await check.waitFor();
     await expire("owner");
     await check.click();

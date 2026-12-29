@@ -33,16 +33,34 @@ export function country(code: string, tr: boolean) {
 export function planTerms(plan: keyof typeof windowShares, tr: boolean) {
   const [week, five] = windowShares[plan];
   const [normal, peak] = concurrency[plan];
-  return [
-    tr ? "Aylık kullanım hakkı" : "Monthly allowance",
-    week && (tr ? `Haftalık sınır (aylık pay) %${week}` : `Weekly limit: ${week}% of monthly`),
-    five && (tr ? `5 saatlik sınır (haftalık pay) %${five}` : `5-hour limit: ${five}% of weekly`),
-    tr
-      ? `Paralel istek ${normal} / ${peak} (yoğun kullanım)`
-      : `Concurrent calls: ${normal} / ${peak} (burst)`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return (
+    <>
+      <span>{tr ? "Aylık kullanım hakkı" : "Monthly allowance"}</span>
+      <span>
+        {week
+          ? tr
+            ? `Haftalık · aylık hakka oranı %${week}`
+            : `Weekly · ${week}% of monthly`
+          : tr
+            ? "Ayrı haftalık sınır yok"
+            : "No separate weekly cap"}
+      </span>
+      <span>
+        {five
+          ? tr
+            ? `5 saat · haftalık hakka oranı %${five}`
+            : `5 hours · ${five}% of weekly`
+          : tr
+            ? "Ayrı 5 saatlik sınır yok"
+            : "No separate 5-hour cap"}
+      </span>
+      <span>
+        {tr
+          ? `Eşzamanlı istek · ${normal} normal, ${peak} yoğun`
+          : `Concurrent calls · ${normal} normal, ${peak} burst`}
+      </span>
+    </>
+  );
 }
 function rateExplanation(tr: boolean, refund: boolean) {
   if (refund)
@@ -71,20 +89,28 @@ function RateInfo({ tr, refund }: Readonly<{ tr: boolean; refund: boolean }>) {
         setOpen(false);
       }
     }
+    const body = box.closest(".payment-body");
     const position = () => {
-      const bounds = box.closest("dialog")?.getBoundingClientRect();
-      const x = box.getBoundingClientRect().left;
+      const bounds = body?.getBoundingClientRect();
+      const { left: x, top, bottom } = box.getBoundingClientRect();
       const left = (bounds?.left ?? 0) + 12;
       const right = (bounds?.right ?? innerWidth) - 12;
       tip.style.maxWidth = `${Math.max(0, right - left)}px`;
       tip.style.left = `${Math.max(left, Math.min(x, right - tip.offsetWidth)) - x}px`;
+      const above = top - (bounds?.top ?? 0);
+      const below = (bounds?.bottom ?? innerHeight) - bottom;
+      const flip = below < tip.offsetHeight && above > below;
+      tip.style.top = flip ? "auto" : "100%";
+      tip.style.bottom = flip ? "100%" : "auto";
     };
     position();
     window.addEventListener("resize", position);
+    body?.addEventListener("scroll", position);
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", dismissTooltip);
     return () => {
       window.removeEventListener("resize", position);
+      body?.removeEventListener("scroll", position);
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", dismissTooltip);
     };

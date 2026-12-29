@@ -79,7 +79,7 @@ const plans = Object.keys(prices) as Plan[];
 function when(at: number, tr: boolean) {
   return `${new Intl.DateTimeFormat(tr ? "tr-TR" : "en-US", {
     dateStyle: "medium",
-    timeStyle: "short",
+    timeStyle: "medium",
     timeZone: "UTC",
   }).format(at)} UTC`;
 }
@@ -143,6 +143,7 @@ function SubscriptionReview({ view, tr, stage }: Readonly<{ view: Account }> & R
         <>
           <form
             className="stack"
+            data-unsaved={plan !== item.plan || months !== item.months}
             onSubmit={(e) => {
               e.preventDefault();
               if (unchanged) return;
@@ -251,144 +252,186 @@ function cents(d: FormData, key: string) {
     ? Math.round(Number(text.replace(",", ".")) * 100)
     : 0;
 }
+function validateTerms(d: FormData, asOf: number, tr: boolean) {
+  const amount = (key: string) => cents(d, key);
+  const monthly = amount("monthly");
+  const annual = amount("annual");
+  const week = d.get("week") ? Number(d.get("week")) : null;
+  const short = d.get("short") ? Number(d.get("short")) : null;
+  const normal = Number(d.get("normal"));
+  const peak = Number(d.get("peak"));
+  const effective = Date.parse(`${input(d, "effective")}Z`);
+  const terms = planTerms.safeParse({ monthly, annual, week, short, normal, peak });
+  const errors: Record<string, string> = {};
+  const within = (n: number, max: number) => Number.isInteger(n) && n >= 1 && n <= max;
+  if (!within(monthly, 1_000_000))
+    errors.monthly = localize(
+      tr,
+      "Enter USD 0.01 to 10,000.00 with at most two decimals.",
+      "En çok iki ondalık basamakla 0,01 ile 10.000,00 USD arasında tutar girin.",
+    );
+  if (!within(annual, 12_000_000) || (monthly > 0 && (annual < monthly || annual > 12 * monthly))) {
+    errors.annual = errors.monthly
+      ? localize(
+          tr,
+          "Enter a positive annual price with at most two decimals.",
+          "En çok iki ondalık basamakla pozitif yıllık fiyat girin.",
+        )
+      : localize(
+          tr,
+          `Annual price must be between ${price(monthly, tr)} and ${price(12 * monthly, tr)}.`,
+          `Yıllık fiyat ${price(monthly, tr)} ile ${price(12 * monthly, tr)} arasında olmalı.`,
+        );
+  }
+  const percent = localize(
+    tr,
+    "Use a whole percentage from 1 to 100.",
+    "1 ile 100 arasında tam sayı girin.",
+  );
+  if (week !== null && !within(week, 100)) errors.week = percent;
+  if (short !== null && week === null)
+    errors.week = localize(
+      tr,
+      "Specify a weekly limit before setting a five-hour limit.",
+      "Beş saatlik sınır için haftalık sınır belirleyin.",
+    );
+  if (short !== null && !within(short, 100)) errors.short = percent;
+  const capacity = localize(
+    tr,
+    "Use a whole number from 1 to 1,000.",
+    "1 ile 1.000 arasında tam sayı girin.",
+  );
+  if (!within(normal, 1000)) errors.normal = capacity;
+  if (!within(peak, 1000)) errors.peak = capacity;
+  else if (peak < normal)
+    errors.peak = localize(
+      tr,
+      `Use at least ${normal} to match normal capacity.`,
+      `Normal kapasite için en az ${normal} girin.`,
+    );
+  if (!Number.isFinite(effective) || effective <= asOf)
+    errors.effective = localize(
+      tr,
+      `Choose a start after ${when(asOf, tr)}.`,
+      `${when(asOf, tr)} sonrasını seçin.`,
+    );
+  return { errors, terms: terms.data, effective };
+}
+
 function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
-  const [invalid, setInvalid] = useState<string[]>([]);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [dirty, setDirty] = useState(false);
+  const [start, setStart] = useState("");
   const decimal = new Intl.NumberFormat(tr ? "tr" : "en", {
     useGrouping: false,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  const field = (key: string) => ({
-    "aria-invalid": invalid.includes(key),
-    "aria-describedby": invalid.includes(key) ? "term-errors" : undefined,
-  });
   const t = view.draft?.terms ?? termsAt(view, view.asOf).terms;
+  const labels = {
+    monthly: localize(tr, "Monthly USD", "Aylık USD"),
+    annual: localize(tr, "Annual USD", "Yıllık USD"),
+    week: localize(tr, "Week (% of month)", "Hafta (ayın %’si)"),
+    short: localize(tr, "5 hours (% of week)", "5 saat (haftanın %’si)"),
+    normal: localize(tr, "Normal concurrency", "Normal eşzamanlılık"),
+    peak: localize(tr, "Peak concurrency", "Yoğun eşzamanlılık"),
+    effective: localize(tr, "Effective from (UTC)", "Geçerlilik başlangıcı (UTC)"),
+  };
+  const keys = Object.keys(labels) as (keyof typeof labels)[];
+  const invalid = keys.filter((key) => errors[key]);
   return (
     <form
       className="stack"
+      data-unsaved={dirty}
+      noValidate
+      onChange={(e) => {
+        setDirty(true);
+        if (invalid.length)
+          setErrors(validateTerms(new FormData(e.currentTarget), view.asOf, tr).errors);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
-        const d = new FormData(e.currentTarget);
-        const terms = planTerms.safeParse({
-          monthly: cents(d, "monthly"),
-          annual: cents(d, "annual"),
-          week: d.get("week") ? Number(d.get("week")) : null,
-          short: d.get("short") ? Number(d.get("short")) : null,
-          normal: Number(d.get("normal")),
-          peak: Number(d.get("peak")),
-        });
-        const effective = Date.parse(`${input(d, "effective")}Z`);
-        if (!terms.success || !Number.isFinite(effective) || effective <= view.asOf) {
-          const fields =
-            terms.error?.issues.flatMap((i) =>
-              i.path.length ? [String(i.path[0])] : Object.keys(t),
-            ) ?? [];
-          if (!Number.isFinite(effective) || effective <= view.asOf) fields.push("effective");
-          setInvalid(fields);
-          return;
-        }
-        setInvalid([]);
-        stage({
-          kind: "draft",
-          plan: view.plan,
-          expected: view.expected,
-          effective,
-          terms: terms.data,
-        });
+        const { terms, effective, errors } = validateTerms(
+          new FormData(e.currentTarget),
+          view.asOf,
+          tr,
+        );
+        setErrors(errors);
+        const first = keys.find((key) => errors[key]);
+        if (first) e.currentTarget.querySelector<HTMLInputElement>(`[name="${first}"]`)?.focus();
+        else if (terms)
+          stage({ kind: "draft", plan: view.plan, expected: view.expected, effective, terms });
       }}
     >
-      <b>{localize(tr, "Draft new terms", "Yeni koşul taslağı")}</b>
-      <div className="term-fields">
-        <label>
-          {localize(tr, "Monthly USD", "Aylık USD")}
-          <input
-            name="monthly"
-            {...field("monthly")}
-            inputMode="decimal"
-            defaultValue={decimal.format(t.monthly / 100)}
-            required
-          />
-        </label>
-        <label>
-          {localize(tr, "Annual USD", "Yıllık USD")}
-          <input
-            name="annual"
-            {...field("annual")}
-            inputMode="decimal"
-            defaultValue={decimal.format(t.annual / 100)}
-            required
-          />
-        </label>
-        <label>
-          {localize(tr, "Week (% of month)", "Hafta (ayın %’si)")}
-          <input
-            name="week"
-            {...field("week")}
-            type="number"
-            min="1"
-            max="100"
-            defaultValue={t.week ?? ""}
-          />
-        </label>
-        <label>
-          {localize(tr, "5 hours (% of week)", "5 saat (haftanın %’si)")}
-          <input
-            name="short"
-            {...field("short")}
-            type="number"
-            min="1"
-            max="100"
-            defaultValue={t.short ?? ""}
-          />
-        </label>
-        <label>
-          {localize(tr, "Normal concurrency", "Normal eşzamanlılık")}
-          <input
-            name="normal"
-            {...field("normal")}
-            type="number"
-            min="1"
-            max="1000"
-            required
-            defaultValue={t.normal}
-          />
-        </label>
-        <label>
-          {localize(tr, "Peak concurrency", "Yoğun eşzamanlılık")}
-          <input
-            name="peak"
-            {...field("peak")}
-            type="number"
-            min="1"
-            max="1000"
-            required
-            defaultValue={t.peak}
-          />
-        </label>
-      </div>
+      <h3>{localize(tr, "Draft new terms", "Yeni koşul taslağı")}</h3>
       <small>
         {localize(
           tr,
-          "Leave a window empty to omit it. A five-hour limit needs a weekly limit.",
-          "Uygulanmayan dönemleri boş bırakın. Beş saatlik sınır için haftalık sınır gerekir.",
+          "USD prices accept two decimal places. Enter whole limits from 1 to 100% and capacities from 1 to 1,000. Leave optional windows blank to omit them.",
+          "USD fiyatlarında en fazla iki ondalık basamak kullanın. Sınırlar %1–100, kapasiteler 1–1.000 arasında tam sayıdır. İsteğe bağlı dönemleri boş bırakabilirsiniz.",
         )}
       </small>
-      <label>
-        {localize(tr, "Effective from (UTC)", "Geçerlilik başlangıcı (UTC)")}
-        <input name="effective" {...field("effective")} type="datetime-local" required />
-      </label>
+      {invalid.length > 0 && (
+        <div role="alert" className="error">
+          {localize(tr, "Check these fields", "Şu alanları kontrol edin")} ·{" "}
+          {invalid.map((key) => (
+            <a
+              key={key}
+              href={`#terms-${key}`}
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById(`terms-${key}`)?.focus();
+              }}
+            >
+              {labels[key]}
+            </a>
+          ))}
+        </div>
+      )}
+      <div className="term-fields">
+        {keys.map((key) => {
+          const money = key === "monthly" || key === "annual";
+          const period = key === "week" || key === "short";
+          return (
+            <div key={key}>
+              <label htmlFor={`terms-${key}`}>{labels[key]}</label>
+              <input
+                id={`terms-${key}`}
+                name={key}
+                required={!period}
+                aria-invalid={!!errors[key]}
+                aria-describedby={errors[key] ? `invalid-${key}` : undefined}
+                {...(key === "effective"
+                  ? {
+                      type: "datetime-local",
+                      step: "0.001",
+                      onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+                        setStart(e.target.value),
+                    }
+                  : money
+                    ? { defaultValue: decimal.format(t[key] / 100), inputMode: "decimal" as const }
+                    : {
+                        type: "number",
+                        defaultValue: t[key] ?? "",
+                        min: 1,
+                        max: period ? 100 : 1000,
+                      })}
+              />
+              {key === "effective" && start && (
+                <small className="utc-value">{start.replace("T", " ")} UTC</small>
+              )}
+              {errors[key] && (
+                <small className="field-error" id={`invalid-${key}`}>
+                  {errors[key]}
+                </small>
+              )}
+            </div>
+          );
+        })}
+      </div>
       <small>
         {localize(tr, "Server time", "Sunucu saati")} · {when(view.asOf, tr)}
       </small>
-      {invalid.length > 0 && (
-        <p id="term-errors" role="alert">
-          {localize(
-            tr,
-            "Annual price must be between one and twelve monthly payments. Check window shares, peak capacity and the future start time.",
-            "Yıllık fiyat bir ila on iki aylık ödeme arasında olmalıdır. Dönem oranlarını, yoğun kapasiteyi ve gelecekteki başlangıç saatini kontrol edin.",
-          )}
-        </p>
-      )}
       <button type="submit">{localize(tr, "Review draft", "Taslağı incele")}</button>
     </form>
   );
@@ -611,73 +654,75 @@ function Panel({
   const held = view?.kind === "access" && view.held;
   return (
     <>
-      <fieldset disabled={busy || !why || !!pending} className="stack">
-        <legend>{resource.label}</legend>
-        {canPlan ? (
-          <>
-            <label>
-              {localize(tr, "Plan to review", "İncelenecek plan")}
-              <select
-                value={plan}
-                onChange={(e) => {
-                  setRetry(undefined);
-                  setError(false);
-                  setPlan(e.target.value as Plan);
-                  setView(undefined);
-                }}
-              >
-                <PlanOptions />
-              </select>
-            </label>
-            <button type="button" onClick={() => inspect({ kind: "terms", plan })}>
-              {localize(tr, "Compare terms", "Koşulları karşılaştır")}
-            </button>
-          </>
-        ) : (
-          <div className="row">
-            {resource.permissions.includes("suspension") && (
-              <button type="button" onClick={() => inspect({ kind: "access" })}>
-                {localize(tr, "Review account access", "Hesap erişimini incele")}
+      {!submitted && (
+        <fieldset disabled={busy || !why || !!pending} className="stack">
+          <legend>{resource.label}</legend>
+          {canPlan ? (
+            <>
+              <label>
+                {localize(tr, "Plan to review", "İncelenecek plan")}
+                <select
+                  value={plan}
+                  onChange={(e) => {
+                    setRetry(undefined);
+                    setError(false);
+                    setPlan(e.target.value as Plan);
+                    setView(undefined);
+                  }}
+                >
+                  <PlanOptions />
+                </select>
+              </label>
+              <button type="button" onClick={() => inspect({ kind: "terms", plan })}>
+                {localize(tr, "Compare terms", "Koşulları karşılaştır")}
               </button>
-            )}
-            {resource.permissions.includes("subscription.edit") && (
-              <button type="button" onClick={() => inspect({ kind: "subscription" })}>
-                {localize(tr, "Review subscription", "Aboneliği incele")}
-              </button>
-            )}
-          </div>
-        )}
-        {view?.kind === "subscription" && (
-          <SubscriptionReview
-            key={`${view.member}-${view.billing}`}
-            view={view}
-            tr={tr}
-            stage={stage}
-          />
-        )}
-        {view?.kind === "access" && (
-          <>
-            <p>
-              {view.active
-                ? localize(tr, "Access active", "Erişim açık")
-                : localize(tr, "Access inactive", "Erişim kapalı")}
-            </p>
-            {(view.active || held) && (
-              <button
-                type="button"
-                onClick={() => stage({ kind: held ? "restore" : "suspend", member: view.member })}
-              >
-                {held
-                  ? localize(tr, "Restore access", "Erişimi aç")
-                  : localize(tr, "Suspend access", "Erişimi askıya al")}
-              </button>
-            )}
-          </>
-        )}
-        {view?.kind === "terms" && <Terms view={view} tr={tr} stage={stage} owner={user.owner} />}
-      </fieldset>
+            </>
+          ) : (
+            <div className="row">
+              {resource.permissions.includes("suspension") && (
+                <button type="button" onClick={() => inspect({ kind: "access" })}>
+                  {localize(tr, "Review account access", "Hesap erişimini incele")}
+                </button>
+              )}
+              {resource.permissions.includes("subscription.edit") && (
+                <button type="button" onClick={() => inspect({ kind: "subscription" })}>
+                  {localize(tr, "Review subscription", "Aboneliği incele")}
+                </button>
+              )}
+            </div>
+          )}
+          {view?.kind === "subscription" && (
+            <SubscriptionReview
+              key={`${view.member}-${view.billing}`}
+              view={view}
+              tr={tr}
+              stage={stage}
+            />
+          )}
+          {view?.kind === "access" && (
+            <>
+              <p>
+                {view.active
+                  ? localize(tr, "Access active", "Erişim açık")
+                  : localize(tr, "Access inactive", "Erişim kapalı")}
+              </p>
+              {(view.active || held) && (
+                <button
+                  type="button"
+                  onClick={() => stage({ kind: held ? "restore" : "suspend", member: view.member })}
+                >
+                  {held
+                    ? localize(tr, "Restore access", "Erişimi aç")
+                    : localize(tr, "Suspend access", "Erişimi askıya al")}
+                </button>
+              )}
+            </>
+          )}
+          {view?.kind === "terms" && <Terms view={view} tr={tr} stage={stage} owner={user.owner} />}
+        </fieldset>
+      )}
       {pending && (
-        <div className="stack">
+        <div className="stack" data-unsaved={!uncertain}>
           <p ref={prompt} tabIndex={-1}>
             {resource.label} · <code>{resource.id}</code> · {consequence(pending.task, tr)}
           </p>
@@ -708,6 +753,7 @@ function Panel({
             )}
             <button
               type="button"
+              className="primary"
               disabled={busy || pending.reason !== why}
               onClick={() => void invoke(pending)}
             >

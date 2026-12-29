@@ -337,6 +337,13 @@ function decimal(value: string, tr: boolean) {
   return tr ? compact.replace(".", ",") : compact;
 }
 function amountIssue(value: string, tr: boolean, format: string) {
+  if (!value.trim()) return localize(tr, "Enter a limit in USD.", "USD cinsinden bir limit girin.");
+  if (/^0\d/.test(value))
+    return localize(
+      tr,
+      "Remove leading zeros. Use 5 instead of 05.",
+      "Baştaki sıfırları kaldırın. 05 yerine 5 yazın.",
+    );
   if (/^0([.,]0+)?$/.test(value))
     return localize(tr, "Enter an amount greater than zero.", "Sıfırdan büyük bir tutar girin.");
   if (value.includes(tr ? "." : ",") || !/^\d+([,.]\d+)?$/.test(value)) return format;
@@ -398,7 +405,7 @@ export function Spending({
       (usageStale && requiresFreshUsage(intent.change)) ||
       intent.preview.sequence !== data.sequence + 1 ||
       data.asOf >= intent.preview.refreshAt);
-  const [error, setError] = useState<"daily" | "fallback">();
+  const [errors, setErrors] = useState({ daily: false, fallback: false });
   const cashInput = useRef<HTMLInputElement>(null),
     backupInput = useRef<HTMLInputElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
@@ -425,10 +432,9 @@ export function Spending({
   async function review(change: Change, trigger: HTMLButtonElement) {
     if (usageStale && requiresFreshUsage(change)) return;
     const parsed = preference.safeParse(change);
-    setError(undefined);
     if (!parsed.success) {
       const daily = change.control === "daily";
-      setError(daily ? "daily" : "fallback");
+      setErrors((prev) => ({ ...prev, [daily ? "daily" : "fallback"]: true }));
       (daily ? cashInput : backupInput).current?.focus();
       return;
     }
@@ -521,12 +527,12 @@ export function Spending({
   }
   function input(isDaily: boolean) {
     const id = isDaily ? "daily" : "fallback",
-      invalid = error === id;
+      invalid = errors[id];
     const value = isDaily ? daily : monthly;
     const format = localize(
       tr,
-      "Use a decimal point without thousands separators.",
-      "Ondalık ayırıcı olarak virgül kullanın. Binlik ayırıcı kullanmayın.",
+      "Use a decimal point, for example 2.75. Do not group digits.",
+      "Ondalık ayırıcı olarak virgül kullanın, örneğin 2,75. Binlik ayırıcı kullanmayın.",
     );
     const issue = amountIssue(value, tr, format);
     return (
@@ -539,20 +545,21 @@ export function Spending({
           id={id}
           ref={isDaily ? cashInput : backupInput}
           aria-invalid={invalid}
-          aria-describedby={invalid ? `${id}-error` : "amount-format"}
+          aria-describedby={invalid ? `${id}-error` : `${id}-format`}
           inputMode="decimal"
           value={value}
           onChange={(e) => {
-            setError(undefined);
+            setErrors((prev) => ({ ...prev, [id]: false }));
             (isDaily ? setDaily : setMonthly)(e.target.value);
           }}
         />
-        {invalid && (
-          <span role="alert" id={`${id}-error`}>
+        {invalid ? (
+          <p className="amount-issue" role="alert" id={`${id}-error`}>
             {issue}
-          </span>
+          </p>
+        ) : (
+          <small id={`${id}-format`}>{format}</small>
         )}
-        {isDaily && <small id="amount-format">{format}</small>}
       </div>
     );
   }

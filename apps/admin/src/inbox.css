@@ -68,3 +68,19 @@
     color: white;
   }
 }
+
+.workspace .inbox .inbox-filters {
+  margin-top: 0.8rem;
+}
+.workspace .inbox .inbox-recipient {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.94rem;
+  margin-block: 0.85rem;
+}
+.workspace .inbox .inbox-thread form:not(.inbox-note) {
+  padding: 1rem;
+  background: #f1f8f6;
+  color: #123e38;
+  border-left: 3px solid #267360;
+}

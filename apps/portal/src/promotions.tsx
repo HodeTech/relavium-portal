@@ -1,6 +1,6 @@
 import { type Benefit, type Offer, promotionCode } from "@portal/contracts/campaigns";
 import { type Billing, checkoutAction } from "@portal/contracts/checkout";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { type Actions, localize, usd } from "./checkout-ui.tsx";
 import { PreviewNotice, Sheet, when } from "./payments.tsx";
 
@@ -96,6 +96,7 @@ export function useCodes(
   }
   return {
     entries,
+    known,
     normalized,
     codes,
     filled: entries.some((entry) => entry.trim()),
@@ -246,7 +247,7 @@ function Receipt({ campaigns, tr }: Readonly<{ campaigns: Campaigns; tr: boolean
   );
 }
 
-function Consent({
+export function Consent({
   data,
   owner,
   plan,
@@ -271,7 +272,7 @@ function Consent({
     ? localize(tr, "Stop promotional emails", "Kampanya e-postalarını kapat")
     : localize(tr, "Allow promotional emails", "Kampanya e-postalarına izin ver");
   return (
-    <div className="row between">
+    <div className="row between email-consent">
       <small>
         {optedIn
           ? localize(tr, "Promotional emails are on.", "Kampanya e-postaları açık.")
@@ -281,6 +282,7 @@ function Consent({
           : "Promotional emails are optional. This test sends no email."}
       </small>
       <button
+        id="offer-email"
         type="button"
         disabled={locked}
         onClick={() => (optedIn ? void save() : setReview(data.revision))}
@@ -293,7 +295,7 @@ function Consent({
           busy={busy}
           tr={tr}
           close={() => setReview(undefined)}
-          returnId="offers-title"
+          returnId="offer-email"
         >
           <p>
             {owner} · {plan}
@@ -301,8 +303,8 @@ function Consent({
           <p>
             {localize(
               tr,
-              "Promotional emails are off. Turn them on now? You can stop them at any time under Offers. Your plan and payments stay the same. This test sends no email.",
-              "Kampanya e-postaları kapalı. Şimdi açmak istiyor musunuz? İstediğiniz zaman Kampanyalar bölümünden kapatabilirsiniz. Planınız ve ödemeleriniz değişmez. Bu denemede e-posta gönderilmez.",
+              "Promotional emails are off. Turn them on now? You can stop them at any time on Plans. Your plan and payments stay the same. This test sends no email.",
+              "Kampanya e-postaları kapalı. Şimdi açmak istiyor musunuz? İstediğiniz zaman Planlar bölümünden kapatabilirsiniz. Planınız ve ödemeleriniz değişmez. Bu denemede e-posta gönderilmez.",
             )}
           </p>
           {feedback && <p role="alert">{feedback}</p>}
@@ -322,6 +324,7 @@ export function Promotions(
       plan: string;
       campaigns: Campaigns;
       values: Fields;
+      revealOffers: boolean;
       pending: string | undefined;
       closeReview: () => void;
     }>,
@@ -340,7 +343,11 @@ export function Promotions(
     closeReview,
     feedback,
   } = props;
-  const { optedIn, offers } = campaigns;
+  const { offers } = campaigns;
+  const [expanded, setExpanded] = useState(values.filled);
+  useEffect(() => {
+    if (props.revealOffers) setExpanded(true);
+  }, [props.revealOffers]);
   const locked = busy || restricted || !!data.inFlight || data.dispute || !!pending;
   const code = values.codes[0];
   const listed = offers.some((offer) => offer.code === code);
@@ -367,69 +374,105 @@ export function Promotions(
       : localize(tr, "Review credit without a plan", "Plan almadan krediyi incele");
   }
   return (
-    <section className="panel stack" aria-labelledby="offers-title">
-      <h2 id="offers-title" tabIndex={-1}>
-        {tr ? "Kampanyalar" : "Offers"}
-      </h2>
-      <Receipt campaigns={campaigns} tr={tr} />
-      <Listed values={values} offers={offers} tr={tr} disabled={locked} />
-      {values.entries.every((entry) => entry.trim()) && (
-        <small>
-          {tr
-            ? "Başka bir kod seçmek için önce birini kaldırın."
-            : "Remove a code before choosing another."}
-        </small>
-      )}
-      <div className="checkout-form">
-        {values.entries.map((value, index) => {
-          const label =
-            index === 0
-              ? localize(tr, "Offer code", "Kampanya kodu")
-              : localize(tr, "Second code (optional)", "İkinci kod (isteğe bağlı)");
-          return (
-            <label key={index === 0 ? "first" : "second"}>
-              {label}
-              <input
-                value={value}
-                aria-invalid={values.duplicate || values.incompatible || values.showError(index)}
-                aria-describedby="code-help"
-                disabled={locked}
-                maxLength={20}
-                autoComplete="off"
-                spellCheck={false}
-                autoCapitalize="characters"
-                onBlur={() => values.blur(index)}
-                onChange={(e) => values.edit(index, e.target.value)}
-              />
-            </label>
-          );
-        })}
+    <section className="offer-panel" aria-labelledby="offers-title">
+      <div className="row between">
+        <button
+          type="button"
+          id="offers-title"
+          aria-expanded={expanded}
+          aria-controls="offer-picker"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {localize(tr, "Offers and codes", "Kampanyalar ve kodlar")}
+          <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+        </button>
+        {!expanded && campaigns.nextExpiry && (
+          <small>
+            {localize(tr, "Next credit expiry", "En yakın kredi bitişi")} ·{" "}
+            {when(campaigns.nextExpiry, tr)}
+          </small>
+        )}
       </div>
-      <div id="code-help">
-        <PreviewNotice tr={tr} />
-        <Instructions values={values} tr={tr} paid={!!data.subscription} />
-      </div>
-      {checked.some((offer) => offer.kind === "discount") && !data.subscription && (
-        <output>
-          {checked.map((offer) => description(offer, tr)).join(" · ")}.{" "}
-          {tr
-            ? "İndirimi incelemek için aylık planı seçin."
-            : "Select the monthly plan to review the discount."}
-        </output>
-      )}
       {values.filled && (
-        <div className="row">
-          {values.codes.length === 1 && !values.invalid && !values.plans.length && (
-            <button type="button" disabled={locked} onClick={() => void check()}>
-              {reviewLabel()}
-            </button>
-          )}
-          <button type="button" disabled={busy} onClick={values.clear}>
-            {tr ? "Kodları temizle" : "Clear codes"}
-          </button>
+        <div className="offer-selection" aria-live="polite">
+          <strong>
+            {localize(tr, "Selected codes", "Seçilen kodlar")} ·{" "}
+            {values.entries.filter((value) => value.trim()).join(" + ")}
+          </strong>
+          {!expanded && <Instructions values={values} tr={tr} paid={!!data.subscription} />}
+          {!expanded && <PreviewNotice tr={tr} />}
         </div>
       )}
-      <Consent {...props} optedIn={optedIn} />
+      <div className="offer-picker stack" id="offer-picker" hidden={!expanded}>
+        <Receipt campaigns={campaigns} tr={tr} />
+        {values.entries.every((entry) => entry.trim()) && (
+          <small>
+            {tr
+              ? "Başka bir kod seçmek için önce birini kaldırın."
+              : "Remove a code before choosing another."}
+          </small>
+        )}
+        <div className="checkout-form">
+          {values.entries.map((value, index) => {
+            const label =
+              index === 0
+                ? localize(tr, "Offer code", "Kampanya kodu")
+                : localize(tr, "Second code (optional)", "İkinci kod (isteğe bağlı)");
+            return (
+              <label key={index === 0 ? "first" : "second"}>
+                {label}
+                <input
+                  value={value}
+                  aria-invalid={values.duplicate || values.incompatible || values.showError(index)}
+                  aria-describedby="code-help"
+                  disabled={locked}
+                  maxLength={20}
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="characters"
+                  onBlur={() => values.blur(index)}
+                  onChange={(e) => values.edit(index, e.target.value)}
+                />
+              </label>
+            );
+          })}
+        </div>
+        <div id="code-help">
+          <PreviewNotice tr={tr} />
+          <Instructions values={values} tr={tr} paid={!!data.subscription} />
+        </div>
+        {checked.some((offer) => offer.kind === "discount") && !data.subscription && (
+          <output>
+            {checked.map((offer) => description(offer, tr)).join(" · ")}.{" "}
+            {tr
+              ? "İndirimi incelemek için aylık planı seçin."
+              : "Select the monthly plan to review the discount."}
+          </output>
+        )}
+        {values.filled && (
+          <div className="row">
+            {values.codes.length === 1 && !values.invalid && !values.plans.length && (
+              <button type="button" disabled={locked} onClick={() => void check()}>
+                {reviewLabel()}
+              </button>
+            )}
+            <button type="button" disabled={busy} onClick={values.clear}>
+              {tr ? "Kodları temizle" : "Clear codes"}
+            </button>
+          </div>
+        )}
+        <Listed values={values} offers={offers} tr={tr} disabled={locked} />
+        <button
+          className="text-button"
+          type="button"
+          onClick={() => {
+            setExpanded(false);
+            document.getElementById("offers-title")?.focus();
+          }}
+        >
+          {localize(tr, "Back to plan comparison", "Plan karşılaştırmasına dön")}
+        </button>
+      </div>
       {review && !data.preview && (
         <Sheet
           title={tr ? "Krediyi incele" : "Review credit"}

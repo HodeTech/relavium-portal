@@ -10,6 +10,7 @@ import {
   type StaffView,
 } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
+import { mayLeave } from "@portal/ui/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Changes, cents, Draft, formText, Overview, usd } from "./campaign-form.tsx";
 import { Report } from "./campaign-report.tsx";
@@ -65,6 +66,7 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
   const [stage, setStage] = useState<Extract<Task, { kind: "expense" }>>();
   const [invalid, setInvalid] = useState("");
   const [id, setId] = useState("");
+  const [dirty, setDirty] = useState(false);
   const category = useRef<HTMLSelectElement>(null);
   const confirmation = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => category.current?.focus(), []);
@@ -79,7 +81,11 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
   return (
     <form
       id="campaign-expense"
-      onChange={reset}
+      data-unsaved={dirty || !!stage || !!id}
+      onChange={() => {
+        setDirty(true);
+        reset();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
@@ -238,7 +244,7 @@ function Review({
         <Draft entry={entry} tr={tr} save={(terms) => run({ kind: "draft", ...target, terms })} />
       )}
       {closing && publish && entry.state !== "closed" && (
-        <div id="campaign-close">
+        <div id="campaign-close" data-unsaved="true">
           <p tabIndex={-1} ref={confirmation}>
             {t(
               "Close permanently? Existing promises and credits keep their terms.",
@@ -253,7 +259,7 @@ function Review({
       {!editing && !closing && entry.state === "draft" && publish && (
         <>
           {loss && (
-            <label className="permission">
+            <label className="permission" data-unsaved={ack}>
               <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
               {t(
                 "I acknowledge the estimated loss at full usage",
@@ -340,11 +346,14 @@ function CampaignList({
   const ids = selected.map((item) => item.id);
   const t = (en: string, local: string) => localize(tr, en, local);
   const canReview = rights.includes("campaign.edit") || rights.includes("campaign.publish");
-  if (!list.items.length) return <p>{t("No campaigns found.", "Kampanya bulunamadı.")}</p>;
+
   const next = list.next;
   return (
     <>
-      <ul>
+      {list.items.length === 0 && (
+        <p role="status">{t("No campaigns found.", "Kampanya bulunamadı.")}</p>
+      )}
+      <ul className="campaign-list">
         {list.items.map((row) => (
           <li key={row.id}>
             <strong>{campaignLabel(row, tr)}</strong> · {states[row.state][tr ? 1 : 0]} · #
@@ -353,6 +362,7 @@ function CampaignList({
               {canReview && (
                 <button
                   type="button"
+                  data-review={row.id}
                   onClick={() => run({ kind: "review", id: row.id, expected: row.revision })}
                 >
                   {t("Review offer", "Teklifi incele")} · {row.code}
@@ -417,6 +427,7 @@ function CampaignList({
           <button
             type="button"
             disabled={!selected.length}
+            data-report
             onClick={() => run({ kind: "report", ids })}
           >
             {t("Run report", "Raporu hazırla")} · {selected.length}
@@ -532,6 +543,11 @@ function deskError(error: string, tr: boolean) {
 }
 export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }: Props) {
   const [selected, setSelected] = useState<Row[]>([]);
+  const [pages, setPages] = useState<string[]>([]);
+  const [listed, setListed] = useState(false);
+  const origin = useRef<string>("");
+  const returning = useRef(false);
+  const desk = useRef<HTMLElement>(null);
   const [response, setResponse] = useState<CampaignReply>();
   const [editing, setEditing] = useState(false);
   const [expense, setExpense] = useState<Row>();
@@ -540,6 +556,16 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
   const resource = user.resources.find((r) => r.id === user.campaignResource);
   const t = (en: string, local: string) => localize(tr, en, local);
   useLayoutEffect(() => {
+    if (response?.result.kind === "list" && returning.current) {
+      returning.current = false;
+      const control = desk.current?.querySelector<HTMLButtonElement>(
+        origin.current ? `[data-review='${origin.current}']` : "[data-report]",
+      );
+      if (control && !control.disabled) {
+        control.focus();
+        return;
+      }
+    }
     if (error || response) target.current?.focus();
   }, [error, response]);
   if (!resource && !pending) return null;
@@ -574,11 +600,35 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
       !ok && (!reason || reason === "session" || reason === "unavailable" || unresolvedCheck);
     if (writes && !uncertain) remember(undefined);
     if (writes) setSelected([]);
+    if (ok && action.task.kind === "list") {
+      const after = action.task.after;
+      setListed(true);
+      setPages((prior) =>
+        !after
+          ? []
+          : prior.includes(after)
+            ? prior.slice(0, prior.indexOf(after) + 1)
+            : [...prior, after],
+      );
+    }
     if (ok) setResponse(reply);
     else setError(actionError(action.task, reason, uncertain));
   }
   const run = (task: Task) => {
     if (!why || !resource) return;
+    if (
+      ["list", "review", "report"].includes(task.kind) &&
+      desk.current &&
+      !mayLeave(tr, desk.current)
+    )
+      return;
+    if (task.kind === "review") origin.current = task.id;
+    if (task.kind === "report") origin.current = "";
+    if (task.kind === "list")
+      returning.current =
+        !!response &&
+        ["review", "report"].includes(response.result.kind) &&
+        task.after === pages.at(-1);
     const action: CampaignAction = {
       action: "campaign",
       decisionId: crypto.randomUUID(),
@@ -592,7 +642,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
   };
   const value = response?.result;
   return (
-    <section className="campaign-desk">
+    <section className="campaign-desk" ref={desk}>
       <h2 tabIndex={-1} ref={target}>
         {t("Campaigns · simulation", "Kampanyalar · simülasyon")}
       </h2>
@@ -653,6 +703,11 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
           <fieldset disabled={busy || !why}>
             <legend>{t("Campaign tools", "Kampanya araçları")}</legend>
             <div className="actions">
+              {listed && value?.kind !== "list" && (
+                <button type="button" onClick={() => run({ kind: "list", after: pages.at(-1) })}>
+                  {t("Return to list", "Listeye dön")} · {pages.length + 1}
+                </button>
+              )}
               <button type="button" onClick={() => run({ kind: "list" })}>
                 {error
                   ? t("Reload list", "Listeyi yenile")
@@ -664,6 +719,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
                   aria-expanded={editing}
                   aria-controls={editing ? "campaign-draft" : undefined}
                   onClick={() => {
+                    if (!editing && desk.current && !mayLeave(tr, desk.current)) return;
                     reset();
                     setEditing(!editing);
                   }}
@@ -683,18 +739,41 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
                 }
               />
             )}
+            {rights.includes("report") && !editing && (
+              <p className="campaign-selection" role="status">
+                {t("Selected campaigns", "Seçili kampanyalar")} · {selected.length} / 20
+              </p>
+            )}
             {value?.kind === "list" && (
-              <CampaignList
-                key={response?.decisionId}
-                list={value}
-                selected={selected}
-                setSelected={setSelected}
-                tr={tr}
-                rights={rights}
-                run={run}
-                expense={(row) => setExpense(expense === row ? undefined : row)}
-                active={expense}
-              />
+              <>
+                <div className="actions">
+                  <strong>
+                    {t("Page", "Sayfa")} {pages.length + 1}
+                  </strong>
+                  {pages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => run({ kind: "list", after: pages.at(-2) })}
+                    >
+                      {t("Previous campaigns", "Önceki kampanyalar")}
+                    </button>
+                  )}
+                </div>
+                <CampaignList
+                  key={response?.decisionId}
+                  list={value}
+                  selected={selected}
+                  setSelected={setSelected}
+                  tr={tr}
+                  rights={rights}
+                  run={run}
+                  expense={(row) => {
+                    if (expense !== row && desk.current && !mayLeave(tr, desk.current)) return;
+                    setExpense(expense === row ? undefined : row);
+                  }}
+                  active={expense}
+                />
+              </>
             )}
             {value?.kind === "review" && response && (
               <Review

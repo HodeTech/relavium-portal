@@ -2,7 +2,7 @@ import { currency, issuer, type Language, mailbox } from "@portal/contracts/acce
 import { localize } from "@portal/ui/localize";
 import { MailSummary } from "@portal/ui/mail";
 import { StatusLink } from "@portal/ui/status";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 import type { Workspace } from "./portal.tsx";
 
@@ -32,6 +32,40 @@ export function SignIn({
     ? localize(tr, "Recover account", "Hesabı kurtar")
     : localize(tr, "Sign in or register", "Giriş yap veya kaydol");
   const details = { email: email.trim(), language: lang, recovery };
+  // In-memory hints only. The service independently enforces the interval
+  // for this address and purpose, including requests from other tabs.
+  const waits = useRef(new Map<string, number>());
+  const purpose = `${recovery}/${details.email.toLowerCase()}`;
+  const [now, setNow] = useState(Date.now);
+  const until = waits.current.get(purpose) ?? 0;
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  useEffect(() => {
+    if (!seconds) return;
+    const tick = () => setNow(Date.now());
+    const interval = window.setInterval(tick, 500);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [seconds]);
+  const waiting = seconds > 0;
+  const cooldown = (
+    <>
+      {waiting && (
+        <small id="resend-wait">
+          {tr
+            ? `${seconds} saniye sonra yeniden kod isteyebilirsiniz.`
+            : `Resend available in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`}
+        </small>
+      )}
+      <span role="status">
+        {!waiting &&
+          until > 0 &&
+          localize(tr, "You can request another code now.", "Şimdi yeniden kod isteyebilirsiniz.")}
+      </span>
+    </>
+  );
   const effects = recovery ? "recovery-effects" : undefined;
   async function verify() {
     const result = await refresh({ action: "verify", otp: code.current?.value ?? "", ...details });
@@ -39,6 +73,7 @@ export function SignIn({
       onRecovered(details.email.toLowerCase());
   }
   async function send() {
+    if (waiting || busy) return;
     if (!mailbox.safeParse(details.email).success) {
       setError("invalid");
       address.current?.focus();
@@ -54,6 +89,10 @@ export function SignIn({
       false,
     );
     if (!requested) return;
+    const at = Date.now();
+    for (const [key, deadline] of waits.current) if (deadline <= at) waits.current.delete(key);
+    waits.current.set(purpose, at + 30000);
+    setNow(at);
     if (code.current && typeof requested === "object" && "sent" in requested)
       code.current.value = "";
     setSent(true);
@@ -114,7 +153,13 @@ export function SignIn({
             <button disabled={busy} className="primary" type="submit" aria-describedby={effects}>
               {recovery ? entryTitle : localize(tr, "Verify", "Doğrula")}
             </button>
-            <button disabled={busy} type="button" onClick={send}>
+            {cooldown}
+            <button
+              disabled={busy || waiting}
+              aria-describedby={waiting ? "resend-wait" : undefined}
+              type="button"
+              onClick={send}
+            >
               {localize(tr, "Resend code", "Yeni kod gönder")}
             </button>
             <button disabled={busy} type="button" onClick={reset}>
@@ -151,10 +196,22 @@ export function SignIn({
                   placeholder="name@example.invalid"
                   value={email}
                   autoComplete="off"
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setNow(Date.now());
+                    setEmail(e.target.value);
+                  }}
                 />
               </label>
-              <button disabled={busy} className="primary" type="submit" aria-describedby={effects}>
+              {cooldown}
+              <button
+                disabled={busy || waiting}
+                className="primary"
+                type="submit"
+                aria-describedby={
+                  [effects, waiting ? "resend-wait" : undefined].filter(Boolean).join(" ") ||
+                  undefined
+                }
+              >
                 <Icon name="mail" /> {localize(tr, "Send code", "Kod gönder")}
               </button>
             </form>

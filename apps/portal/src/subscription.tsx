@@ -30,7 +30,7 @@ export function Choices({
       <button
         type="button"
         disabled={blocked || busy}
-        aria-describedby={promotion.help}
+        aria-describedby={[`terms-${item.plan}`, promotion.help].filter(Boolean).join(" ")}
         onClick={() => void run({ kind: "preview", item, ...promotion.selection })}
       >
         {tr ? `${item.plan} planını incele` : `Review ${item.plan}`}
@@ -41,7 +41,7 @@ export function Choices({
     return <strong>{localize(tr, "Current plan", "Mevcut plan")}</strong>;
   }
   return (
-    <div className="row">
+    <div className="order-actions">
       {data.pendingCase?.basis && immediate(paid.item, item) && (
         <button
           type="button"
@@ -57,21 +57,21 @@ export function Choices({
         <button
           type="button"
           disabled={blocked || busy}
-          aria-label={`${tr ? "Şimdi yükselt" : "Upgrade now"} · ${itemName(item, tr)}`}
-          aria-describedby={`option-${item.plan}`}
+          aria-label={`${tr ? "Yükseltmeyi incele" : "Review upgrade"} · ${itemName(item, tr)}`}
+          aria-describedby={`terms-${item.plan}`}
           onClick={() => void run({ kind: "change", item })}
         >
-          {tr ? "Şimdi yükselt" : "Upgrade now"}
+          {tr ? "Yükseltmeyi incele" : "Review upgrade"}
         </button>
       )}
       <button
         type="button"
         disabled={blocked || busy || paid.cancelled}
-        aria-label={`${tr ? "Dönem sonunda" : "At renewal"} · ${itemName(item, tr)}`}
-        aria-describedby={`option-${item.plan}`}
+        aria-label={`${tr ? "Dönem sonu değişikliğini incele" : "Review change at renewal"} · ${itemName(item, tr)}`}
+        aria-describedby={`terms-${item.plan}`}
         onClick={() => select(item)}
       >
-        {tr ? "Dönem sonunda" : "At renewal"}
+        {tr ? "Dönem sonu değişikliğini incele" : "Review change at renewal"}
       </button>
     </div>
   );
