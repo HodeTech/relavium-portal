@@ -268,11 +268,13 @@ function Breakdown({ item, label, tr }: Readonly<{ item: Summary; label: string;
 function Trends({
   view,
   tr,
+  loading,
   selectedAt,
   setSelectedAt,
 }: Readonly<{
   view: Activity;
   tr: boolean;
+  loading: boolean;
   selectedAt: number | undefined;
   setSelectedAt: (at: number | undefined) => void;
 }>) {
@@ -342,6 +344,7 @@ function Trends({
               </span>
               <input
                 type="range"
+                disabled={loading}
                 min={0}
                 max={view.days.length - 1}
                 value={view.days.indexOf(day)}
@@ -798,7 +801,13 @@ export function ActivityPanel({
             tr={tr}
             browse={browse}
           />
-          <Trends view={view} tr={tr} selectedAt={selectedAt} setSelectedAt={setSelectedAt} />
+          <Trends
+            loading={loading}
+            view={view}
+            tr={tr}
+            selectedAt={selectedAt}
+            setSelectedAt={setSelectedAt}
+          />
           <List period={report.period} view={view} busy={busy || loading} tr={tr} browse={browse} />
           {!view.detail && report.selected && (
             <button

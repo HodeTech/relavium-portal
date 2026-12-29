@@ -125,6 +125,8 @@ async function periods(page, button, t, days) {
       page.waitForRequest((r) => r.url().endsWith(path) && r.postDataJSON()?.action === "activity"),
       button(name).click(),
     ]);
+    // The preceding period stays visible until its replacement has arrived.
+    await page.locator('.activity[aria-busy="false"] input[type="range"]:enabled').waitFor();
     return request.postDataJSON().edges;
   };
   const selected = await select(t(`Last ${days} days`, `Son ${days} gün`));
@@ -191,6 +193,7 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
     assert.notEqual(await day.getAttribute("aria-valuetext"), start);
     assert.equal(await day.inputValue(), "29");
     await day.press("Home");
+    assert.equal(await day.inputValue(), "0");
     await funding(page, t);
     assert.equal(new Set(await page.locator(".activity-line").allTextContents()).size, 8);
     await button(t("Models in this period", "Dönemdeki modeller")).press("Enter");
