@@ -14,6 +14,7 @@ import {
   termsAt,
 } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
+import { mayLeave } from "@portal/ui/navigation";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { reasonLabel } from "./management-reason.ts";
 import "./management.css";
@@ -583,6 +584,7 @@ function Panel({
   const submitted = decisions.items.find(({ item }) => item.resource === resource.id);
   const pending = submitted?.item ?? draft;
   const origin = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLFieldSetElement>(null);
   const [retry, setRetry] = useState<Read>();
   const [plan, setPlan] = useState<Plan>("Plus");
   const [error, setError] = useState(false);
@@ -617,7 +619,17 @@ function Panel({
     origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setDraft(create(task));
   }
+  function canReplaceReview() {
+    return !panelRef.current || mayLeave(tr, panelRef.current);
+  }
   async function invoke(item: Manage) {
+    // Activation and cancellation can replace a separate, unfinished suggestion.
+    if (
+      !submitted &&
+      (item.task.kind === "approve" || item.task.kind === "cancel") &&
+      !canReplaceReview()
+    )
+      return;
     setRetry(undefined);
     if (pending && !submitted)
       decisions.remember(item, true, view?.kind === "terms" ? view : undefined);
@@ -649,13 +661,15 @@ function Panel({
     setDraft(undefined);
   }
   const inspect = (task: Read) => {
-    if (why && !busy && !pending) void invoke(create(task));
+    if (!why || busy || pending || !canReplaceReview()) return;
+    setView(undefined);
+    void invoke(create(task));
   };
   const held = view?.kind === "access" && view.held;
   return (
     <>
       {!submitted && (
-        <fieldset disabled={busy || !why || !!pending} className="stack">
+        <fieldset ref={panelRef} disabled={busy || !why || !!pending} className="stack">
           <legend>{resource.label}</legend>
           {canPlan ? (
             <>
@@ -664,6 +678,7 @@ function Panel({
                 <select
                   value={plan}
                   onChange={(e) => {
+                    if (!canReplaceReview()) return;
                     setRetry(undefined);
                     setError(false);
                     setPlan(e.target.value as Plan);

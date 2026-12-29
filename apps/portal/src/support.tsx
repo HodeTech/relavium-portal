@@ -46,6 +46,7 @@ function title(ticket: Ticket, tr: boolean) {
 
 type Records = NonNullable<SupportReply["recent"]>;
 function References({
+  initial,
   busy,
   tr,
   send,
@@ -54,6 +55,7 @@ function References({
   invalid,
   clear,
 }: Readonly<{
+  initial: string;
   invalid: boolean;
   clear: () => void;
   busy: boolean;
@@ -62,7 +64,7 @@ function References({
   link: string;
   records: Records | undefined;
 }>) {
-  const [reference, setReference] = useState("");
+  const [reference, setReference] = useState(initial);
   const chooser = useRef<HTMLSelectElement>(null);
   const rows = link === "payment" ? records?.payment : records?.usage;
   useLayoutEffect(() => {
@@ -195,6 +197,7 @@ function MessageField({
 }
 
 function NewRequest({
+  initial,
   busy,
   tr,
   send,
@@ -205,11 +208,14 @@ function NewRequest({
   tr: boolean;
   send: Submit;
   records: Records | undefined;
+  initial: Extract<Task, { kind: "open" }> | undefined;
   submitted: boolean;
 }>) {
-  const [link, setLink] = useState("");
-  const [body, setBody] = useState("");
-  const [subject, setSubject] = useState<(typeof topic.options)[number]>("account");
+  const [link, setLink] = useState(initial?.payment ? "payment" : initial?.usage ? "usage" : "");
+  const [body, setBody] = useState(initial?.body ?? "");
+  const [subject, setSubject] = useState<(typeof topic.options)[number]>(
+    initial?.topic ?? "account",
+  );
   const [issue, setIssue] = useState<"reference" | "body">();
   return (
     <form
@@ -278,6 +284,7 @@ function NewRequest({
       </div>
       {link && (
         <References
+          initial={link === "payment" ? (initial?.payment ?? "") : (initial?.usage ?? "")}
           invalid={issue === "reference"}
           clear={() => {
             if (issue === "reference") setIssue(undefined);
@@ -526,7 +533,13 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
   const retry = submitted?.scope === user.scope ? submitted : undefined;
   const tr = user.language === "tr";
   const [view, setView] = useState<SupportReply>();
-  const [drafts, setDrafts] = useState(() => new Map<string, { body: string; version: number }>());
+  const [drafts, setDrafts] = useState(() => {
+    const pending = new Map<string, { body: string; version: number }>();
+    const task = retry?.task;
+    if (task?.kind === "reply")
+      pending.set(task.ticket, { body: task.body, version: task.expected });
+    return pending;
+  });
   function edit(id: string, value: string, version = 0) {
     setDrafts((previous) => {
       const next = new Map(previous);
@@ -745,6 +758,7 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
       )}
       <div hidden={!!retry}>
         <NewRequest
+          initial={retry?.task.kind === "open" ? retry.task : undefined}
           submitted={retry?.task.kind === "open"}
           records={records}
           key={formKey}

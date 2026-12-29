@@ -1462,7 +1462,6 @@ async function verifyFinance(owner) {
     assert(await button("Inspect request").isDisabled());
     await why.selectOption("case-review");
     const history = page.locator(".operations");
-    await history.getByRole("searchbox").fill("Billing example");
     await history.getByRole("button", { name: "Billing example" }).click();
     await button("Inspect refund request").click();
     const orderInput = desk.getByLabel("Order ID", { exact: true });
@@ -1483,6 +1482,19 @@ async function verifyFinance(owner) {
     await adjustment.getByLabel("USD").fill("5");
     await button("Review goodwill").click();
     await record.waitFor();
+    const reads = [];
+    const listen = (req) => {
+      if (req.method() === "POST" && req.postDataJSON()?.action === "timeline")
+        reads.push(req.postDataJSON().resource);
+    };
+    page.on("request", listen);
+    page.once("dialog", (d) => d.dismiss());
+    await history.locator("button[aria-pressed=false]").first().click();
+    assert.equal(await target.inputValue(), financeResource);
+    assert(await button("Inspect refund request").isVisible());
+    assert(await record.isVisible());
+    assert.deepEqual(reads, []);
+    page.off("request", listen);
     page.once("dialog", (d) => d.dismiss());
     await button("Inspect refund request").click();
     assert(await record.isVisible());
@@ -1818,6 +1830,9 @@ async function adminBrowser(browser) {
     .getByRole("alert")
     .filter({ hasText: /Cancel queued work/ })
     .waitFor();
+  await owner.button("Refresh").click();
+  await owner.page.locator(".incident [role=alert]").waitFor({ state: "detached" });
+  assert(await focused(owner.button("Refresh")));
   const reason = owner.page.getByLabel("Reason for action");
   await owner.page.setViewportSize({ width: 320, height: 850 });
   await owner.button("Türkçe").click();
@@ -1860,7 +1875,15 @@ async function adminBrowser(browser) {
   assert(await focused(cancelAccess));
   await cancelAccess.click();
   assert(await focused(suspend));
-  await accessPanel.locator("summary").click();
+  await suspend.click();
+  owner.page.once("dialog", (d) => d.dismiss());
+  await reason.selectOption("training");
+  assert(await cancelAccess.isVisible());
+  assert.equal(await reason.inputValue(), "access-review");
+  owner.page.once("dialog", (d) => d.accept());
+  await reason.selectOption("training");
+  await cancelAccess.waitFor({ state: "detached" });
+  await reason.selectOption("access-review");
   const approve = owner.button("Approve revision 16");
   await approve.press("Enter");
   await owner.page.getByText("Catalog decision recorded.").waitFor();
@@ -1878,6 +1901,7 @@ async function adminBrowser(browser) {
   owner.page.once("dialog", (d) => d.accept());
   await owner.button("Refresh").click();
   await transient.waitFor({ state: "detached" });
+  await owner.page.getByText("Edit recommendations", { exact: true }).click();
   await owner.button("Stage release").click();
   await owner.button("Discard stage").click();
   await owner.button("Discard stage").waitFor({ state: "detached" });
@@ -2527,6 +2551,22 @@ async function checkoutBrowser(browser, width, routed, tr) {
       assert.equal(secondDownload, false);
     };
     const offers = routed ? undefined : await offersBeforeBilling(page, tr, root, scope, delivery);
+    const methodFirst = !routed && width === 320;
+    const topUpInput = page.getByLabel(t(/Top-up amount/, /Yükleme tutarı/));
+    const draftAmount = tr ? "50" : "27.35";
+    if (tr) await page.locator(".options button").nth(3).click();
+    else await topUpInput.fill(draftAmount);
+    const addDefault = async () => {
+      await button(t("Choose a payment method", "Ödeme yöntemi seç")).click();
+      assert(await focused(page.locator("#billing-methods")));
+      await button(t("Add test method", "Deneme yöntemi ekle")).click();
+      await page.getByText(t("Default", "Varsayılan"), { exact: true }).waitFor();
+      assert.equal(await topUpInput.inputValue(), draftAmount);
+    };
+    if (methodFirst) {
+      await addDefault();
+      await button(t("Complete billing profile", "Fatura profilini tamamla")).click();
+    }
     await page.locator("select[name=kind]").selectOption("business");
     await page.locator("input[name=recipient]").fill("Sample Company");
     await page.locator("select[name=country]").selectOption("DE");
@@ -2536,10 +2576,8 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await button(t("Complete billing profile", "Fatura profilini tamamla")).count(),
       0,
     );
-    await button(t("Choose a payment method", "Ödeme yöntemi seç")).click();
-    assert(await focused(page.locator("#billing-methods")));
+    assert.equal(await topUpInput.inputValue(), draftAmount);
     assert.match(await page.locator(".commerce select option").first().innerText(), /^EUR ·/);
-    await verifyPresetLayout(page, width);
     const info = button(t("Exchange rate information", "Kur bilgisi"));
     await page.locator(".estimate").filter({ hasText: "EUR" }).waitFor();
     await info.hover();
@@ -2553,8 +2591,11 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await fits();
     await info.tap();
     await page.getByRole("tooltip").waitFor({ state: "hidden" });
-    await button(t("Add test method", "Deneme yöntemi ekle")).click();
-    await page.getByText(t("Default", "Varsayılan"), { exact: true }).waitFor();
+    if (!methodFirst) await addDefault();
+    assert.equal(await topUpInput.inputValue(), draftAmount);
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    assert.equal(rail.sent.size, 0);
+    await verifyPresetLayout(page, width);
     await button(t("Add test method", "Deneme yöntemi ekle")).click();
     if (routed) {
       await page
@@ -2781,6 +2822,113 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await service.deliver(scope);
     const notice = rail.notices.get(`${scope}/${id}`);
     assert.equal(rail.sent.get(id).total, 1000);
+    // An unavailable deep link followed by an unavailable fallback read has
+    // no cached data. Retrying the detail and loading history are distinct.
+    const accountPath = "**/private/v1/account";
+    for (const kind of ["document", "return"]) {
+      const commands = [];
+      let offline = true;
+      const outage = (route) => {
+        const command = route.request().postDataJSON()?.command;
+        if (!command || (!commands.length && command.kind !== kind)) return route.fallback();
+        commands.push(command);
+        if (offline) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+        return route.fallback();
+      };
+      await page.route(accountPath, outage);
+      try {
+        const url = kind === "document" ? notice.link : `${portal}/account#refund=${id}`;
+        await navigate(page, url);
+        const retry = button(
+          kind === "document"
+            ? t("Try opening the document again", "Belgeyi yeniden açmayı dene")
+            : t("Try opening the refund again", "İadeyi yeniden açmayı dene"),
+        );
+        await retry.waitFor();
+        const history = button(t("Load payment history", "Ödeme geçmişini yükle"));
+        await history.waitFor();
+        assert.equal(
+          await button(t("Check payment status", "Ödeme durumunu kontrol et")).count(),
+          0,
+        );
+        assert.equal(
+          await page.getByText(t(/Showing the last details/, /Son bilgiler gösteriliyor/)).count(),
+          0,
+        );
+        assert.deepEqual(commands, [{ kind, order: id }, { kind: "read" }]);
+        offline = false;
+        if (tr === (kind === "document")) {
+          await retry.press("Enter");
+          await dialog.waitFor();
+          assert.deepEqual(commands[2], { kind, order: id });
+          await page.keyboard.press("Escape");
+          await dialog.waitFor({ state: "hidden" });
+        } else {
+          await history.press("Enter");
+          await page.waitForFunction(() => document.activeElement?.id === "billing-history");
+          assert.deepEqual(commands[2], { kind: "read" });
+          assert.equal(await dialog.count(), 0);
+        }
+        assert.equal(await retry.count(), 0);
+        assert.equal(commands.length, 3);
+      } finally {
+        await page.unroute(accountPath, outage);
+      }
+    }
+    // Put the real order behind a full first page. Detail replies carry the
+    // newest rows but reopening or refreshing the request must retain its page.
+    {
+      const prior = await waitForBillingRead(refreshBilling);
+      const row = prior.history.find((item) => item.order === id);
+      assert(row?.claim);
+      const recent = {
+        ...prior,
+        history: Array.from({ length: 8 }, () => ({
+          ...row,
+          order: crypto.randomUUID(),
+          claim: undefined,
+        })),
+        next: 9,
+      };
+      const reads = [];
+      const pages = (route) => {
+        const command = route.request().postDataJSON()?.command;
+        if (command?.kind === "read") {
+          reads.push(command.before);
+          return route.fulfill({ json: command.before === 9 ? prior : recent });
+        }
+        if (command?.kind === "return" && command.order === id)
+          return route.fulfill({ json: { ...recent, request: row.claim } });
+        return route.fallback();
+      };
+      await page.route(accountPath, pages);
+      try {
+        await waitForBillingRead(refreshBilling);
+        await waitForBillingRead(() => button(t("Older payments", "Önceki işlemler")).click());
+        assert.equal(reads.at(-1), 9);
+        const target = page.locator(`#return-${id}`);
+        await target.press("Enter");
+        await dialog.waitFor();
+        await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              r.url().endsWith("/private/v1/account") &&
+              r.request().postDataJSON()?.command?.kind === "return",
+          ),
+          refreshBilling(),
+        ]);
+        await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
+        await page.waitForFunction((id) => document.activeElement?.id === `return-${id}`, id);
+        await waitForBillingRead(refreshBilling);
+        assert.equal(reads.at(-1), 9);
+        await waitForBillingRead(() => button(t("Latest payments", "En yeni işlemler")).click());
+        assert.equal(reads.at(-1), undefined);
+        assert.equal(await target.count(), 0);
+      } finally {
+        await page.unroute(accountPath, pages);
+      }
+      await waitForBillingRead(refreshBilling);
+    }
     await page.locator("input[name=recipient]").fill("New Example");
     await saveProfile();
     await page.getByText(t("Profile saved.", "Profil kaydedildi."), { exact: true }).waitFor();

@@ -92,18 +92,22 @@ export function useTask(user: StaffView, busy: boolean, tr: boolean, clear: () =
   function go(next: Task, fromHistory = false) {
     drawer.current?.close();
     if (!pages.includes(next) || busy || (next !== area && !mayLeave(tr))) {
-      if (fromHistory && area) visit(area, true);
-      return;
+      return false;
     }
     if (!fromHistory && next !== area) visit(next);
     setSelected(next);
     clear();
     if (next === area) title.current?.focus();
   }
-  useTraversal(() => {
-    const next = savedPage(pages) ?? start(pages, user.owner);
-    if (next) go(next, true);
-  });
+  useTraversal(
+    () => {
+      const next = savedPage(pages) ?? start(pages, user.owner);
+      if (next) return go(next, true);
+    },
+    () => {
+      if (area) visit(area);
+    },
+  );
   useLayoutEffect(() => {
     if (area) visit(area, true);
     else history.replaceState(null, "", location.pathname + location.search);

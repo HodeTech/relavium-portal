@@ -85,6 +85,16 @@ async function retryOpen(page, button, t, delivery, visit) {
       assert.equal(malformedView, false);
       assert.equal(await resend.count(), 0);
       assert.equal(await summary.count(), 0);
+      if (!malformed) {
+        await page.goBack();
+        await retry.waitFor();
+        assert.equal(await summary.count(), 0);
+        assert.equal(attempts.length, 1);
+        await page.goForward();
+        await retry.waitFor();
+        assert.equal(await summary.count(), 0);
+        assert.equal(attempts.length, 1);
+      }
       delivery.readFailure = false;
       await retry.click();
       await resend.waitFor();
@@ -147,13 +157,56 @@ export async function supportJourney({ page, button, t, fits, delivery, reauthor
   await visit(t("Support", "Destek"));
   const area = page.locator(".support");
   const load = button(t("Load requests", "Talepleri yükle"));
+  async function rejectAfterReturn(kind, send) {
+    const path = "**/private/v1/account";
+    const rejected = [];
+    const loseThenReject = (route) => {
+      const input = route.request().postDataJSON();
+      if (input.action !== "support" || input.task.kind !== kind) return route.fallback();
+      rejected.push(input);
+      if (rejected.length === 1)
+        return route.fulfill({ status: 503, json: { error: "unavailable" } });
+      return route.fulfill({ status: 409, json: { error: "conflict" } });
+    };
+    await page.route(path, loseThenReject);
+    try {
+      await send.click();
+      const retry = button(t("Retry sending the same message", "Aynı mesajı yeniden gönder"));
+      await retry.waitFor();
+      await visit(t("Usage", "Kullanım"));
+      await visit(t("Support", "Destek"));
+      await retry.press("Enter");
+      await area
+        .getByRole("alert")
+        .filter({ hasText: t(/Reload requests and check/, /Göndermeden önce/) })
+        .waitFor();
+      assert.equal(rejected.length, 2);
+      assert.deepEqual(rejected[1], rejected[0]);
+      await page.locator('[data-unsaved="true"]').waitFor();
+    } finally {
+      await page.unroute(path, loseThenReject);
+    }
+  }
   const thread = area.locator(".support-thread");
+  const draft = area.locator("textarea[name=body]");
+  await draft.fill("Temporary question");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.goBack();
+  await page.waitForFunction(() => history.state?.section === "support");
+  assert.equal(await draft.inputValue(), "Temporary question");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.goBack();
+  await page
+    .getByRole("heading", { name: t("Usage", "Kullanım"), level: 1, exact: true })
+    .waitFor();
+  await page.goForward();
+  await draft.waitFor();
+  assert.equal(await draft.inputValue(), "");
   await load.click();
   await area.locator(".support-cases").waitFor();
   await area.locator("select[name=topic]").selectOption("technical");
   await area.locator("select[name=link]").selectOption("payment");
   await area.locator("input[name=reference]").fill("incomplete");
-  const draft = area.locator("textarea[name=body]");
   await draft.fill("Example technical question");
   await button(t("Türkçe", "English")).click();
   await button(t("English", "Türkçe")).click();
@@ -181,6 +234,17 @@ export async function supportJourney({ page, button, t, fits, delivery, reauthor
   page.once("dialog", (dialog) => dialog.dismiss());
   await button(t("Manage devices", "Cihazları yönet")).click();
   assert.equal(await draft.inputValue(), "Example technical question");
+  const link = area.locator("select[name=link]");
+  const reference = area.locator("input[name=reference]");
+  const order = crypto.randomUUID();
+  await link.selectOption("payment");
+  await reference.fill(order);
+  await rejectAfterReturn("open", button(t("Send request", "Talep gönder")));
+  assert.equal(await area.locator("select[name=topic]").inputValue(), "technical");
+  assert.equal(await draft.inputValue(), "Example technical question");
+  assert.equal(await link.inputValue(), "payment");
+  assert.equal(await reference.inputValue(), order);
+  await link.selectOption("");
   await retryOpen(page, button, t, delivery, visit);
   await button(t("Türkçe", "English")).click();
   await area.getByText(t("Mesaj kaydedildi.", "Message saved."), { exact: true }).waitFor();
@@ -191,16 +255,47 @@ export async function supportJourney({ page, button, t, fits, delivery, reauthor
     route.request().postDataJSON()?.task?.kind === "reply"
       ? route.fulfill({ status: 409, json: { error: "conflict" } })
       : route.fallback();
-  await page.route(path, conflict);
-  try {
-    await button(t("Send reply", "Yanıt gönder")).click();
-    await thread.waitFor({ state: "hidden" });
-  } finally {
-    await page.unroute(path, conflict);
-  }
+  await rejectAfterReturn("reply", button(t("Send reply", "Yanıt gönder")));
   await load.click();
-  await area.locator(".support-cases button").first().click();
-  assert.equal(await thread.locator("textarea[name=reply]").inputValue(), "Follow-up from portal");
+  await area.locator(".support-cases button").first().waitFor();
+  const [current] = await Promise.all([
+    responseFor(page, "support", "read"),
+    area.locator(".support-cases button").first().click(),
+  ]);
+  const reply = thread.locator("textarea[name=reply]");
+  assert.equal(await reply.inputValue(), "Follow-up from portal");
+  // A later staff reply invalidates the draft's original ticket version.
+  // Show it only in this tab, then return to the real service snapshot.
+  const later = await current.json();
+  later.selected.version++;
+  later.tickets = later.tickets.map((ticket) =>
+    ticket.id === later.selected.id ? later.selected : ticket,
+  );
+  later.messages.push({
+    ...later.messages[0],
+    ordinal: 2,
+    source: "staff",
+    body: "New information",
+  });
+  const update = (route) =>
+    route.request().postDataJSON()?.task?.ticket === later.selected.id
+      ? route.fulfill({ json: later })
+      : route.fallback();
+  const latest = button(t("Latest messages", "Son mesajlar"));
+  await page.route(path, update);
+  try {
+    await latest.click();
+    await thread.getByText("New information").waitFor();
+    assert.equal(await reply.inputValue(), "Follow-up from portal");
+    assert(await reply.isDisabled());
+    assert(await button(t("Send reply", "Yanıt gönder")).isDisabled());
+    await button(t("I reviewed the changes", "Değişiklikleri inceledim")).waitFor();
+  } finally {
+    await page.unroute(path, update);
+  }
+  await latest.click();
+  await thread.getByText("New information").waitFor({ state: "hidden" });
+  assert(await reply.isEnabled());
   const replies = [];
   const capture = (request) => {
     if (!request.url().endsWith("/private/v1/account")) return;

@@ -14,6 +14,7 @@ import { mayLeave } from "@portal/ui/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Changes, cents, Draft, formText, Overview, usd } from "./campaign-form.tsx";
 import { Report } from "./campaign-report.tsx";
+import { reasonLabel } from "./management-reason.ts";
 import "./campaign-desk.css";
 
 export type PendingDecision = Readonly<{ action: CampaignAction; liveEdit: boolean }>;
@@ -466,7 +467,7 @@ function intended(message: CampaignAction, result: CampaignReply["result"]) {
     );
   return result.kind === task.kind;
 }
-function canCheck(
+export function canRetry(
   pending: Props["pending"],
   actor: string,
   resource?: StaffView["resources"][number],
@@ -570,7 +571,8 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
   }, [error, response]);
   if (!resource && !pending) return null;
   const rights = resource?.permissions ?? [];
-  const permitted = canCheck(pending, user.actor, resource);
+  const permitted = canRetry(pending, user.actor, resource);
+  const retryAllowed = !busy && permitted && why === pending?.action.reason;
   const reset = () => {
     setExpense(undefined);
     setResponse(undefined);
@@ -578,6 +580,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
     setError("");
   };
   async function execute(action: CampaignAction) {
+    if (pending && (!retryAllowed || action !== pending.action)) return;
     const writes = ["publish", "draft", "expense", "close"].includes(action.task.kind);
     // Record before dispatch so a late network failure cannot undo a sign-out.
     if (writes && !pending)
@@ -654,17 +657,32 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
       )}
       {pending ? (
         <>
-          {permitted && <Submitted task={pending.action.task} tr={tr} />}
+          {permitted && (
+            <>
+              <Submitted task={pending.action.task} tr={tr} />
+              <p>
+                {t("Original reason", "İlk gerekçe")} · {reasonLabel(pending.action.reason, tr)}
+              </p>
+              {why !== pending.action.reason && (
+                <p>
+                  {t(
+                    "Select the original reason above to retry.",
+                    "Yeniden denemek için yukarıdan ilk gerekçeyi seçin.",
+                  )}
+                </p>
+              )}
+            </>
+          )}
           {!busy && (
             <p role="alert">
               {error === "unavailable"
                 ? t(
-                    "No confirmation received. Check the original action again.",
-                    "Onay alınamadı. İlk işlemi tekrar kontrol edin.",
+                    "No confirmation received. Review the original action before retrying.",
+                    "Onay alınamadı. Yeniden denemeden önce ilk işlemi inceleyin.",
                   )
                 : t(
-                    "Unconfirmed action. Check its original decision before continuing.",
-                    "İşlem doğrulanamadı. Devam etmeden önce ilk kararı kontrol edin.",
+                    "Unconfirmed action. Review the original action before retrying.",
+                    "İşlem doğrulanamadı. Yeniden denemeden önce ilk işlemi inceleyin.",
                   )}
             </p>
           )}
@@ -672,29 +690,34 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
             <p>
               {pending.liveEdit
                 ? t(
-                    "If the draft was not saved, checking will save it and pause this live offer.",
-                    "Taslak kaydedilmediyse kontrol sırasında kaydedilecek ve kampanya yayından kalkacak.",
+                    "If the draft was not saved, retrying will save it and pause this live offer.",
+                    "Taslak kaydedilmediyse yeniden denediğinizde kaydedilecek ve kampanya yayından kalkacak.",
                   )
                 : t(
-                    "If the original action was not recorded, checking will apply it.",
-                    "İlk işlem kaydedilmediyse kontrol sırasında uygulanacak.",
+                    "If the original action was not recorded, retrying will apply it now.",
+                    "İlk işlem kaydedilmediyse yeniden denediğinizde uygulanacak.",
                   )}
             </p>
           )}
           {(!permitted || error === "denied") && (
             <p>
-              {t(
-                "Your current permissions do not allow this check. The outcome is still unknown.",
-                "Mevcut yetkileriniz bu kontrole izin vermiyor. İşlemin sonucu hâlâ belirsiz.",
-              )}
+              {permitted
+                ? t(
+                    "The retry was refused. Check your permissions. The outcome is still unknown.",
+                    "Yeniden deneme reddedildi. Yetkilerinizi kontrol edin. İşlemin sonucu hâlâ belirsiz.",
+                  )
+                : t(
+                    "Your current permissions do not allow a retry. The outcome is still unknown.",
+                    "Mevcut yetkileriniz yeniden denemeye izin vermiyor. İşlemin sonucu hâlâ belirsiz.",
+                  )}
             </p>
           )}
           <button
             type="button"
-            disabled={busy || !permitted}
+            disabled={!retryAllowed}
             onClick={() => void execute(pending.action)}
           >
-            {t("Check campaign action", "Kampanya işlemini kontrol et")}
+            {t("Retry campaign action", "Kampanya işlemini yeniden dene")}
           </button>
         </>
       ) : (

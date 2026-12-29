@@ -16,7 +16,7 @@ type Props = Readonly<{
   tr: boolean;
   only?: string;
   target?: string;
-  choose?: (resource: string) => void;
+  choose?: (resource: string) => boolean;
   inspect?: (item: { resource: string; order: string }) => void;
   why: Inquiry["reason"] | undefined;
   refresh: (body: StaffAction, message: string, read: boolean) => Promise<unknown>;
@@ -284,11 +284,16 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
     if (result && !selected) setResult(undefined);
   }, [selected, result]);
   if (!records.length) return null;
-  async function load(resource: string, offset = 0, snapshot?: string) {
-    if (!why || busy) return;
+  async function load(
+    resource: string,
+    offset = 0,
+    snapshot?: string,
+    trigger?: HTMLButtonElement,
+  ) {
+    if (!why || busy || choose?.(resource) === false) return;
+    if (trigger) source.current = trigger;
     setFailed(false);
     setResult(undefined);
-    choose?.(resource);
     const active = context.current;
     const parsed = timelineReply.safeParse(
       await refresh(
@@ -372,8 +377,7 @@ export function Operations({ user, busy, why, refresh, tr, only, target, choose,
             type="button"
             disabled={busy || !why}
             onClick={(e) => {
-              source.current = e.currentTarget;
-              void load(row.id);
+              void load(row.id, 0, undefined, e.currentTarget);
             }}
           >
             {only ? t("View account activity", "Hesap hareketlerini görüntüle") : row.label}

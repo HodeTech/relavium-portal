@@ -1,5 +1,20 @@
 import assert from "node:assert/strict";
 
+async function verifyDiscardPrompt(page, action, discard = false) {
+  let prompt;
+  const respond = (dialog) => {
+    prompt = dialog.message();
+    return discard ? dialog.accept() : dialog.dismiss();
+  };
+  page.once("dialog", respond);
+  try {
+    await action();
+    assert.match(prompt, /Discard unsaved changes/);
+  } finally {
+    page.off("dialog", respond);
+  }
+}
+
 async function verifyPages(page, delivery) {
   const area = page.locator(".operations");
   const select = area.getByRole("button", { name: "Billing example" });
@@ -104,18 +119,34 @@ async function reconcile(page, button, delivery, target, lost, rotate) {
   }
 }
 
-async function exerciseSubscription(area, button, confirm, prepare) {
+async function exerciseSubscription(page, area, button, confirm, prepare) {
   const order = await prepare();
   await button("Review subscription").click();
   const propose = button("Review suggestion");
   await propose.waitFor();
   assert(await propose.isDisabled());
-  await area.getByLabel("Suggested plan").selectOption("Pro");
+  const suggested = area.getByLabel("Suggested plan");
+  const access = () => button("Review account access").click();
+  await suggested.selectOption("Pro");
+  await verifyDiscardPrompt(page, access);
+  assert.equal(await suggested.inputValue(), "Pro");
+  await verifyDiscardPrompt(page, access, true);
+  await area.getByText("Access active").waitFor();
+  assert.equal(await suggested.count(), 0);
+  await button("Review subscription").click();
+  assert.equal(await suggested.inputValue(), "Plus");
+  await suggested.selectOption("Pro");
   await propose.click();
   await area.getByText(/Pro · Monthly · .*50.00 before tax/).waitFor();
   await confirm();
   await button("Review subscription").click();
   await area.getByText(/Awaiting customer consent · Pro/).waitFor();
+  await area.getByLabel("Billing cycle").selectOption("12");
+  await button("Review cancellation").click();
+  await verifyDiscardPrompt(page, () => button("Confirm action").click());
+  await button("Go back").click();
+  assert.equal(await area.getByLabel("Billing cycle").inputValue(), "12");
+  await area.getByLabel("Billing cycle").selectOption("1");
   await button("Review cancellation").click();
   await confirm();
   await button("Review subscription").click();
@@ -149,7 +180,7 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   await inspect.click();
   await button("Suspend access").waitFor();
   assert(await page.locator(".operations .ops-overview").isVisible());
-  const order = await exerciseSubscription(area, button, confirm, prepare);
+  const order = await exerciseSubscription(page, area, button, confirm, prepare);
   await inspect.click();
   await button("Suspend access").click();
   await area.getByText(/Sign out all devices/).waitFor();
@@ -169,7 +200,21 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   await area.getByText("Access active").waitFor();
   await target.selectOption({ label: "Plan terms · simulation" });
   await button("Compare terms").click();
-  await area.getByLabel("Monthly USD").fill("24");
+  const plan = area.getByLabel("Plan to review");
+  const monthly = area.getByLabel("Monthly USD");
+  const replacePlan = () => plan.selectOption("Pro");
+  await monthly.fill("24");
+  await verifyDiscardPrompt(page, replacePlan);
+  assert.equal(await plan.inputValue(), "Plus");
+  assert.equal(await monthly.inputValue(), "24");
+  await verifyDiscardPrompt(page, () => button("Compare terms").click());
+  assert.equal(await monthly.inputValue(), "24");
+  await verifyDiscardPrompt(page, replacePlan, true);
+  assert.equal(await plan.inputValue(), "Pro");
+  assert.equal(await monthly.count(), 0);
+  await plan.selectOption("Plus");
+  await button("Compare terms").click();
+  await monthly.fill("24");
   await area.getByLabel("Annual USD").fill("240");
   await area
     .getByLabel("Effective from (UTC)")

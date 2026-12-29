@@ -213,22 +213,33 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
   }, [user, busy, checking, state.elapsed, refresh]);
 
   const area = selectedArea(user, page, link);
-  useTraversal(() => {
-    const next = currentSection();
-    const hash = location.hash;
-    if (user && (busy || (area !== selectedArea(user, next, hash) && !mayLeave(tr)))) {
-      visit(area, true, link === "#spending" || link === "#billing-auto" ? link : "");
-      return;
+  useLayoutEffect(() => {
+    if (user === null && page) {
+      setPage(undefined);
+      history.replaceState(null, "", location.pathname + location.search + location.hash);
     }
-    drawer.current?.close();
-    receipt.current = null;
-    setDone("");
-    setError("");
-    setLink(hash);
-    setIncluded(false);
-    setPage(next);
-    if (!hash && area === selectedArea(user, next, hash)) heading.current?.focus();
-  });
+  }, [user, page]);
+  useTraversal(
+    () => {
+      // An unavailable view may hold the only pending submission in memory.
+      if (!user) {
+        if (user === null) setLink(location.hash);
+        return;
+      }
+      const next = currentSection();
+      const hash = location.hash;
+      if (busy || (area !== selectedArea(user, next, hash) && !mayLeave(tr))) return false;
+      drawer.current?.close();
+      receipt.current = null;
+      setDone("");
+      setError("");
+      setLink(hash);
+      setIncluded(false);
+      setPage(next);
+      if (!hash && area === selectedArea(user, next, hash)) heading.current?.focus();
+    },
+    () => visit(area, false, link === "#spending" || link === "#billing-auto" ? link : ""),
+  );
   useLayoutEffect(() => {
     if (!scope || checking || page !== "models" || (user?.catalogEnabled && !sample)) return;
     setPage(undefined);

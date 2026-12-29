@@ -512,6 +512,11 @@ function PendingPayment({
   );
 }
 type Lookup = Extract<Command, { kind: "return" | "document" }>;
+function retryLabel(lookup: Lookup, tr: boolean) {
+  return lookup.kind === "document"
+    ? localize(tr, "Try opening the document again", "Belgeyi yeniden açmayı dene")
+    : localize(tr, "Try opening the refund again", "İadeyi yeniden açmayı dene");
+}
 type Section = "billing-profile" | "billing-methods" | "billing-history" | "compare-plans";
 function BillingMessages({
   data,
@@ -549,9 +554,7 @@ function BillingMessages({
           {failureText(failure, tr)}
           {lookupFailure && lookup && (
             <button type="button" disabled={busy} onClick={() => void run(lookup)}>
-              {lookup.kind === "document"
-                ? localize(tr, "Try opening the document again", "Belgeyi yeniden açmayı dene")
-                : localize(tr, "Try opening the refund again", "İadeyi yeniden açmayı dene")}
+              {retryLabel(lookup, tr)}
             </button>
           )}
           {lookupFailure && (
@@ -755,21 +758,43 @@ function BillingRetry({
   busy,
   tr,
   failure,
+  pending,
+  lookup,
   retry,
+  loadHistory,
 }: Readonly<{
   loaded: boolean;
   busy: boolean;
   tr: boolean;
   failure: Failure | undefined;
-  retry: () => void;
+  pending: boolean;
+  lookup: Lookup | undefined;
+  retry: (lookup?: Lookup) => void;
+  loadHistory: () => void;
 }>) {
   return loaded && !busy ? (
     <>
-      {failure && <p role="alert">{failureText(failure, tr)}</p>}
-      <button type="button" onClick={retry}>
-        {failure === "credit"
-          ? localize(tr, "Check credit status", "Kredi durumunu kontrol et")
-          : localize(tr, "Check payment status", "Ödeme durumunu kontrol et")}
+      <p role="alert">
+        {lookup
+          ? failureText(lookup.kind, tr)
+          : failure && failure !== "refresh"
+            ? failureText(failure, tr)
+            : localize(tr, "Billing details could not be loaded.", "Ödeme bilgileri yüklenemedi.")}
+      </p>
+      {lookup && (
+        <button type="button" onClick={() => retry(lookup)}>
+          {retryLabel(lookup, tr)}
+        </button>
+      )}
+      {pending && (
+        <button type="button" onClick={() => retry()}>
+          {localize(tr, "Check credit status", "Kredi durumunu kontrol et")}
+        </button>
+      )}
+      <button type="button" onClick={loadHistory}>
+        {lookup || failure === "document" || failure === "return"
+          ? localize(tr, "Load payment history", "Ödeme geçmişini yükle")
+          : localize(tr, "Retry loading billing details", "Ödeme bilgilerini yeniden yükle")}
       </button>
     </>
   ) : null;
@@ -862,6 +887,10 @@ function Checkout({
   const [lookup, setLookup] = useState<Lookup>();
   const historyBefore = useRef<number | undefined>(undefined);
   function jump(section: Section) {
+    if (section === "billing-history") {
+      setLookup(undefined);
+      setFailure(undefined);
+    }
     const target = section === "compare-plans" ? "plans" : "billing";
     if (area === target) focusSection(section);
     else {
@@ -929,7 +958,6 @@ function Checkout({
         setFailure(recheck ? reviewFailure(failure) : failure);
         return;
       }
-      if (command.kind === "read") historyBefore.current = command.before;
       setAwaitingBilling(false);
       const confirmed = creditOperation(command, base.operation);
       if (confirmed) {
@@ -938,9 +966,21 @@ function Checkout({
         setEntries(["", ""]);
         if (command.kind === "creditStatus") setCredit(reply.creditStatus);
       }
+      // Detail and status replies always carry the first page. Keep the cursor
+      // and its rows together for foreground and background reads alike.
+      if (command.kind === "read") historyBefore.current = command.before;
+      else if (
+        historyBefore.current &&
+        data &&
+        (command.kind === "document" || command.kind === "return" || command.kind === "status") &&
+        data.revision === reply.revision &&
+        data.sequence === reply.sequence
+      )
+        return { ...reply, history: data.history, next: data.next };
+      else historyBefore.current = undefined;
       return reply;
     },
-    [scope, revision, refresh, setEntries],
+    [scope, revision, refresh, setEntries, data],
   );
   const sequence = user.usage?.sequence;
   const [invalidated, setInvalidated] = useState(false);
@@ -1044,7 +1084,7 @@ function Checkout({
         setData((prior) => (prior ? { ...prior, checkedOffers: undefined } : prior));
       }
       if (command.kind !== "creditStatus" || !(data?.document || data?.request)) setDismissed(true);
-      setLoaded(true);
+      if (data || command.kind === "read" || command.kind === "creditStatus") setLoaded(true);
       if (command.kind !== "read" && command.kind !== "creditStatus") setInvalidated(true);
     }
     void request(command, data?.revision ?? 1, "", false, recheck).then((next) => {
@@ -1057,8 +1097,10 @@ function Checkout({
       if (resolved) setDecision(resolved);
       reviewRevision.current = revision;
       if (review.changedOffer) setFailure("changedOffer");
-      else if (failure === "refresh" || failure === "command" || failure === "credit")
+      else if (failure === "refresh" || failure === "command" || failure === "credit") {
         setFailure(undefined);
+        setLookup(undefined);
+      }
       setData(mergeBilling(review.same && id === null ? data : undefined, next, checkingCredit));
       if (id && pending) setInvalidated(true);
       setLoaded(true);
@@ -1176,19 +1218,7 @@ function Checkout({
       };
       next.checkedOffers = checkedDiscounts(data, command.codes);
     }
-    // Keep an older history page while opening a read-only detail on that same snapshot.
-    if (
-      historyBefore.current &&
-      data &&
-      (command.kind === "document" || command.kind === "return") &&
-      data.revision === next.revision &&
-      data.sequence === next.sequence
-    )
-      setData({ ...next, history: data.history, next: data.next });
-    else {
-      if (command.kind !== "read") historyBefore.current = undefined;
-      setData(next);
-    }
+    setData(next);
     setChecked(command.kind === "status" && next.inFlight?.status === "pending");
     setDismissed(false);
     if (command.kind === "redeem") state.setDone(message);
@@ -1215,7 +1245,14 @@ function Checkout({
         busy={busy}
         tr={tr}
         failure={failure}
-        retry={() => (pending ? setInvalidated(true) : void run(lookup ?? { kind: "read" }))}
+        pending={!!pending}
+        lookup={lookup}
+        retry={(detail) => (detail ? void run(detail) : setInvalidated(true))}
+        loadHistory={() => {
+          if (lookup || failure === "document" || failure === "return")
+            destination.current = "billing-history";
+          void run({ kind: "read" });
+        }}
       />
     );
   const checking =
@@ -1355,7 +1392,7 @@ function Checkout({
             </button>
           </div>
           <Shortcuts tr={tr} />
-          {!missing && <Funding {...props} blocked={blocked} />}
+          {!missing && <Funding key="funding" {...props} blocked={blocked} />}
           <BillingControls
             {...props}
             restricted={restricted || usageStale}
@@ -1364,7 +1401,7 @@ function Checkout({
             plan={user.plan}
           />
 
-          {missing && <Funding {...props} blocked={blocked} />}
+          {missing && <Funding key="funding" {...props} blocked={blocked} />}
           <History {...props} />
         </>
       )}

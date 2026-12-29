@@ -4,6 +4,24 @@ import { visitStaff } from "./staff-navigation.mjs";
 const focused = (locator) => locator.evaluate((el) => document.activeElement === el);
 const path = "**/private/v1/staff";
 
+async function verifyRetryReason(page, area, retry, tr = false) {
+  const why = page.getByLabel(tr ? "İşlem gerekçesi" : "Reason for action");
+  const original = area.getByText(
+    tr ? "İlk gerekçe · Vaka incelemesi" : "Original reason · Case review",
+  );
+  await original.waitFor();
+  assert(await retry.isEnabled());
+  await why.selectOption("training");
+  await original.waitFor();
+  await area
+    .getByText(tr ? /yukarıdan ilk gerekçeyi seçin/ : /Select the original reason above/)
+    .waitFor();
+  assert(await retry.isDisabled());
+  await why.selectOption("case-review");
+  await original.waitFor();
+  assert(await retry.isEnabled());
+}
+
 async function verifyGrantDraft({ button, fits }, area, act) {
   await act("Kampanya oluştur").press("Enter");
   const input = (name) => area.locator(`[name="${name}"]`);
@@ -51,6 +69,14 @@ async function currentView(page, button) {
 
 async function temporarilyRemoveAccess(page, button, area, check) {
   const view = await currentView(page, button);
+  const limited = structuredClone(view);
+  limited.resources.find((row) => row.id === limited.campaignResource).permissions = ["report"];
+  await page.route(path, (route) => route.fulfill({ json: limited }), { times: 1 });
+  await button("Refresh").click();
+  await area.getByText(/permissions do not allow a retry/).waitFor();
+  assert(await check.isDisabled());
+  assert.equal(await area.getByText(/Original reason|Publish ·/).count(), 0);
+  assert.equal(await page.getByLabel("Reason for action").inputValue(), "");
   delete view.campaignResource;
   view.revision++;
   await page.route(path, (route) => route.fulfill({ json: view }), { times: 1 });
@@ -58,6 +84,7 @@ async function temporarilyRemoveAccess(page, button, area, check) {
   await page.locator('nav [data-destination="campaigns"]').first().waitFor({ state: "detached" });
   assert.equal(await check.count(), 0);
   assert.equal(await area.getByText(/Publish ·/).count(), 0);
+  assert.equal(await page.getByText(/Original reason · Case review/).count(), 0);
   await button("Refresh").click();
   await page.locator('nav [data-destination="campaigns"]').first().waitFor({ state: "attached" });
   await visitStaff(page, "campaigns");
@@ -69,6 +96,9 @@ async function verifyLiveEdit({ page, button, fits }, area, act, inspect, signin
   await inspect();
   await area.getByText("Published · Revision 3").waitFor();
   const view = await currentView(page, button);
+  await area.getByText("Published · Revision 3").waitFor({ state: "detached" });
+  await inspect();
+  await area.getByText("Published · Revision 3").waitFor();
   const resource = view.resources.find((r) => r.id === view.campaignResource);
   // Simulate a partial grant loss, even if a stale view repeats the policy version.
   resource.permissions = ["campaign.edit"];
@@ -80,6 +110,8 @@ async function verifyLiveEdit({ page, button, fits }, area, act, inspect, signin
     await area.getByText(/Published · Revision 3/).waitFor({ state: "detached" });
     assert.equal(await area.locator("#campaign-draft, #campaign-close").count(), 0);
     await button("Refresh").click();
+    const reason = page.getByLabel("Reason for action");
+    await reason.selectOption("case-review");
     await inspect();
     await area.getByText("Published · Revision 3").waitFor();
   }
@@ -109,9 +141,11 @@ async function verifyLiveEdit({ page, button, fits }, area, act, inspect, signin
   await page.getByText(/Your session ended/).waitFor();
   await signin("owner");
   await area.getByText(/SPRING50 · \$120\.00/).waitFor();
-  await area.getByText(/checking will save it and pause this live offer/).waitFor();
+  await area.getByText(/retrying will save it and pause this live offer/).waitFor();
+  const action = act("Retry campaign action");
+  await verifyRetryReason(page, area, action);
   const retry = draft();
-  await act("Check campaign action").click();
+  await action.click();
   const recorded = await retry;
   assert.deepEqual(recorded.request().postDataJSON(), refused.request().postDataJSON());
   assert.equal(recorded.status(), 200);
@@ -243,7 +277,7 @@ async function verifyReport({ page, button, fits, delivery }, area, act) {
 export async function verifyCampaignDesk({ page, button, delivery, fits, heading }, verify) {
   const area = page.locator(".campaign-desk");
   const act = (name) => area.getByRole("button", { name, exact: true });
-  const check = act("Check campaign action");
+  const check = act("Retry campaign action");
   const signin = async (subject) => {
     await heading("Staff sign-in");
     assert.equal(await area.count(), 0);
@@ -316,7 +350,9 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
   await act("Kampanya taslağını kaydet").tap();
   await area.getByText(/Onay alınamadı/).waitFor();
   await area.getByText(/SPRING50/).waitFor();
-  await act("Kampanya işlemini kontrol et").tap();
+  const retryDraft = act("Kampanya işlemini yeniden dene");
+  await verifyRetryReason(page, area, retryDraft, true);
+  await retryDraft.tap();
   await area.getByText(/Kampanya işlemi kaydedildi/).waitFor();
   await button("English").tap();
   const inspect = async (verifyPaging = false) => {

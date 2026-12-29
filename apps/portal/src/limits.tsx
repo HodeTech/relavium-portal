@@ -679,7 +679,7 @@ export function Spending({
     </>
   );
   return (
-    <section className="panel spending" id="spending" tabIndex={-1}>
+    <section className="panel spending" id="spending" data-return-id="spending" tabIndex={-1}>
       <h2>{localize(tr, "Spending preferences", "Harcama ayarları")}</h2>
       {usageStale && (
         <>

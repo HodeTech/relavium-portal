@@ -161,11 +161,17 @@ export async function usageJourney({ page, button, t, fits }) {
   const empty = await emptyReport(page, button, t);
   await fits();
   let loseDetail = false;
+  let hold;
   const attempts = [];
-  const render = (route) => {
+  const render = async (route) => {
     const query = route.request().postDataJSON();
     if (query.action !== "activity") return route.fallback();
     attempts.push(query);
+    if (hold) {
+      const gate = hold;
+      await gate.release.promise;
+      if (gate.fail) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    }
     if (query.detail && loseDetail) {
       loseDetail = false;
       return route.fulfill({ status: 503, json: { error: "unavailable" } });
@@ -218,6 +224,7 @@ export async function usageJourney({ page, button, t, fits }) {
     await row.press("Enter");
     const retry = button(t("Retry details", "Ayrıntıları yeniden yükle"));
     await retry.waitFor();
+    await page.locator("#report-retry:focus").waitFor();
     assert.equal(await row.count(), 0);
     const first = attempts.at(-1);
     await retry.press("Enter");
@@ -230,6 +237,33 @@ export async function usageJourney({ page, button, t, fits }) {
     await button(t("Previous page", "Önceki sayfa")).click();
     await page.getByText(t("Attempts · 1–8 / 9", "Denemeler · 1–8 / 9"), { exact: true }).waitFor();
     await page.locator("#request-history:focus").waitFor();
+
+    // Delay the automatic activity read beyond the spending panel’s focus restoration.
+    for (const fail of [false, true]) {
+      await page
+        .getByLabel(t("Monthly fallback limit (USD)", "Aylık otomatik geçiş limiti (USD)"))
+        .fill(fail ? "4" : "5");
+      await button(t("Update monthly limit", "Aylık limiti değiştir")).click();
+      hold = { fail, release: Promise.withResolvers() };
+      try {
+        await Promise.all([
+          page.waitForRequest(
+            (r) => r.url().endsWith(path) && r.postDataJSON()?.action === "activity",
+          ),
+          button(t("Confirm change", "Değişikliği onayla")).press("Enter"),
+        ]);
+        await page.locator("#spending:focus").waitFor();
+      } finally {
+        hold.release.resolve();
+        hold = undefined;
+      }
+      await page.locator('.activity[aria-busy="false"]').waitFor();
+      assert(await page.locator("#spending").evaluate((el) => el === document.activeElement));
+      if (fail) {
+        await button(t("Retry report", "Raporu yeniden yükle")).press("Enter");
+        await page.locator("#request-history:focus").waitFor();
+      } else await row.waitFor();
+    }
   } finally {
     await page.unroute(`**${path}`, render);
   }

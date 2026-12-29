@@ -8,7 +8,7 @@ import { mayLeave } from "@portal/ui/navigation";
 import { Frame, notice, useWorkspace } from "@portal/ui/private";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Editor, type Operation, PermissionCheck } from "./access-editor.tsx";
-import { CampaignDesk, type PendingDecision } from "./campaign-desk.tsx";
+import { CampaignDesk, canRetry, type PendingDecision } from "./campaign-desk.tsx";
 import { Catalog } from "./catalog.tsx";
 import { FinancialDesk, useFinance } from "./finance.tsx";
 import { Inbox } from "./inbox.tsx";
@@ -148,7 +148,19 @@ function Workspace(props: ConsoleProps & Pending) {
           )}
           {area === "work" && <Overview nav={nav} user={user} pending={pending} />}
           {area && area !== "work" && (
-            <Console refreshed={refreshed} key={area} area={area} {...props} />
+            <Console
+              refreshed={refreshed}
+              key={
+                area === "campaigns"
+                  ? `${area}-${user.resources
+                      .find((r) => r.id === user.campaignResource)
+                      ?.permissions.toSorted()
+                      .join(",")}`
+                  : area
+              }
+              area={area}
+              {...props}
+            />
           )}
         </div>
       </div>
@@ -178,8 +190,16 @@ function Console({
   setPendingCampaign,
 }: ConsoleProps & Pending & { readonly area: Task; readonly refreshed: number }) {
   const [selected, select] = useState(area === "plans" ? (user.planResource ?? "") : "");
-  const [order, setOrder] = useState<{ resource: string; order: string }>();
-  const [incidentError, setIncidentError] = useState<{ id: string; message: string }>();
+  const [order, setOrder] = useState<{ refreshed: number; resource: string; order: string }>();
+  const [incidentError, setIncidentError] = useState<{
+    refreshed: number;
+    id: string;
+    message: string;
+  }>();
+  const failureAlert = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (incidentError) failureAlert.current?.focus();
+  }, [incidentError]);
   const targets = accounts(user);
   const plan = user.resources.find(
     (r) => r.id === user.planResource && r.permissions.includes("plan.edit"),
@@ -187,9 +207,10 @@ function Console({
   if (plan && !targets.some((r) => r.id === plan.id)) targets.push(plan);
   const target = targets.find((r) => r.id === selected);
   function choose(id: string) {
-    if (id !== selected && !mayLeave(tr)) return;
+    if (id !== selected && !mayLeave(tr)) return false;
     setOrder(undefined);
     select(id);
+    return true;
   }
   const [edits, setChanges] = useState(0);
   const changes = edits + refreshed;
@@ -205,10 +226,11 @@ function Console({
       setChanges((n) => n + 1);
     return refresh(body, message, read);
   };
+  const campaign = user.resources.find((r) => r.id === user.campaignResource);
   const [why, setWhy] = useState<string>(
     area === "inbox"
       ? (retry?.reason ?? "")
-      : area === "campaigns"
+      : area === "campaigns" && canRetry(pendingCampaign, user.actor, campaign)
         ? (pendingCampaign?.action.reason ?? "")
         : "",
   );
@@ -234,7 +256,6 @@ function Console({
     );
   };
   const budget = user.budget;
-  const campaign = user.resources.find((r) => r.id === user.campaignResource);
   const cost = (parts: number) => budget && usd(parts, tr, budget.partsPerUSD);
   return (
     <div className="desk-content" onChangeCapture={clearStatus}>
@@ -247,7 +268,8 @@ function Console({
               required
               disabled={busy}
               onChange={(e) => {
-                if (["campaigns", "accounts", "plans"].includes(area) && !mayLeave(tr)) return;
+                if (["campaigns", "accounts", "plans", "catalog"].includes(area) && !mayLeave(tr))
+                  return;
                 setOrder(undefined);
                 setWhy(e.target.value);
                 setChanges((n) => n + 1);
@@ -286,7 +308,7 @@ function Console({
       )}
       {area === "campaigns" && (
         <CampaignDesk
-          key={`${why}-${campaign?.id}-${campaign?.permissions.toSorted().join(",")}`}
+          key={`${refreshed}-${why}-${campaign?.id}-${campaign?.permissions.toSorted().join(",")}`}
           user={user}
           busy={busy}
           tr={tr}
@@ -322,7 +344,7 @@ function Console({
         <Operations
           target={target?.id ?? ""}
           choose={choose}
-          inspect={setOrder}
+          inspect={(value) => setOrder({ ...value, refreshed })}
           key={`reports-${why}-${changes}`}
           user={user}
           tr={tr}
@@ -345,9 +367,10 @@ function Console({
       )}
       {area === "accounts" && (
         <FinancialDesk
+          key={refreshed}
           recovery={recovery}
           target={target?.id ?? ""}
-          inspect={order}
+          inspect={order?.refreshed === refreshed ? order : undefined}
           user={user}
           tr={tr}
           busy={busy}
@@ -419,15 +442,8 @@ function Console({
                   "İstekleri ve bekleyen işlemleri doğrulayın. Onay yalnızca bu duraklatmayı kaldırır. İstekler tekrarlanmaz.",
                 )}
               </p>
-              {incidentError?.id === item.incident && !busy && (
-                <p
-                  role="alert"
-                  className="error"
-                  tabIndex={-1}
-                  ref={(element) => {
-                    element?.focus();
-                  }}
-                >
+              {incidentError?.refreshed === refreshed && incidentError.id === item.incident && (
+                <p role="alert" className="error" tabIndex={-1} ref={failureAlert}>
                   {notice(incidentError.message, tr ? "tr" : "en")}{" "}
                   {localize(
                     tr,
@@ -465,6 +481,7 @@ function Console({
                           setIncidentError(
                             failure
                               ? {
+                                  refreshed,
                                   id: item.incident,
                                   message: failure.error,
                                 }
@@ -485,6 +502,7 @@ function Console({
       )}
       {area === "catalog" && user.catalog && (
         <Catalog
+          key={`${refreshed}/${why}`}
           elapsed={elapsed}
           scope={
             user.resources.find((r) => r.id === user.catalog?.resource)?.label ??
@@ -639,7 +657,10 @@ export function Admin() {
             disabled={busy}
             type="button"
             className="primary"
-            onClick={() => void refresh({ action: "signin" })}
+            onClick={() => {
+              history.replaceState(null, "", location.pathname + location.search);
+              void refresh({ action: "signin" });
+            }}
           >
             {localize(tr, "Sign in with passkey", "Geçiş anahtarı ile giriş yap")}
           </button>

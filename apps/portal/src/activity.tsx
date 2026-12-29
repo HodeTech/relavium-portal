@@ -631,8 +631,14 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
     return value;
   }
 
-  async function browse(query: Period, selected?: Selection, recover = false) {
+  async function browse(
+    query: Period,
+    selected?: Selection,
+    mode: "browse" | "retry" | "renew" = "browse",
+  ) {
     if (busy || loading) return;
+    focus.current = undefined;
+    const recover = mode !== "browse";
     setLoading(true);
     const period = { ...query, anchor: query.anchor ?? data.asOf };
     const next: Report = {
@@ -657,15 +663,18 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
         next.message = "removed";
       }
     }
-    if (next.selected && (!recover || next.view)) next.view = await read(period, next.selected);
-    if (!next.view) focus.current = "report-retry";
-    else if (!next.selected && (recover || (report && query.offset !== report.period.offset)))
-      focus.current = next.view.rows.length ? "request-history" : "report-title";
+    if (mode !== "renew" && next.selected && (!recover || next.view))
+      next.view = await read(period, next.selected);
+    if (mode !== "renew") {
+      if (!next.view) focus.current = "report-retry";
+      else if (!next.selected && (recover || (report && query.offset !== report.period.offset)))
+        focus.current = next.view.rows.length ? "request-history" : "report-title";
+    }
     setReport(next);
     setLoading(false);
   }
   const renew = useEffectEvent(() => {
-    if (report) void browse(report.period, report.selected, true);
+    if (report) void browse(report.period, report.selected, "renew");
   });
   useEffect(() => {
     if (stale && !busy && !loading) renew();
@@ -716,7 +725,7 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
             id="report-retry"
             aria-describedby="report-failure"
             disabled={busy}
-            onClick={() => void browse(report.period, report.selected, true)}
+            onClick={() => void browse(report.period, report.selected, "retry")}
           >
             {report.selected
               ? localize(tr, "Retry details", "Ayrıntıları yeniden yükle")
@@ -749,6 +758,16 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
             browse={browse}
           />
           <List period={report.period} view={view} busy={busy || loading} tr={tr} browse={browse} />
+          {!view.detail && report.selected && (
+            <button
+              type="button"
+              disabled={busy || loading}
+              onClick={() => void browse(report.period, report.selected, "retry")}
+            >
+              {localize(tr, "Reopen details", "Ayrıntıları yeniden aç")} ·{" "}
+              {report.selected.operation}
+            </button>
+          )}
           {view.detail && report.selected && (
             <Detail detail={view.detail} selected={report.selected.index} tr={tr} close={close} />
           )}
