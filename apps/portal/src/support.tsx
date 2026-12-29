@@ -17,6 +17,7 @@ type Props = Readonly<{
   user: AccountView;
   busy: boolean;
   refresh: Workspace["refresh"];
+  reviewRefund: (order: string) => void;
   submitted: SupportAction | undefined;
   setRetry: Dispatch<SetStateAction<SupportAction | undefined>>;
 }>;
@@ -339,12 +340,14 @@ function Conversation({
   busy,
   send,
   checkout,
+  reviewRefund,
   draft,
   changed,
   edit,
 }: Readonly<{
   changed: boolean;
   checkout: boolean;
+  reviewRefund: Props["reviewRefund"];
   draft: string;
   edit: (value: string) => void;
   ticket: Ticket;
@@ -405,7 +408,13 @@ function Conversation({
           {m.source === "staff" &&
             m.refund &&
             (checkout && m.order ? (
-              <a href={`#refund=${m.order}`}>{localize(tr, "Review refund", "İadeyi incele")}</a>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => m.order && reviewRefund(m.order)}
+              >
+                {localize(tr, "Review refund", "İadeyi incele")}
+              </button>
             ) : (
               <small>
                 {localize(
@@ -529,7 +538,7 @@ function PendingMessage({
   );
 }
 
-export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
+export function Support({ user, busy, refresh, submitted, setRetry, reviewRefund }: Props) {
   const retry = submitted?.scope === user.scope ? submitted : undefined;
   const tr = user.language === "tr";
   const [view, setView] = useState<SupportReply>();
@@ -741,6 +750,7 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
         <Conversation
           key={view.selected.id}
           checkout={!!user.checkoutEnabled}
+          reviewRefund={reviewRefund}
           draft={drafts.get(view.selected.id)?.body ?? ""}
           changed={
             drafts.has(view.selected.id) &&

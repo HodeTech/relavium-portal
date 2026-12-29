@@ -293,6 +293,7 @@ function Adjustment({
       className="adjustment"
       noValidate
       hidden={hidden}
+      data-finance-kind={kind}
       data-unsaved={dirty}
       onChange={(e) => {
         setDirty(true);
@@ -359,7 +360,7 @@ function Desk({
   inspect,
 }: Readonly<{ row: Row }> & Props) {
   const [review, setReview] = useState<Snapshot>();
-  const [cleared, setCleared] = useState(0);
+  const [cleared, setCleared] = useState({ correction: 0, goodwill: 0 });
   const [draft, setDraft] = useState<Instruction>();
   const [invalid, setInvalid] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -408,22 +409,24 @@ function Desk({
       return;
     }
     // Reset the staged decision first so React can re-enable the order input.
-    if (draft) {
+    if (draft || dirty) {
       if (
         !window.confirm(
           localize(
             tr,
-            "Discard this decision review and inspect the selected order?",
-            "Bu karar incelemesinden vazgeçip seçilen sipariş incelensin mi?",
+            "Discard the current order entry or decision review and inspect the selected order?",
+            "Geçerli sipariş girişinden veya karar incelemesinden vazgeçip seçilen sipariş incelensin mi?",
           ),
         )
       ) {
         handedOff.current = inspect;
-        prompt.current?.focus();
+        (draft ? prompt.current : order.current)?.focus();
         return;
       }
       reset();
-      setCleared((n) => n + 1);
+      setDirty(false);
+      const kind = draft?.task.kind;
+      if (kind && kind !== "refund") setCleared((prior) => ({ ...prior, [kind]: prior[kind] + 1 }));
       return;
     }
     if (!order.current || !disclosure.current) return;
@@ -432,7 +435,7 @@ function Desk({
     disclosure.current.open = true;
     order.current.value = inspect.order;
     order.current.focus();
-  }, [inspect, row.id, reset, draft, pendingId, tr]);
+  }, [inspect, row.id, reset, draft, dirty, pendingId, tr]);
 
   async function inspectOrder(c: Finance) {
     const response = financeReply.safeParse(await refresh(c, "", false));
@@ -495,12 +498,26 @@ function Desk({
   }
   async function commit(c: Instruction, existing?: Marker) {
     if (busy || c.why !== why || c.revision !== user.revision || !allows(c.task.kind)) return;
+    // Reserving a decision replaces the financial forms and invalidates the
+    // account review. Exclude only the form and confirmation being submitted.
+    if (
+      document.querySelector(`[data-unsaved="true"]:not([data-finance-kind="${c.task.kind}"])`) &&
+      !window.confirm(
+        localize(
+          tr,
+          "Discard unsaved changes in the other forms on this account and submit this decision?",
+          "Bu hesabın diğer formlarındaki kaydedilmemiş değişiklikler silinip bu karar gönderilsin mi?",
+        ),
+      )
+    )
+      return;
     const marker = recovery.reserve(c, existing);
     if (!marker) {
       setStatus("storage");
       return;
     }
     reset();
+    setDirty(false);
     setSending(true);
     const raw = await refresh(c, "", false);
     const response = financeReply.safeParse(raw).data;
@@ -526,10 +543,11 @@ function Desk({
     const ok = staffAction.safeParse(c).success;
     setInvalid(!ok);
     if (!ok && task.kind === "inspect") order.current?.focus();
-    if (ok) setDirty(false);
     if (!ok) return;
-    if (task.kind === "inspect") void inspectOrder(c);
-    else if (task.kind !== "dismiss") {
+    if (task.kind === "inspect") {
+      setDirty(false);
+      void inspectOrder(c);
+    } else if (task.kind !== "dismiss") {
       origin.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setDraft({ ...c, task });
@@ -637,7 +655,8 @@ function Desk({
             {allows("refund") && (
               <form
                 noValidate
-                data-unsaved={dirty || !!draft}
+                data-finance-kind="refund"
+                data-unsaved={dirty}
                 onChange={() => {
                   setDirty(true);
                   reset();
@@ -708,7 +727,11 @@ function Desk({
               </>
             )}
             {draft && (
-              <div className="finance-confirm" data-unsaved="true">
+              <div
+                className="finance-confirm"
+                data-unsaved="true"
+                data-finance-kind={draft.task.kind}
+              >
                 <h3 ref={prompt} tabIndex={-1}>
                   {localize(tr, "Confirm decision", "Kararı onayla")}
                 </h3>
@@ -738,7 +761,7 @@ function Desk({
               (kind) =>
                 allows(kind) && (
                   <Adjustment
-                    key={kind + cleared}
+                    key={kind + cleared[kind]}
                     kind={kind}
                     hidden={!!draft}
                     tr={tr}

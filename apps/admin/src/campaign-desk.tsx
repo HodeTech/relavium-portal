@@ -63,9 +63,20 @@ function expenseError(field: string, tr: boolean) {
   );
 }
 
+function expenseFields(data: FormData) {
+  const kind = expenseKind.safeParse(data.get("category")).data;
+  const amount = cents(formText(data, "amount"));
+  const reference = expenseReference.safeParse(data.get("reference")).data;
+  const missing = [];
+  if (!kind) missing.push("category");
+  if (amount <= 0 || amount > 2147483647) missing.push("amount");
+  if (!reference) missing.push("reference");
+  return { kind, amount, reference, missing };
+}
+
 function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; readonly run: Run }) {
   const [stage, setStage] = useState<Extract<Task, { kind: "expense" }>>();
-  const [invalid, setInvalid] = useState("");
+  const [invalid, setInvalid] = useState<string[]>([]);
   const [id, setId] = useState("");
   const [dirty, setDirty] = useState(false);
   const category = useRef<HTMLSelectElement>(null);
@@ -74,34 +85,29 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
   useLayoutEffect(() => {
     if (stage) confirmation.current?.focus();
   }, [stage]);
-  function reset() {
-    setInvalid("");
-    setStage(undefined);
+  function mark(name: string) {
+    return {
+      "aria-invalid": invalid.includes(name),
+      "aria-describedby": invalid.includes(name) ? `expense-error-${name}` : undefined,
+    };
   }
   const t = (en: string, local: string) => localize(tr, en, local);
   return (
     <form
       id="campaign-expense"
       data-unsaved={dirty || !!stage || !!id}
-      onChange={() => {
+      noValidate
+      onChange={(e) => {
         setDirty(true);
-        reset();
+        setStage(undefined);
+        if (invalid.length) setInvalid(expenseFields(new FormData(e.currentTarget)).missing);
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        const data = new FormData(e.currentTarget);
-        const kind = expenseKind.safeParse(data.get("category")).data;
-        if (!kind) {
-          setInvalid("category");
-          category.current?.focus();
-          return;
-        }
-        const amount = cents(formText(data, "amount"));
-        const reference = expenseReference.safeParse(data.get("reference")).data;
-        if (amount <= 0 || amount > 2147483647 || !reference) {
-          const key = amount <= 0 || amount > 2147483647 ? "amount" : "reference";
-          setInvalid(key);
-          e.currentTarget.querySelector<HTMLInputElement>(`[name="${key}"]`)?.focus();
+        const { kind, amount, reference, missing } = expenseFields(new FormData(e.currentTarget));
+        setInvalid(missing);
+        if (missing.length || !kind || !reference) {
+          e.currentTarget.querySelector<HTMLElement>(`[name="${missing[0]}"]`)?.focus();
           return;
         }
         setStage({
@@ -120,12 +126,7 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
       <div className="campaign-fields">
         <label>
           {t("Expense category", "Gider türü")}
-          <select
-            name="category"
-            ref={category}
-            aria-invalid={invalid === "category"}
-            aria-describedby={invalid === "category" ? "expense-error" : undefined}
-          >
+          <select name="category" ref={category} {...mark("category")}>
             {expenseKind.options.map((v) => (
               <option key={v} value={v}>
                 {expenseLabels[v][tr ? 1 : 0]}
@@ -135,13 +136,7 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
         </label>
         <label>
           {t("Expense (USD)", "Gider (USD)")}
-          <input
-            required
-            name="amount"
-            inputMode="decimal"
-            aria-invalid={invalid === "amount"}
-            aria-describedby={invalid === "amount" ? "expense-error" : undefined}
-          />
+          <input required name="amount" inputMode="decimal" {...mark("amount")} />
         </label>
         <label>
           {t("Expense reference (UUID)", "Gider referansı (UUID)")}
@@ -151,15 +146,15 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
             autoComplete="off"
             value={id}
             onChange={(e) => setId(e.target.value)}
-            aria-invalid={invalid === "reference"}
-            aria-describedby={invalid === "reference" ? "expense-error" : undefined}
+            {...mark("reference")}
           />
         </label>
         <button
           type="button"
           disabled={!!id}
           onClick={() => {
-            reset();
+            setStage(undefined);
+            setInvalid((prior) => prior.filter((field) => field !== "reference"));
             setId(crypto.randomUUID());
           }}
         >
@@ -173,10 +168,14 @@ function Expense({ row, tr, run }: { readonly row: Row; readonly tr: boolean; re
           "Referansı saklayın. Onay gelmezse yeni bir gider girmeden önce ilk işlemi kontrol edin.",
         )}
       </small>
-      {invalid && (
-        <p role="alert" id="expense-error">
-          {expenseError(invalid, tr)}
-        </p>
+      {invalid.length > 0 && (
+        <div role="alert">
+          {invalid.map((name) => (
+            <p key={name} id={`expense-error-${name}`}>
+              {expenseError(name, tr)}
+            </p>
+          ))}
+        </div>
       )}
       {stage && (
         <>
@@ -570,8 +569,11 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
     if (error || response) target.current?.focus();
   }, [error, response]);
   if (!resource && !pending) return null;
-  const rights = resource?.permissions ?? [];
   const permitted = canRetry(pending, user.actor, resource);
+  // A pending write cannot authorize a second write. Keep separately granted
+  // reporting available if the original action can no longer be retried.
+  const reportingOnly = !!pending && !permitted && resource?.permissions.includes("report");
+  const rights: Rights = reportingOnly ? ["report"] : (resource?.permissions ?? []);
   const retryAllowed = !busy && permitted && why === pending?.action.reason;
   const reset = () => {
     setExpense(undefined);
@@ -580,7 +582,9 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
     setError("");
   };
   async function execute(action: CampaignAction) {
-    if (pending && (!retryAllowed || action !== pending.action)) return;
+    const reportRead =
+      reportingOnly && (action.task.kind === "list" || action.task.kind === "report");
+    if (pending && !reportRead && (!retryAllowed || action !== pending.action)) return;
     const writes = ["publish", "draft", "expense", "close"].includes(action.task.kind);
     // Record before dispatch so a late network failure cannot undo a sign-out.
     if (writes && !pending)
@@ -650,12 +654,12 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
         {t("Campaigns · simulation", "Kampanyalar · simülasyon")}
       </h2>
       <output>{busy ? t("Updating campaigns…", "Kampanyalar güncelleniyor…") : ""}</output>
-      {!why && !pending && (
+      {!why && (!pending || reportingOnly) && (
         <small>
           {t("Select a reason above to continue.", "Devam etmek için yukarıdan bir gerekçe seçin.")}
         </small>
       )}
-      {pending ? (
+      {pending && (
         <>
           {permitted && (
             <>
@@ -675,7 +679,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
           )}
           {!busy && (
             <p role="alert">
-              {error === "unavailable"
+              {!reportingOnly && error === "unavailable"
                 ? t(
                     "No confirmation received. Review the original action before retrying.",
                     "Onay alınamadı. Yeniden denemeden önce ilk işlemi inceleyin.",
@@ -720,7 +724,8 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
             {t("Retry campaign action", "Kampanya işlemini yeniden dene")}
           </button>
         </>
-      ) : (
+      )}
+      {(!pending || reportingOnly) && (
         <>
           {error && <p role="alert">{deskError(error, tr)}</p>}
           <fieldset disabled={busy || !why}>

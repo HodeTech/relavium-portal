@@ -25,7 +25,21 @@ async function verifyRetryReason(page, area, retry, tr = false) {
 async function verifyGrantDraft({ button, fits }, area, act) {
   await act("Kampanya oluştur").press("Enter");
   const input = (name) => area.locator(`[name="${name}"]`);
+  const preview = act("Taslağı önizle");
+  await preview.click();
+  assert(await focused(input("code")));
+  for (const field of ["code", "count", "budget"]) {
+    assert.equal(await input(field).getAttribute("aria-invalid"), "true");
+    assert.equal(await input(field).getAttribute("aria-describedby"), `draft-error-${field}`);
+  }
+  await preview.press("Enter");
+  assert(await focused(input("code")));
+  await area.locator("#draft-error-budget").click();
+  assert(await focused(input("budget")));
   await input("code").fill("DAYPASS");
+  assert.equal(await input("code").getAttribute("aria-invalid"), null);
+  assert.equal(await input("count").getAttribute("aria-invalid"), "true");
+  assert.equal(await input("budget").getAttribute("aria-invalid"), "true");
   await input("kind").selectOption("grant");
   assert.equal(await input("days").inputValue(), "30");
   await input("budget").fill("8000");
@@ -37,7 +51,7 @@ async function verifyGrantDraft({ button, fits }, area, act) {
     await act("Taslağı önizle").click();
     assert(await focused(input(name)));
     assert.equal(await input(name).getAttribute("aria-invalid"), "true");
-    assert.equal(await input(name).getAttribute("aria-describedby"), "draft-error");
+    assert.equal(await input(name).getAttribute("aria-describedby"), `draft-error-${name}`);
     await input(name).fill(good);
   };
   await invalid("count", "0", "1250");
@@ -67,7 +81,7 @@ async function currentView(page, button) {
   return (await reply).json();
 }
 
-async function temporarilyRemoveAccess(page, button, area, check) {
+async function temporarilyRemoveAccess(page, button, area, check, id) {
   const view = await currentView(page, button);
   const limited = structuredClone(view);
   limited.resources.find((row) => row.id === limited.campaignResource).permissions = ["report"];
@@ -77,6 +91,39 @@ async function temporarilyRemoveAccess(page, button, area, check) {
   assert(await check.isDisabled());
   assert.equal(await area.getByText(/Original reason|Publish ·/).count(), 0);
   assert.equal(await page.getByLabel("Reason for action").inputValue(), "");
+  await page.getByLabel("Reason for action").selectOption("training");
+  // Present the report-only list for the known campaign. The first row in
+  // UUID order may instead be the deliberately over-cap ledger fixture.
+  await page.route(
+    path,
+    (route) => {
+      const { actor, resource, decisionId, task } = route.request().postDataJSON();
+      assert.equal(task.kind, "list");
+      return route.fulfill({
+        json: {
+          actor,
+          resource,
+          decisionId,
+          result: {
+            kind: "list",
+            items: [{ id, revision: 3, state: "live" }],
+            next: null,
+          },
+        },
+      });
+    },
+    { times: 1 },
+  );
+  await area.getByRole("button", { name: "List campaigns" }).click();
+  await area.getByRole("checkbox", { name: `Report · Campaign · ${id}` }).check();
+  assert.equal(
+    await area.getByRole("button", { name: /Review offer|Create campaign|Add expense/ }).count(),
+    0,
+  );
+  await area.getByRole("button", { name: "Run report · 1" }).click();
+  await area.getByText("Acquisition report").waitFor();
+  assert(await check.isDisabled());
+  assert.equal(await area.getByText(/Original reason|Publish ·/).count(), 0);
   delete view.campaignResource;
   view.revision++;
   await page.route(path, (route) => route.fulfill({ json: view }), { times: 1 });
@@ -390,7 +437,7 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
   await publish.press("Enter");
   await area.getByText(/No confirmation received/).waitFor();
   await check.waitFor();
-  await temporarilyRemoveAccess(page, button, area, check);
+  await temporarilyRemoveAccess(page, button, area, check, delivery.lostDecision.task.id);
   const reason = page.getByLabel("Reason for action");
   await reason.selectOption("case-review");
   const attempts = [];
@@ -438,7 +485,13 @@ export async function verifyCampaignDesk({ page, button, delivery, fits, heading
   const amount = area.getByLabel("Expense (USD)");
   assert(await focused(area.getByLabel("Expense category")));
   await amount.fill("0");
+  const referenceField = area.getByLabel("Expense reference (UUID)");
+  await act("Review expense").click();
+  assert(await focused(amount));
+  assert.equal(await referenceField.getAttribute("aria-invalid"), "true");
   await act("Generate reference").click();
+  assert.equal(await referenceField.getAttribute("aria-invalid"), "false");
+  assert.equal(await amount.getAttribute("aria-invalid"), "true");
   const reference = await area.getByLabel("Expense reference (UUID)").inputValue();
   await act("Review expense").tap();
   assert(await focused(amount));

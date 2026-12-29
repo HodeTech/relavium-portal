@@ -546,12 +546,15 @@ function BillingMessages({
   }>) {
   const result = data.history.find((r) => r.order === submitted);
   const outcome = result && paymentNote(result, tr);
-  const lookupFailure = failure === "document" || failure === "return";
+  // A background billing read cannot resolve a failed order-specific lookup.
+  const problem = lookup?.kind ?? failure;
+  const lookupFailure = problem === "document" || problem === "return";
   return (
     <>
-      {failure && (
+      {problem && (
         <div role="alert">
-          {failureText(failure, tr)}
+          {failureText(problem, tr)}
+          {failure && failure !== problem && <p>{failureText(failure, tr)}</p>}
           {lookupFailure && lookup && (
             <button type="button" disabled={busy} onClick={() => void run(lookup)}>
               {retryLabel(lookup, tr)}
@@ -889,7 +892,7 @@ function Checkout({
   function jump(section: Section) {
     if (section === "billing-history") {
       setLookup(undefined);
-      setFailure(undefined);
+      if (failure === "document" || failure === "return") setFailure(undefined);
     }
     const target = section === "compare-plans" ? "plans" : "billing";
     if (area === target) focusSection(section);
@@ -1097,10 +1100,8 @@ function Checkout({
       if (resolved) setDecision(resolved);
       reviewRevision.current = revision;
       if (review.changedOffer) setFailure("changedOffer");
-      else if (failure === "refresh" || failure === "command" || failure === "credit") {
+      else if (failure === "refresh" || failure === "command" || failure === "credit")
         setFailure(undefined);
-        setLookup(undefined);
-      }
       setData(mergeBilling(review.same && id === null ? data : undefined, next, checkingCredit));
       if (id && pending) setInvalidated(true);
       setLoaded(true);

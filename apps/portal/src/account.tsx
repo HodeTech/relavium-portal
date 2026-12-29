@@ -25,6 +25,7 @@ export function SignIn({
   const [email, setEmail] = useState("");
   const [recovery, setRecovery] = useState(false);
   const [sent, setSent] = useState(false);
+  const [refused, setRefused] = useState(false);
   const address = useRef<HTMLInputElement>(null);
   const code = useRef<HTMLInputElement>(null);
   const tr = lang === "tr";
@@ -60,6 +61,13 @@ export function SignIn({
         </small>
       )}
       <span role="status">
+        {waiting &&
+          refused &&
+          localize(
+            tr,
+            "A code was requested recently. No new code was sent. Enter the one you received.",
+            "Yakın zamanda kod istendi. Yeni kod gönderilmedi. Aldığınız kodu girin.",
+          )}
         {!waiting &&
           until > 0 &&
           localize(tr, "You can request another code now.", "Şimdi yeniden kod isteyebilirsiniz.")}
@@ -89,6 +97,9 @@ export function SignIn({
       false,
     );
     if (!requested) return;
+    // A refusal can follow a request from another tab. The service gives
+    // no remaining duration, so start a full interval without clearing the code.
+    setRefused(typeof requested === "object" && "wait" in requested);
     const at = Date.now();
     for (const [key, deadline] of waits.current) if (deadline <= at) waits.current.delete(key);
     waits.current.set(purpose, at + 30000);
@@ -99,6 +110,7 @@ export function SignIn({
     requestAnimationFrame(() => code.current?.focus());
   }
   function reset() {
+    setRefused(false);
     setSent(false);
     requestAnimationFrame(() => address.current?.focus());
     setDone("");

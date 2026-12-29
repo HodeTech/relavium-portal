@@ -61,14 +61,16 @@ export function cents(value: string) {
 function inputAmount(amount: number, tr: boolean) {
   return (amount / 100).toFixed(2).replace(".", tr ? "," : ".");
 }
-function errorFor(bad: string, name: string) {
-  return bad === name ? { "aria-invalid": true, "aria-describedby": "draft-error" } : {};
+function errorFor(bad: readonly string[], name: string) {
+  return bad.includes(name)
+    ? { "aria-invalid": true, "aria-describedby": `draft-error-${name}` }
+    : {};
 }
 export function formText(data: FormData, key: string) {
   const value = data.get(key);
   return typeof value === "string" ? value : "";
 }
-function read(data: FormData, old: Terms | undefined): { value?: Terms; invalid: string } {
+function read(data: FormData, old: Terms | undefined): { value?: Terms; invalid: string[] } {
   const text = (key: string) => formText(data, key);
   const at = (key: string) => Date.parse(`${text(key)}Z`);
   function audience() {
@@ -109,20 +111,28 @@ function read(data: FormData, old: Terms | undefined): { value?: Terms; invalid:
     const row = typeof index === "number" ? alternatives[index] : main;
     return row?.plan ?? "One";
   }
-  function invalidField(path: PropertyKey[]) {
-    const [field, detail, index] = path;
-    if (field === "benefit") return { invalid: benefitField(detail, index) };
-    if (field === "audience") return { invalid: String(detail ?? "audience") };
-    if (field) return { invalid: field === "perAccount" ? "per" : String(field) };
-    if (draft.ends <= draft.starts) return { invalid: "ends" };
-    if (draft.audience.kind === "new" && at("since") >= draft.ends) return { invalid: "since" };
-    if (draft.format !== "shared" && draft.distribution === "unlisted")
-      return { invalid: "distribution" };
-    return { invalid: "plans" };
-  }
   const parsed = terms.safeParse(draft);
-  if (parsed.success) return { value: parsed.data, invalid: "" };
-  return invalidField(parsed.error.issues[0]?.path ?? []);
+  if (parsed.success) return { value: parsed.data, invalid: [] };
+  const invalid = new Set<string>();
+  for (const {
+    path: [field, detail, index],
+  } of parsed.error.issues) {
+    if (field === "benefit") invalid.add(benefitField(detail, index));
+    else if (field === "audience") invalid.add(String(detail ?? "audience"));
+    else if (field) invalid.add(field === "perAccount" ? "per" : String(field));
+  }
+  // The terms contract reports combinations at the root. Associate each
+  // with its actual control even when another field failed parsing first.
+  if (draft.ends <= draft.starts) invalid.add("ends");
+  if (draft.audience.kind === "new" && at("since") >= draft.ends) invalid.add("since");
+  if (draft.format !== "shared" && draft.distribution === "unlisted") invalid.add("distribution");
+  if (
+    kind === "discount" &&
+    draft.audience.kind === "plans" &&
+    !data.getAll("plans").includes("Free")
+  )
+    invalid.add("plans");
+  return { invalid: [...invalid] };
 }
 function Audience({
   tr,
@@ -131,7 +141,7 @@ function Audience({
 }: {
   readonly tr: boolean;
   readonly a: Terms["audience"] | undefined;
-  readonly invalid: string;
+  readonly invalid: readonly string[];
 }) {
   const [kind, setKind] = useState<string>(a?.kind ?? "all");
   const [since, setSince] = useState(a?.kind === "new" ? dateInput(a.since) : "");
@@ -347,7 +357,7 @@ function Discounts({
 }: {
   readonly benefit: Terms["benefit"] | undefined;
   readonly tr: boolean;
-  readonly invalid: string;
+  readonly invalid: readonly string[];
 }) {
   const prior = benefit?.kind === "discount" ? [benefit, ...(benefit.alternatives ?? [])] : [];
   return (
@@ -445,7 +455,9 @@ export function Draft({
   const [unlimited, setUnlimited] = useState(old?.perAccount === null);
   const [preview, setPreview] = useState<Terms>();
   const [pause, setPause] = useState(false);
-  const [invalid, setInvalid] = useState("");
+  const [invalid, setInvalid] = useState<string[]>([]);
+  const [recheck, setRecheck] = useState(false);
+  const focusInvalid = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
@@ -453,8 +465,18 @@ export function Draft({
   }, []);
   useLayoutEffect(() => {
     if (preview) heading.current?.focus();
-    if (invalid) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    if (invalid.length && focusInvalid.current) {
+      focusInvalid.current = false;
+      form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    }
   }, [preview, invalid]);
+  useLayoutEffect(() => {
+    // Read after conditional audience, benefit and limit controls have changed.
+    if (recheck && form.current) {
+      setInvalid(read(new FormData(form.current), old).invalid);
+      setRecheck(false);
+    }
+  }, [recheck, old]);
   const [now] = useState(() => Math.floor(Date.now() / 60000) * 60000);
   const [starts, setStarts] = useState(() => dateInput(old?.starts ?? now));
   const [ends, setEnds] = useState(() => dateInput(old?.ends ?? now + 30 * 86400000));
@@ -464,6 +486,7 @@ export function Draft({
   function stage(data: FormData) {
     setPause(false);
     const parsed = read(data, old);
+    focusInvalid.current = parsed.invalid.length > 0;
     setInvalid(parsed.invalid);
     setPreview(parsed.value);
   }
@@ -477,7 +500,7 @@ export function Draft({
         setDirty(true);
         if (e.target instanceof HTMLInputElement && e.target.name === "pause") return;
         setPause(false);
-        setInvalid("");
+        if (invalid.length) setRecheck(true);
         setPreview(undefined);
       }}
       onSubmit={(e) => {
@@ -488,6 +511,27 @@ export function Draft({
       <h3>
         {entry ? t("Revise campaign", "Kampanyayı düzenle") : t("New campaign", "Yeni kampanya")}
       </h3>
+      {invalid.length > 0 && (
+        <div role="alert" className="stack">
+          <strong>{t("Check these fields", "Bu alanları kontrol edin")}</strong>
+          {invalid.map((name) => (
+            <button
+              key={name}
+              type="button"
+              id={`draft-error-${name}`}
+              onClick={() =>
+                form.current?.querySelector<HTMLElement>(`[name="${name}"]:enabled`)?.focus()
+              }
+            >
+              {errors[name]?.[tr ? 1 : 0] ??
+                `${name} · ${t(
+                  "Enter a positive discount below the regular price. Use up to two decimals.",
+                  "Normal fiyattan düşük, sıfırdan büyük bir indirim girin. En fazla iki ondalık basamak kullanın.",
+                )}`}
+            </button>
+          ))}
+        </div>
+      )}
       <h4>{t("Audience and delivery", "Kitle ve dağıtım")}</h4>
       <div className="campaign-fields">
         <label>
@@ -653,15 +697,6 @@ export function Draft({
           "İki kampanya da izin veriyorsa bir indirimle bir krediyi birleştir",
         )}
       </label>
-      {invalid && (
-        <p role="alert" id="draft-error">
-          {errors[invalid]?.[tr ? 1 : 0] ??
-            t(
-              "Enter at least one discount above zero and below the regular price. Use up to two decimals.",
-              "Normal fiyattan düşük, sıfırdan büyük en az bir indirim girin. En fazla iki ondalık basamak kullanın.",
-            )}
-        </p>
-      )}
       <h4>{t("Review impact", "Etkileri inceleyin")}</h4>
       {entry?.state === "live" && (
         <p className="warn">

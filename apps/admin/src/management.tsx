@@ -320,7 +320,8 @@ function validateTerms(d: FormData, asOf: number, tr: boolean) {
 }
 
 function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [checked, setChecked] = useState<FormData>();
+  const errors = checked ? validateTerms(checked, view.asOf, tr).errors : {};
   const [dirty, setDirty] = useState(false);
   const [start, setStart] = useState("");
   const decimal = new Intl.NumberFormat(tr ? "tr" : "en", {
@@ -347,18 +348,14 @@ function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
       noValidate
       onChange={(e) => {
         setDirty(true);
-        if (invalid.length)
-          setErrors(validateTerms(new FormData(e.currentTarget), view.asOf, tr).errors);
+        if (invalid.length) setChecked(new FormData(e.currentTarget));
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        const { terms, effective, errors } = validateTerms(
-          new FormData(e.currentTarget),
-          view.asOf,
-          tr,
-        );
-        setErrors(errors);
-        const first = keys.find((key) => errors[key]);
+        const data = new FormData(e.currentTarget);
+        const { terms, effective, errors: issues } = validateTerms(data, view.asOf, tr);
+        const first = keys.find((key) => issues[key]);
+        setChecked(first ? data : undefined);
         if (first) e.currentTarget.querySelector<HTMLInputElement>(`[name="${first}"]`)?.focus();
         else if (terms)
           stage({ kind: "draft", plan: view.plan, expected: view.expected, effective, terms });

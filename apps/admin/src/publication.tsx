@@ -107,14 +107,16 @@ export function Publication({ data, elapsed, busy, tr, send, report: r }: Props)
         <strong>
           {localize(tr, "Active release", "Etkin yayın")} · {r.release || "—"}
         </strong>
-        <span>
-          {localize(tr, "Staged changes", "Hazırlanan değişiklikler")} ·{" "}
-          {r.staged
-            ? current && r.canPromote && ready
-              ? localize(tr, "Ready for activation", "Etkinleştirmeye hazır")
-              : localize(tr, "On hold", "Beklemede")
-            : localize(tr, "None", "Yok")}
-        </span>
+        {data.publish && (
+          <span>
+            {localize(tr, "Staged changes", "Hazırlanan değişiklikler")} ·{" "}
+            {r.staged
+              ? current && r.canPromote && ready
+                ? localize(tr, "Ready for activation", "Etkinleştirmeye hazır")
+                : localize(tr, "On hold", "Beklemede")
+              : localize(tr, "None", "Yok")}
+          </span>
+        )}
       </div>
       <h2>
         {localize(tr, "Private release", "Özel yayın")} · {r.release || "—"}
@@ -165,7 +167,7 @@ export function Publication({ data, elapsed, busy, tr, send, report: r }: Props)
           </output>
         </p>
       )}
-      {r.staged && (
+      {data.publish && r.staged && (
         <>
           <p>
             <output>

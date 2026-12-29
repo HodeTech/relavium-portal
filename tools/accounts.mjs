@@ -616,6 +616,35 @@ async function customer(browser, tr, width) {
   assert.equal(mail.locale, copy("en-US", "tr-TR"));
   assert.equal(mail.validMinutes, 5);
   const code = page.getByLabel(copy("Email sign-in code", "E-posta giriş kodu"));
+  // The second tab has no local timer. Both tabs must honor the writer's
+  // refusal without replacing the original challenge or erasing typed input.
+  delivery.drop = false;
+  const another = await page.context().newPage();
+  const refused = copy(/No new code was sent/, /Yeni kod gönderilmedi/);
+  try {
+    await another.goto(page.url());
+    const address = another.getByLabel(copy("Email", "E-posta"), { exact: true });
+    await address.fill(email);
+    await address.press("Enter");
+    await another.getByText(refused).waitFor();
+    await another.locator("#resend-wait").waitFor();
+    assert(
+      await another
+        .getByRole("button", { name: copy("Resend code", "Yeni kod gönder") })
+        .isDisabled(),
+    );
+    assert(await another.getByLabel(copy("Email sign-in code", "E-posta giriş kodu")).isEnabled());
+  } finally {
+    await another.close();
+  }
+  await fillProof(code, mail.code);
+  await resend.press("Enter");
+  await page.getByText(refused).waitFor();
+  await page.locator("#resend-wait").waitFor();
+  assert(await resend.isDisabled());
+  assert(await button(copy("Back", "Geri dön")).isEnabled());
+  assert.ok((await code.inputValue()) === mail.code);
+  assert.ok(messages.at(-1) === mail);
   await fillProof(code, mail.code === "000000" ? "111111" : "000000");
   await code.press("Enter");
   await page.getByText(copy(/That code is invalid/, /Kod geçersiz veya/)).waitFor();
@@ -1668,7 +1697,13 @@ async function verifyFinance(owner) {
     await owner.fits();
     const operations = page.locator(".operations");
     await operations.getByRole("searchbox").fill("Billing example");
-    await operations.getByRole("button", { name: "Billing example" }).click();
+    const activity = operations.getByRole("button", { name: "Billing example" });
+    const timeline = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/private/v1/staff") &&
+        response.request().postDataJSON().action === "timeline",
+    );
+    await activity.click();
     await operations.getByText("Payments and refunds").waitFor();
     await operations.getByText("Unspent prepaid funds").waitFor();
     assert.equal(await operations.getByText("Provider cost").filter({ visible: true }).count(), 2);
@@ -1680,6 +1715,33 @@ async function verifyFinance(owner) {
     );
     await owner.fits();
     await operations.getByText(/Active · Page/).waitFor();
+    const pending = await (await timeline).json();
+    assert.equal(pending.report.open, 0);
+    assert.equal(await operations.getByText(/Totals are provisional/).count(), 0);
+    // Render a dispatch that has no settlement yet, without changing the journal.
+    const [call] = pending.report.calls;
+    assert(call);
+    Object.assign(pending.report, {
+      open: 1,
+      calls: [{ ...call, outcome: "pending" }],
+      models: [],
+      plans: [],
+    });
+    const unsettled = (route) =>
+      route.request().postDataJSON().action === "timeline"
+        ? route.fulfill({ json: pending })
+        : route.fallback();
+    await page.route(path, unsettled);
+    try {
+      await activity.click();
+      await operations.getByText(/Totals are provisional.*exclude open attempts/).waitFor();
+      await operations.getByText(/No settled model totals on this page/).waitFor();
+      await operations.locator("li").filter({ hasText: call.operation }).waitFor();
+      assert.equal(await operations.getByText("Provider cost", { exact: true }).count(), 0);
+      await owner.fits();
+    } finally {
+      await page.unroute(path, unsettled);
+    }
     const denial = await lab.pay({ kind: "manual", cents: 500 });
     const denied = (await lab.submit({ kind: "return", order: denial.id })).request;
     await lab.submit({
@@ -1690,6 +1752,15 @@ async function verifyFinance(owner) {
       consent: "request-return",
     });
     await button("Türkçe").click();
+    await operations.getByText(/Toplamlar henüz kesinleşmedi.*Açık denemeler/).waitFor();
+    await operations.getByText(/Bu sayfada kesinleşmiş model toplamı yok/).waitFor();
+    await activity.click();
+    await operations
+      .getByText("Sağlayıcı maliyeti", { exact: true })
+      .filter({ visible: true })
+      .first()
+      .waitFor();
+    assert.equal(await operations.getByText(/Toplamlar henüz kesinleşmedi/).count(), 0);
     await open();
     await desk.getByLabel("Ödeme kaydı kimliği").fill(denial.id);
     await button("Talebi incele").click();
@@ -1781,6 +1852,64 @@ async function verifyFinance(owner) {
     financeResource = undefined;
     await Promise.all([root.end(), worker.end(), correct.end(), lab.close(), cache.close()]);
   }
+}
+
+async function verifyStageVisibility({ page, button }) {
+  const stage = page.locator(".publication-state");
+  await stage.getByText("Staged changes · None").waitFor();
+  const readback = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/private/v1/staff") &&
+      response.request().postDataJSON().action === "view",
+  );
+  await button("Stage release").click();
+  const { actor, revision, expires, catalog } = await (await readback).json();
+  assert(catalog.review && catalog.publish && catalog.publication.staged);
+  await stage.getByText("Staged changes · Ready for activation").waitFor();
+  // A reviewer sees the active release. The writer withholds the staged selection.
+  const reviewer = {
+    actor,
+    revision,
+    expires,
+    owner: false,
+    roles: [],
+    staff: [],
+    assignments: [],
+    resources: [{ id: catalog.resource, label: "Model catalog", permissions: ["catalog.review"] }],
+    catalog: {
+      ...catalog,
+      publish: false,
+      publication: {
+        ...catalog.publication,
+        staged: null,
+        stagedPaid: [],
+        preflight: [],
+        canPromote: false,
+      },
+    },
+  };
+  const path = "**/private/v1/staff";
+  const reviewOnly = (route) =>
+    route.request().postDataJSON().action === "view"
+      ? route.fulfill({ json: reviewer })
+      : route.fallback();
+  await page.route(path, reviewOnly);
+  try {
+    await button("Refresh").click();
+    await page.getByText(/Publishing and access changes require publish permission/).waitFor();
+    await stage.getByText(`Active release · ${catalog.publication.release}`).waitFor();
+    assert.equal(await stage.getByText(/Staged changes/).count(), 0);
+    assert.equal(await button("Discard stage").count(), 0);
+    assert.equal(await button("Activate private release").count(), 0);
+    await button("Türkçe").click();
+    await stage.getByText(/Etkin yayın/).waitFor();
+    assert.equal(await stage.getByText(/Hazırlanan değişiklikler/).count(), 0);
+    await button("English").click();
+  } finally {
+    await page.unroute(path, reviewOnly);
+  }
+  await button("Refresh").click();
+  await stage.getByText("Staged changes · Ready for activation").waitFor();
 }
 
 async function adminBrowser(browser) {
@@ -1902,7 +2031,7 @@ async function adminBrowser(browser) {
   await owner.button("Refresh").click();
   await transient.waitFor({ state: "detached" });
   await owner.page.getByText("Edit recommendations", { exact: true }).click();
-  await owner.button("Stage release").click();
+  await verifyStageVisibility(owner);
   await owner.button("Discard stage").click();
   await owner.button("Discard stage").waitFor({ state: "detached" });
   await owner.page.getByText("Edit recommendations", { exact: true }).click();
@@ -2165,11 +2294,21 @@ async function reviewFromSupport({ page, button, t, width, root, scope, order, f
   assert.equal(answer.status, 200);
   await button(t("Load requests", "Talepleri yükle")).click();
   await form.locator(".support-cases button").first().click();
-  const link = form.getByRole("link", { name: t("Review refund", "İadeyi incele") });
-  await link.waitFor();
-  assert.equal(await link.getAttribute("href"), `#refund=${order}`);
+  const review = form.getByRole("button", { name: t("Review refund", "İadeyi incele") });
+  const reply = form.locator('textarea[name="reply"]');
+  await reply.fill("Unsent");
+  const entries = () =>
+    page.evaluate(() => window.navigation.entries().map((e) => [e.url, e.getState()]));
+  const before = await entries();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await review.press("Enter");
+  assert.equal(await reply.inputValue(), "Unsent");
+  assert.deepEqual(await entries(), before);
   await fits();
-  await link.press("Enter");
+  page.once("dialog", (dialog) => dialog.accept());
+  await review.press("Enter");
+  await page.waitForFunction(() => history.state?.section === "billing");
+  assert.equal(JSON.stringify(await entries()).includes(order), false);
 }
 async function signInForCheckout(page, email, heading, t) {
   await page.goto(`${portal}/account${t("", "?lang=tr")}`);
@@ -2432,35 +2571,39 @@ async function verifyRechargeErrors(page, button, t, enable) {
 }
 async function verifyDetailRetry(page, button, t, order, kind) {
   const path = "**/private/v1/account";
-  let failed = false;
+  let failRead = false;
   const commands = [];
-  const failOnce = (route) => {
+  const outage = (route) => {
     const command = route.request().postDataJSON()?.command;
-    if (command && command.kind !== "read") commands.push(command);
-    if (!failed && command?.kind === kind) {
-      failed = true;
+    if (!command || (!commands.length && command.kind !== kind)) return route.fallback();
+    commands.push(command);
+    if (commands.length === 1 || (failRead && commands.length === 2 && command.kind === "read"))
       return route.fulfill({ status: 503, json: { error: "unavailable" } });
-    }
     return route.fallback();
   };
-  await page.route(path, failOnce);
+  await page.route(path, outage);
   try {
     const id = kind === "document" ? "receipt" : "return";
-    await page.locator(`#${id}-${order}`).click();
     const name =
       kind === "document"
         ? t("Try opening the document again", "Belgeyi yeniden açmayı dene")
         : t("Try opening the refund again", "İadeyi yeniden açmayı dene");
-    await button(name).click();
-    await page.getByRole("dialog").waitFor();
-    assert.deepEqual(commands, [
-      { kind, order },
-      { kind, order },
-    ]);
-    await page.keyboard.press("Escape");
-    await page.waitForFunction((key) => document.activeElement?.id === key, `${id}-${order}`);
+    for (const doubleFailure of [false, true]) {
+      commands.length = 0;
+      failRead = doubleFailure;
+      await page.locator(`#${id}-${order}`).click();
+      if (failRead) {
+        await page.getByText(t(/Showing the last details/, /Son bilgiler gösteriliyor/)).waitFor();
+        assert.equal(await button(t("Refresh status", "Durumu yenile")).count(), 0);
+      }
+      await button(name).click();
+      await page.getByRole("dialog").waitFor();
+      assert.deepEqual(commands, [{ kind, order }, { kind: "read" }, { kind, order }]);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction((key) => document.activeElement?.id === key, `${id}-${order}`);
+    }
   } finally {
-    await page.unroute(path, failOnce);
+    await page.unroute(path, outage);
   }
 }
 async function checkoutBrowser(browser, width, routed, tr) {
@@ -2857,20 +3000,28 @@ async function checkoutBrowser(browser, width, routed, tr) {
         );
         assert.deepEqual(commands, [{ kind, order: id }, { kind: "read" }]);
         offline = false;
+        // A successful background refresh restores the rows, not the requested detail.
+        if (width === 320) {
+          await waitForBillingRead(refreshBilling);
+          assert.deepEqual(commands[2], { kind: "read" });
+          assert(await retry.isVisible());
+          assert(await button(t("Go to payment history", "Ödeme geçmişine git")).isVisible());
+        }
         if (tr === (kind === "document")) {
           await retry.press("Enter");
           await dialog.waitFor();
-          assert.deepEqual(commands[2], { kind, order: id });
+          assert.deepEqual(commands.at(-1), { kind, order: id });
           await page.keyboard.press("Escape");
           await dialog.waitFor({ state: "hidden" });
         } else {
-          await history.press("Enter");
+          const go = button(t("Go to payment history", "Ödeme geçmişine git"));
+          await (width === 320 ? go : history).press("Enter");
           await page.waitForFunction(() => document.activeElement?.id === "billing-history");
-          assert.deepEqual(commands[2], { kind: "read" });
+          assert.deepEqual(commands.at(-1), { kind: "read" });
           assert.equal(await dialog.count(), 0);
         }
         assert.equal(await retry.count(), 0);
-        assert.equal(commands.length, 3);
+        assert.equal(commands.length, width === 320 && tr === (kind === "document") ? 4 : 3);
       } finally {
         await page.unroute(accountPath, outage);
       }

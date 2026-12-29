@@ -228,7 +228,11 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
       }
       const next = currentSection();
       const hash = location.hash;
-      if (busy || (area !== selectedArea(user, next, hash) && !mayLeave(tr))) return false;
+      if (busy || (area !== selectedArea(user, next, hash) && !mayLeave(tr))) {
+        // A rejected external deep link must not retain its locator in Forward.
+        if (/^#(?:receipt|refund)=/.test(hash)) visit("billing", true);
+        return false;
+      }
       drawer.current?.close();
       receipt.current = null;
       setDone("");
@@ -275,11 +279,11 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
       window.scrollTo(0, 0);
     }
   }, []);
-  function navigate(id: Area, shortcut = "") {
+  function navigate(id: Area, shortcut = "", refundOrder?: string) {
     if (busy || (id !== area && !mayLeave(tr))) return;
     setRecoveredFor(undefined);
     drawer.current?.close();
-    receipt.current = null;
+    receipt.current = refundOrder ? { kind: "return", order: refundOrder } : null;
     if (id !== area || link !== shortcut) {
       visit(id, false, shortcut);
     }
@@ -633,7 +637,12 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                     />
                   )}
                   {area === "support" && !sample && supportRecovery && (
-                    <Support key={user.scope} {...controls} {...supportRecovery} />
+                    <Support
+                      key={user.scope}
+                      {...controls}
+                      {...supportRecovery}
+                      reviewRefund={(order) => navigate("billing", "", order)}
+                    />
                   )}
                   {(area === "privacy" ||
                     area === "support" ||

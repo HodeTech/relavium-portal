@@ -80,6 +80,14 @@ function Results({ report, tr, page }: Readonly<{ report: Report; tr: boolean; p
         </div>
       </div>
       <h3>{t("Contribution by plan and model", "Plan ve model bazında katkı")}</h3>
+      {report.open > 0 && (
+        <p className="warn" role="status">
+          {t(
+            "Totals are provisional. Model totals, provider costs and net contribution exclude open attempts.",
+            "Toplamlar henüz kesinleşmedi. Açık denemeler model toplamlarına, sağlayıcı maliyetlerine ve net katkıya dahil değildir.",
+          )}
+        </p>
+      )}
       <p>
         {t(
           "Estimate before fees. Plan rows include subscription sales after refunds, excluding tax. Model rows exclude subscription sales. Credits and unused top-ups are not revenue.",
@@ -97,7 +105,11 @@ function Results({ report, tr, page }: Readonly<{ report: Report; tr: boolean; p
         if (!rows.length)
           return index === 0 ? null : (
             <p key="empty">
-              {label} · {t("No model activity on this page.", "Bu sayfada model hareketi yok.")}
+              {label} ·{" "}
+              {t(
+                "No settled model totals on this page.",
+                "Bu sayfada kesinleşmiş model toplamı yok.",
+              )}
             </p>
           );
         const columns = rows.map((r) => {

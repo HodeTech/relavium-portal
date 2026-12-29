@@ -391,7 +391,8 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (current() && !reportsFailure(action)) setError(reason);
       }
       function handleFailure(reason: string) {
-        if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
+        if (body?.action === "send" && reason === "wait") return { wait: true };
+        if (body?.action === "send" && !["invalid", "session", "denied"].includes(reason)) {
           setError("delivery");
           return { unconfirmed: true };
         }

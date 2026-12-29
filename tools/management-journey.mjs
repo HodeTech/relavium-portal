@@ -119,6 +119,47 @@ async function reconcile(page, button, delivery, target, lost, rotate) {
   }
 }
 
+async function verifyCompetingDrafts(page, button, suggested) {
+  const desk = page.locator(".finance");
+  const correction = desk.locator("form").filter({ hasText: "Verified error ID" });
+  const record = () => button("Record decision").press("Enter");
+  const writes = [];
+  const capture = (request) => {
+    if (!request.url().endsWith("/private/v1/staff")) return;
+    const input = request.postDataJSON();
+    if (input.action === "finance") writes.push(input.task.kind);
+  };
+  page.on("request", capture);
+  try {
+    await desk.locator("summary").click();
+    // This reference has no verified overcharge. Only the refusal can be recorded.
+    await correction.getByLabel("Verified error ID").fill(crypto.randomUUID());
+    await correction.getByLabel("USD").fill("1");
+    await button("Review correction").click();
+    await verifyDiscardPrompt(page, record);
+    assert.equal(await suggested.inputValue(), "Pro");
+    assert(await button("Record decision").isVisible());
+    await desk.getByRole("button", { name: "Cancel", exact: true }).click();
+    await suggested.selectOption("Plus");
+    const gift = desk.getByLabel("Service recovery ID");
+    const id = crypto.randomUUID();
+    await gift.fill(id);
+    await button("Review correction").click();
+    await verifyDiscardPrompt(page, record);
+    await desk.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(await gift.inputValue(), id);
+    assert.equal(await correction.getByLabel("USD").inputValue(), "1");
+    assert.deepEqual(writes, []);
+    await button("Review correction").click();
+    await verifyDiscardPrompt(page, record, true);
+    await desk.getByRole("alert").filter({ hasText: "Action refused." }).waitFor();
+    assert.deepEqual(writes, ["correction"]);
+    assert.equal(await suggested.count(), 0);
+  } finally {
+    page.off("request", capture);
+  }
+}
+
 async function exerciseSubscription(page, area, button, confirm, prepare) {
   const order = await prepare();
   await button("Review subscription").click();
@@ -135,6 +176,9 @@ async function exerciseSubscription(page, area, button, confirm, prepare) {
   assert.equal(await suggested.count(), 0);
   await button("Review subscription").click();
   assert.equal(await suggested.inputValue(), "Plus");
+  await suggested.selectOption("Pro");
+  await verifyCompetingDrafts(page, button, suggested);
+  await button("Review subscription").click();
   await suggested.selectOption("Pro");
   await propose.click();
   await area.getByText(/Pro · Monthly · .*50.00 before tax/).waitFor();
@@ -231,6 +275,13 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   assert(await annual.evaluate((el) => el === document.activeElement));
   await area.getByText(/Annual price.*288/).waitFor();
   assert.equal(await area.locator('[aria-invalid="true"]').count(), 4);
+  await button("Türkçe").click();
+  await area.getByText(/Yıllık fiyat.*288/).waitFor();
+  await area.getByText(/Normal kapasite için en az 10/).waitFor();
+  assert.equal(await area.locator('[aria-invalid="true"]').count(), 4);
+  await button("English").click();
+  await area.getByText(/Annual price.*288/).waitFor();
+  assert.equal(await annual.inputValue(), "288.01");
   await annual.fill("23.99");
   assert.equal(await annual.getAttribute("aria-invalid"), "true");
   await annual.fill("24.00");
