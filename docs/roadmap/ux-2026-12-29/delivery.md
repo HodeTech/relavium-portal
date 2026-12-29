@@ -4,6 +4,8 @@
 
 The [review](README.md) and its original source locations describe c46f205. Preserve this baseline and the [UAT follow-up](../uat-2026-12-28/follow-up.md). Findings are tracked by the original IDs. [P00-08](../tracking.md#p00) permits local work with the reviewed isolated inputs only. No external identity, merchant, delivery, installed client, public release or connected candidate.
 
+The two local steps implement the 12 P1, 32 P2 and 5 P3 issues in the original study. See [task coverage](#what-changed-for-each-task), [visual checks and costs](#visual-and-performance-checks) and [the final run](#final-verification-and-handoff). P08-05 remains in progress. Human accessibility and connected release gates remain open.
+
 ## Master before implementation
 
 On 2026-12-29 the [Master analysis](https://sonarcloud.io/dashboard?id=HodeTech_relavium-platform&branch=Master) still identified b11b56115811bb2d42953b893af45624a9a6da8d. Gate OK, 89.1% new coverage and no hotspots awaiting review. The open issue API returned 69 distinct records, all critical maintainability findings for plsql:S1192, zero bugs and zero vulnerabilities. Checked 278 primary and related locations and compared all affected files byte for byte to the analyzed revision.
@@ -48,3 +50,79 @@ Each step has an implementation commit, independent review, verified fixes, a fr
 - Staff changes cover competing unsent forms, translated plan errors, provisional totals excluding open attempts, and a review-only catalog view that cannot assert the absence of a stage. Campaign drafts and expenses mark concurrent errors and refocus on repeat submit. If a retry loses its grant, separately authorized reporting remains available. No extra write is allowed.
 - PASS for focused restored customer, checkout and staff runs, plus a combined run before the last report-only and expense checks. An additional report probe initially selected the first UUID in the list and hit the ledger's out-of-range fixture (422). Bound the projected report-only list to the newly published campaign and verified an actual isolated report response, disabled retry, subsequent reauthorization and one recorded decision. PASS on that focused campaign run. Intercepted grant and timeline projections test presentation. Actual grant enforcement remains covered independently.
 - A follow-up measurement from the second review exposed a layout change while currency help was already open. Doubling text without a viewport resize moved the help outside the page by 84 px on the compact checkout. Recalculate on content resize only during display, then disconnect the observer. Added a persistent assertion for both the enlarged and restored bounds. PASS in selected TR 320 direct and EN 1180 hosted journeys.
+
+## What changed for each task
+
+The [action matrix](actions.md) maps the 49 findings to these packages once each. The [customer](customer.md), [commerce](commerce.md) and [staff](admin.md) studies retain the original triggers, severity, expected outcome and proposed owner. The notes below describe the implemented response and the relevant local regression surface. They do not imply every permutation was tested. Use [the account harness](../../../tools/accounts.mjs) for the built private readers and the linked cases for focused review.
+
+| Package | Observable change and verification path |
+| --- | --- |
+| A1 | [Spending](../../../apps/portal/src/limits.tsx) and [model eligibility](../../../tools/model-journey.mjs) stop relying on an older opt-in while the new result is missing. A currency change keeps the annual selection and invalidates an outdated price. |
+| A2 | [Term](../../../apps/portal/src/subscription.tsx) and [refund](../../../apps/portal/src/refund.tsx) distinguish expiry, debit, retry and filing. Recheck the amount and preserve the paid snapshot on withdrawal. [Writer cases](../../../tests/returns.ts) exercise stale and competing decisions. |
+| A3 | The [account screen](../../../apps/portal/src/account.tsx) explains recovery before verification. Check a cancelled attempt, old sessions and pending devices after successful recovery, then the new connection path. |
+| A4 | [Support](../../../tools/support-journey.mjs) and [management](../../../tools/management-journey.mjs) name the effect of retrying. Compare missing requests with missing replies, actor changes and audience visibility. |
+| A5 | [Financial recovery](../../../apps/admin/src/finance-recovery.ts) retains a minimal marker. A read with the original ID cannot post a decision. Verify the effect under the ledger lock, across refresh, and with a lost original payload. |
+| A6 | [Roles and checks](../../../apps/admin/src/access-editor.tsx) separate effective changes from exercises. Account selection and investigation agree, a cancelled switch keeps its target, and Training remains a stated audit reason. |
+| B1 | [Customer navigation](../../../apps/portal/src/portal.tsx) groups the nine destinations when available. Follow either landing, device approval, spending, document and refund entry. Accepted task history contains a section name. Cancel keeps the draft. A support order reference stays in memory. |
+| B2 | [Staff navigation](../../../apps/admin/src/staff-navigation.tsx) derives tasks from current grants. Test owner overview, delegated work, inspection and no-grant states. A failed incident resolution identifies the affected incident. |
+| B3 | [Setup](../../../apps/portal/src/pages.tsx) declares the local boundary before commands. Compare first success with first included dispatch. Check [devices](../../../apps/portal/src/devices.tsx), approval loss, filters, and resend from a second tab. |
+| B4 | [Activity](../../../tools/usage-journey.mjs) keeps spending independent of the expanded chart. Check attempt identity, paged history, retry and background refresh. A visible list accompanies the chart. The empty model filter is a [sample-only](../../../apps/portal/review/customer.tsx) case. |
+| B5 | [Conversations](../../../tools/support-journey.mjs) retain same-owner drafts or ask before discard. A later ticket version requires review before resubmission. Check field errors, note visibility, assignment and a language switch. |
+| B6 | [Checkout](../../../apps/portal/src/commerce.tsx) prioritizes existing payments, required setup and plan choice. Test both setup orders, first-charge discounts, a failed lookup plus failed history read and reconnection, and return to the older order. |
+| B7 | [Recharge](../../../apps/portal/src/payments.tsx), [campaign terms](../../../apps/admin/src/campaign-form.tsx) and [plan terms](../../../apps/admin/src/management.tsx) identify fields and remedies. Check multiple errors, repeated submission, correction of one field and localized amounts and dates. |
+| B8 | [Reports](../../../apps/admin/src/operations.tsx) distinguish whole-account and page totals, with open costs excluded. [Publication](../../../apps/admin/src/publication.tsx) separates review, staging, activation, restrictions and stale comparison. Check denied and omitted state. |
+| B9 | [Campaign scenarios](../../../tools/campaign-desk.mjs) cover page return and selection, live-edit acknowledgement, provisional contribution, missing replies, unrelated reports, expense reference, grant removal and exact retry. |
+| C1 | The [staff frame](../../../packages/ui/src/private.tsx) and customer reader share the mark and type assets. Check compact Admin identity, active item, visible focus, model freshness, support spacing, order actions and the selected currency. |
+
+**Independent arithmetic.** Rechecked [F14](../../reference/commerce.md#f14-acceptance-examples) at cent precision. At 24 of 30 days remaining the transferable amount is USD 16.00 and the upgrade USD 34.00. With 70% of allowance left those amounts become USD 14.00 and USD 36.00. At 23 days with 90% left they become USD 15.33 and USD 34.67. For the annual example, USD 200 × (11 + 24/30) ÷ 12 gives USD 196.67 before a USD 303.33 payment. The [F17 example](../verification.md#f17-included-dispatch) resets at 18:55 after a 13:55 included send. An earlier prepaid success or local BYOK use cannot start that window.
+
+## Visual and performance checks
+
+Private Vite entries on Darwin arm64, Node 22.23.1, pnpm 10.34.10. Codex used the same build options, temporary profiles and synthetic account shapes on c46f205 and 6711771. A first-time Free user and an owner with tasks and one assigned account opened their default pages. Optional modules were absent. Measure document scroll height and count rendered buttons, selects, inputs, textareas, links and summaries with a client rectangle, including disabled controls. The original [R2 inventory](evidence.md#check-log) uses richer data and is a separate series.
+
+| Turkish page | Width × height | Before, CSS px and controls | After, CSS px and controls |
+| --- | --- | ---: | ---: |
+| Admin start | 320 × 568 | 4,968 · 70 | 1,207 · 13 |
+| Admin start | 1180 × 850 | 3,771 · 70 | 850 · 20 |
+| Customer start | 320 × 568 | 1,599 · 14 | 1,603 · 15 |
+| Customer start | 1180 × 850 | 850 · 21 | 850 · 22 |
+
+The operator can open an authorized desk directly. The customer sees the rehearsal explanation above the commands. The extra control and four additional pixels at 320 are deliberate trade-offs. Screen length and control count cannot establish speed or comprehension.
+
+| Private entry | Raw bytes before → after | gzip level 9 bytes before → after | Compressed difference |
+| --- | ---: | ---: | ---: |
+| Admin | 463,708 → 577,569 | 141,766 → 203,395 | +61,629 (+43.5%) |
+| Customer | 629,511 → 666,169 | 229,419 → 240,377 | +10,958 (+4.8%) |
+
+Summed the three in-memory Vite outputs per entry and compressed each separately. The Admin increase includes the shared [DM Sans assets and license](../../../apps/portal/brand/README.md), 39,316 WOFF2 bytes before embedding, and the new desks. Kept the three-file private delivery constraint, existing origins and offline fallbacks. No new library or external font request. Recheck cold load on the intended network and devices before opening. These figures measure generated bytes only.
+
+| Check on 6711771 | Verdict | Evidence and limits |
+| --- | --- | --- |
+| Intercepted rendering, Chromium 161.0.8219.4, Firefox 162.0.1 and WebKit 27.2 | PASS | Repeated the ten viewport combinations above on both workspaces, TR and EN, reduced motion. Checked eight available destinations per workspace at four widths with traversal, Escape and focus return. Swapped dark and light customer preferences between the pointer and key runs. Chromium also exercised forced colors. |
+| Keyboard task changes, Chromium and Firefox | PASS | Focus the compact trigger, Enter, Tab to each target, Enter. Verified active heading and one current desktop item after resizing. Two portals × two languages × eight destinations per engine. |
+| WebKit default Tab in this Mac configuration | FAIL | Tab skipped native buttons. The initial Admin inbox destination was unreachable by that sequence. No machine preference was changed. Check default and full keyboard access on the release devices. |
+| WebKit with Option+Tab | PASS | Repeated the same 32 task changes. Focus reached the target heading and the selected desktop item matched. |
+| Chrome for Testing 156.0.8078.4 | PASS | At both 200% and 400% native zoom, checked the landing and eight destinations per workspace in both languages, menu dismissal and page width. Confirmed actual inner dimensions and scale in a temporary profile. |
+| Static design sample | PASS | The empty filter reset returned focus to the model filter in EN and TR, 320 and 1180, keyboard and tap. This case belongs to the offline sample only. |
+
+The three-engine exercise used intercepted view replies. It did not contact a provider. Billing and support responses beyond those fixtures were exercised separately with the disposable writer in Chromium. No universal browser, timing or accessibility claim follows from these results.
+
+## Final verification and handoff
+
+**Scope.** Development, 29 December 2026 UTC. Local reference c46f205. Review batch 1 used 0f9f7bf → 0f6ac50 → 2291bfc. Batch 2 used f7cd1aa → 2282b50 → e26086a and the enlarged-text correction 6711771. Each batch had three reviewers after implementation and three fresh reviewers after the first fixes. Codex reproduced material findings or traced the affected writer and reader before changing the code. Agent review cannot substitute for a participant study.
+
+| Evidence on 67117710fd80dc50245e53f297b7450afa47abf0 | Verdict | Observed result |
+| --- | --- | --- |
+| C3 · Frozen offline install and `pnpm run coverage` in a clean disposable clone | PASS | Unmodified CI completed lint, types, browser boundaries, stack, build, tests, storage, ledger and accounts. Seed and restoration passed. Built Chromium covered TR and EN at 320 and 1180 for account/device and direct billing, plus hosted continuation at both widths, staff role changes and campaign work. |
+| C3 · Line coverage | PASS | Workspace 29,892 / 31,058 (96.25%) across 141 files. Node tools 7,359 / 7,726. Intersecting added lines in `git diff -U0 c46f205 6711771` with local LCOV DA records gave 6,981 / 7,284 (95.84%) including tools. Excludes uninstrumented lines, test fixtures and the offline sample entry. No hosted gate result for this branch. |
+| C3 · Separate `pnpm build`, `pnpm run check:preview` and `node tools/customer-preview.mjs --check` | PASS | Fresh clone, six static files consistent at the reviewed revision. Browser preview checks passed in both languages. No promotion or change to the historic reference digests. |
+| C2 · Additional 200% text measurements | PASS | Instrumented only the disposable harness. At existing fit checks, double root font size, measure page and open-dialog widths, then restore. 301 checkpoints including repeats, 272 customer and 29 staff, 20 with open dialogs. Zero horizontal overflows at 320 or 1180. This measures outer bounds, not all native field contents. |
+| C2 · Physical devices and moderated tasks | NOT RUN | Touch keyboard behavior, desktop and mobile screen readers, participant comprehension and error rates require independent sessions. Include the WebKit keyboard exception above. Use the [study protocol](actions.md#proposed-usability-study). |
+| Hosted checks | NOT RUN | No push or PR in this task. Verify CI, imported coverage, new findings and the Sonar gate on the actual PR head. |
+| C4 · P10-04 | BLOCKED | P00-07 remains Planned. Repeat the 48 integrated journeys against one authorized candidate with installed client, real identity, merchant, delivery and public status inputs. No live messages, payment, deployment or opening decision. |
+
+One scratch checkout failed during local object copying. Source integrity passed `git fsck --full`. Fresh local transfers with independent object stores and a clean status succeeded. One temporary measurement pass waited for animation frames on a deliberately paused clock and was stopped. Repeated with frame waits limited to open currency help. Neither diagnostic changed the repository test launcher. The exact-input run above used the standard launcher.
+
+**Workflow review.** Updated [the UI specialist checks](../../../.agents/skills/portal-review-ui/SKILL.md) after observing dropped reviews, cancelled navigation, multiple forms, double outages and an already open tooltip at a new size. The corresponding cases exercise a successful action and refusal or recovery. Verified skill routing, frontmatter and local links. No change to the implementation workflow, supported commands or authority. No further ADR was needed for the task menus or labels.
+
+**PR review prompt.** Review the Portal delta from c46f205 through 6711771 and the final documentation. Start with [ADR-0023](../../decisions/0023-private-decision-recovery.md), [the staff reader](../../../apps/api/src/access/staff.ts) and [the decision marker](../../../apps/admin/src/finance-recovery.ts). Break the reply before and after commit, remove the grant, open a second account and return. Verify one effect, the same identity, and no details exposed to the other account. Repeat with an edited amount, a restored session, a closed claim and an unsent second form. Compare [navigation](../../../packages/ui/src/navigation.ts) against the two portal menus in both languages. Inspect the increased Admin payload and confirm reader-first rollout and UI-first rollback. Separate earlier UAT commits on development when comparing the entire branch to Master.

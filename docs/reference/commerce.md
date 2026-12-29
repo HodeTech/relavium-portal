@@ -144,6 +144,8 @@ The [history action](../../apps/portal/src/refund.tsx) and a private `#refund=<o
 | Submitted or failed | Durable dispatch claim and any returned reference | Query the same payment and original method. Keep the obligation open on missing or conflicting evidence. |
 | Posted | Matching payment, method, amount, currency, reference and verified posting time | Compare against the processor statement and bank. Keep the original invoice. |
 
+For withdrawal of a filed or pending request, the [writer](../../apps/api/src/checkout/refunds.ts) compares the amount under the account lock with the amount reviewed by the customer. A difference requires a fresh read and confirmation. An outdated confirmation cannot close the case.
+
 Staff select an assigned resource. [Finance](../../apps/api/src/checkout/finance.ts) checks the scoped decision with the staff policy and session locked. The platform owner or a holder of the relevant grant may act independently. A billing owner can withdraw but cannot approve. Corrections require trusted evidence of a specific charge and lot. Goodwill requires a separate reference and expires after 30 days unless changed at issue. Both use a scoped writer and preserve the original purchase history. A mandatory remedy, processor action, duplicate or chargeback creates a separate dispute for review. There is no automatic deduction or compensating charge.
 
 A fresh authorized inspection with `includeClosed: true` may return the matching order and its current closed-request state (withdrawn, denied, approved, submitted, failed or posted). This is a read after refusal, never a retry or a receipt for the refused decision. The default inspection still rejects closed requests.

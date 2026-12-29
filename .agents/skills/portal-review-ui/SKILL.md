@@ -15,6 +15,8 @@ For [F14](../../../docs/roadmap/verification.md#f14-refund-withdrawal) verify on
 
 For [F17](../../../docs/roadmap/verification.md#f17-included-dispatch) compare an absent, idle, active, exhausted and uncertain clock in Portal and CLI. Check first success on purchased funds with no timer and a failed included send with a timer. Verify localized labels and that zero used differs from no remaining allowance.
 
+With an unfinished form, cancel a task or account switch, then accept Back and use Forward. Verify the original inputs, destination, focus and absence of a read for a cancelled target. Change the reason or grants during review. Deliver a background refresh after focus has moved and check that it neither takes focus nor revives a stale approval. Test both setup orders when prerequisites move a form. Resize text while help is open. With two unsent forms, cancel the decision that would replace the other draft. Lose both an order lookup and its fallback read, then restore connectivity without losing the original retry.
+
 For a submitted message or decision, interrupt before receipt and after commit. Compare a read-only status check with a retry that can still apply. Remove access, open a second account and restore access. Verify the original actor, resource and operation, at most one effect, and no cross-account details. Recheck the amount at the writer when an outstanding hold changes after review.
 
 Compare what is displayed before confirmation with entitlement, invoice and CLI result. A disabled button is insufficient evidence of denial. Report location, locale, state, observed outcome and concrete acceptance case. Label mock or design evidence separately from a running UI.

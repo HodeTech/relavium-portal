@@ -1,8 +1,10 @@
 # Customer and Admin Portal UX review
 
-**29 December 2026 · Individual pilot · Portal c46f205 · Review and proposed work only**
+**29 December 2026 · Individual pilot · Original review at c46f205 · [Implementation and retests](delivery.md)**
 
 [Delivery and verification](delivery.md) · [Action plan](actions.md) · [Proposed menus and visual system](design.md) · [Evidence and repeat procedure](evidence.md) · [Measurements](measurements.csv) · [Prior UAT](../uat-2026-12-28/follow-up.md)
+
+> This document, the domain studies and the source line numbers describe the original build. Use the [delivery record](delivery.md) for the subsequent changes, browser results and remaining checks.
 
 **Start with the decisions that can cost money, send a message or change access.** A stale allowance can tell someone that spending is enabled after revocation. Changing display currency can reset a yearly choice. Staff can lose the identity of a pending decision by closing its section. Resolve these cases before accepting a redesigned journey. In parallel, prototype a task menu for Admin and direct access to reports, spending and billing prerequisites for customers.
 
@@ -48,4 +50,4 @@ P1 means a material risk of misunderstanding a consequential decision, its targe
 
 The [evidence log](evidence.md) separates static previews, the standalone design study, the authenticated private harness and targeted scripted responses. The full account and device harness passed with temporary diagnostics. All 472 document-width observations across eight widths fit the viewport. This does not prove the content of every native field was visible. Page count, interaction count and checkpoint count are different measures.
 
-Only documentation and a local review artifact were created. No product, task status, authority, infrastructure or commercial decision changed. Direct dependencies remain in [P08](../p08-operations.md), [P09](../p09-campaigns.md), the [register](../tracking.md), [handoffs](../handoffs.md) and [decision coverage](../decisions.md). No new owner choice is required to reproduce these findings privately. Follow [the proposed sequence](actions.md) and record actual retest results separately. Real participants, assistive technology, other browser engines, physical devices and connected acceptance remain open.
+The initial review produced documentation and a local review artifact. Direct dependencies remain in [P08](../p08-operations.md), [P09](../p09-campaigns.md), the [register](../tracking.md), [handoffs](../handoffs.md) and [decision coverage](../decisions.md). The [action plan](actions.md) tracks the subsequent isolated work. Real participants, assistive technology, physical devices and connected acceptance remain open.

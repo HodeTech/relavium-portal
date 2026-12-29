@@ -66,9 +66,9 @@ The first draft used a landscape, repeated plan labels and boxes. The next versi
 
 ### The Portal mark
 
-The [original robot](../../../Relavium/assets/brand/relavium.svg) and [Catalog variant](../../../relavium-catalog/assets/brand/README.md) use a face and antenna. The first Portal adaptation added an arch that read like a headset. The new [Access monogram](../../packages/ui/src/portal-mark.tsx) uses an open R with a separate rust diagonal. It keeps the pine ink and rounded outline without the fine lines of the robot. It is a local design alternative for owner review. It does not change the main website, Catalog or staff identity.
+The [original robot](../../../Relavium/assets/brand/relavium.svg) and [Catalog variant](../../../relavium-catalog/assets/brand/README.md) use a face and antenna. The first Portal adaptation added an arch that read like a headset. The new [Access monogram](../../packages/ui/src/portal-mark.tsx) uses an open R with a separate rust diagonal. It keeps the pine ink and rounded outline without the fine lines of the robot. The [private staff frame](../../packages/ui/src/private.tsx) shares that mark and retains an explicit Admin label even in the compact header. This local implementation leaves the main website and Catalog unchanged.
 
-The mark uses a transparent 40-unit view box, 34 CSS pixels in the rail and 32 in the compact header. The adjacent wordmark reads **Relavium Access**. Avoid duplicating the name in the decorative SVG. The same component appears in the static customer sample.
+On the customer side the mark uses a transparent 40-unit view box, 34 CSS pixels in the rail and 32 in the compact header. The adjacent wordmark reads **Relavium Access**. Avoid duplicating the name in the decorative SVG. The same component appears in the static customer sample.
 
 ### Type and delivery
 
