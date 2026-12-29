@@ -996,6 +996,15 @@ async function customer(browser, tr, width) {
   await heading(dashboard);
   await openReport.click();
   await heading(usage);
+  await page.locator("#report-title:focus").waitFor();
+  assert(
+    await page
+      .locator("#report-title")
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight,
+      ),
+  );
   await usageJourney({ page, button, t: copy, fits, openMenu });
   await supportJourney({
     page,
@@ -1036,7 +1045,7 @@ async function customer(browser, tr, width) {
         await page.locator("#spending:focus").waitFor();
         await heading(usage);
         await page.goBack();
-        assert.equal(new URL(page.url()).hash, "");
+        assert.equal(new URL(page.url()).hash, "#reports");
         await navigate(page, `${portal}/device#spending`);
         await heading(usage);
         await page.locator("#spending:focus").waitFor();
@@ -3206,6 +3215,10 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await campaignJourney(page, tr, delivery, offers, reload, rates, id);
     await button(t("Annual", "Yıllık")).tap();
     await button(offers.annual).click();
+    const windowFilter = page.locator("#plan-window-filter");
+    const options = page.locator(".comparison [id^='option-']");
+    await windowFilter.selectOption("week");
+    assert.deepEqual(await options.allTextContents(), ["Max"]);
     const annual = button(t("Annual", "Yıllık"));
     const offerCode = page.getByLabel(t("Offer code", "Kampanya kodu"), { exact: true });
     await choose("USD");
@@ -3217,6 +3230,9 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await choose("TRY");
     assert.equal(await annual.getAttribute("aria-pressed"), "true");
     assert.equal(await offerCode.inputValue(), offers.annual);
+    assert.equal(await windowFilter.inputValue(), "week");
+    assert.deepEqual(await options.allTextContents(), ["Max"]);
+    await windowFilter.selectOption("all");
     await fits();
     const review = button(t("Review Plus", "Plus planını incele"));
     await review.focus();
@@ -3253,8 +3269,6 @@ async function checkoutBrowser(browser, width, routed, tr) {
     assert.equal(await offerCode.inputValue(), "");
     await page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/)).waitFor();
     assert.equal(await annual.getAttribute("aria-pressed"), "false");
-    const windowFilter = page.locator("#plan-window-filter");
-    const options = page.locator(".comparison [id^='option-']");
     await windowFilter.selectOption("five");
     assert.deepEqual(await options.allTextContents(), ["Ultra", "Max"]);
     await windowFilter.selectOption("week");

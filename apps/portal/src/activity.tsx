@@ -608,7 +608,13 @@ function hasAttempt(attempts: Row[], selection: Selection) {
   return attempts.some((a) => a.operation === selection.operation && a.index === selection.index);
 }
 
-export function ActivityPanel({ user, data, refresh, busy }: Props) {
+export function ActivityPanel({
+  user,
+  data,
+  refresh,
+  busy,
+  visible,
+}: Props & Readonly<{ visible: boolean }>) {
   const [report, setReport] = useState<Report>();
   const [loading, setLoading] = useState(false);
   const focus = useRef<string | undefined>(undefined);
@@ -684,13 +690,20 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
     if (report) void browse(report.period, report.selected, "renew");
   });
   useEffect(() => {
-    if (stale && !busy && !loading) renew();
-  }, [stale, busy, loading]);
+    // A hidden report must not start a foreground read and clear a spending receipt.
+    if (visible && stale && !busy && !loading) renew();
+  }, [visible, stale, busy, loading]);
   useLayoutEffect(() => {
-    if (busy || loading || stale || !focus.current) return;
+    if (visible) return;
+    focus.current = undefined;
+    // Back can leave an open detail while the report period remains mounted.
+    if (report?.selected && report.view?.detail) setReport({ ...report, selected: undefined });
+  }, [visible, report]);
+  useLayoutEffect(() => {
+    if (!visible || busy || loading || stale || !focus.current) return;
     document.getElementById(focus.current)?.focus();
     focus.current = undefined;
-  }, [busy, loading, stale]);
+  }, [busy, loading, stale, visible]);
   function close() {
     if (!report?.selected) return;
     const id = rowId(report.selected);
@@ -787,7 +800,7 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
               {report.selected.operation}
             </button>
           )}
-          {view.detail && report.selected && (
+          {visible && view.detail && report.selected && (
             <Detail detail={view.detail} selected={report.selected.index} tr={tr} close={close} />
           )}
         </>

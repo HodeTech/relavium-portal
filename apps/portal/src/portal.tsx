@@ -56,7 +56,7 @@ function selectedArea(
 ): Area {
   const currentPage = page === "models" && !user?.catalogEnabled ? undefined : page;
   if (currentPage) return currentPage;
-  if (link === "#spending") return "usage";
+  if (link === "#spending" || link === "#reports") return "usage";
   if (user?.checkoutEnabled) {
     if (link === "#subscription") return "plans";
     if (link === "#billing" || link === "#billing-auto" || /^#(?:receipt|refund)=/.test(link))
@@ -64,6 +64,13 @@ function selectedArea(
   }
   if (location.pathname === "/device") return "devices";
   return user?.success ? "dashboard" : "setup";
+}
+function shortcutTarget(area: Area, link: string) {
+  if (area === "usage") {
+    if (link === "#reports") return "report-title";
+    if (link === "#spending") return "spending";
+  }
+  if (area === "billing" && link === "#billing-auto") return "billing-auto";
 }
 function displayChoice(code?: string) {
   if (code === undefined) return "keep";
@@ -242,7 +249,12 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
       setPage(next);
       if (!hash && area === selectedArea(user, next, hash)) heading.current?.focus();
     },
-    () => visit(area, false, link === "#spending" || link === "#billing-auto" ? link : ""),
+    () =>
+      visit(
+        area,
+        false,
+        link === "#spending" || link === "#reports" || link === "#billing-auto" ? link : "",
+      ),
   );
   useLayoutEffect(() => {
     if (!scope || checking || page !== "models" || (user?.catalogEnabled && !sample)) return;
@@ -251,18 +263,21 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
   }, [scope, checking, page, user?.catalogEnabled, sample]);
   useLayoutEffect(() => {
     if (!scope || checking) return;
-    const id =
-      link === "#spending" && area === "usage"
-        ? "spending"
-        : link === "#billing-auto" && area === "billing"
-          ? "billing-auto"
-          : undefined;
+    const id = shortcutTarget(area, link);
     if (!id) return;
     const find = () => {
       const el = document.getElementById(id);
       if (!el) return false;
       el.focus({ preventScroll: true });
       el.scrollIntoView({ block: "start" });
+      // History restoration may scroll again after popstate. Only follow
+      // the original target while it still owns keyboard focus.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== el) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom <= 0 || rect.top >= window.innerHeight)
+          el.scrollIntoView({ block: "start" });
+      });
       return true;
     };
     if (find()) return;
@@ -292,6 +307,10 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
     setPage(id);
     setDone("");
     setError("");
+    if (id === area && shortcut && shortcut === link) {
+      const target = shortcutTarget(area, shortcut);
+      if (target) document.getElementById(target)?.focus();
+    }
     if (id === area && !shortcut) {
       heading.current?.focus();
       window.scrollTo(0, 0);
@@ -575,7 +594,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                       }}
                       catalogEnabled={!!user.catalogEnabled}
                       plan={user.plan}
-                      active={user.usage?.active ?? true}
+                      active={sample ? true : !!user.usage?.active && !usageStale}
                       tr={tr}
                       busy={busy}
                       navigate={navigate}
@@ -592,6 +611,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                       refresh={refresh}
                       busy={busy}
                       skip={() => navigate("usage")}
+                      spending={user.usage ? () => navigate("usage", "#spending") : undefined}
                     />
                   )}
                   {area === "dashboard" && (

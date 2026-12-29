@@ -175,7 +175,12 @@ type PlanActions = Actions & {
   pending: string | undefined;
   closeReview: (codes?: string[]) => void;
 };
-type PlanDraft = CodeDraft & { annual: boolean; setAnnual: (annual: boolean) => void };
+type PlanDraft = CodeDraft & {
+  annual: boolean;
+  setAnnual: (annual: boolean) => void;
+  filter: string;
+  setFilter: (filter: string) => void;
+};
 const paidPlans = Object.keys(prices) as (keyof typeof prices)[];
 function Plans(
   props: PlanActions & {
@@ -193,8 +198,7 @@ function Plans(
     values.duplicate ||
     values.incompatible ||
     (values.codes.length > 0 && (!!props.pending || !!data.subscription));
-  const { annual, setAnnual } = props.period;
-  const [filter, setFilter] = useState("all");
+  const { annual, setAnnual, filter, setFilter } = props.period;
   const plans = paidPlans.filter((plan) => {
     const [weekly, five] = windowShares[plan];
     if (filter === "five") return five === null;
@@ -849,6 +853,7 @@ export function Commerce({ pageKey, ...props }: Props & { pageKey: string }) {
   // Only comparison inputs survive a preference readback. Reviews stay revision-bound.
   const [entries, setEntries] = useState(["", ""]);
   const [annual, setAnnual] = useState(false);
+  const [filter, setFilter] = useState("all");
   const destination = useRef<Section | undefined>(undefined);
   const key = `${props.user.sharing}/${props.user.plan}`;
   const previous = useRef(key);
@@ -856,6 +861,7 @@ export function Commerce({ pageKey, ...props }: Props & { pageKey: string }) {
     if (previous.current !== key) {
       setEntries(["", ""]);
       setAnnual(false);
+      setFilter("all");
     }
     previous.current = key;
   }, [key]);
@@ -864,7 +870,7 @@ export function Commerce({ pageKey, ...props }: Props & { pageKey: string }) {
       key={pageKey}
       {...props}
       destination={destination}
-      draft={{ entries, setEntries, annual, setAnnual }}
+      draft={{ entries, setEntries, annual, setAnnual, filter, setFilter }}
     />
   );
 }

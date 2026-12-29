@@ -29,6 +29,7 @@ type Props = Readonly<{
     background: boolean,
   ) => Promise<unknown>;
   skip: () => void;
+  spending: (() => void) | undefined;
   includedOnly?: boolean;
   busy: boolean;
 }>;
@@ -237,6 +238,7 @@ export function Models({
   tr,
   refresh,
   skip,
+  spending,
   busy,
   elapsed,
   includedOnly = false,
@@ -295,9 +297,17 @@ export function Models({
             ? "Model seçimini CLI’da yapın. Listeye göz atmak kotanızı tüketmez."
             : "Choose your model in the CLI. Browsing here uses no allowance."}
         </p>
-        <button type="button" className="text-button" disabled={busy} onClick={skip}>
-          {tr ? "Kullanıma git" : "Go to Usage"} <Icon name="arrow" size={16} />
-        </button>
+        <div className="row">
+          {spending && (
+            <button type="button" className="text-button" disabled={busy} onClick={spending}>
+              <Icon name="settings" size={16} />
+              {tr ? "Harcama ayarları" : "Spending settings"}
+            </button>
+          )}
+          <button type="button" className="text-button" disabled={busy} onClick={skip}>
+            {tr ? "Kullanıma git" : "Go to Usage"} <Icon name="arrow" size={16} />
+          </button>
+        </div>
       </div>
       <div className="surface-card model-toolbar">
         <div className="model-availability">

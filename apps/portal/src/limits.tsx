@@ -437,11 +437,13 @@ export function Spending({
     operation: string;
     preview: Limits;
     remaining: () => number;
+    unverified: boolean;
   }>();
   const [expired, setExpired] = useState(false);
   const stale =
     !!intent &&
     (expired ||
+      intent.unverified !== usageStale ||
       (usageStale && requiresFreshUsage(intent.change)) ||
       intent.preview.sequence !== data.sequence + 1 ||
       data.asOf >= intent.preview.refreshAt);
@@ -452,7 +454,7 @@ export function Spending({
   const previous = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!intent) return;
-    if (!visible) {
+    if (!visible || intent.unverified !== usageStale) {
       setIntent(undefined);
       return;
     }
@@ -472,7 +474,7 @@ export function Spending({
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onEscape);
     };
-  }, [intent, visible]);
+  }, [intent, visible, usageStale]);
   async function review(change: Change, trigger: HTMLButtonElement) {
     if (usageStale && requiresFreshUsage(change)) return;
     const parsed = preference.safeParse(change);
@@ -509,7 +511,13 @@ export function Spending({
     ) {
       const remaining = () => preview.data.refreshAt - preview.data.asOf - elapsed();
       setExpired(remaining() <= 0);
-      setIntent({ change: parsed.data, operation, preview: preview.data, remaining });
+      setIntent({
+        change: parsed.data,
+        operation,
+        preview: preview.data,
+        remaining,
+        unverified: usageStale,
+      });
     }
   }
   function cancel() {

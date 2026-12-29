@@ -197,12 +197,26 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
     await button(t("Spending settings", "Harcama ayarları")).tap();
     await page.locator("#spending:focus").waitFor();
     assert.equal(await row.isVisible(), false);
-    await page.goBack();
+    await button(t("Reports", "Raporlar")).press("Enter");
+    await page.locator("#report-title:focus").waitFor();
     await row.waitFor();
     assert.equal(await day.inputValue(), "29");
     await button(t("History", "Geçmiş")).press("Enter");
     await page.locator("#request-history:focus").waitFor();
-    assert.equal(await page.locator(".activity-bars > div").count(), 30);
+    const bars = page.locator(".activity-bars > div");
+    assert.equal(await bars.count(), 30);
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "200%";
+    });
+    assert(
+      await bars.evaluateAll((elements) =>
+        elements.every((el) => el.getBoundingClientRect().width > 0),
+      ),
+    );
+    await fits();
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "";
+    });
     const tokens = t(/Input tokens · 17,123/, /Girdi belirteçleri · 17\.123/);
     assert.equal(await page.getByText(tokens).count(), 0);
     await fits();
@@ -222,6 +236,24 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.classList.contains("activity-line"));
+    await row.press("Enter");
+    await sheet.waitFor();
+    await page.goBack();
+    await page.locator("#spending:focus").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+    const limit = page.locator("#daily");
+    const draft = t("2.36", "2,36");
+    await limit.fill(draft);
+    await page.goForward();
+    await page.locator("#report-title:focus").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+    await page.evaluate(() => window.dispatchEvent(new Event("private-usage")));
+    await page.locator(".limits meter").first().waitFor({ state: "hidden" });
+    await button(t("Spending settings", "Harcama ayarları")).click();
+    await button(t("Refresh spending details", "Harcama bilgilerini yenile")).click();
+    await limit.waitFor();
+    assert.equal(await limit.inputValue(), draft);
+    await button(t("Reports", "Raporlar")).click();
     const next = button(t("Next page", "Sonraki sayfa"));
     await next.click();
     await page.getByText(t("Attempts · 9–9 / 9", "Denemeler · 9–9 / 9"), { exact: true }).waitFor();
@@ -248,29 +280,37 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
     await page.getByText(t("Attempts · 1–8 / 9", "Denemeler · 1–8 / 9"), { exact: true }).waitFor();
     await page.locator("#request-history:focus").waitFor();
 
-    // Delay the automatic activity read beyond the spending panel’s focus restoration.
+    // Verify a hidden report cannot interrupt spending. Hold the refresh on return.
     for (const fail of [false, true]) {
       await button(t("Spending settings", "Harcama ayarları")).click();
       await page
         .getByLabel(t("Monthly fallback limit (USD)", "Aylık otomatik geçiş limiti (USD)"))
         .fill(fail ? "4" : "5");
       await button(t("Update monthly limit", "Aylık limiti değiştir")).click();
+      const before = attempts.length;
       hold = { fail, release: Promise.withResolvers() };
       try {
+        await button(t("Confirm change", "Değişikliği onayla")).press("Enter");
+        await page.locator("#spending:focus").waitFor();
+        await page
+          .getByText(t("Spending preference saved.", "Harcama ayarı kaydedildi."), { exact: true })
+          .waitFor();
+        const reports = button(t("Reports", "Raporlar"));
+        assert(await reports.isEnabled());
+        assert.equal(attempts.length, before);
         await Promise.all([
           page.waitForRequest(
             (r) => r.url().endsWith(path) && r.postDataJSON()?.action === "activity",
           ),
-          button(t("Confirm change", "Değişikliği onayla")).press("Enter"),
+          reports.press("Enter"),
         ]);
-        await page.locator("#spending:focus").waitFor();
+        await page.locator("#report-title:focus").waitFor();
       } finally {
         hold.release.resolve();
         hold = undefined;
       }
-      await page.locator('.activity[aria-busy="false"]').waitFor({ state: "attached" });
-      assert(await page.locator("#spending").evaluate((el) => el === document.activeElement));
-      await button(t("Reports", "Raporlar")).press("Enter");
+      await page.locator('.activity[aria-busy="false"]').waitFor();
+      assert(await page.locator("#report-title").evaluate((el) => el === document.activeElement));
       if (fail) {
         await button(t("Retry report", "Raporu yeniden yükle")).press("Enter");
         await page.locator("#request-history:focus").waitFor();

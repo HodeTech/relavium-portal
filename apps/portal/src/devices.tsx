@@ -313,7 +313,10 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   const current = page?.source === user ? page : undefined;
   const { devices, next } = current?.data ?? user;
   const paged = !!current || !!next;
-  const [search, setSearch] = useState("");
+  // A background read can reset pagination. Never apply page two's filter to page one.
+  const [filter, setFilter] = useState<{ page: typeof current; value: string }>();
+  const search = filter?.page === current ? (filter?.value ?? "") : "";
+  const setSearch = (value: string) => setFilter(value ? { page: current, value } : undefined);
   const query = search.trim().toLowerCase();
   const canSearch = devices.length > 4;
   const owned = { scope: user.scope, revision: user.revision };

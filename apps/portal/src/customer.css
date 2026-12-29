@@ -921,6 +921,9 @@ body:has(> .usage-preview) {
 .customer .rail-head {
   margin-bottom: 1.45rem;
 }
-.customer :is(#spending, #billing-auto) {
+.customer :is(#spending, #report-title) {
+  scroll-margin-block-start: 6.5rem;
+}
+.customer #billing-auto {
   scroll-margin-block-start: 1.2rem;
 }

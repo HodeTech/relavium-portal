@@ -655,6 +655,7 @@ export function Support({ user, busy, refresh, submitted, setRetry, reviewRefund
             <button
               type="button"
               className="text-button"
+              disabled={busy}
               onClick={() => document.getElementById("new-request")?.focus()}
             >
               <Icon name="mail" size={16} /> {localize(tr, "Write a request", "Talep yaz")}
@@ -663,6 +664,7 @@ export function Support({ user, busy, refresh, submitted, setRetry, reviewRefund
           <button
             type="button"
             className="text-button"
+            disabled={busy}
             onClick={() => document.getElementById("common-questions")?.focus()}
           >
             <Icon name="support" size={16} />

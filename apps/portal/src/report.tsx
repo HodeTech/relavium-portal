@@ -384,7 +384,7 @@ export function Activity({
     <section className="trend">
       <div className="report-top">
         <div className="report-period" aria-live="polite">
-          <h2 tabIndex={-1} ref={reportTitle}>
+          <h2 id="report-title" tabIndex={-1} ref={reportTitle}>
             {tr ? "İstekler" : "Requests"}
           </h2>
           <small>

@@ -135,8 +135,8 @@ export function Guide({
               <p>
                 {localize(
                   tr,
-                  "Send a request from the CLI. After your first successful Relavium Access request, new visits open on the dashboard. The allowance clock starts with your first included request.",
-                  "CLI üzerinden bir istek gönderin. Relavium Access ile ilk başarılı isteğinizden sonra Genel bakış sayfası açılış ekranınız olur. Limit süresi plana dahil ilk istekle başlar.",
+                  "Send a request from the CLI. After your first successful Relavium Access request, new visits open on the dashboard.",
+                  "CLI üzerinden bir istek gönderin. Relavium Access ile ilk başarılı isteğinizden sonra Genel bakış sayfası açılış ekranınız olur.",
                 )}
               </p>
             </li>

@@ -178,7 +178,7 @@ export function Dashboard(props: Overview) {
             className="text-button"
             type="button"
             disabled={busy}
-            onClick={() => navigate("usage")}
+            onClick={() => navigate("usage", "#reports")}
           >
             {localize(tr, "Open usage report", "Kullanım raporunu aç")}
             <Icon name="arrow" size={16} />
@@ -244,7 +244,7 @@ export function Usage(
             disabled={busy}
             aria-pressed={!spending}
             aria-controls="reports"
-            onClick={() => navigate("usage")}
+            onClick={() => navigate("usage", "#reports")}
           >
             <Icon name="activity" />
             {localize(tr, "Reports", "Raporlar")}
@@ -264,10 +264,18 @@ export function Usage(
       <div id="reports" hidden={spending}>
         {sample?.activity ??
           (user.usage ? (
-            <ActivityPanel user={user} data={user.usage} busy={busy} refresh={refresh} />
+            <ActivityPanel
+              visible={!spending}
+              user={user}
+              data={user.usage}
+              busy={busy}
+              refresh={refresh}
+            />
           ) : (
             <section className="surface-card">
-              <h2>{localize(tr, "Request history", "İstek geçmişi")}</h2>
+              <h2 id="report-title" tabIndex={-1}>
+                {localize(tr, "Request history", "İstek geçmişi")}
+              </h2>
               <p>
                 {user.success
                   ? localize(
@@ -299,7 +307,7 @@ export function Usage(
           <Spending
             visible={spending}
             elapsed={elapsed}
-            key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}-${usageStale}`}
+            key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
             usageStale={usageStale}
             user={user}
             data={user.usage}
