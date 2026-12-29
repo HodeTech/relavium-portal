@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Planning baseline 2026-12-19**
 
-[Task register](tracking.md) · [Decision coverage](decisions.md) · [Cross-repository handoffs](handoffs.md) · [Pilot verification](verification.md)
+[Task register](tracking.md) · [Decision coverage](decisions.md) · [Cross-repository handoffs](handoffs.md) · [Pilot verification](verification.md) · [Isolated UAT · 2026-12-28](uat-2026-12-28/report.md)
 
 This is the coordination point for Managed inference. The first public milestone is an individual connecting the CLI to `portal.relavium.ai`, choosing a model, running locally and seeing the same usage and purchase rights on every device. Local BYOK works without a Relavium account. The first commercial release adds Team and Enterprise.
 
