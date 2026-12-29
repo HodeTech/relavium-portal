@@ -29,7 +29,10 @@ const audience = z.discriminatedUnion("kind", [
 ]);
 const days = positive.max(3650);
 const grantCents = positive.max(999999999);
-const priceCut = o({ plan: paid, cents: positive }).refine((b) => b.cents < prices[b.plan]);
+// Durable offers and historical benefits must parse independently of later
+// catalog edits. Only the absolute monthly ceiling belongs to the wire shape.
+const maxMonthly = 1_000_000;
+const priceCut = o({ plan: paid, cents: positive.max(maxMonthly - 1) });
 const discount = priceCut
   .safeExtend({ kind: tag("discount"), alternatives: z.array(priceCut).max(4).optional() })
   .refine((b) => unique([b.plan, ...(b.alternatives ?? []).map((v) => v.plan)]));
@@ -58,20 +61,23 @@ export const terms = o({
     (t.format === "shared" || t.distribution !== "unlisted"),
 );
 export type Terms = z.infer<typeof terms>;
-function projection(b: z.infer<typeof priceCut>) {
-  const price = prices[b.plan],
+export const monthlyPrices = z.record(paid, positive.max(maxMonthly));
+export type MonthlyPrices = z.infer<typeof monthlyPrices>;
+
+function projection(b: z.infer<typeof priceCut>, monthly: MonthlyPrices) {
+  const price = monthly[b.plan],
     net = price - b.cents,
     ceiling = price / 2,
     fee = campaignFee;
   return { price, net, ceiling, fee, contribution: net - ceiling - fee };
 }
-export function estimates(t: Terms) {
+export function estimates(t: Terms, monthly: MonthlyPrices = prices) {
   const b = t.benefit;
   if (b.kind === "grant") return [];
-  return [b, ...(b.alternatives ?? [])].map((x) => ({ plan: x.plan, ...projection(x) }));
+  return [b, ...(b.alternatives ?? [])].map((x) => ({ plan: x.plan, ...projection(x, monthly) }));
 }
-export function estimate(t: Terms) {
-  const [worst] = estimates(t).sort((a, b) => a.contribution - b.contribution);
+export function estimate(t: Terms, monthly: MonthlyPrices = prices) {
+  const [worst] = estimates(t, monthly).sort((a, b) => a.contribution - b.contribution);
   if (!worst) return null;
   const { price, net, ceiling, fee, contribution } = worst;
   return { price, net, ceiling, fee, contribution };
@@ -87,7 +93,7 @@ const fields = {
 function valid(b: z.infer<typeof benefitShape>) {
   return b.kind === "grant"
     ? b.days !== null && b.plan === null
-    : b.days === null && b.plan !== null && b.cents < prices[b.plan];
+    : b.days === null && b.plan !== null && b.cents < maxMonthly;
 }
 const benefitShape = o(fields);
 export const benefit = benefitShape.refine(valid);

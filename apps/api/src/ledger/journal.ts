@@ -115,6 +115,9 @@ function renewPayment(b: Book, c: Input<"term">, at: number) {
   requireThat(paid >= end && paid < end + 3 * 86400000, "renewal");
   if (previous.plan === c.plan && paid === end) {
     once(b.terms, c.term);
+    // Preserve monthly anniversary, weekly and active short clocks on a continuous renewal.
+    if (c.release) previous.release = c.release;
+    else delete previous.release;
     previous.months += c.months;
     b.cadence = c.months;
     b.term = previous;
@@ -142,7 +145,14 @@ function installTerm(b: Book, c: Input<"term">, anchor: number) {
   if (c.plan === "Free") openFree(b, c.term, anchor, c.months);
   else {
     if (!b.individual || anchor % 1000) b.legacyClocks.add(c.term);
-    b.term = { id: c.term, plan: c.plan, anchor, months: c.months, paused: 0 };
+    b.term = {
+      id: c.term,
+      plan: c.plan,
+      anchor,
+      months: c.months,
+      paused: 0,
+      ...(c.release ? { release: c.release } : {}),
+    };
     b.lastPaid = b.term;
   }
 }

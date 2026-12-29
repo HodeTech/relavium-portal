@@ -1,23 +1,21 @@
-import {
-  capability,
-  reason,
-  role as roleSchema,
-  type StaffAction,
-  type StaffChange,
-  type StaffView,
-  staffView,
-} from "@portal/contracts/staff";
+import { workspaceError } from "@portal/contracts/access";
+import { reason, type StaffAction, type StaffView, staffView } from "@portal/contracts/staff";
 import type { InboxAction } from "@portal/contracts/support";
+import { sansLicense } from "@portal/ui/fonts";
 import { localize } from "@portal/ui/localize";
 import { MailSummary } from "@portal/ui/mail";
-import { Frame, useWorkspace } from "@portal/ui/private";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { CampaignDesk, type PendingDecision } from "./campaign-desk.tsx";
+import { mayLeave } from "@portal/ui/navigation";
+import { Frame, notice, useWorkspace } from "@portal/ui/private";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Editor, type Operation, PermissionCheck } from "./access-editor.tsx";
+import { CampaignDesk, canRetry, type PendingDecision } from "./campaign-desk.tsx";
 import { Catalog } from "./catalog.tsx";
-import { FinancialDesk } from "./finance.tsx";
+import { FinancialDesk, useFinance } from "./finance.tsx";
 import { Inbox } from "./inbox.tsx";
 import { Management, useDecisions } from "./management.tsx";
+import { reasons } from "./management-reason.ts";
 import { Operations } from "./operations.tsx";
+import { accounts, label, Overview, type Task, TaskMenu, useTask } from "./staff-navigation.tsx";
 
 const alerts = {
   normal: ["Below target.", "Hedefin altında."],
@@ -36,226 +34,6 @@ function usd(parts: number, tr: boolean, perUSD: number) {
     maximumFractionDigits: 8,
   }).format(parts / perUSD);
 }
-const labels = {
-  "catalog.review": ["Review catalog", "Kataloğu incele"],
-  "catalog.publish": ["Publish catalog", "Kataloğu yayınla"],
-  support: ["Handle support", "Destek ver"],
-  "payment.read": ["Read payments", "Ödemeleri görüntüle"],
-  refund: ["Approve refund", "İadeyi onayla"],
-  correction: ["Correct usage", "Kullanımı düzelt"],
-  goodwill: ["Grant credit", "Kredi tanımla"],
-  "subscription.edit": ["Edit subscription", "Aboneliği düzenle"],
-  "plan.edit": ["Edit plan", "Planı düzenle"],
-  suspension: ["Suspend account", "Hesabı askıya al"],
-  "campaign.edit": ["Edit campaign", "Kampanyayı düzenle"],
-  "campaign.publish": ["Publish campaigns", "Kampanyaları yayınla"],
-  "campaign.expense": ["Record campaign expense", "Kampanya gideri gir"],
-  report: ["Read reports", "Raporları görüntüle"],
-};
-const reasons = {
-  "access-review": ["Access review", "Erişim incelemesi"],
-  "case-review": ["Case review", "Vaka incelemesi"],
-  training: ["Training", "Eğitim"],
-};
-type Operation =
-  | Omit<Extract<StaffChange, { action: "assign" }>, "actor" | "operation" | "reason" | "revision">
-  | { action: "save"; role: StaffView["roles"][number] }
-  | { action: "exercise"; resource: string; permission: (typeof capability.options)[number] };
-type Props = Readonly<{
-  user: StaffView;
-  busy: boolean;
-  tr: boolean;
-  send: (command: Operation) => void;
-}>;
-function Editor({ user, busy, tr, send }: Props) {
-  const [role, setRole] = useState("");
-  const [dirty, setDirty] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const [issue, setIssue] = useState<"duplicate" | "invalid">();
-  const [person, setPerson] = useState(user.staff[0]?.id ?? "");
-  const [resource, setResource] = useState(user.resources[0]?.id ?? "");
-  const current = user.roles.find((item) => item.id === role);
-  const assignees = user.assignments.filter((item) => item.role === role);
-  const active = user.staff.find((item) => item.id === person)?.active;
-  const assigned = user.assignments.some(
-    (item) => item.role === role && item.staff === person && item.resource === resource,
-  );
-  return (
-    <>
-      <h2>{localize(tr, "Roles and permissions", "Roller ve izinler")}</h2>
-      <label>
-        {localize(tr, "Role", "Rol")}
-        <select
-          disabled={busy || dirty}
-          value={role}
-          onChange={(e) => {
-            setRole(e.target.value);
-            setDirty(false);
-          }}
-        >
-          <option value="">{localize(tr, "New role", "Yeni rol")}</option>
-          {user.roles.map((row) => (
-            <option key={row.id} value={row.id}>
-              {row.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <form
-        key={role}
-        onChange={() => setDirty(true)}
-        onReset={() => {
-          setDirty(false);
-          setIssue(undefined);
-          input.current?.focus();
-        }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const data = new FormData(e.currentTarget);
-          const value = data.get("label");
-          const label = typeof value === "string" ? value.trim() : "";
-          const invalid = !roleSchema.shape.label.safeParse(label).success;
-          const duplicate = user.roles.some(
-            (r) => r.id !== role && r.label.toLowerCase() === label.toLowerCase(),
-          );
-          if (invalid || duplicate) {
-            setIssue(invalid ? "invalid" : "duplicate");
-            input.current?.focus();
-            return;
-          }
-          send({
-            action: "save",
-            role: {
-              id: current?.id ?? crypto.randomUUID(),
-              label,
-              permissions: capability.options.filter((item) => data.has(item)),
-            },
-          });
-        }}
-      >
-        <label>
-          {localize(tr, "Role name", "Rol adı")}
-          <input
-            name="label"
-            ref={input}
-            aria-invalid={!!issue}
-            aria-describedby={issue ? "role-issue" : undefined}
-            onChange={() => setIssue(undefined)}
-            required
-            maxLength={48}
-            defaultValue={current?.label}
-            disabled={busy}
-          />
-        </label>
-        {issue && (
-          <p role="alert" className="error" id="role-issue">
-            {issue === "duplicate"
-              ? localize(tr, "This role name is already in use.", "Bu rol adı zaten kullanılıyor.")
-              : localize(
-                  tr,
-                  "Use letters, numbers, spaces, periods, underscores or hyphens.",
-                  "Harf, sayı, boşluk, nokta, alt çizgi veya kısa çizgi kullanın.",
-                )}
-          </p>
-        )}
-        <fieldset>
-          <legend>{localize(tr, "Individual permissions", "Tek tek izinler")}</legend>
-          {capability.options.map((item) => (
-            <label className="permission" key={item}>
-              <input
-                type="checkbox"
-                name={item}
-                disabled={busy}
-                defaultChecked={current?.permissions.includes(item)}
-              />
-              {labels[item][tr ? 1 : 0]}
-            </label>
-          ))}
-        </fieldset>
-        <p>
-          {localize(
-            tr,
-            "Changes immediately affect every assignee of this role.",
-            "Değişiklikler bu rolü taşıyan herkes için hemen uygulanır.",
-          )}
-        </p>
-        {assignees.length > 0 && (
-          <ul>
-            {assignees.map((item) => (
-              <li key={item.staff + item.resource}>
-                {item.staff} · {user.resources.find((row) => row.id === item.resource)?.label}
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="actions">
-          <button className="primary" type="submit" disabled={busy || !dirty}>
-            {localize(tr, "Save role", "Rolü kaydet")}
-          </button>
-          {dirty && (
-            <button type="reset" disabled={busy}>
-              {localize(tr, "Discard changes", "Düzenlemeleri geri al")}
-            </button>
-          )}
-        </div>
-      </form>
-      {current && (
-        <fieldset>
-          <legend>{localize(tr, "Role assignment", "Rol ataması")}</legend>
-          <p id="saved-permissions">
-            {localize(tr, "Saved permissions", "Kayıtlı izinler")} ·{" "}
-            {current.permissions.map((key) => labels[key][tr ? 1 : 0]).join(", ") ||
-              localize(tr, "None", "Yok")}
-          </p>
-          {dirty && (
-            <p>
-              <output>
-                {localize(
-                  tr,
-                  "Save the role or discard changes before assigning.",
-                  "Önce rolü kaydedin veya düzenlemeleri geri alın.",
-                )}
-              </output>
-            </p>
-          )}
-          <label>
-            {localize(tr, "Staff member", "Personel")}
-            <select value={person} disabled={busy} onChange={(e) => setPerson(e.target.value)}>
-              {user.staff.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.id}
-                  {item.active ? "" : localize(tr, " (inactive)", " (devre dışı)")}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {localize(tr, "Scope", "Kapsam")}
-            <select value={resource} disabled={busy} onChange={(e) => setResource(e.target.value)}>
-              {user.resources.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            aria-describedby="saved-permissions"
-            disabled={busy || dirty || !person || !resource || (!active && !assigned)}
-            onClick={() =>
-              send({ action: "assign", staff: person, role, resource, enabled: !assigned })
-            }
-          >
-            {assigned
-              ? localize(tr, "Remove assignment", "Atamayı kaldır")
-              : localize(tr, "Assign role", "Rolü ata")}
-          </button>
-        </fieldset>
-      )}
-    </>
-  );
-}
 function decode(data: unknown) {
   return staffView.parse(data);
 }
@@ -270,25 +48,34 @@ type ConsoleProps = Readonly<{
 type PendingCampaign = Readonly<{
   pendingCampaign: PendingDecision | undefined;
   setPendingCampaign: (value: PendingDecision | undefined) => void;
-  campaignUnavailable: boolean;
 }>;
 type PendingInbox = Readonly<{
   retry: InboxAction | undefined;
-  setRetry: (action: InboxAction | undefined) => void;
+  setRetry: (action: InboxAction, pending: boolean) => void;
 }>;
-function StaffSession(props: ConsoleProps & PendingCampaign) {
-  const decisions = useDecisions();
+type Pending = PendingCampaign &
+  PendingInbox &
+  Readonly<{
+    decisions: ReturnType<typeof useDecisions>;
+    recovery: ReturnType<typeof useFinance>;
+  }>;
+function StaffSession(props: ConsoleProps & Pending) {
   const { user, tr } = props;
-  const [retry, setRetry] = useState<InboxAction>();
-  const [acknowledged, setAcknowledged] = useState(user.revision);
-  const permitted = retry && user.queue?.some((q) => q.resource === retry.resource);
+  const { busy, refresh, elapsed } = props;
   useEffect(() => {
-    if (retry && !permitted) setRetry(undefined);
-  }, [retry, permitted]);
+    if (busy || !user.budget) return;
+    const delay = user.budget.end - user.budget.asOf - elapsed();
+    const timer = window.setTimeout(
+      () => void refresh(),
+      Math.min(2147483647, Math.max(200, delay)),
+    );
+    return () => window.clearTimeout(timer);
+  }, [busy, user.budget, elapsed, refresh]);
+  const [acknowledged, setAcknowledged] = useState(user.revision);
   return (
     <>
       <div aria-live="polite">
-        {acknowledged !== user.revision && (
+        {acknowledged !== user.revision && user.resources.length > 0 && (
           <p>
             {localize(
               tr,
@@ -301,17 +88,94 @@ function StaffSession(props: ConsoleProps & PendingCampaign) {
           </p>
         )}
       </div>
-      <Console
-        key={user.revision}
-        {...props}
-        decisions={decisions}
-        retry={permitted ? retry : undefined}
-        setRetry={setRetry}
-      />
+      <Workspace key={user.revision} {...props} />
+    </>
+  );
+}
+function Workspace(props: ConsoleProps & Pending) {
+  const { user, tr, busy, retry, recovery, decisions, pendingCampaign, clearStatus } = props;
+  const nav = useTask(user, busy, tr, clearStatus);
+  const { area, title, pages } = nav;
+  const [refreshed, setRefreshed] = useState(0);
+  const pending = new Set<Task>();
+  if (retry) pending.add("inbox");
+  if (recovery.pending.length) pending.add("accounts");
+  for (const { item } of decisions.items)
+    pending.add(item.resource === user.planResource ? "plans" : "accounts");
+  if (pendingCampaign) pending.add("campaigns");
+  return (
+    <>
+      <div className={pages.length ? "staff-grid" : "staff-empty"}>
+        {pages.length > 0 && <TaskMenu nav={nav} pending={pending} />}
+        <div className="desk">
+          <div className="desk-head">
+            <div>
+              <small>
+                {localize(tr, "Local rehearsal", "Yerel deneme")} · {user.actor} ·{" "}
+                {localize(tr, "Access revision", "Yetki sürümü")} {user.revision}
+              </small>
+              <h1 ref={title} data-area={area ?? "empty"} tabIndex={-1}>
+                {label(area, tr)}
+              </h1>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (
+                  (area === "catalog" ||
+                    area === "accounts" ||
+                    area === "plans" ||
+                    area === "campaigns") &&
+                  !mayLeave(tr)
+                )
+                  return;
+                setRefreshed((n) => n + 1);
+                void props.refresh();
+              }}
+            >
+              {localize(tr, "Refresh", "Yenile")}
+            </button>
+          </div>
+          {!area && (
+            <p>
+              {localize(
+                tr,
+                "Ask the platform owner to assign a role and scope. Refresh after access changes.",
+                "Platform sahibinden rol ve kapsam atamasını isteyin. Erişim değiştiğinde yenileyin.",
+              )}
+            </p>
+          )}
+          {area === "work" && <Overview nav={nav} user={user} pending={pending} />}
+          {area && area !== "work" && (
+            <Console
+              refreshed={refreshed}
+              key={
+                area === "campaigns"
+                  ? `${area}-${user.resources
+                      .find((r) => r.id === user.campaignResource)
+                      ?.permissions.toSorted()
+                      .join(",")}`
+                  : area
+              }
+              area={area}
+              {...props}
+            />
+          )}
+        </div>
+      </div>
+      <footer>
+        <details>
+          <summary>{localize(tr, "Typeface license", "Yazı tipi lisansı")}</summary>
+          <pre>{sansLicense}</pre>
+        </details>
+      </footer>
     </>
   );
 }
 function Console({
+  refreshed,
+  area,
   user,
   elapsed,
   tr,
@@ -319,17 +183,39 @@ function Console({
   refresh,
   clearStatus,
   decisions,
+  recovery,
   retry,
   setRetry,
   pendingCampaign,
   setPendingCampaign,
-  campaignUnavailable,
-}: ConsoleProps &
-  PendingCampaign &
-  PendingInbox &
-  Readonly<{ decisions: ReturnType<typeof useDecisions> }>) {
-  const [changes, setChanges] = useState(0);
-  const [reviewVersion, setReviewVersion] = useState(0);
+}: ConsoleProps & Pending & { readonly area: Task; readonly refreshed: number }) {
+  const [selected, select] = useState("");
+  const [order, setOrder] = useState<{ refreshed: number; resource: string; order: string }>();
+  const [incidentError, setIncidentError] = useState<{
+    refreshed: number;
+    id: string;
+    message: string;
+  }>();
+  const failureAlert = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (incidentError) failureAlert.current?.focus();
+  }, [incidentError]);
+  const targets = accounts(user);
+  const plan = user.resources.find(
+    (r) => r.id === user.planResource && r.permissions.includes("plan.edit"),
+  );
+  if (plan && !targets.some((r) => r.id === plan.id)) targets.push(plan);
+  const target = area === "plans" ? plan : targets.find((r) => r.id === selected);
+  function choose(id: string) {
+    if (id !== selected && !mayLeave(tr)) return false;
+    setOrder(undefined);
+    select(id);
+    return true;
+  }
+  const [edits, setChanges] = useState(0);
+  const changes = edits + refreshed;
+  const [reviews, setReviewVersion] = useState(0);
+  const reviewVersion = reviews + refreshed;
   const update: typeof refresh = (body, message, read) => {
     const reviewChanged = !body || (body.action === "finance" && body.task.kind !== "inspect");
     if (reviewChanged) setReviewVersion((n) => n + 1);
@@ -340,16 +226,14 @@ function Console({
       setChanges((n) => n + 1);
     return refresh(body, message, read);
   };
-  const [why, setWhy] = useState<string>(retry?.reason ?? "");
-  useEffect(() => {
-    if (busy || !user.budget) return;
-    const delay = user.budget.end - user.budget.asOf - elapsed();
-    const timer = window.setTimeout(
-      () => void refresh(),
-      Math.min(2147483647, Math.max(200, delay)),
-    );
-    return () => window.clearTimeout(timer);
-  }, [busy, user.budget, elapsed, refresh]);
+  const campaign = user.resources.find((r) => r.id === user.campaignResource);
+  const [why, setWhy] = useState<string>(
+    area === "inbox"
+      ? (retry?.reason ?? "")
+      : area === "campaigns" && canRetry(pendingCampaign, user.actor, campaign)
+        ? (pendingCampaign?.action.reason ?? "")
+        : "",
+  );
   const index = tr ? 1 : 0;
   const send = (command: Operation) => {
     const result = reason.safeParse(why);
@@ -372,57 +256,65 @@ function Console({
     );
   };
   const budget = user.budget;
-  const campaign = user.resources.find((r) => r.id === user.campaignResource);
   const cost = (parts: number) => budget && usd(parts, tr, budget.partsPerUSD);
   return (
-    <section onChangeCapture={clearStatus}>
-      <h1 tabIndex={-1}>{localize(tr, "Staff access", "Personel erişimi")}</h1>
-      <p>
-        {user.actor} · {localize(tr, "Access revision", "Yetki sürümü")} {user.revision}
-      </p>
-      <button type="button" disabled={busy} onClick={() => void update()}>
-        {localize(tr, "Refresh", "Yenile")}
-      </button>
-      <label>
-        {localize(tr, "Reason for action", "İşlem gerekçesi")}
-        <select
-          value={why}
-          required
-          disabled={busy}
-          onChange={(e) => {
-            setWhy(e.target.value);
-            setChanges((n) => n + 1);
-          }}
-        >
-          <option value="">{localize(tr, "Choose a reason", "Gerekçe seçin")}</option>
-          {reason.options.map((value) => (
-            <option key={value} value={value}>
-              {reasons[value][index]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <Inbox
-        changes={changes}
-        retry={retry}
-        setRetry={setRetry}
-        user={user}
-        tr={tr}
-        busy={busy}
-        refresh={update}
-        why={reason.safeParse(why).data}
-      />
-      {campaignUnavailable ? (
-        <p role="alert">
-          {localize(
-            tr,
-            "Campaign access could not be verified. Refresh to check permissions.",
-            "Kampanya erişimi doğrulanamadı. Yetkileri kontrol etmek için sayfayı yenileyin.",
+    <div className="desk-content" onChangeCapture={clearStatus}>
+      {area !== "reports" && (
+        <div className="purpose">
+          <label>
+            {localize(tr, "Reason for action", "İşlem gerekçesi")}
+            <select
+              value={why}
+              required
+              disabled={busy}
+              onChange={(e) => {
+                if (["campaigns", "accounts", "plans", "catalog"].includes(area) && !mayLeave(tr))
+                  return;
+                setOrder(undefined);
+                setWhy(e.target.value);
+                setChanges((n) => n + 1);
+              }}
+            >
+              <option value="">{localize(tr, "Choose a reason", "Gerekçe seçin")}</option>
+              {reason.options.map((value) => (
+                <option key={value} value={value}>
+                  {reasons[value][index]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {why === "training" && (
+            <p role="status" className="warn">
+              {target?.id && target.id === user.planResource
+                ? localize(
+                    tr,
+                    "Training records a reason. Approved changes apply across the pilot.",
+                    "Eğitim yalnızca işlem gerekçesidir. Onaylanan değişiklikler tüm pilot için geçerlidir.",
+                  )
+                : localize(
+                    tr,
+                    "Training is an audit reason. Confirmed changes affect this test account.",
+                    "Eğitim bir denetim gerekçesidir. Onayladığınız değişiklikler bu test hesabını etkiler.",
+                  )}
+            </p>
           )}
-        </p>
-      ) : (
+        </div>
+      )}
+      {area === "inbox" && (
+        <Inbox
+          changes={changes}
+          retry={retry}
+          setRetry={setRetry}
+          user={user}
+          tr={tr}
+          busy={busy}
+          refresh={update}
+          why={reason.safeParse(why).data}
+        />
+      )}
+      {area === "campaigns" && (
         <CampaignDesk
-          key={`${why}-${campaign?.id}-${campaign?.permissions.toSorted().join(",")}`}
+          key={`${refreshed}-${why}-${campaign?.id}-${campaign?.permissions.toSorted().join(",")}`}
           user={user}
           busy={busy}
           tr={tr}
@@ -432,15 +324,67 @@ function Console({
           remember={setPendingCampaign}
         />
       )}
-      <Operations
-        key={`reports-${why}-${changes}`}
-        user={user}
-        tr={tr}
-        busy={busy}
-        refresh={refresh}
-        why={reason.safeParse(why).data}
-      />
-      {budget && (
+      {area === "accounts" && targets.length > 0 && (
+        <label>
+          {localize(tr, "Change target", "İşlem hedefi")}
+          <select disabled={busy} value={target?.id ?? ""} onChange={(e) => choose(e.target.value)}>
+            <option value="">{localize(tr, "Select target", "Hedef seçin")}</option>
+            {targets.map((row) => (
+              <option value={row.id} key={row.id}>
+                {row.id === user.planResource
+                  ? localize(tr, "Plan terms · simulation", "Plan koşulları · simülasyon")
+                  : targets.some((other) => other.id !== row.id && other.label === row.label)
+                    ? `${row.label} · ${row.id}`
+                    : row.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {target && (
+        <p className="target" aria-live="polite">
+          {target.label} · <code>{target.id}</code>
+        </p>
+      )}
+      {area === "accounts" && (
+        <Operations
+          target={target?.id ?? ""}
+          choose={choose}
+          inspect={(value) => setOrder({ ...value, refreshed })}
+          key={`reports-${why}-${changes}`}
+          user={user}
+          tr={tr}
+          busy={busy}
+          refresh={refresh}
+          why={reason.safeParse(why).data}
+        />
+      )}
+      {(area === "accounts" || area === "plans") && (
+        <Management
+          target={target?.id ?? ""}
+          reviewVersion={reviewVersion}
+          decisions={decisions}
+          user={user}
+          busy={busy}
+          tr={tr}
+          refresh={update}
+          why={reason.safeParse(why).data}
+        />
+      )}
+      {area === "accounts" && (
+        <FinancialDesk
+          key={refreshed}
+          recovery={recovery}
+          target={target?.id ?? ""}
+          inspect={order?.refreshed === refreshed ? order : undefined}
+          user={user}
+          tr={tr}
+          busy={busy}
+          refresh={update}
+          why={reason.safeParse(why).data}
+        />
+      )}
+      {area === "reports" && budget && (
         <section>
           <h2>{localize(tr, "Provider costs", "Sağlayıcı maliyetleri")}</h2>
           <p>
@@ -480,7 +424,7 @@ function Console({
             </p>
           ))}
           {budget.incidents.map((item) => (
-            <section key={item.incident}>
+            <section className="incident" key={item.incident}>
               <h3>
                 {localize(tr, "Repeated requests", "Tekrarlanan istekler")} ·{" "}
                 {item.label ?? item.scope}
@@ -504,6 +448,16 @@ function Console({
                   "İstekleri ve bekleyen işlemleri doğrulayın. Onay yalnızca bu duraklatmayı kaldırır. İstekler tekrarlanmaz.",
                 )}
               </p>
+              {incidentError?.refreshed === refreshed && incidentError.id === item.incident && (
+                <p role="alert" className="error" tabIndex={-1} ref={failureAlert}>
+                  {notice(incidentError.message, tr ? "tr" : "en")}{" "}
+                  {localize(
+                    tr,
+                    "Ask the operations owner to check these attempts. Refresh the report before reviewing again.",
+                    "Bu denemeleri operasyon sorumlusuyla kontrol edin. Tekrar incelemeden önce raporu yenileyin.",
+                  )}
+                </p>
+              )}
               <div className="actions">
                 {(["false-positive", "loop-stopped"] as const).map((reason) => (
                   <button
@@ -528,7 +482,18 @@ function Console({
                             reason,
                           },
                           localize(tr, "Review completed.", "İnceleme tamamlandı."),
-                        );
+                        ).then((outcome) => {
+                          const failure = workspaceError.safeParse(outcome).data;
+                          setIncidentError(
+                            failure
+                              ? {
+                                  refreshed,
+                                  id: item.incident,
+                                  message: failure.error,
+                                }
+                              : undefined,
+                          );
+                        });
                     }}
                   >
                     {reason === "false-positive"
@@ -541,8 +506,9 @@ function Console({
           ))}
         </section>
       )}
-      {user.catalog && (
+      {area === "catalog" && user.catalog && (
         <Catalog
+          key={`${refreshed}/${why}`}
           elapsed={elapsed}
           scope={
             user.resources.find((r) => r.id === user.catalog?.resource)?.label ??
@@ -573,7 +539,7 @@ function Console({
           }}
         />
       )}
-      {user.owner && (
+      {area === "reports" && user.owner && (
         <MailSummary
           key={`${user.actor}/${user.revision}`}
           owner
@@ -588,79 +554,79 @@ function Console({
           }
         />
       )}
-      {user.owner && <Editor user={user} busy={busy || !why} send={send} tr={tr} />}
-      <Management
-        reviewVersion={reviewVersion}
-        decisions={decisions}
-        user={user}
-        busy={busy}
-        tr={tr}
-        refresh={update}
-        why={reason.safeParse(why).data}
-      />
-      <FinancialDesk
-        user={user}
-        tr={tr}
-        busy={busy}
-        refresh={update}
-        why={reason.safeParse(why).data}
-      />
-      <h2>{localize(tr, "Check a permission", "İzin kontrolü")}</h2>
-      <p>
-        {localize(
-          tr,
-          "These checks record permission decisions. They do not trigger financial actions or publish changes.",
-          "Bu kontroller yetki kararını kaydeder. Finansal işlem veya yayın başlatmaz.",
-        )}
-      </p>
-      {!user.resources.length && (
-        <p>{localize(tr, "No assigned access.", "Atanmış erişim yok.")}</p>
+      {area === "roles" && user.owner && (
+        <Editor
+          why={reason.safeParse(why).data}
+          user={user}
+          busy={busy || !why}
+          send={send}
+          tr={tr}
+        />
       )}
-      {user.resources.map((row) => (
-        <fieldset key={row.id}>
-          <legend>{row.label}</legend>
-          <div className="actions">
-            {capability.options
-              .filter(
-                (permission) =>
-                  !permission.startsWith("campaign.") ||
-                  (!campaignUnavailable && row.id === user.campaignResource),
-              )
-              .map((permission) => (
-                <button
-                  type="button"
-                  key={permission}
-                  disabled={busy || !why || !row.permissions.includes(permission)}
-                  onClick={() => send({ action: "exercise", resource: row.id, permission })}
-                >
-                  {labels[permission][index]}
-                </button>
-              ))}
-          </div>
-        </fieldset>
-      ))}
-    </section>
+      {area === "checks" && (
+        <PermissionCheck
+          user={user}
+          busy={busy}
+          tr={tr}
+          why={reason.safeParse(why).data}
+          send={send}
+        />
+      )}
+    </div>
   );
 }
 export function Admin() {
   // A missing view or expired session does not settle a submitted decision.
   const [pendingCampaign, setPendingCampaign] = useState<PendingDecision>();
-  const forget = useCallback(() => setPendingCampaign(undefined), []);
+  const [retries, setRetries] = useState<InboxAction[]>([]);
+  function setRetry(action: InboxAction, pending: boolean) {
+    setRetries((list) => {
+      const rest = list.filter((item) => item.messageId !== action.messageId);
+      return pending ? [...rest, action] : rest;
+    });
+  }
+  const clearPending = useRef<() => void>(() => {});
+  const forget = useCallback(() => {
+    history.replaceState(null, "", location.pathname + location.search);
+    setPendingCampaign(undefined);
+    setRetries([]);
+    clearPending.current();
+  }, []);
   const state = useWorkspace("staff", decode, forget);
   const { user, lang, busy, setLang, refresh, signout, setDone } = state;
   const tr = lang === "tr";
+  const decisions = useDecisions(user);
+  const recovery = useFinance(user);
+  useLayoutEffect(() => {
+    clearPending.current = () => {
+      decisions.clear();
+      recovery.clear();
+    };
+  }, [decisions.clear, recovery.clear]);
+  const retry = retries.find(
+    (retry) =>
+      user?.actor === retry.actor &&
+      user.accounts?.includes(retry.resource) &&
+      user.queue?.some((q) => q.resource === retry.resource) &&
+      user.resources.some((r) => r.id === retry.resource && r.permissions.includes("support")),
+  );
   useEffect(() => {
-    if (user && pendingCampaign && pendingCampaign.action.actor !== user.actor) forget();
-  }, [user, pendingCampaign, forget]);
+    if (user && retries.some((item) => user.actor !== item.actor))
+      setRetries((list) => list.filter((item) => item.actor === user.actor));
+  }, [user, retries]);
+  useEffect(() => {
+    if (user && pendingCampaign && pendingCampaign.action.actor !== user.actor)
+      setPendingCampaign(undefined);
+  }, [user, pendingCampaign]);
   // Revocation can come from a different operator on a different device.
   // Keep the submitted decision across a failed check, but hide details until
   // a successful read supplies a new view timer.
-  const delegated = user && !user.owner && (!!user.queue?.length || !!user.campaignResource);
+  const delegated = user && !user.owner;
   const [unverified, setUnverified] = useState<() => number>();
   const revalidate = useEffectEvent(async () => {
     if (busy || document.hidden) return;
     const ok = await refresh(undefined, "", true, true);
-    if (ok === false && user?.campaignResource) setUnverified(() => state.elapsed);
+    if (ok === false) setUnverified(() => state.elapsed);
   });
   useEffect(() => {
     if (!delegated) return;
@@ -670,13 +636,18 @@ export function Admin() {
   return (
     <Frame
       {...state}
+      error={
+        user && !user.resources.length && ["denied", "conflict"].includes(state.error)
+          ? ""
+          : state.error
+      }
       staff
-      retryView={pendingCampaign ? () => void refresh() : undefined}
+      retryView={() => void refresh()}
       toggle={() => {
         setDone("");
         setLang(tr ? "en" : "tr");
       }}
-      signout={user || pendingCampaign ? signout : undefined}
+      signout={user || pendingCampaign || retries.length || state.recovering ? signout : undefined}
     >
       {user === null && (
         <section className="login">
@@ -692,26 +663,50 @@ export function Admin() {
             disabled={busy}
             type="button"
             className="primary"
-            onClick={() => void refresh({ action: "signin" })}
+            onClick={() => {
+              history.replaceState(null, "", location.pathname + location.search);
+              void refresh({ action: "signin" });
+            }}
           >
             {localize(tr, "Sign in with passkey", "Geçiş anahtarı ile giriş yap")}
           </button>
         </section>
       )}
-      {user && (
+      {user && unverified === state.elapsed && (
+        <section>
+          <h1 tabIndex={-1}>{localize(tr, "Check access", "Erişimi kontrol edin")}</h1>
+          <p role="alert">
+            {localize(
+              tr,
+              "Could not verify your permissions. Refresh to continue.",
+              "Yetkileriniz doğrulanamadı. Devam etmek için yenileyin.",
+            )}
+          </p>
+          <button type="button" disabled={busy} onClick={() => void refresh()}>
+            {localize(tr, "Refresh", "Yenile")}
+          </button>
+        </section>
+      )}
+      {user && unverified !== state.elapsed && (
         <StaffSession
+          decisions={decisions}
+          recovery={recovery}
+          retry={retry}
+          setRetry={setRetry}
           elapsed={state.elapsed}
           key={user.actor}
           pendingCampaign={
             pendingCampaign?.action.actor === user.actor ? pendingCampaign : undefined
           }
           setPendingCampaign={setPendingCampaign}
-          campaignUnavailable={unverified === state.elapsed}
           user={user}
           tr={tr}
           busy={busy}
           refresh={refresh}
-          clearStatus={() => setDone("")}
+          clearStatus={() => {
+            setDone("");
+            state.setError("");
+          }}
         />
       )}
     </Frame>

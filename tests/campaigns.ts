@@ -602,10 +602,101 @@ async function eligibility(root: postgres.Sql, l: Lab) {
   assert.equal((await root`select from campaigns.capture where campaign=${id}`).length, 0);
 }
 
+async function merchantBoundary(setup: Setup) {
+  const now = Date.UTC(2027, 0, 31, 9);
+  const local = await fixture(setup, "localoffers", undefined, now);
+  const routed = await fixture(setup, "routedoffers", "saved", now);
+  try {
+    const audience = { kind: "named" as const, accounts: [local.scope, routed.scope] };
+    const cut = await campaign(setup.root, "CUTMONTH", { audience, benefit: discount });
+    const bonus = await campaign(setup.root, "ADDUSAGE", { audience, benefit: credit });
+    const before = await routed.read();
+    assert.equal(before.campaigns, undefined);
+
+    // The unbound checkout supplies valid quotes to the same-scope adapter.
+    // An attached grant leaves the price unchanged but is still a promise.
+    const adapter = local.merchant.adapter();
+    const ordinary = await local.preview(plus);
+    const product = adapter.product(ordinary);
+    assert.equal(product, "pdt_Plus_month");
+    assert.equal(ordinary.total, 2000);
+    for (const { codes, benefits, total } of [
+      { codes: ["CUTMONTH"], benefits: [[cut, 400]], total: 1600 },
+      { codes: ["ADDUSAGE"], benefits: [[bonus, 500]], total: 2000 },
+      {
+        codes: ["CUTMONTH", "ADDUSAGE"],
+        benefits: [
+          [cut, 400],
+          [bonus, 500],
+        ],
+        total: 1600,
+      },
+    ]) {
+      const quote = await preview(local, ...codes);
+      assert.equal(quote.total, total);
+      assert.deepEqual(
+        quote.benefits?.map((b) => [b.id, b.cents]),
+        benefits,
+      );
+      assert.throws(() => adapter.product(quote), /merchant/);
+      const purchase = {
+        quote,
+        product,
+        customer: adapter.customer,
+        method: adapter.method(0),
+        payment: crypto.randomUUID(),
+        authorized: now,
+        links: {},
+      };
+      await assert.rejects(adapter.prepare(purchase), /merchant/);
+      await assert.rejects(adapter.start(purchase), /merchant/);
+
+      const attempt = routed.action({ kind: "preview", item: plus, codes }, before.revision);
+      for (let i = 0; i < 2; i++)
+        await assert.rejects(routed.service.customer(routed.sid, attempt), /ineligible/);
+    }
+    assert.equal(adapter.product(await local.preview(plus)), product);
+    for (const l of [local, routed]) {
+      assert.equal(l.merchant.calls.length, 0);
+      assert.equal(l.merchant.creates, 0);
+      assert.equal(l.rail.sent.size, 0);
+      assert.deepEqual((await l.read()).history, []);
+      const book = await l.usage.inspect(l.scope);
+      assert.equal(book.term?.plan, "Free");
+      assert.equal(book.lots.size, 0);
+    }
+
+    // Only a fresh, explicitly confirmed purchase can proceed at list price.
+    const q = await routed.preview(plus);
+    assert.equal(q.benefits, undefined);
+    assert.equal(q.total, 2000);
+    assert.equal(routed.merchant.calls.length, 0);
+    const consent = routed.action({ kind: "confirm", order: q.id, consent: "pay-usd" }, q.revision);
+    for (let i = 0; i < 2; i++) await routed.service.customer(routed.sid, consent);
+    assert.equal(routed.merchant.result.total_amount, 2000);
+    for (let i = 0; i < 2; i++)
+      assert.equal(await routed.service.routed?.ingest(routed.merchant.event(), now), "paid");
+    assert.equal(routed.merchant.creates, 1);
+    const { history } = await routed.read();
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.order, q.id);
+    assert.equal(history[0]?.total, 2000);
+    assert.equal(history[0]?.status, "paid");
+    const book = await routed.usage.inspect(routed.scope);
+    assert.equal(book.term?.plan, "Plus");
+    assert.equal(book.lots.size, 0);
+    assert.deepEqual(await status(setup.root, cut), []);
+    assert.deepEqual(await status(setup.root, bonus), []);
+  } finally {
+    await Promise.all([local.close(), routed.close()]);
+  }
+}
+
 export async function campaignSuite(setup: Setup) {
   const { root } = setup;
   spendOrder();
   await campaignFollowup(setup);
+  await merchantBoundary(setup);
   const base = {
     code: "EDGE",
     starts: at,

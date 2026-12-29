@@ -103,6 +103,21 @@ export function Publication({ data, elapsed, busy, tr, send, report: r }: Props)
   const ready = current && !r.waiting && data.status !== "pending" && data.status !== "rejected";
   return (
     <>
+      <div className="publication-state">
+        <strong>
+          {localize(tr, "Active release", "Etkin yayın")} · {r.release || "—"}
+        </strong>
+        {data.publish && (
+          <span>
+            {localize(tr, "Staged changes", "Hazırlanan değişiklikler")} ·{" "}
+            {r.staged
+              ? current && r.canPromote && ready
+                ? localize(tr, "Ready for activation", "Etkinleştirmeye hazır")
+                : localize(tr, "On hold", "Beklemede")
+              : localize(tr, "None", "Yok")}
+          </span>
+        )}
+      </div>
       <h2>
         {localize(tr, "Private release", "Özel yayın")} · {r.release || "—"}
       </h2>
@@ -131,8 +146,14 @@ export function Publication({ data, elapsed, busy, tr, send, report: r }: Props)
       <p className={r.mismatch.length ? "warn" : undefined}>
         <output>
           {localize(tr, "Reader comparison", "Okuyucu kontrolü")} ·{" "}
-          {r.compared ? new Date(r.compared).toLocaleString(localize(tr, "en-US", "tr-TR")) : "—"} ·{" "}
-          {r.mismatch.length ? r.mismatch.map(describe).join(", ") : match}
+          {r.compared
+            ? new Date(r.compared).toLocaleString(localize(tr, "en-US", "tr-TR"), {
+                timeZone: "UTC",
+                dateStyle: "medium",
+                timeStyle: "long",
+              })
+            : "—"}{" "}
+          · {r.mismatch.length ? r.mismatch.map(describe).join(", ") : match}
         </output>
       </p>
       {r.waiting && (
@@ -146,7 +167,7 @@ export function Publication({ data, elapsed, busy, tr, send, report: r }: Props)
           </output>
         </p>
       )}
-      {r.staged && (
+      {data.publish && r.staged && (
         <>
           <p>
             <output>
@@ -185,14 +206,62 @@ export function Publication({ data, elapsed, busy, tr, send, report: r }: Props)
 
 function Deployments({ tr, report: r }: Pick<Props, "tr" | "report">) {
   const route = tr ? ["Alternatif", "Birincil"] : ["Alternate", "Primary"];
-  const format = (time: number) => new Date(time).toLocaleDateString(tr ? "tr-TR" : "en-US");
+  const format = (time: number) =>
+    new Date(time).toLocaleString(tr ? "tr-TR" : "en-US", {
+      dateStyle: "medium",
+      timeStyle: "long",
+      timeZone: "UTC",
+    });
+  const [model, setModel] = useState("");
+  const [reason, setReason] = useState("");
+  const label = (key: string) =>
+    (tr ? reasons : descriptions)[key] ?? localize(tr, "Check required", "Kontrol gerekli");
+  const entries = r.entries.filter(
+    (e) => (!model || model === e.model) && (!reason || reason === e.reason),
+  );
 
   return (
     <details>
       <summary>
         {localize(tr, "Deployment reviews", "Dağıtım incelemeleri")} ({r.entries.length})
       </summary>
-      {r.entries.map((e) => (
+      <div className="catalog-columns">
+        <label>
+          {localize(tr, "Deployment model", "Dağıtım modeli")}
+          <select value={model} onChange={(e) => setModel(e.target.value)}>
+            <option value="">{localize(tr, "All models", "Tüm modeller")}</option>
+            {[...new Set(r.entries.map((e) => e.model))].map((id) => (
+              <option key={id}>{id}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {localize(tr, "Deployment status", "Dağıtım durumu")}
+          <select value={reason} onChange={(e) => setReason(e.target.value)}>
+            <option value="">{localize(tr, "All results", "Tüm sonuçlar")}</option>
+            {[...new Set(r.entries.map((e) => e.reason))].map((key) => (
+              <option key={key} value={key}>
+                {label(key)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <output>
+        {entries.length} / {r.entries.length}
+      </output>
+      {(model || reason) && (
+        <button
+          type="button"
+          onClick={() => {
+            setModel("");
+            setReason("");
+          }}
+        >
+          {localize(tr, "Clear deployment filters", "Dağıtım filtrelerini temizle")}
+        </button>
+      )}
+      {entries.map((e) => (
         <div key={`${e.family}:${e.model}:${e.deployment}`} className="catalog-change">
           <strong>
             {e.family} · {e.model}
@@ -233,17 +302,34 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
   });
   const names = (id: string) => data.models.find((m) => m.id === id)?.name ?? id;
   const identify = (id: string) => `${names(id)} (${id})`;
-  const valid =
-    (["free", "paid"] as const).every((key) => {
-      const choices = picks[key];
-      const list = key === "free" ? included : r.eligible;
-      return (
-        choices.every((id) => list.includes(id)) &&
-        new Set(choices.map((id) => data.models.find((m) => m.id === id)?.variant)).size === 3
+  const developers = new Set(
+    data.models.filter((m) => included.includes(m.id)).map((m) => m.developer),
+  ).size;
+  const variant = (id: string) => data.models.find((m) => m.id === id)?.variant;
+  function issue(group: "free" | "paid", i: number) {
+    const choices = picks[group];
+    const value = choices[i];
+    const list = group === "free" ? included : r.eligible;
+    if (!value || !list.includes(value) || !variant(value))
+      return localize(tr, "Choose an eligible model.", "Uygun bir model seçin.");
+    if (choices.slice(0, i).some((id) => variant(id) === variant(value)))
+      return localize(
+        tr,
+        "This model is already selected in this group.",
+        "Bu model aynı grupta zaten seçili.",
       );
-    }) &&
-    new Set(data.models.filter((m) => included.includes(m.id)).map((m) => m.developer)).size >= 2;
-
+    return undefined;
+  }
+  const valid =
+    developers >= 2 &&
+    (["free", "paid"] as const).every((group) => priorities.every((_, i) => !issue(group, i)));
+  const initial = r.economical.filter((id) => !original || original.included.includes(id));
+  const dirty =
+    initial.length !== included.length ||
+    initial.some((id) => !included.includes(id)) ||
+    (["free", "paid"] as const).some((group) =>
+      picks[group].some((id, i) => id !== (original?.[group][i] ?? "")),
+    );
   const paid = localize(tr, "Paid", "Ücretli");
   const allPaid = localize(tr, "All paid plans", "Tüm ücretli planlar");
   const labels = tr
@@ -291,7 +377,7 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
           </button>
         </fieldset>
       )}
-      <details>
+      <details data-unsaved={dirty}>
         <summary>{localize(tr, "Edit recommendations", "Önerileri düzenle")}</summary>
         <fieldset disabled={busy}>
           <legend>Free · {localize(tr, "Included", "Dahil olanlar")}</legend>
@@ -310,42 +396,51 @@ function Editor({ data, busy, tr, send, report: r }: Omit<Props, "elapsed">) {
             </label>
           ))}
         </fieldset>
-        {(["free", "paid"] as const).map((key) => (
-          <fieldset key={key} disabled={busy}>
-            <legend>{key === "free" ? "Free" : allPaid}</legend>
-            {tasks.map((task, i) => {
-              const list = key === "free" ? included : r.eligible;
-              const id = picks[key][i] ?? "";
-              return (
-                <label key={task}>
-                  {task}
-                  <select
-                    value={list.includes(id) ? id : ""}
-                    onChange={(e) =>
-                      setPicks({
-                        ...picks,
-                        [key]: picks[key].map((prior, k) => (k === i ? e.target.value : prior)),
-                      })
-                    }
-                  >
-                    <option value="">{localize(tr, "Choose a model", "Model seçin")}</option>
-                    {list.map((m) => (
-                      <option key={m} value={m}>
-                        {names(m)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              );
-            })}
-          </fieldset>
-        ))}
-        {!valid && (
-          <p>
+        <div className="catalog-columns">
+          {(["free", "paid"] as const).map((key) => (
+            <fieldset key={key} disabled={busy}>
+              <legend>{key === "free" ? "Free" : allPaid}</legend>
+              {tasks.map((task, i) => {
+                const list = key === "free" ? included : r.eligible;
+                const id = picks[key][i] ?? "";
+                const problem = issue(key, i);
+                const description = `choice-${key}-${i}`;
+                return (
+                  <label key={task}>
+                    {task}
+                    <select
+                      aria-invalid={!!problem}
+                      aria-describedby={description}
+                      value={list.includes(id) ? id : ""}
+                      onChange={(e) =>
+                        setPicks({
+                          ...picks,
+                          [key]: picks[key].map((prior, k) => (k === i ? e.target.value : prior)),
+                        })
+                      }
+                    >
+                      <option value="">{localize(tr, "Choose a model", "Model seçin")}</option>
+                      {list.map((m) => (
+                        <option key={m} value={m}>
+                          {names(m)}
+                        </option>
+                      ))}
+                    </select>
+                    <small id={description} className={problem ? "warn" : undefined}>
+                      {problem ?? identify(id)}
+                    </small>
+                  </label>
+                );
+              })}
+            </fieldset>
+          ))}
+        </div>
+        {developers < 2 && (
+          <p role="alert">
             {localize(
               tr,
-              "Include at least two developers in Free and three different models per group.",
-              "Free için en az iki geliştirici ve her grup için üç farklı model seçin.",
+              "Include at least two developers in Free.",
+              "Free için en az iki geliştirici seçin.",
             )}
           </p>
         )}

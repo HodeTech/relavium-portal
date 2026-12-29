@@ -12,6 +12,8 @@
     ".": "./src/index.tsx",
     "./localize": "./src/localize.ts",
     "./mail": "./src/mail.tsx",
+    "./navigation": "./src/navigation.ts",
+    "./fonts": "./src/fonts.ts",
     "./private": "./src/private.tsx",
     "./status": "./src/status.tsx"
   }

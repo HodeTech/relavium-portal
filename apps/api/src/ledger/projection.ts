@@ -31,7 +31,7 @@ function actionsFor(
   return ["continue"];
 }
 function interval(w: Interval, first: boolean): Limits["windows"]["monthly"] {
-  const usedBps = Math.floor((w.used * 10000) / w.limit);
+  const usedBps = w.limit ? Math.min(10000, Math.floor((w.used * 10000) / w.limit)) : 10000;
   return {
     state: windowState(w, first, usedBps),
     reset: w.reset,
@@ -117,6 +117,15 @@ export function project(b: Book, scope: string, now: number): Limits {
     scope,
     term: t.id,
     plan: t.plan,
+    ...(t.release
+      ? {
+          edition: {
+            number: t.release.number,
+            weekly: t.release.terms.week !== null,
+            five: t.release.terms.short !== null,
+          },
+        }
+      : {}),
     asOf: now,
     refreshAt,
     lookup: unknown

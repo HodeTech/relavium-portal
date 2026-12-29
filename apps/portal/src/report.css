@@ -47,24 +47,21 @@
     stroke-width: 5;
   }
   & .meter circle + circle {
-    stroke: #258365;
+    stroke: var(--accent);
     stroke-linecap: round;
   }
-  & .dark .meter circle + circle {
-    stroke: var(--accent);
-  }
   & .trend {
-    --one: #1b725b;
-    --two: #57af94;
-    --three: #afdac5;
-    --four: #e7aa70;
+    --one: #145594;
+    --two: #287ebd;
+    --three: #7263b8;
+    --four: #b65c20;
     font-variant-numeric: tabular-nums;
   }
   & .dark .trend {
-    --one: #51bc9d;
-    --two: #358471;
-    --three: #b7d7b7;
-    --four: #eab174;
+    --one: var(--sky);
+    --two: #488add;
+    --three: #b3a3ff;
+    --four: var(--rust);
   }
   & .series-0 {
     color: var(--one);
@@ -116,7 +113,7 @@
     background: var(--sheet);
     border: 1px solid var(--border);
     border-radius: 0.52rem;
-    box-shadow: 0 1px 2px #102f2210;
+    box-shadow: 0 1px 2px #0b264a10;
   }
   & .filters > button:where(:hover),
   & .select-filter select:where(:hover),
@@ -207,7 +204,7 @@
   & .plot-options button:where([aria-pressed="true"]) {
     color: var(--ink);
     background: var(--sheet);
-    box-shadow: 0 1px 3px #102f2220;
+    box-shadow: 0 1px 3px #0b264a20;
   }
   & .plot-options button:where(:hover) {
     color: var(--accent);
@@ -215,7 +212,12 @@
   & .trace {
     color: var(--one);
   }
-  & .plot g[data-selected="true"] circle {
+  & .plot rect {
+    stroke: var(--sheet);
+    stroke-width: 0.8;
+    paint-order: stroke fill;
+  }
+  & .plot g[data-selected="true"] :is(circle, rect) {
     stroke: var(--ink);
     stroke-width: 1.5;
   }
@@ -232,7 +234,7 @@
     overflow: visible;
   }
   & .plot:has([data-selected="true"]) g[data-selected="false"] {
-    opacity: 0.6;
+    opacity: 0.9;
   }
   & .plot > input {
     appearance: none;
@@ -285,7 +287,7 @@
     max-width: calc(100% - 0.7rem);
     background: var(--sheet);
     padding: 0.65rem 0.9rem;
-    box-shadow: 0 3px 14px #0a271922;
+    box-shadow: 0 3px 14px #0b264a22;
     border: 1px solid var(--border);
     pointer-events: none;
     font-size: 0.78rem;
@@ -431,10 +433,10 @@
     background: var(--sheet);
     color: var(--ink);
     padding: 1.2rem 1.45rem 1.45rem;
-    box-shadow: 0 14px 60px #09271c1f;
+    box-shadow: 0 14px 60px #0b264a1f;
   }
   & .report-dialog::backdrop {
-    background: #0e211c52;
+    background: #0b132452;
   }
   & .presets {
     display: grid;

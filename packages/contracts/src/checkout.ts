@@ -40,6 +40,68 @@ export const windowShares = {
   Max: [null, null],
 } as const;
 export { prices };
+
+const share = positive.max(100).nullable();
+export const planTerms = z
+  .strictObject({
+    monthly: positive.max(1000000),
+    annual: positive.max(12000000),
+    week: share,
+    short: share,
+    normal: positive.max(1000),
+    peak: positive.max(1000),
+  })
+  .refine(
+    (t) =>
+      t.normal <= t.peak &&
+      t.monthly <= t.annual &&
+      t.annual <= 12 * t.monthly &&
+      (t.short === null || (t.week !== null && t.monthly * t.week * t.short >= 2)),
+  );
+export type PlanTerms = z.infer<typeof planTerms>;
+
+const tier = planName.exclude(["Free"]);
+export const planRelease = o({
+  plan: tier,
+  number: amount,
+  effective: amount.max(8640000000000000),
+  terms: planTerms,
+}).refine((r) => (r.number === 0) === (r.effective === 0));
+export type PlanRelease = z.infer<typeof planRelease>;
+export const planCatalog = z
+  .record(tier, planRelease)
+  .refine((c) => tier.options.every((plan) => c[plan].plan === plan));
+export type PlanCatalog = z.infer<typeof planCatalog>;
+export function baselineCatalog(): PlanCatalog {
+  return planCatalog.parse(
+    Object.fromEntries(
+      tier.options.map((plan) => {
+        const [week, short] = windowShares[plan],
+          [normal, peak] = concurrency[plan];
+        const monthly = prices[plan];
+        return [
+          plan,
+          {
+            plan,
+            number: 0,
+            effective: 0,
+            terms: { monthly, annual: monthly * 10, week, short, normal, peak },
+          },
+        ];
+      }),
+    ),
+  );
+}
+export function annualSavings(terms: Pick<PlanTerms, "annual" | "monthly">) {
+  const regular = terms.monthly * 12;
+  const saved = regular - terms.annual;
+  return { regular, saved, percent: (100 * saved) / regular, monthly: terms.annual / 12 };
+}
+// Historical baseline orders carry no release. Later orders own their immutable terms.
+export function selectedRelease(catalog: PlanCatalog, selection: Subscription) {
+  const release = catalog[selection.plan];
+  return release.number > 0 ? release : undefined;
+}
 export const shortcuts = [500, 1000, 2000, 5000, 10000, 20000] as const;
 const purchase = amount.min(500).max(20000);
 export const item = z.discriminatedUnion("kind", [
@@ -60,7 +122,7 @@ export const subscription = item.options[0];
 export type Subscription = z.infer<typeof subscription>;
 export function immediate(old: Subscription, next: Subscription) {
   return (
-    prices[next.plan] >= prices[old.plan] &&
+    tier.options.indexOf(next.plan) >= tier.options.indexOf(old.plan) &&
     next.months >= old.months &&
     (next.plan !== old.plan || next.months !== old.months)
   );
@@ -72,6 +134,7 @@ export const cycle = z.discriminatedUnion("kind", [
     ...origin,
     basis,
     priorDiscount: benefit.optional(),
+    priorRelease: planRelease.optional(),
     credit: amount,
     adjustment: z.string().max(64),
     divisor: z.string().max(64),
@@ -89,13 +152,13 @@ const benefits = z
     (items) =>
       items.length === 1 || (items[0]?.id !== items[1]?.id && items[0]?.kind !== items[1]?.kind),
   );
-function applies(discount: Benefit, selection: z.infer<typeof orderItem>) {
+function applies(discount: Benefit, selection: z.infer<typeof orderItem>, release?: PlanRelease) {
   return (
     discount.kind === "discount" &&
     selection.kind === "subscription" &&
     selection.plan === discount.plan &&
     selection.months === 1 &&
-    prices[selection.plan] > discount.cents
+    (release?.terms.monthly ?? prices[selection.plan]) > discount.cents
   );
 }
 export const quote = o({
@@ -104,6 +167,7 @@ export const quote = o({
   revision: positive,
   policy: tag("individual-1"),
   cycle: cycle.optional(),
+  release: planRelease.optional(),
   benefits: benefits.optional(),
   term: z.string().max(64),
   method: id,
@@ -117,12 +181,27 @@ export const quote = o({
   rounding: z.int().min(-5000).max(5000),
   total: positive,
 }).refine((q) => {
+  if (
+    q.release &&
+    (q.item.kind !== "subscription" ||
+      !q.release.number ||
+      q.release.plan !== q.item.plan ||
+      q.release.effective > q.created)
+  )
+    return false;
   if (q.cycle && q.item.kind !== "subscription") return false;
   if (q.benefits && q.cycle?.kind !== "start") return false;
   const discount = q.benefits?.find((b) => b.kind === "discount");
-  if (discount && !applies(discount, q.item)) return false;
-  const expected = charge(q.item, q.taxBps, discount);
+  if (discount && !applies(discount, q.item, q.release)) return false;
+  const expected = charge(q.item, q.taxBps, discount, q.release);
   if (q.cycle?.kind === "change") {
+    if (
+      q.cycle.priorRelease &&
+      (q.cycle.priorRelease.plan !== q.cycle.prior.plan ||
+        !q.cycle.priorRelease.number ||
+        q.cycle.priorRelease.effective > q.created)
+    )
+      return false;
     const x = q.cycle,
       net = transfer(x.basis, expected.principal, q.taxBps);
     return (
@@ -130,8 +209,8 @@ export const quote = o({
       immediate(x.prior, q.item) &&
       x.end > q.created &&
       x.basis.months === x.prior.months &&
-      (!x.priorDiscount || applies(x.priorDiscount, x.prior)) &&
-      x.basis.value === charge(x.prior, 0, x.priorDiscount).principal &&
+      (!x.priorDiscount || applies(x.priorDiscount, x.prior, x.priorRelease)) &&
+      x.basis.value === charge(x.prior, 0, x.priorDiscount, x.priorRelease).principal &&
       q.expires - q.created === 300000 &&
       q.total === net.total &&
       q.principal === net.principal &&
@@ -150,12 +229,23 @@ export const quote = o({
 });
 export type Quote = z.infer<typeof quote>;
 // Exact basis in 1/10000 cent. Round collection once, retaining the signed delta.
-export function charge(item: z.infer<typeof orderItem>, taxBps: number, discount?: Benefit) {
+export function charge(
+  item: z.infer<typeof orderItem>,
+  taxBps: number,
+  discount?: Benefit,
+  release?: PlanRelease,
+) {
   let principal: number;
-  if (item.kind === "subscription") principal = prices[item.plan] * (item.months === 12 ? 10 : 1);
-  else principal = item.cents;
+  if (item.kind === "subscription") {
+    if (release && release.plan !== item.plan) throw new Error("plan");
+    principal = release
+      ? item.months === 12
+        ? release.terms.annual
+        : release.terms.monthly
+      : prices[item.plan] * (item.months === 12 ? 10 : 1);
+  } else principal = item.cents;
   if (discount) {
-    if (!applies(discount, item)) throw new Error("discount");
+    if (!applies(discount, item, release)) throw new Error("discount");
     principal -= discount.cents;
   }
   const raw = principal * (10000 + taxBps);
@@ -169,16 +259,23 @@ export const command = z.discriminatedUnion("kind", [
   o({ kind: tag("return"), order: id }),
   o({ kind: tag("file"), order: id, amount, sequence: positive, consent: tag("request-return") }),
   o({ kind: tag("withdraw"), order: id, amount, consent: tag("close-request") }),
-  o({ kind: tag("change"), item: subscription }),
+  o({ kind: tag("change"), item: subscription, edition: amount.optional() }),
   o({
     kind: tag("schedule"),
+    edition: amount.optional(),
     item: subscription.nullable(),
     end: positive,
     total: positive,
     consent: tag("renew-usd"),
   }),
   o({ kind: tag("cancel"), end: positive }),
-  o({ kind: tag("resume"), end: positive, total: positive, consent: tag("renew-usd") }),
+  o({
+    kind: tag("resume"),
+    edition: amount.optional(),
+    end: positive,
+    total: positive,
+    consent: tag("renew-usd"),
+  }),
   o({ kind: tag("status") }),
   o({ kind: tag("read"), before: positive.max(2147483647).optional() }),
   o({ kind: tag("document"), order: id }),
@@ -188,7 +285,12 @@ export const command = z.discriminatedUnion("kind", [
   o({ kind: tag("remove"), method: id }),
   o({ kind: tag("backup"), method: id.nullable() }),
   o({ kind: tag("recharge"), rule: recharge.nullable(), taxBps: quote.shape.taxBps.optional() }),
-  o({ kind: tag("preview"), item, codes: z.array(promotionCode).min(1).max(2).optional() }),
+  o({
+    kind: tag("preview"),
+    item,
+    edition: amount.optional(),
+    codes: z.array(promotionCode).min(1).max(2).optional(),
+  }),
   o({ kind: tag("optIn"), enabled: z.boolean() }),
   o({ kind: tag("creditStatus"), operation: id }),
   o({
@@ -248,6 +350,9 @@ export const historyLine = o({
     (!x.refunded || x.captured !== null),
 );
 export const billing = o({
+  catalog: planCatalog,
+  catalogAsOf: positive,
+  catalogUntil: positive.nullable(),
   campaigns: o({
     offers: z.array(offer),
     optedIn: z.boolean(),
@@ -281,6 +386,7 @@ export const billing = o({
   lifecycle: z.boolean().optional(),
   subscription: o({
     proposal: subscription.optional(),
+    release: planRelease.optional(),
     item: subscription,
     end: positive,
     next: subscription.nullable(),
@@ -329,6 +435,9 @@ export const billing = o({
   }).optional(),
 }).refine(
   (x) =>
+    tier.options.every((plan) => x.catalog[plan].effective <= x.catalogAsOf) &&
+    (!x.catalogUntil || x.catalogUntil > x.catalogAsOf) &&
+    (!x.subscription?.release || x.subscription.release.plan === x.subscription.item.plan) &&
     x.rate === x.rates[x.currency] &&
     (!x.primary || x.methods.includes(x.primary)) &&
     (!x.backup || (x.backup !== x.primary && x.methods.includes(x.backup))) &&

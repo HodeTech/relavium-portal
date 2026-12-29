@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { campaignReportSchema, terms } from "./campaigns.ts";
+import { campaignReportSchema, monthlyPrices, terms } from "./campaigns.ts";
 
 const o = z.strictObject;
 const uuid = z.uuid().toLowerCase();
@@ -31,7 +31,8 @@ export const campaignAction = o({
       kind: z.literal("publish"),
       ...advancing,
       review: uuid,
-      contribution: z.int().nullable(),
+      // Only the projection uses half-cents. Actual discounts remain whole cents.
+      contribution: z.number().multipleOf(0.5).min(-1000000).max(1000000).nullable(),
       acknowledge: z.boolean(),
     }),
     o({ kind: z.literal("close"), ...advancing }),
@@ -49,13 +50,23 @@ export const campaignAction = o({
   ]),
 });
 const summary = o({ id: uuid, revision: positive, state, code: z.string().optional() });
-const entry = summary.extend({ terms, previous: terms.optional() });
+const entry = summary.extend({
+  terms,
+  previous: terms.optional(),
+  monthlyPrices,
+  pausedPlans: z.array(monthlyPrices.keyType).max(5).optional(),
+});
 export const campaignReply = o({
   actor: campaignAction.shape.actor,
   resource: uuid,
   decisionId: uuid,
   result: z.discriminatedUnion("kind", [
-    o({ kind: z.literal("list"), items: z.array(summary).max(20), next: uuid.nullable() }),
+    o({
+      kind: z.literal("list"),
+      items: z.array(summary).max(20),
+      monthlyPrices: monthlyPrices.optional(),
+      next: uuid.nullable(),
+    }),
     o({ kind: z.literal("review"), entry }),
     o({ kind: z.literal("recorded"), id: uuid, revision: positive }),
     o({ kind: z.literal("report"), ids: selection, report: campaignReportSchema }),

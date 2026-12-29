@@ -1,5 +1,19 @@
 .workspace .inbox {
   overflow-wrap: anywhere;
+  & .inbox-pending {
+    display: grid;
+    gap: 0.8rem;
+    justify-items: start;
+    padding: 1rem;
+    border: 1px solid #a65a01;
+    border-radius: 0.5rem;
+    & :is(h3, p) {
+      margin: 0;
+    }
+    & [dir="auto"] {
+      white-space: pre-wrap;
+    }
+  }
   & textarea {
     display: block;
     width: 100%;
@@ -53,4 +67,20 @@
     background: #12493f;
     color: white;
   }
+}
+
+.workspace .inbox .inbox-filters {
+  margin-top: 0.8rem;
+}
+.workspace .inbox .inbox-recipient {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.94rem;
+  margin-block: 0.85rem;
+}
+.workspace .inbox .inbox-thread form:not(.inbox-note) {
+  padding: 1rem;
+  background: #f1f8f6;
+  color: #123e38;
+  border-left: 3px solid #267360;
 }

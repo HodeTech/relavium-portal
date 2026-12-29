@@ -17,6 +17,8 @@ export const campaignReady = sql`(select count(*)=1 and bool_and(
   and exists(select 1 from pg_class r join pg_namespace n on n.oid=r.relnamespace
     join pg_constraint c on c.conrelid=r.oid join pg_trigger t on t.tgrelid=r.oid
     where n.nspname='campaigns' and r.relname='revision' and c.conname='valid_terms' and c.convalidated
+      and exists(select 1 from pg_attribute a where a.attrelid=r.oid
+        and a.attname='discount_prices' and a.attnotnull and not a.attisdropped)
       and t.tgname='limit_revision' and t.tgenabled in ('O','A'))`;
 
 export function journalUSD(cents: number) {
@@ -47,7 +49,7 @@ const row = z.object({
   benefit: z.object({
     kind: z.enum(["discount", "grant"]),
     cents: z.int(),
-    plan: z.string().optional(),
+    plan: z.enum(["One", "Plus", "Pro", "Ultra", "Max"]).optional(),
     days: z.int().optional(),
   }),
   ends: z.coerce.number(),
@@ -73,7 +75,11 @@ async function available(ctx: Context, now: number, listing = false) {
   for (const raw of rows) {
     const { distribution, benefit: b, ...shared } = row.parse(raw);
     if (listing && distribution === "unlisted") continue;
-    if (b.kind === "discount" && suspended) continue;
+    if (
+      b.kind === "discount" &&
+      (!b.plan || suspended || b.cents >= ctx.catalog[b.plan].terms.monthly)
+    )
+      continue;
     offers.push(offer.parse({ ...shared, ...b, days: b.days ?? null, plan: b.plan ?? null }));
   }
   return offers;

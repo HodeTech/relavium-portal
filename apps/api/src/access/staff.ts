@@ -1,7 +1,9 @@
 import {
   capability,
   type Finance,
+  type FinanceStatus,
   financeReply,
+  financeStatusReply,
   operationsMail,
   type StaffAction,
   type StaffChange,
@@ -208,11 +210,51 @@ async function checkJournal(db: DB, actor: string, op: string, finance: boolean)
   if (used?.denied || (!finance && used?.recorded)) return { error: refuse("conflict", 409) };
   return { schema, used };
 }
+async function financeScope(
+  db: DB,
+  actor: string,
+  owner: boolean,
+  resource: string,
+  permission: FinanceStatus["kind"],
+) {
+  const [row] = await db.execute(sql`select scope from workforce.resource where id=${resource} and
+(${owner} or exists(select from workforce.assignment a join workforce.role r on r.id=a.role
+where a.staff=${actor} and a.resource=${resource} and r.permissions ? ${permission}))`);
+  return z.uuid().safeParse(row?.scope).data;
+}
+
+async function receipt(
+  db: DB,
+  services: LocalServices,
+  input: FinanceStatus,
+  actor: string,
+  revision: number,
+  owner: boolean,
+) {
+  if (
+    !services.financeStatus ||
+    !services.finance ||
+    services.financialResource?.(input.resource) === false ||
+    input.actor !== actor ||
+    input.revision !== revision
+  )
+    return refuse();
+  const { resource, decisionId, kind } = input;
+  const scope = await financeScope(db, actor, owner, resource, kind);
+  if (!scope) return refuse();
+  const [denied] =
+    await db.execute(sql`select 1 from workforce.finance_refusals where actor=${actor}
+    and operation=${decisionId} and resource=${resource} and kind=${kind}`);
+  const posted = await services.financeStatus(scope, input);
+  const state = posted ? "recorded" : denied ? "refused" : "unknown";
+  return reply(financeStatusReply.parse({ actor, resource, decisionId, kind, state }));
+}
+
 function policyLock(input: StaffAction) {
   const reading =
     (input.action === "manage" && ["access", "terms", "subscription"].includes(input.task.kind)) ||
     (input.action === "campaign" && ["list", "review", "report"].includes(input.task.kind));
-  return reading || ["view", "mail-summary", "timeline"].includes(input.action)
+  return reading || ["view", "mail-summary", "timeline", "finance-status"].includes(input.action)
     ? sql`for share`
     : sql`for update`;
 }
@@ -248,6 +290,8 @@ export async function staff(
  where p.id=${actor} and s.id=${login.session.id} and p.active and s."expiresAt">clock_timestamp() for share of s`);
   if (!person) return refuse("session", 401);
   const owner = person.owner === true;
+  if (input.action === "finance-status")
+    return receipt(db, services, input, actor, revision, owner);
   if (input.action === "mail-summary") {
     return readMail(db, input, owner, actor, revision, login.session.id);
   }
@@ -319,7 +363,16 @@ export async function staff(
   }
   type Mutation = Exclude<
     typeof parsed.data,
-    { action: "signin" | "view" | "signout" | "timeline" | "inbox" | "mail-summary" }
+    {
+      action:
+        | "signin"
+        | "view"
+        | "signout"
+        | "finance-status"
+        | "timeline"
+        | "inbox"
+        | "mail-summary";
+    }
   >;
   function operation(action: Mutation) {
     if (action.action === "finance" || action.action === "manage" || action.action === "campaign")
@@ -352,16 +405,13 @@ where not workforce.finance_recorded(${actor},${op}) on conflict do nothing`);
       request.task.kind === "inspect" || request.task.kind === "dismiss"
         ? "refund"
         : request.task.kind;
-    const [resource] =
-      await db.execute(sql`select scope from workforce.resource where id=${request.resource} and
-(${owner} or exists(select from workforce.assignment a join workforce.role r on r.id=a.role
-where a.staff=${actor} and a.resource=${request.resource} and r.permissions ? ${permission}))`);
-    if (!resource) return reject("assignment");
+    const scope = await financeScope(db, actor, owner, request.resource, permission);
+    if (!scope) return reject("assignment");
     // Keep the live policy and session locked through the scoped decision commit.
     try {
       return reply(
         financeReply.parse(
-          await services.finance(String(resource.scope), {
+          await services.finance(scope, {
             ...request,
             staffSession: login.session.id,
           }),

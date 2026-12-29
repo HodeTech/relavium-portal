@@ -21,10 +21,14 @@ const destination = z.strictObject({
   rpm: number.max(100000),
   tpm: number,
 });
+
+import { termCapacity } from "@portal/contracts/gateway";
+
 const demand = destination.pick({ host: true, region: true }).extend({
   deployment: modelId,
   scope: z.uuid().toLowerCase(),
   plan: planName,
+  capacity: termCapacity.optional(),
   kind: jobClass,
   tokens: number,
   quota: number,
@@ -178,7 +182,7 @@ export class Scheduler<I, O> {
   }
   #wait(p: Lane<I, O>, d: Demand, now: number): Wait | undefined {
     if (p.until > now) return { reason: "cooldown", estimateMs: p.until - now };
-    const max = concurrency[d.plan][this.#peak ? 1 : 0];
+    const max = (d.capacity ?? concurrency[d.plan])[this.#peak ? 1 : 0];
     if ((this.#accounts.get(d.scope) ?? 0) >= max) return { reason: "account", estimateMs: 1000 };
     if ((this.#routes.get(d.deployment) ?? 0) >= d.quota)
       return { reason: "deployment", estimateMs: 1000 };

@@ -1,46 +1,40 @@
 import { type AccountView, type Language, workspaceError } from "@portal/contracts/access";
-import {
-  type Billing,
-  billing,
-  countries,
-  currency,
-  prices,
-  shortcuts,
-} from "@portal/contracts/checkout";
+import { type Billing, billing, countries, currency } from "@portal/contracts/checkout";
 import { notice, viewTimer } from "@portal/ui/private";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./art.tsx";
+import { BillingOverview, Funding } from "./billing-overview.tsx";
 import {
   type Actions,
   type Command,
-  cents,
   country,
   localize,
-  Price,
-  planTerms,
   refundStatus,
   usd,
 } from "./checkout-ui.tsx";
-import { money } from "./limits.tsx";
+import { VerifyUsage } from "./limits.tsx";
 import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
+import { PlanComparison } from "./plan-comparison.tsx";
 import type { Area, Workspace } from "./portal.tsx";
 import {
   type CodeDraft,
+  Consent,
   clearCredit,
-  Promotions,
   readCredit,
   reserveCredit,
   useCodes,
 } from "./promotions.tsx";
 import { Refund } from "./refund.tsx";
-import { Choices, Schedule, useSchedule } from "./subscription.tsx";
+import { Schedule, useSchedule } from "./subscription.tsx";
 import "./commerce.css";
 
 type Props = Readonly<{
   user: AccountView;
+  usageStale: boolean;
   state: Workspace;
   area: "plans" | "billing";
   clearLocator: () => { kind: "return" | "document"; order: string } | null | undefined;
-  navigate: (id: Area) => void;
+  navigate: (id: Area) => boolean;
   preferences: (lang: Language, code: string) => void;
 }>;
 function resolvedRequest(current: Billing | undefined, next: Billing) {
@@ -71,11 +65,14 @@ function checkedDiscounts(current: Billing | undefined, codes?: string[]) {
   );
   return discounts?.length ? discounts : undefined;
 }
-function changeKey(current: Billing) {
+function changeKey(current: Billing, includeCatalog = true) {
   // Stamp the terms shown to the payer, excluding transient notice and cursor fields.
   return JSON.stringify([
     current.revision,
+    includeCatalog ? current.catalog : null,
     current.subscription,
+    current.renewal,
+    current.retryUntil,
     current.profile,
     current.taxBps,
     current.primary,
@@ -134,191 +131,39 @@ function paymentNote(result: Billing["history"][number], tr: boolean) {
   const note = notes[status];
   return note ? `${note} · ${usd(result.total, tr)}` : "";
 }
-function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
-  const labels = {
-    fund: tr ? "Bakiye" : "Balance",
-    profile: tr ? "Profil" : "Profile",
-    methods: tr ? "Yöntemler" : "Methods",
-    auto: tr ? "Otomatik yükleme" : "Recharge",
-    history: tr ? "Geçmiş" : "History",
-  };
-  return (
-    <nav
-      className="row shortcuts"
-      aria-label={tr ? "Faturalandırma bölümleri" : "Billing sections"}
-    >
-      {Object.entries(labels).map(([id, label]) => (
-        <button
-          key={id}
-          className="text-button"
-          aria-controls={`billing-${id}`}
-          type="button"
-          onClick={() => {
-            const title = document.getElementById(`billing-${id}`);
-            title?.focus({ preventScroll: true });
-            title?.scrollIntoView({ block: "start" });
-          }}
-        >
-          {label}
-        </button>
-      ))}
-    </nav>
-  );
+function focusSection(id: string) {
+  const title = document.getElementById(id);
+  title?.focus({ preventScroll: true });
+  title?.scrollIntoView({ block: "start" });
 }
 type PlanActions = Actions & {
   blocked: boolean;
+  revealOffers: boolean;
   pending: string | undefined;
   closeReview: (codes?: string[]) => void;
 };
-function Plans(
-  props: PlanActions & { owner: string; plan: string; values: ReturnType<typeof useCodes> },
-) {
-  const { data, tr, blocked } = props;
+type PlanDraft = CodeDraft & {
+  annual: boolean;
+  setAnnual: (annual: boolean) => void;
+  filter: string;
+  setFilter: (filter: string) => void;
+};
+type Comparison = PlanActions & {
+  owner: string;
+  plan: string;
+  values: ReturnType<typeof useCodes>;
+  period: PlanDraft;
+};
+export type PlanComparisonProps = Comparison & { select: ReturnType<typeof useSchedule>["select"] };
+function Plans(props: Comparison) {
+  const { data, blocked } = props;
   const options = useSchedule(changeKey(data));
-  const { values } = props;
-  const codesBlocked =
-    values.invalid ||
-    values.duplicate ||
-    values.incompatible ||
-    (values.codes.length > 0 && (!!props.pending || !!data.subscription));
-  const [annual, setAnnual] = useState(false);
   return (
     <>
       <Schedule {...props} restricted={blocked} {...options} />
-      {data.campaigns && <Promotions {...props} campaigns={data.campaigns} />}
-      <section className="panel stack">
-        <div className="row between">
-          <h2>{localize(tr, "Individual plans", "Bireysel planlar")}</h2>
-          <div className="row">
-            {[false, true].map((y) => (
-              <button
-                type="button"
-                key={String(y)}
-                aria-pressed={y === annual}
-                onClick={() => setAnnual(y)}
-              >
-                {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
-              </button>
-            ))}
-          </div>
-        </div>
-        <p>
-          {localize(
-            tr,
-            "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax.",
-            "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
-          )}
-        </p>
-        {annual && (
-          <p>
-            {localize(
-              tr,
-              "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
-              "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir.",
-            )}
-          </p>
-        )}
-        {annual && values.plans.length > 0 && (
-          <small>
-            {tr
-              ? "İlk ay indirimi için Aylık seçeneğine geçin veya kodları temizleyin."
-              : "Choose Monthly for a first-month discount or clear the codes."}
-          </small>
-        )}
-        <div>
-          {(Object.keys(prices) as (keyof typeof prices)[]).map((plan) => {
-            const value = prices[plan] * (annual ? 10 : 1);
-            return (
-              <div className="checkout-row" key={plan}>
-                <div>
-                  <h3 id={`option-${plan}`}>{plan}</h3>
-                  <small>{planTerms(plan, tr)}</small>
-                </div>
-                <div>
-                  <Price data={data} tr={tr} value={value} />
-                  <small>
-                    {annual
-                      ? localize(tr, "Per year", "Yıllık")
-                      : localize(tr, "Per month", "Aylık")}
-                  </small>
-                </div>
-                <Choices
-                  {...props}
-                  codes={values.codes}
-                  blocked={
-                    blocked ||
-                    codesBlocked ||
-                    (values.plans.length > 0 && (annual || !values.plans.includes(plan)))
-                  }
-                  item={{ kind: "subscription", plan, months: annual ? 12 : 1 }}
-                  select={options.select}
-                />
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      <PlanComparison {...props} select={options.select} />
+      {data.campaigns && <Consent {...props} optedIn={data.campaigns.optedIn} />}
     </>
-  );
-}
-function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
-  const [amount, setAmount] = useState("10");
-  const value = cents(amount, tr);
-  const valid = value >= 500 && value <= 20000;
-  return (
-    <section className="panel stack">
-      <h2 id="billing-fund" tabIndex={-1}>
-        {tr ? "Bakiye yükle" : "Add funds"}
-      </h2>
-      <p>
-        {tr
-          ? "Vergi hariç bakiye, Free planında da kalır. Yükleme, Ek Kullanımı veya otomatik yüklemeyi açmaz."
-          : "Amounts exclude tax. Funds stay available on Free. Adding funds leaves Extra Usage and auto-recharge unchanged."}
-      </p>
-      <div className="row options">
-        {shortcuts.map((n) => (
-          <button
-            key={n}
-            type="button"
-            aria-pressed={n === value}
-            onClick={() => setAmount(String(n / 100))}
-          >
-            {usd(n, tr)}
-            {n === 1000 && <small>{tr ? "Önerilen" : "Suggested"}</small>}
-          </button>
-        ))}
-      </div>
-      <div className="row between">
-        <label>
-          {tr ? "Yükleme tutarı" : "Top-up amount"} (5–200 USD)
-          <input
-            inputMode="decimal"
-            maxLength={6}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            aria-invalid={!valid}
-            aria-describedby={!valid ? "amount-error" : undefined}
-          />
-        </label>
-        {valid ? (
-          <Price data={data} tr={tr} value={value} />
-        ) : (
-          <span role="alert" id="amount-error">
-            {tr
-              ? "5 ile 200 USD arasında bir tutar girin. Ondalık ayırıcı virgüldür."
-              : "Enter 5 to 200 USD. Use a decimal point."}
-          </span>
-        )}
-        <button
-          type="button"
-          className="primary"
-          disabled={blocked || busy || !valid}
-          onClick={() => void run({ kind: "preview", item: { kind: "manual", cents: value } })}
-        >
-          {tr ? "Yüklemeyi incele" : "Review top-up"}
-        </button>
-      </div>
-    </section>
   );
 }
 type Failure =
@@ -440,7 +285,7 @@ function PendingPayment({
         )}
       </output>
       {data.inFlight && (
-        <section className="panel stack">
+        <section className="panel stack surface-card">
           <h2>
             {data.inFlight.status === "review"
               ? localize(tr, "Payment under review", "Ödeme incelemede")
@@ -456,7 +301,12 @@ function PendingPayment({
             </time>
           </small>
           {data.continuation && !restricted && !busy && !data.dispute && (
-            <a href={data.continuation} rel="noreferrer noopener" referrerPolicy="no-referrer">
+            <a
+              className="payment-link"
+              href={data.continuation}
+              rel="noreferrer noopener"
+              referrerPolicy="no-referrer"
+            >
               {localize(tr, "Continue to test checkout", "Deneme ödemesine devam et")}
             </a>
           )}
@@ -468,6 +318,13 @@ function PendingPayment({
     </>
   );
 }
+type Lookup = Extract<Command, { kind: "return" | "document" }>;
+function retryLabel(lookup: Lookup, tr: boolean) {
+  return lookup.kind === "document"
+    ? localize(tr, "Try opening the document again", "Belgeyi yeniden açmayı dene")
+    : localize(tr, "Try opening the refund again", "İadeyi yeniden açmayı dene");
+}
+type Section = "billing-profile" | "billing-methods" | "billing-history" | "compare-plans";
 function BillingMessages({
   data,
   tr,
@@ -479,8 +336,8 @@ function BillingMessages({
   changed,
   stale,
   submitted,
-  plans,
-  navigate,
+  lookup,
+  jump,
   refresh,
 }: Actions &
   Readonly<{
@@ -490,18 +347,32 @@ function BillingMessages({
     changed: boolean;
     stale: boolean;
     submitted: string | undefined;
-    plans: boolean;
-    navigate: Props["navigate"];
+    lookup: Lookup | undefined;
+    jump: (section: Section) => void;
     refresh: Workspace["refresh"];
   }>) {
   const result = data.history.find((r) => r.order === submitted);
   const outcome = result && paymentNote(result, tr);
+  // A background billing read cannot resolve a failed order-specific lookup.
+  const problem = lookup?.kind ?? failure;
+  const lookupFailure = problem === "document" || problem === "return";
   return (
     <>
-      {failure && (
+      {problem && (
         <div role="alert">
-          {failureText(failure, tr)}
-          {failure !== "credit" && (
+          {failureText(problem, tr)}
+          {failure && failure !== problem && <p>{failureText(failure, tr)}</p>}
+          {lookupFailure && lookup && (
+            <button type="button" disabled={busy} onClick={() => void run(lookup)}>
+              {retryLabel(lookup, tr)}
+            </button>
+          )}
+          {lookupFailure && (
+            <button type="button" disabled={busy} onClick={() => jump("billing-history")}>
+              {localize(tr, "Go to payment history", "Ödeme geçmişine git")}
+            </button>
+          )}
+          {!lookupFailure && failure !== "credit" && !data.inFlight && (
             <button type="button" disabled={busy} onClick={() => void run({ kind: "status" })}>
               {localize(tr, "Refresh status", "Durumu yenile")}
             </button>
@@ -524,11 +395,9 @@ function BillingMessages({
             "Recipient details differ from the payment provider. Restore your verified billing profile.",
             "Alıcı bilgileri ödeme hizmetiyle eşleşmiyor. Doğrulanmış fatura profilini geri yükleyin.",
           )}
-          {plans && (
-            <button type="button" disabled={busy} onClick={() => navigate("billing")}>
-              {localize(tr, "Check profile", "Profili kontrol et")}
-            </button>
-          )}
+          <button type="button" disabled={busy} onClick={() => jump("billing-profile")}>
+            {localize(tr, "Check profile", "Profili kontrol et")}
+          </button>
         </p>
       )}
       {changed && (
@@ -565,15 +434,6 @@ function BillingMessages({
           )}
         </div>
       )}
-      {data.termPaused && (
-        <output>
-          {localize(
-            tr,
-            "Plan purchases and auto-recharge are paused during your subscription review. Manual top-ups remain available.",
-            "Aboneliğiniz incelenirken yeni planlar ve otomatik yükleme bekletilir. Manuel yükleme yapabilirsiniz.",
-          )}
-        </output>
-      )}
     </>
   );
 }
@@ -587,21 +447,37 @@ function CurrencySelector({
   Readonly<{ data: Billing; lang: Language; disabled: boolean }>) {
   const tr = lang === "tr";
   return (
-    <div className="row between">
-      <span className="simulation">
-        {tr ? "Deneme ödemesi · Gerçek tahsilat yapılmaz" : "Test checkout · No real charge"}
-      </span>
+    <div className="row between checkout-currency">
+      <div>
+        <span className="simulation">
+          <Icon name="lock" size={16} />
+          {tr ? "Deneme ödemesi · Gerçek tahsilat yapılmaz" : "Test checkout · No real charge"}
+        </span>
+        <small id="currency-hint">
+          {data.profile && (
+            <>
+              {localize(tr, "Billing country", "Fatura ülkesi")} ·{" "}
+              {country(data.profile.country, tr)}.{" "}
+            </>
+          )}
+          {localize(
+            tr,
+            "Local estimates only. Payments are in USD.",
+            "Yerel tutarlar yaklaşık değerdir. Ödemeler USD olarak alınır.",
+          )}
+        </small>
+      </div>
       <label>
         {tr ? "Gösterim para birimi" : "Display currency"}{" "}
         <select
+          aria-describedby="currency-hint"
           disabled={disabled}
           value={user.followCountry ? "" : user.currency}
           onChange={(e) => preferences(lang, e.target.value)}
         >
           <option value="">
+            {data.profile ? countries[data.profile.country] : user.currency} ·{" "}
             {tr ? "Fatura ülkesine göre" : "By billing country"}
-            {data.profile && ` (${country(data.profile.country, tr)})`} ·{" "}
-            {data.profile ? countries[data.profile.country] : user.currency}
           </option>
           {currency.options.map((x) => (
             <option key={x}>{x}</option>
@@ -617,7 +493,7 @@ function PlanOptions({
   navigate,
   blocked,
   ...props
-}: PlanActions & Pick<Props, "user" | "navigate"> & { draft: CodeDraft }) {
+}: PlanActions & Pick<Props, "user" | "navigate"> & { draft: PlanDraft }) {
   const { tr, data } = props;
   // Keep typed codes through display preference changes, but expire confirmations.
   const values = useCodes(data, props.closeReview, draft);
@@ -626,12 +502,14 @@ function PlanOptions({
   const verify = user.sharing === "verify";
   return (
     <>
-      <div className="row between">
-        <b>
-          {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
-        </b>
+      <div className="row between commerce-overview surface-card">
+        <div>
+          <small>{localize(tr, "Current plan", "Mevcut plan")}</small>
+          <h2>{user.plan}</h2>
+        </div>
         <button type="button" disabled={props.busy} onClick={() => navigate("billing")}>
           {localize(tr, "Manage billing", "Ödemeleri yönet")}
+          <Icon name="arrow" size={16} />
         </button>
       </div>
       {unavailable && (
@@ -643,7 +521,7 @@ function PlanOptions({
           )}
         </p>
       )}
-      {data.retryUntil && (
+      {!props.unverified && data.retryUntil && (
         <p>
           {localize(
             tr,
@@ -655,6 +533,7 @@ function PlanOptions({
       <Plans
         key={`${revision}/${verify}/${!!data.subscription}`}
         {...props}
+        period={draft}
         values={values}
         owner={user.email}
         plan={user.plan}
@@ -694,21 +573,43 @@ function BillingRetry({
   busy,
   tr,
   failure,
+  pending,
+  lookup,
   retry,
+  loadHistory,
 }: Readonly<{
   loaded: boolean;
   busy: boolean;
   tr: boolean;
   failure: Failure | undefined;
-  retry: () => void;
+  pending: boolean;
+  lookup: Lookup | undefined;
+  retry: (lookup?: Lookup) => void;
+  loadHistory: () => void;
 }>) {
   return loaded && !busy ? (
     <>
-      {failure && <p role="alert">{failureText(failure, tr)}</p>}
-      <button type="button" onClick={retry}>
-        {failure === "credit"
-          ? localize(tr, "Check credit status", "Kredi durumunu kontrol et")
-          : localize(tr, "Check payment status", "Ödeme durumunu kontrol et")}
+      <p role="alert">
+        {lookup
+          ? failureText(lookup.kind, tr)
+          : failure && failure !== "refresh"
+            ? failureText(failure, tr)
+            : localize(tr, "Billing details could not be loaded.", "Ödeme bilgileri yüklenemedi.")}
+      </p>
+      {lookup && (
+        <button type="button" onClick={() => retry(lookup)}>
+          {retryLabel(lookup, tr)}
+        </button>
+      )}
+      {pending && (
+        <button type="button" onClick={() => retry()}>
+          {localize(tr, "Check credit status", "Kredi durumunu kontrol et")}
+        </button>
+      )}
+      <button type="button" onClick={loadHistory}>
+        {lookup || failure === "document" || failure === "return"
+          ? localize(tr, "Load payment history", "Ödeme geçmişini yükle")
+          : localize(tr, "Retry loading billing details", "Ödeme bilgilerini yeniden yükle")}
       </button>
     </>
   ) : null;
@@ -717,14 +618,29 @@ function BillingRetry({
 // Retain typed text only within this owner and plan while the customer sets up
 // billing. Each navigation discards the previous review and reads fresh terms.
 export function Commerce({ pageKey, ...props }: Props & { pageKey: string }) {
+  // Only comparison inputs survive a preference readback. Reviews stay revision-bound.
   const [entries, setEntries] = useState(["", ""]);
+  const [annual, setAnnual] = useState(false);
+  const [filter, setFilter] = useState("all");
+  const destination = useRef<Section | undefined>(undefined);
   const key = `${props.user.sharing}/${props.user.plan}`;
   const previous = useRef(key);
   useLayoutEffect(() => {
-    if (previous.current !== key) setEntries(["", ""]);
+    if (previous.current !== key) {
+      setEntries(["", ""]);
+      setAnnual(false);
+      setFilter("all");
+    }
     previous.current = key;
   }, [key]);
-  return <Checkout key={pageKey} {...props} draft={{ entries, setEntries }} />;
+  return (
+    <Checkout
+      key={pageKey}
+      {...props}
+      destination={destination}
+      draft={{ entries, setEntries, annual, setAnnual, filter, setFilter }}
+    />
+  );
 }
 function CreditFeedback({
   tr,
@@ -772,17 +688,36 @@ function CreditFeedback({
 }
 function Checkout({
   user,
+  usageStale,
   state,
   area,
   navigate,
   preferences,
   clearLocator,
+  destination,
   draft,
-}: Props & { draft: CodeDraft }) {
+}: Props & { draft: PlanDraft; destination: { current: Section | undefined } }) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
   const { scope, revision } = user;
   const [data, setData] = useState<Billing>();
+  const [lookup, setLookup] = useState<Lookup>();
+  const historyBefore = useRef<number | undefined>(undefined);
+  function jump(section: Section) {
+    if (section === "billing-history") {
+      setLookup(undefined);
+      if (failure === "document" || failure === "return") setFailure(undefined);
+    }
+    const target = section === "compare-plans" ? "plans" : "billing";
+    if (area === target) focusSection(section);
+    else if (navigate(target)) destination.current = section;
+  }
+  useLayoutEffect(() => {
+    const target = destination.current;
+    if (!data || busy || !target) return;
+    destination.current = undefined;
+    if (!data.document && !data.request && !data.preview) focusSection(target);
+  }, [data, busy, destination]);
   const [{ operation: pending, problem }, setStorage] = useState(() => readCredit(scope));
   const reviewCheck = useRef<Extract<Command, { kind: "checkGrant" }> | undefined>(undefined);
   useEffect(() => {
@@ -791,10 +726,14 @@ function Checkout({
   const { setEntries } = draft;
   const [credit, setCredit] = useState<Billing["creditStatus"]>();
   const [loaded, setLoaded] = useState(false);
+  // Keep previous terms marked until a new billing projection arrives, even
+  // after the invalidation event has been consumed or the read has failed.
+  const [awaitingBilling, setAwaitingBilling] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [failure, setFailure] = useState<Failure>();
   const [decision, setDecision] = useState<Billing["request"]>();
   const timerStart = useRef<() => number>(() => 0);
+  const catalogTimer = useRef<() => number>(() => 0);
   const reviewRevision = useRef(revision);
   const poll = useRef(false);
   const request = useCallback(
@@ -818,6 +757,7 @@ function Checkout({
         setStorage(reference);
         if (!saved) return;
       }
+      const catalogRead = viewTimer();
       const result = await refresh(
         { ...base, command },
         command.kind === "redeem" ? "" : message,
@@ -826,10 +766,16 @@ function Checkout({
       const reply = billingReply(result, command, scope, expected);
       if (!reply) {
         const failure = commandFailure(command, result, confirmingOffer);
+        if (command.kind === "document" || command.kind === "return")
+          setLookup(
+            workspaceError.safeParse(result).data?.error === "unavailable" ? command : undefined,
+          );
         if (recheck && failure !== "command") reviewCheck.current = undefined;
         setFailure(recheck ? reviewFailure(failure) : failure);
         return;
       }
+      catalogTimer.current = catalogRead;
+      setAwaitingBilling(false);
       const confirmed = creditOperation(command, base.operation);
       if (confirmed) {
         clearCredit(scope, confirmed);
@@ -837,9 +783,21 @@ function Checkout({
         setEntries(["", ""]);
         if (command.kind === "creditStatus") setCredit(reply.creditStatus);
       }
+      // Detail and status replies always carry the first page. Keep the cursor
+      // and its rows together for foreground and background reads alike.
+      if (command.kind === "read") historyBefore.current = command.before;
+      else if (
+        historyBefore.current &&
+        data &&
+        (command.kind === "document" || command.kind === "return" || command.kind === "status") &&
+        data.revision === reply.revision &&
+        data.sequence === reply.sequence
+      )
+        return { ...reply, history: data.history, next: data.next };
+      else historyBefore.current = undefined;
       return reply;
     },
-    [scope, revision, refresh, setEntries],
+    [scope, revision, refresh, setEntries, data],
   );
   const sequence = user.usage?.sequence;
   const [invalidated, setInvalidated] = useState(false);
@@ -880,7 +838,7 @@ function Checkout({
     const bounds = [data?.reset, data?.retryUntil, data?.renewal].filter(
       (at): at is number => !!at && at > now,
     );
-    let firstExpiry = Infinity;
+    let firstExpiry = data?.retryUntil ?? Infinity;
     for (const offer of data?.campaigns?.offers ?? [])
       firstExpiry = Math.min(firstExpiry, offer.ends);
     for (const offer of data?.checkedOffers ?? []) firstExpiry = Math.min(firstExpiry, offer.ends);
@@ -895,7 +853,10 @@ function Checkout({
     // once, then avoid polling in a tight loop if the browser clock runs fast.
     const deadline =
       firstExpiry <= now && expiredAt.current === firstExpiry ? now + 15000 : firstExpiry;
-    const delay = Math.min(Math.min(deadline, ...bounds) - now + 100, interval);
+    const releaseDelay = data?.catalogUntil
+      ? Math.max(100, data.catalogUntil - data.catalogAsOf - catalogTimer.current() + 50)
+      : Infinity;
+    const delay = Math.min(Math.min(deadline, ...bounds) - now + 100, interval, releaseDelay);
     function check() {
       if (firstExpiry <= Date.now()) expiredAt.current = firstExpiry;
       poll.current = !!data?.inFlight;
@@ -920,7 +881,10 @@ function Checkout({
     setInvalidated(false);
     const id = clearLocator();
     if (id === undefined) return; // The new billing mount owns the request.
-    let command: Command = { kind: "read" };
+    setAwaitingBilling(true);
+    let command: Command = historyBefore.current
+      ? { kind: "read", before: historyBefore.current }
+      : { kind: "read" };
     if (id !== null) command = id;
     else if (pending) command = { kind: "creditStatus", operation: pending };
     else if (reviewCheck.current) command = reviewCheck.current;
@@ -940,7 +904,7 @@ function Checkout({
         setData((prior) => (prior ? { ...prior, checkedOffers: undefined } : prior));
       }
       if (command.kind !== "creditStatus" || !(data?.document || data?.request)) setDismissed(true);
-      setLoaded(true);
+      if (data || command.kind === "read" || command.kind === "creditStatus") setLoaded(true);
       if (command.kind !== "read" && command.kind !== "creditStatus") setInvalidated(true);
     }
     void request(command, data?.revision ?? 1, "", false, recheck).then((next) => {
@@ -1001,11 +965,16 @@ function Checkout({
       const target = opener?.isConnected
         ? opener
         : order && document.getElementById(`${prefix}-${order}`);
-      (target || document.querySelector<HTMLElement>("main h1"))?.focus();
+      (
+        target ||
+        (order && document.getElementById("billing-history")) ||
+        document.querySelector<HTMLElement>("main h1")
+      )?.focus();
     });
   }
   function beginCommand(command: Command) {
     reviewCheck.current = undefined;
+    setLookup(undefined);
     setCredit(undefined);
     setChanged(false);
     setDecision(undefined);
@@ -1043,6 +1012,27 @@ function Checkout({
     setInvalidated(true);
   }
   async function run(command: Command, message = "") {
+    if (
+      command.kind === "confirm" &&
+      (usageStale || (user.usage && state.elapsed() >= user.usage.refreshAt - user.usage.asOf))
+    )
+      return;
+    if (command.kind === "status" || command.kind === "read") setAwaitingBilling(true);
+    if (
+      data &&
+      (command.kind === "preview" ||
+        command.kind === "change" ||
+        command.kind === "schedule" ||
+        command.kind === "resume")
+    ) {
+      const paid = data.subscription;
+      const choice =
+        command.kind === "resume" ? (paid?.next ?? paid?.item) : (command.item ?? paid?.item);
+      if (choice?.kind === "subscription") {
+        const edition = data.catalog[choice.plan].number;
+        if (edition) command = { ...command, edition };
+      }
+    }
     beginCommand(command);
     const confirmingOffer =
       command.kind === "confirm" && data?.preview?.id === command.order && !!data.preview.benefits;
@@ -1088,15 +1078,40 @@ function Checkout({
         busy={busy}
         tr={tr}
         failure={failure}
-        retry={() => (pending ? setInvalidated(true) : void run({ kind: "status" }))}
+        pending={!!pending}
+        lookup={lookup}
+        retry={(detail) => (detail ? void run(detail) : setInvalidated(true))}
+        loadHistory={() => {
+          if (lookup || failure === "document" || failure === "return")
+            destination.current = "billing-history";
+          void run({ kind: "read" });
+        }}
       />
     );
-  const restricted =
-    verify || stale || failure === "refresh" || failure === "credit" || invalidated;
-  const props = { data, tr, busy, run, restricted, feedback: failure && failureText(failure, tr) };
+  const checking =
+    (!!data.retryUntil && data.retryUntil <= Date.now()) ||
+    stale ||
+    failure === "refresh" ||
+    failure === "credit" ||
+    invalidated ||
+    awaitingBilling;
+  const restricted = verify || checking;
+  const unverified = usageStale || checking;
+  const props = {
+    data,
+    tr,
+    busy,
+    run,
+    restricted,
+    verificationHold: verify,
+    unverified,
+    feedback: failure && failureText(failure, tr),
+  };
   const mismatch = !!data.profile && !data.profileEligible;
   const missing = !data.primary || !data.profile;
-  const blocked = restricted || mismatch || missing || !!data.inFlight || data.dispute;
+  // A stale balance cannot initiate funding. An existing payment still needs its server-controlled continuation.
+  const blocked =
+    usageStale || restricted || mismatch || missing || !!data.inFlight || data.dispute;
   const plans = area === "plans";
   return (
     <div className="commerce stack">
@@ -1107,19 +1122,31 @@ function Checkout({
         disabled={busy || invalidated}
         preferences={preferences}
       />
+      {usageStale && <VerifyUsage user={user} busy={busy} refresh={refresh} />}
       <BillingMessages
         {...props}
         failure={failure}
         verify={verify}
         mismatch={mismatch && !failure}
         changed={changed && !decision && (!data.request || dismissed)}
-        stale={stale}
+        stale={stale && !usageStale}
         submitted={submitted}
-        plans={plans}
-        navigate={navigate}
+        lookup={lookup}
+        jump={jump}
         refresh={refresh}
       />
       <PendingPayment {...props} checked={checked} />
+      {data.termPaused && (
+        <output>
+          {localize(
+            tr,
+            "Plan purchases and auto-recharge are paused during your subscription review.",
+            "Aboneliğiniz incelenirken yeni planlar ve otomatik yükleme bekletilir.",
+          )}
+          {!blocked &&
+            localize(tr, " Manual top-ups remain available.", " Manuel yükleme yapabilirsiniz.")}
+        </output>
+      )}
       {pending && !busy && !invalidated && (
         <div className="row">
           {failure !== "credit" && <p role="alert">{failureText("credit", tr)}</p>}
@@ -1140,24 +1167,32 @@ function Checkout({
         </div>
       )}
       {missing && (
-        <p>
-          {plans && data.campaigns
-            ? localize(
+        <div className="setup-billing">
+          <strong>{localize(tr, "Before paying", "Ödemeden önce")}</strong>
+          <div className="row">
+            {!data.profile && (
+              <button type="button" disabled={busy} onClick={() => jump("billing-profile")}>
+                <Icon name="account" size={16} />
+                {localize(tr, "Complete billing profile", "Fatura profilini tamamla")}
+              </button>
+            )}
+            {!data.primary && (
+              <button type="button" disabled={busy} onClick={() => jump("billing-methods")}>
+                <Icon name="billing" size={16} />
+                {localize(tr, "Choose a payment method", "Ödeme yöntemi seç")}
+              </button>
+            )}
+          </div>
+          {plans && data.campaigns && (
+            <small>
+              {localize(
                 tr,
-                "A billing profile and test method are required for paid plans. You can redeem usage credit without either.",
-                "Ücretli planlar için fatura profili ve deneme ödeme yöntemi gerekir. Kullanım kredisi için ikisi de gerekmez.",
-              )
-            : localize(
-                tr,
-                "Save your billing profile and add a test method to continue.",
-                "Önce fatura profilinizi kaydedin ve bir deneme ödeme yöntemi ekleyin.",
-              )}{" "}
-          {plans && (
-            <button type="button" disabled={busy} onClick={() => navigate("billing")}>
-              {localize(tr, "Set up billing", "Faturalandırmaya git")}
-            </button>
+                "You can redeem usage credit without either a profile or a payment method.",
+                "Kullanım kredisi için ikisi de gerekmez.",
+              )}
+            </small>
           )}
-        </p>
+        </div>
       )}
       <PendingCase {...props} />
       {plans ? (
@@ -1167,36 +1202,31 @@ function Checkout({
           user={user}
           navigate={navigate}
           blocked={blocked}
+          revealOffers={failure === "offer" || failure === "changedOffer"}
           pending={pending}
           draft={draft}
           closeReview={closeReview}
         />
       ) : (
         <>
-          <div className="row between">
-            <div>
-              <small>
-                {localize(tr, "Available purchased funds", "Kullanılabilir satın alınmış bakiye")}
-              </small>
-              <h2>
-                {stale || !user.usage
-                  ? localize(tr, "Refreshing…", "Güncelleniyor…")
-                  : money(user.usage.balances.purchased, tr)}
-              </h2>
-            </div>
-            <button type="button" disabled={busy} onClick={() => navigate("plans")}>
-              {localize(tr, "Explore plans", "Planları incele")}
-            </button>
-          </div>
-          <Shortcuts tr={tr} />
-          <Funding {...props} blocked={blocked} />
+          <BillingOverview
+            {...props}
+            user={user}
+            usageStale={usageStale}
+            stale={!!stale}
+            explore={() => jump("compare-plans")}
+          />
+          {!missing && <Funding key="funding" {...props} blocked={blocked} />}
           <BillingControls
             {...props}
-            key={`${changeKey(data)}/${revision}/${verify}/${failure === "refresh"}`}
+            restricted={restricted || usageStale}
+            key={`${changeKey(data, false)}/${verify}/${failure === "refresh"}`}
+            memberRevision={revision}
             owner={user.email}
             plan={user.plan}
           />
 
+          {missing && <Funding key="funding" {...props} blocked={blocked} />}
           <History {...props} />
         </>
       )}
@@ -1208,6 +1238,7 @@ function Checkout({
           <Review
             key={data.preview.id}
             {...props}
+            restricted={blocked}
             close={close}
             owner={user.email}
             planName={user.plan}

@@ -11,8 +11,18 @@ export const basis = z
     seconds: balance,
     duration: positive,
     usage: balance.max(100000000),
+    // Exact reduced share for terms which do not divide the legacy scale.
+    fraction: z.strictObject({ numerator: balance, denominator: positive }).optional(),
   })
-  .refine((v) => v.seconds <= v.duration && v.future < v.months);
+  .refine(
+    (v) =>
+      v.seconds <= v.duration &&
+      v.future < v.months &&
+      (!v.fraction ||
+        (v.fraction.numerator <= v.fraction.denominator &&
+          (BigInt(v.fraction.numerator) * 100000000n) / BigInt(v.fraction.denominator) ===
+            BigInt(v.usage))),
+  );
 export type Basis = z.infer<typeof basis>;
 
 function nearest(n: bigint, d: bigint) {
@@ -26,7 +36,13 @@ function nearest(n: bigint, d: bigint) {
 // Work in rational cents. Display fields never feed a later cash calculation.
 export function transfer(input: Basis, price: number, tax: number) {
   const b = basis.parse(input);
-  return calculate(b, price, tax, BigInt(b.usage), 100000000n);
+  return calculate(
+    b,
+    price,
+    tax,
+    BigInt(b.fraction?.numerator ?? b.usage),
+    BigInt(b.fraction?.denominator ?? 100000000),
+  );
 }
 
 // Synthetic revisions can have monthly ceilings that do not divide the

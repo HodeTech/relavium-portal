@@ -68,6 +68,7 @@ const category = z.enum([
 ]);
 const shape = o({
   version: z.literal("usage-1"),
+  edition: o({ number: pos, weekly: z.boolean(), five: z.boolean() }).optional(),
   scope: z.uuid(),
   plan: planName,
   term: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
@@ -109,10 +110,11 @@ function validWindows(x: Limits) {
   )
     return false;
   if (!x.active && (x.next !== "review" || w.monthly || w.weekly || w.five)) return false;
+  if (x.edition && (x.plan === "Free" || (x.edition.five && !x.edition.weekly))) return false;
   if (x.active) {
     if (
-      (w.five === null) !== ["Ultra", "Max"].includes(x.plan) ||
-      (w.weekly === null) !== (x.plan === "Max")
+      !!w.five !== (x.edition?.five ?? !["Ultra", "Max"].includes(x.plan)) ||
+      !!w.weekly !== (x.edition?.weekly ?? x.plan !== "Max")
     )
       return false;
     if (!w.monthly?.reset || (w.weekly && !w.weekly.reset)) return false;

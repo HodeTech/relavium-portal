@@ -5,3 +5,48 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+.finance {
+  overflow-wrap: anywhere;
+}
+.finance-confirm,
+.finance-outcome:not(:empty) {
+  border-inline-start: 0.25rem solid currentColor;
+  padding-inline-start: 1rem;
+  margin-block: 1rem;
+}
+.finance-outcome:empty {
+  display: none;
+}
+.workspace .finance summary {
+  min-height: 44px;
+  padding-block: 0.75rem;
+  cursor: pointer;
+  font-weight: 650;
+}
+.workspace .finance .actions {
+  gap: 0.65rem;
+}
+.workspace .finance .adjustment {
+  border-block-start: 1px solid #cedbd7;
+  margin-top: 1.5rem;
+  padding-top: 0.5rem;
+}
+.workspace .finance form small {
+  display: block;
+  margin-block: 0.4rem 1rem;
+}
+.workspace .finance form label {
+  margin-bottom: 0.25rem;
+}
+.workspace .finance .finance-receipt {
+  padding: 0.75rem;
+  background: #e9f4ee;
+  border-radius: 0.55rem;
+}
+.workspace .finance .finance-receipt p {
+  margin: 0.35rem 0;
+}
+.workspace .finance .finance-review + button {
+  margin-inline-end: 0.65rem;
+  margin-block: 0.65rem;
+}

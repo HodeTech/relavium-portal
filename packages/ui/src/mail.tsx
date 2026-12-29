@@ -66,7 +66,13 @@ export function MailSummary({ tr, busy, read, owner }: Props) {
       <div aria-live="polite">
         {loading && <p>{t("Checking email status…", "E-posta durumu kontrol ediliyor…")}</p>}
         {rows === null && (
-          <p>{t("Could not load email activity.", "E-posta etkinliği yüklenemedi.")}</p>
+          <p>
+            {t("Could not load email activity.", "E-posta etkinliği yüklenemedi.")}{" "}
+            {t(
+              "Check email status again to refresh the list. No message will be resent.",
+              "Listeyi yenilemek için e-posta durumunu tekrar kontrol edin. İletiler yeniden gönderilmez.",
+            )}
+          </p>
         )}
         {rows?.length === 0 && <p>{t("No messages to show.", "Gösterilecek ileti yok.")}</p>}
         {!!rows?.length && (

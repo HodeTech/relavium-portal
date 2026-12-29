@@ -4,6 +4,7 @@ import {
   charge,
   checkoutAction,
   quote,
+  selectedRelease,
 } from "@portal/contracts/checkout";
 import { sql } from "drizzle-orm";
 import type postgres from "postgres";
@@ -18,7 +19,7 @@ import {
   redeem,
   select,
 } from "./campaigns.ts";
-import { exception, release, staffFinance } from "./finance.ts";
+import { exception, readDecision, release, staffFinance } from "./finance.ts";
 import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
 import {
   applyOutcome,
@@ -40,7 +41,10 @@ import {
   eligible,
   exposure,
   find,
+  matchesRelease,
+  type Order,
   profileEligible,
+  refreshQuoteTime,
   reserve,
   save,
   transactions,
@@ -83,20 +87,28 @@ async function preparePurchase(
     requireThat(!filing(s) && !lifecycle(book, s, now).retryUntil, "pending");
 
   if (op.kind === "preview") {
-    const next = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
+    const release =
+      op.item.kind === "subscription" ? selectedRelease(ctx.catalog, op.item) : undefined;
+    requireThat((op.edition ?? 0) === (release?.number ?? 0), "stale");
+    const next = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps, release);
     if (!ctx.merchant && op.item.kind === "subscription")
       next.cycle = { kind: "start", version: "lifecycle-1" };
     if (op.codes) {
       requireThat(!ctx.merchant && op.item.kind === "subscription", "ineligible");
       const benefits = await select(ctx, op.codes, op.item);
       const discount = benefits.find((b) => b.kind === "discount");
-      s.preview = quote.parse({ ...next, benefits, ...charge(op.item, next.taxBps, discount) });
+      s.preview = quote.parse({
+        ...next,
+        benefits,
+        ...charge(op.item, next.taxBps, discount, release),
+      });
     } else s.preview = next;
     return;
   }
   const q = s.preview;
   requireThat(
     q?.id === op.order &&
+      matchesRelease(ctx, q) &&
       q.revision === s.revision &&
       q.expires > now &&
       q.term === current(book).id &&
@@ -113,14 +125,21 @@ async function preparePurchase(
       const locked = { ...ctx, db };
       try {
         await hold(locked, q);
+        await refreshQuoteTime(locked, q);
         // A price or window can change while waiting for campaign capacity.
         // Reject inside the savepoint so neither hold survives a stale quote.
         requireThat(
-          q.taxBps === ctx.readPrices().taxBps && ready(book, locked.now, q.item),
+          q.expires > locked.now &&
+            matchesRelease(locked, q) &&
+            q.taxBps === ctx.readPrices().taxBps &&
+            ready(book, locked.now, q.item),
           "stale",
         );
       } finally {
         ctx.now = locked.now;
+        ctx.catalog = locked.catalog;
+        ctx.catalogAsOf = locked.catalogAsOf;
+        ctx.catalogUntil = locked.catalogUntil;
       }
     });
   }
@@ -207,8 +226,10 @@ async function changePlan(
   const { inFlight, dispute } = await exposure(ctx);
   requireThat(op.kind === "cancel" || (!filing(s) && !inFlight && !dispute), "pending");
   s.preview = null;
-  if (op.kind === "change") s.preview = upgrade(ctx, op.item);
-  else scheduleChange(ctx, op);
+  if (op.kind === "change") {
+    requireThat((op.edition ?? 0) === ctx.catalog[op.item.plan].number, "stale");
+    s.preview = upgrade(ctx, op.item);
+  } else scheduleChange(ctx, op);
 }
 
 function checkUpdate({ member, s }: Context, c: CheckoutAction) {
@@ -339,6 +360,14 @@ async function authorized(
   return r;
 }
 
+function stillAuthorized(ctx: Context, r: Order) {
+  return (
+    eligible(ctx, r) &&
+    r.quote.taxBps === ctx.readPrices().taxBps &&
+    ready(ctx.history.book, ctx.now, r.quote.item, r.quote.cycle?.kind === "change")
+  );
+}
+
 // Isolated host inventory only. Never give a payer or the worker the
 // custodian connection. The worker resolves each ID to its own scoped pool.
 export async function campaignHolders(custodian: postgres.Sql) {
@@ -385,8 +414,11 @@ export function checkout(
     const started = await locked(scope, "term", null, async (ctx) => {
       const r = await authorized(ctx, id, sid, true);
       if (!r) return;
+      const p = m ? await purchase(ctx, m, r) : undefined;
+      await refreshQuoteTime(ctx, r.quote);
+      if (!stillAuthorized(ctx, r)) return cancelUnsent(ctx, r);
       if ("handoff" in rail) return rail.handoff(instruction(r));
-      const p = await purchase(ctx, rail.merchant, r);
+      requireThat(p, "order");
       return { result: rail.merchant.start(p).catch(() => null) };
     });
     if (started && m) {
@@ -458,6 +490,7 @@ export function checkout(
       ),
     comparePeriod: (scope: string, value: unknown) =>
       locked(scope, "term", null, (ctx) => compare(ctx, value), m ? "compare" : "inbox"),
+    financeStatus: m ? undefined : readDecision(account),
     finance: m ? undefined : staffFinance(locked, clock),
     releaseRefund: m ? undefined : release(locked),
     external: (scope: string, input: unknown) =>

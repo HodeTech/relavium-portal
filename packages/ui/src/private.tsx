@@ -9,6 +9,7 @@ import { type StaffAction, staffAction, staffReplies } from "@portal/contracts/s
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { localize } from "./localize.ts";
+import { PortalMark } from "./portal-mark.tsx";
 import "./private.css";
 
 export function renderWorkspace(view: ReactNode, surface: "workspace" | "customer" = "workspace") {
@@ -27,6 +28,10 @@ export function renderWorkspace(view: ReactNode, surface: "workspace" | "custome
   }).render(view);
 }
 const errors = {
+  price: [
+    "Your remaining credit covers the new price. No payment was taken. You can choose this plan for renewal.",
+    "Kalan kullanım hakkınızın değeri yeni fiyatı karşılıyor. Ödeme alınmadı. Bu planı yenileme için seçebilirsiniz.",
+  ],
   stale: [
     "Billing details changed. Review the latest amount and terms before confirming.",
     "Ödeme bilgileri değişti. Onaylamadan önce güncel tutarı ve koşulları inceleyin.",
@@ -64,8 +69,8 @@ const errors = {
     "Çok fazla deneme yaptınız. Bir dakika bekleyin.",
   ],
   delivery: [
-    "Delivery is unconfirmed. Enter the code if received, or request a new one in 30 seconds.",
-    "Gönderim doğrulanamadı. Kod geldiyse girin veya 30 saniye sonra yenisini isteyin.",
+    "Delivery is unconfirmed. Enter the code if received, or wait to request a new one.",
+    "Gönderim doğrulanamadı. Kod geldiyse girin veya yenisini istemek için bekleyin.",
   ],
   unavailable: [
     "We couldn’t confirm the result. Refresh to check before trying again.",
@@ -93,8 +98,8 @@ const errors = {
   ],
   session: ["Your session ended. Sign in again.", "Oturumunuz sona erdi. Yeniden giriş yapın."],
   wait: [
-    "Wait 30 seconds before requesting another code.",
-    "Yeni bir kod istemeden önce 30 saniye bekleyin.",
+    "Codes can be requested every 30 seconds. Try again shortly.",
+    "30 saniyede bir kod isteyebilirsiniz. Biraz sonra yeniden deneyin.",
   ],
   link: [
     "Sign in by email first. Then link this method in Account.",
@@ -140,6 +145,7 @@ async function send(path: "account" | "staff", body: Action) {
   const schema =
     input.action === "campaign" ||
     input.action === "finance" ||
+    input.action === "finance-status" ||
     input.action === "inbox" ||
     input.action === "manage" ||
     input.action === "timeline" ||
@@ -160,6 +166,23 @@ async function send(path: "account" | "staff", body: Action) {
         result.data.actor !== input.actor ||
         result.data.resource !== input.resource ||
         result.data.decisionId !== input.decisionId)) ||
+    (input.action === "finance-status" &&
+      (!(
+        "decisionId" in result.data &&
+        "actor" in result.data &&
+        "resource" in result.data &&
+        "kind" in result.data
+      ) ||
+        result.data.actor !== input.actor ||
+        result.data.kind !== input.kind ||
+        result.data.resource !== input.resource ||
+        result.data.decisionId !== input.decisionId)) ||
+    (input.action === "finance" &&
+      (input.task.kind === "inspect"
+        ? !("order" in result.data) ||
+          result.data.order !== input.task.order ||
+          ("closed" in result.data && !input.task.includeClosed)
+        : !("recorded" in result.data))) ||
     (input.action === "mail-summary" &&
       (!("actor" in result.data) || result.data.actor !== input.actor)) ||
     (input.action === "inbox" &&
@@ -191,6 +214,8 @@ function reportsFailure(action: Action | undefined) {
     [
       "checkout",
       "finance",
+      "finance-status",
+      "resolve",
       "campaign",
       "manage",
       "timeline",
@@ -275,6 +300,17 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         ?.focus();
   }, [busy, checking, user, done, path]);
   const last = useRef<T | undefined>(undefined);
+  const usageGeneration = useRef(0);
+  const [usagePending, setUsagePending] = useState(false);
+  useLayoutEffect(() => {
+    if (path !== "account") return;
+    const invalidate = () => {
+      usageGeneration.current++;
+      setUsagePending(true);
+    };
+    window.addEventListener("private-usage", invalidate);
+    return () => window.removeEventListener("private-usage", invalidate);
+  }, [path]);
   const activeAction = useRef(false);
   const generation = useRef(0);
   const peers = useRef<BroadcastChannel | null>(null);
@@ -298,11 +334,15 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       }
       const current = () => generation.current === run;
       const apply = async () => {
+        const epoch = usageGeneration.current;
         const timer = viewTimer();
         const raw = await send(path, { action: "view" });
         if (!current()) return;
         const value = decode(raw, last.current);
-        if (path === "account") last.current = value;
+        if (path === "account") {
+          last.current = value;
+          setUsagePending(epoch !== usageGeneration.current);
+        }
         setElapsed(() => timer);
         setRecovering(false);
         setUser(value);
@@ -335,17 +375,28 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           if (message && !sameMembership(action, last.current)) return { error: "unavailable" };
           if (current() && ["login", "verify", "signin"].includes(action.action)) {
             if (!signedIn) peers.current?.postMessage("reset");
-            return;
+            return signedIn && action.action === "verify" && action.recovery
+              ? { signedIn: true }
+              : undefined;
           }
         } catch (readError) {
           if (message && failureReason(readError) === "unavailable")
             return { error: "unavailable" };
-          return failedReadback(action, reason, readError);
+          failedReadback(action, reason, readError);
+          if (
+            signedIn &&
+            action.action === "verify" &&
+            action.recovery &&
+            failureReason(readError) === "unavailable"
+          )
+            return { signedIn: true };
+          return message ? { error: "unavailable" } : undefined;
         }
         if (current() && !reportsFailure(action)) setError(reason);
       }
       function handleFailure(reason: string) {
-        if (body?.action === "send" && !["wait", "invalid", "session", "denied"].includes(reason)) {
+        if (body?.action === "send" && reason === "wait") return { wait: true };
+        if (body?.action === "send" && !["invalid", "session", "denied"].includes(reason)) {
           setError("delivery");
           return { unconfirmed: true };
         }
@@ -354,10 +405,13 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         if (
           reason === "unavailable" &&
           (body?.action === "notices" ||
+            body?.action === "activity" ||
             body?.action === "mail-summary" ||
             body?.action === "inbox" ||
             body?.action === "support" ||
             body?.action === "campaign" ||
+            body?.action === "finance-status" ||
+            body?.action === "finance" ||
             body?.action === "manage")
         )
           return;
@@ -433,6 +487,8 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     channel.onmessage = (event) => {
       clearTimeout(timer);
       if (event.data === "usage") {
+        // Invalidate funding hints before waiting for the new account view.
+        if (path === "account") window.dispatchEvent(new Event("private-usage"));
         const sync = () => {
           if (activeAction.current) timer = window.setTimeout(sync, 250);
           else
@@ -499,6 +555,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   }, [lang, path]);
   return {
     user,
+    usagePending,
     recovering,
     elapsed,
     busy,
@@ -541,15 +598,22 @@ export function Frame({
   const tr = lang === "tr";
   return (
     <>
+      {staff && !!user && (
+        <button
+          type="button"
+          className="skip-work"
+          onClick={() => document.querySelector<HTMLElement>("main h1")?.focus()}
+        >
+          {localize(tr, "Skip to work", "İşlem alanına geç")}
+        </button>
+      )}
       <header>
         <div className="brand">
-          <svg width="26" height="26" aria-hidden="true" viewBox="0 0 28 28">
-            <path
-              fill="currentColor"
-              d="M2 3h14a9 9 0 0 1 2 17l7 6h-9L4 15h12a3 3 0 0 0 0-6H2zM2 20l7 6H2z"
-            />
-          </svg>
-          Relavium Access
+          <PortalMark />
+          <span>
+            Relavium <span className="brand-access">Access</span>
+          </span>
+          {staff && <strong lang="en">Admin</strong>}
         </div>
         <div className="actions">
           <button
@@ -573,8 +637,7 @@ export function Frame({
       </header>
       <main>
         <div className="bar">
-          {staff ? localize(tr, "Admin", "Yönetim") : "Portal"} ·{" "}
-          {localize(tr, "Local rehearsal", "Yerel deneme")}
+          {(!staff || !user) && localize(tr, "Local rehearsal", "Yerel deneme")}
         </div>
         <output className="message" tabIndex={-1}>
           {busy ? localize(tr, "Checking…", "Kontrol ediliyor…") : done}

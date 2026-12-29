@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { baselineCatalog } from "../packages/contracts/src/checkout.ts";
 
 const path = "/private/v1/account";
 
@@ -125,6 +126,8 @@ async function periods(page, button, t, days) {
       page.waitForRequest((r) => r.url().endsWith(path) && r.postDataJSON()?.action === "activity"),
       button(name).click(),
     ]);
+    // The preceding period stays visible until its replacement has arrived.
+    await page.locator('.activity[aria-busy="false"] input[type="range"]:enabled').waitFor();
     return request.postDataJSON().edges;
   };
   const selected = await select(t(`Last ${days} days`, `Son ${days} gün`));
@@ -157,12 +160,25 @@ async function funding(page, t) {
   }
 }
 
-export async function usageJourney({ page, button, t, fits }) {
+export async function usageJourney({ page, button, t, fits, openMenu }) {
   const empty = await emptyReport(page, button, t);
   await fits();
-  const render = (route) => {
+  let loseDetail = false;
+  let hold;
+  const attempts = [];
+  const render = async (route) => {
     const query = route.request().postDataJSON();
     if (query.action !== "activity") return route.fallback();
+    attempts.push(query);
+    if (hold) {
+      const gate = hold;
+      await gate.release.promise;
+      if (gate.fail) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    }
+    if (query.detail && loseDetail) {
+      loseDetail = false;
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    }
     return route.fulfill({ json: example(empty, query) });
   };
   await page.route(`**${path}`, render);
@@ -171,8 +187,41 @@ export async function usageJourney({ page, button, t, fits }) {
     await periods(page, button, t, 30);
     const row = page.locator(".activity-line").first();
     await row.waitFor();
+    const day = page.getByRole("slider", { name: t("Inspect day", "Günü incele") });
+    await day.press("Home");
+    const start = await day.getAttribute("aria-valuetext");
+    await day.press("End");
+    assert.notEqual(await day.getAttribute("aria-valuetext"), start);
+    assert.equal(await day.inputValue(), "29");
+    await day.press("Home");
+    assert.equal(await day.inputValue(), "0");
     await funding(page, t);
-    assert.equal(await page.locator(".activity-bars > div").count(), 30);
+    assert.equal(new Set(await page.locator(".activity-line").allTextContents()).size, 8);
+    await button(t("Models in this period", "Dönemdeki modeller")).press("Enter");
+    await page.locator("#model-breakdown:focus").waitFor();
+    await button(t("Spending settings", "Harcama ayarları")).tap();
+    await page.locator("#spending:focus").waitFor();
+    assert.equal(await row.isVisible(), false);
+    await button(t("Reports", "Raporlar")).press("Enter");
+    await page.locator("#report-title:focus").waitFor();
+    await row.waitFor();
+    assert.equal(await day.inputValue(), "0");
+    await button(t("History", "Geçmiş")).press("Enter");
+    await page.locator("#request-history:focus").waitFor();
+    const bars = page.locator(".activity-bars > div");
+    assert.equal(await bars.count(), 30);
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "200%";
+    });
+    assert(
+      await bars.evaluateAll((elements) =>
+        elements.every((el) => el.getBoundingClientRect().width > 0),
+      ),
+    );
+    await fits();
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "";
+    });
     const tokens = t(/Input tokens · 17,123/, /Girdi belirteçleri · 17\.123/);
     assert.equal(await page.getByText(tokens).count(), 0);
     await fits();
@@ -180,6 +229,10 @@ export async function usageJourney({ page, button, t, fits }) {
     await page.keyboard.press("Enter");
     const sheet = page.getByRole("dialog", { name: t("Request details", "İstek ayrıntıları") });
     await sheet.getByText(tokens).waitFor();
+    await sheet
+      .locator('[aria-current="true"]')
+      .getByText(t(/Attempt 2/, /Deneme 2/))
+      .waitFor();
     await sheet.getByText(/prior-request/).waitFor();
     await sheet
       .getByText(t(/Debit reduced by correction/, /Kesintiden düşülen düzeltme/))
@@ -188,23 +241,195 @@ export async function usageJourney({ page, button, t, fits }) {
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.classList.contains("activity-line"));
+    await row.press("Enter");
+    await sheet.waitFor();
+    await page.goBack();
+    await page.locator("#spending:focus").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+    const limit = page.locator("#daily");
+    const draft = t("2.36", "2,36");
+    await limit.fill(draft);
+    await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith(path) && r.request().postDataJSON().action === "view",
+      ),
+      page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+    ]);
+    await page.locator("#daily:focus").waitFor();
+    assert.equal(await limit.inputValue(), draft);
+    await page.goForward();
+    await page.locator("#report-title:focus").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+    await page.evaluate(() => window.dispatchEvent(new Event("private-usage")));
+    await page.locator(".limits meter").first().waitFor({ state: "hidden" });
+    await button(t("Spending settings", "Harcama ayarları")).click();
+    await button(t("Refresh spending details", "Harcama bilgilerini yenile")).click();
+    await limit.waitFor();
+    assert.equal(await limit.inputValue(), draft);
+    await button(t("Reports", "Raporlar")).click();
     const next = button(t("Next page", "Sonraki sayfa"));
     await next.click();
-    await page.getByText("9–9 / 9", { exact: true }).waitFor();
+    await page.getByText(t("Attempts · 9–9 / 9", "Denemeler · 9–9 / 9"), { exact: true }).waitFor();
+    await page.locator("#request-history:focus").waitFor();
+    await page.keyboard.press("Tab");
+    assert(await row.evaluate((el) => el === document.activeElement));
     assert(await next.isDisabled());
     await row.getByText(t(/Failed/, /Başarısız/)).waitFor();
+    loseDetail = true;
     await row.press("Enter");
+    const retry = button(t("Retry details", "Ayrıntıları yeniden yükle"));
+    await retry.waitFor();
+    await page.locator("#report-retry:focus").waitFor();
+    assert.equal(await row.count(), 0);
+    const first = attempts.at(-1);
+    await retry.press("Enter");
     await sheet.getByText("older-6", { exact: false }).waitFor();
     await sheet
       .getByText(t("Token counts unavailable", "Belirteç sayıları mevcut değil"))
       .waitFor();
     await page.keyboard.press("Escape");
+    assert.deepEqual(attempts.at(-1), first);
+    assert.equal(await day.inputValue(), "0");
     await button(t("Previous page", "Önceki sayfa")).click();
-    await page.getByText("1–8 / 9", { exact: true }).waitFor();
+    await page.getByText(t("Attempts · 1–8 / 9", "Denemeler · 1–8 / 9"), { exact: true }).waitFor();
+    await page.locator("#request-history:focus").waitFor();
+
+    // Verify a hidden report cannot interrupt spending. Hold the refresh on return.
+    for (const fail of [false, true]) {
+      await button(t("Spending settings", "Harcama ayarları")).click();
+      await page
+        .getByLabel(t("Monthly fallback limit (USD)", "Aylık otomatik geçiş limiti (USD)"))
+        .fill(fail ? "4" : "5");
+      await button(t("Update monthly limit", "Aylık limiti değiştir")).click();
+      const before = attempts.length;
+      hold = { fail, release: Promise.withResolvers() };
+      try {
+        await button(t("Confirm change", "Değişikliği onayla")).press("Enter");
+        await page.locator("#spending:focus").waitFor();
+        await page
+          .getByText(t("Spending preference saved.", "Harcama ayarı kaydedildi."), { exact: true })
+          .waitFor();
+        const reports = button(t("Reports", "Raporlar"));
+        assert(await reports.isEnabled());
+        assert.equal(attempts.length, before);
+        assert.equal(await limit.inputValue(), draft);
+        await Promise.all([
+          page.waitForRequest(
+            (r) => r.url().endsWith(path) && r.postDataJSON()?.action === "activity",
+          ),
+          reports.press("Enter"),
+        ]);
+        await page.locator("#report-title:focus").waitFor();
+      } finally {
+        hold.release.resolve();
+        hold = undefined;
+      }
+      await page.locator('.activity[aria-busy="false"]').waitFor();
+      assert(await page.locator("#report-title").evaluate((el) => el === document.activeElement));
+      if (fail) {
+        await button(t("Retry report", "Raporu yeniden yükle")).press("Enter");
+        await page.locator("#request-history:focus").waitFor();
+      } else await row.waitFor();
+      assert.equal(await day.inputValue(), "0");
+    }
   } finally {
     await page.unroute(`**${path}`, render);
   }
   await billingRefresh(page, button, t);
+  await openMenu(page);
+  await button(t("Dashboard", "Genel bakış")).click();
+  await inspectDevices(page, button, t, fits);
+  await button(t("Open usage report", "Kullanım raporunu aç")).click();
+}
+
+async function inspectDevices(page, button, t, fits) {
+  const account = await page.evaluate(
+    async (path) =>
+      (
+        await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "view" }),
+        })
+      ).json(),
+    path,
+  );
+  const cursor = crypto.randomUUID();
+  const examples = Array.from({ length: 26 }, () => ({
+    device: crypto.randomUUID(),
+    label: "Same workstation",
+    activity: Date.now(),
+  }));
+  let count = 0;
+  const sample = (route) => {
+    const query = route.request().postDataJSON();
+    if (query.action === "devices" && query.after === cursor)
+      return route.fulfill({ json: { devices: examples.slice(20), next: null } });
+    return query.action === "view"
+      ? route.fulfill({
+          json: {
+            ...account,
+            devices: examples.slice(0, Math.min(count, 20)),
+            next: count > 20 ? cursor : null,
+          },
+        })
+      : route.fallback();
+  };
+  const connections = page.locator(".connections");
+  const rows = connections.locator("li");
+  await page.route(`**${path}`, sample);
+  try {
+    for (count of [1, 3, 4, 6, 26, 0]) {
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.url().endsWith(path) && r.request().postDataJSON().action === "view",
+        ),
+        button(t("Refresh", "Yenile")).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      await page.locator('[aria-busy="false"] .connections').waitFor();
+      assert.equal(await rows.count(), Math.min(3, count));
+      for (const [index, device] of examples.slice(0, Math.min(count, 3)).entries()) {
+        assert(
+          (await rows.nth(index).innerText()).includes(device.device.slice(0, 13).toUpperCase()),
+        );
+      }
+      assert.equal(
+        await button(t("View all devices", "Tüm cihazları görüntüle")).count(),
+        count > 3 ? 1 : 0,
+      );
+      if (count === 6 || count === 26) {
+        await button(t("View all devices", "Tüm cihazları görüntüle")).click();
+        if (count === 26) {
+          await button(t("Next", "Sonraki")).click();
+          await button(t("Previous", "Önceki")).waitFor();
+        }
+        const search = page.locator(".session-search input");
+        await search.fill("unknown");
+        assert.equal(await page.locator(".device-list li").count(), 0);
+        const ref = examples[count - 4].device.slice(0, 13);
+        await search.fill(ref);
+        if (count === 26) {
+          await Promise.all([
+            page.waitForResponse(
+              (r) => r.url().endsWith(path) && r.request().postDataJSON().action === "view",
+            ),
+            page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+          ]);
+          await button(t("Previous", "Önceki")).waitFor();
+          assert.equal(await search.inputValue(), ref);
+        }
+        assert.equal(await page.locator(".device-list li").count(), 1);
+        await search.fill("WORKSTATION");
+        assert.equal(await page.locator(".device-list li").count(), 6);
+        await page.goBack();
+        await connections.waitFor();
+      }
+      await fits();
+    }
+  } finally {
+    await page.unroute(`**${path}`, sample);
+  }
 }
 
 // The same owner and ledger can have different billing settings between
@@ -216,6 +441,9 @@ function bill(owner, configured) {
   } = owner;
   return {
     version: "checkout-1",
+    catalog: baselineCatalog(),
+    catalogAsOf: asOf,
+    catalogUntil: null,
     scope,
     revision: configured ? 2 : 1,
     effective: asOf,

@@ -1,0 +1,203 @@
+.customer .dashboard {
+  --gap: clamp(1rem, 1.65vw, 1.35rem);
+  container: reports / inline-size;
+  & .plan-banner {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: 1.25rem;
+    background: linear-gradient(115deg, #0b264a, #17508b, #146a9a);
+    color: #fff;
+    padding: clamp(1.3rem, 2.4vw, 2rem);
+    & .relief {
+      position: absolute;
+      right: 0;
+      top: 0;
+      width: 57%;
+      height: 100%;
+      stroke: var(--sky);
+      stroke-width: 1;
+      opacity: 0.42;
+      mask-image: linear-gradient(to right, transparent, black);
+      z-index: -1;
+    }
+    & h2 {
+      display: flex;
+      gap: 0.55rem;
+      align-items: center;
+      color: inherit;
+      font-size: 0.96rem;
+      letter-spacing: 0;
+      font-weight: 540;
+    }
+    & strong {
+      font-size: clamp(1.8rem, 3vw, 2.6rem);
+      letter-spacing: -0.045em;
+      line-height: 1.16;
+      color: inherit;
+    }
+    & .plan-overview {
+      display: block;
+      padding: 0.45rem 0 0;
+      & :where(small) {
+        color: #e3f0ff;
+        margin-block: 0.28rem 0.4rem;
+        font-size: 0.89rem;
+      }
+    }
+    & > div {
+      width: min(100%, 38rem);
+    }
+    & > div > strong {
+      display: block;
+      margin-block: 0.45rem;
+    }
+    & button.text-button {
+      color: #f1f7ff;
+      background: color-mix(in srgb, var(--navy) 47%, transparent);
+      border: 1px solid color-mix(in srgb, var(--sky) 54%, transparent);
+      padding-inline: 1rem;
+      font-weight: 590;
+      text-underline-offset: 0.25rem;
+    }
+    & :where(button:focus-visible) {
+      outline-color: #fff;
+    }
+    & .plan-actions .text-button:first-child {
+      border-radius: 0.65rem;
+      background: var(--sky);
+      color: var(--navy);
+    }
+    & .plan-actions .text-button:hover:enabled {
+      background: #e3f0ff;
+      color: var(--navy);
+    }
+    & .plan-actions {
+      gap: 0.2rem 1.5rem;
+      margin-top: 0.7rem;
+    }
+  }
+  & .summary-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+    gap: var(--gap);
+  }
+  & .connections,
+  & .funds {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    & h2 {
+      line-height: 1.35;
+      margin-block: 0.2rem 0.6rem;
+    }
+    & > :where(.text-button) {
+      margin-top: auto;
+    }
+  }
+  & .connections li {
+    padding-block: 0.6rem;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    & :where(small) {
+      font: 0.74rem var(--mono);
+      letter-spacing: 0.02em;
+    }
+    & time {
+      font-size: 0.83rem;
+      color: var(--muted);
+    }
+  }
+  & .allowance {
+    padding-block: 1rem 1.25rem;
+  }
+  & .plan-line {
+    gap: 0.4rem 1rem;
+    margin-bottom: 0.85rem;
+  }
+  & .plan-line .plan-overview {
+    flex: 1 1 17rem;
+    padding: 0;
+    padding-left: 0.85rem;
+    border-left: 1px solid var(--border);
+    & :where(div) {
+      flex: 1 1 18rem;
+    }
+  }
+  & .limits .success-note {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  & .usage-switch {
+    border: 0;
+    padding: 0.32rem;
+    background: var(--tint);
+    border-radius: 0.92rem;
+    display: flex;
+    width: fit-content;
+    max-width: 100%;
+    gap: 0.2rem;
+    & button {
+      border: 1px solid transparent;
+      background: transparent;
+      padding-inline: clamp(0.45rem, 2vw, 1.4rem);
+      color: var(--muted);
+      min-height: 44px;
+      &:hover {
+        color: var(--accent);
+      }
+    }
+    & [aria-pressed="true"] {
+      background: var(--sheet);
+      color: var(--accent);
+      border-color: var(--border);
+      box-shadow: 0 1px 3px #0b264a10;
+    }
+  }
+  & .balance-list {
+    width: 100%;
+    margin: 0.4rem 0 1rem;
+    & :where(div) {
+      padding-block: 0.85rem;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      & + :where(div) {
+        border-top: 1px solid var(--border);
+      }
+    }
+    & dt {
+      color: var(--muted);
+    }
+    & dd {
+      margin: 0;
+      color: var(--ink);
+      font-size: 1.07rem;
+      font-weight: 630;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+}
+@container reports (width < 38rem) {
+  .customer .dashboard .plan-banner {
+    & .relief {
+      width: 40%;
+      opacity: 0.23;
+    }
+  }
+}
+@container reports (width < 23rem) {
+  .customer .usage-switch button svg {
+    display: none;
+  }
+}
+@media (forced-colors: active) {
+  .customer .usage-switch [aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}

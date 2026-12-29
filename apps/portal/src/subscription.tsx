@@ -1,7 +1,8 @@
 import { charge, immediate, type Subscription } from "@portal/contracts/checkout";
 import { useRef, useState } from "react";
-import { type Actions, type Command, localize, Price } from "./checkout-ui.tsx";
-import { itemName, Sheet, when } from "./payments.tsx";
+import { Icon } from "./art.tsx";
+import { type Actions, type Command, localize, Price, planTerms } from "./checkout-ui.tsx";
+import { itemName, renewalInfo, retryDates, Sheet, when } from "./payments.tsx";
 
 type Decision = "cancel" | "resume" | Subscription | null;
 function reviewCodes(codes: string[]) {
@@ -30,7 +31,7 @@ export function Choices({
       <button
         type="button"
         disabled={blocked || busy}
-        aria-describedby={promotion.help}
+        aria-describedby={[`terms-${item.plan}`, promotion.help].filter(Boolean).join(" ")}
         onClick={() => void run({ kind: "preview", item, ...promotion.selection })}
       >
         {tr ? `${item.plan} planını incele` : `Review ${item.plan}`}
@@ -38,10 +39,31 @@ export function Choices({
     );
   if (paid.item.plan === item.plan && paid.item.months === item.months) {
     if (data.retryUntil || data.termPaused) return null;
-    return <strong>{localize(tr, "Current plan", "Mevcut plan")}</strong>;
+    if ((paid.release?.number ?? 0) !== data.catalog[item.plan].number) {
+      return !paid.active && !paid.cancelled && !paid.next ? (
+        <button
+          type="button"
+          aria-describedby={`terms-${item.plan}`}
+          disabled={blocked || busy}
+          onClick={() => select(null)}
+        >
+          {localize(tr, "Review new terms", "Yeni koşulları incele")}
+        </button>
+      ) : (
+        <strong className="current-choice">
+          {localize(tr, "Updated terms", "Güncellenen koşullar")}
+        </strong>
+      );
+    }
+    return (
+      <strong className="current-choice">
+        <Icon name="check" size={16} />
+        {localize(tr, "Current plan", "Mevcut plan")}
+      </strong>
+    );
   }
   return (
-    <div className="row">
+    <div className="order-actions">
       {data.pendingCase?.basis && immediate(paid.item, item) && (
         <button
           type="button"
@@ -57,21 +79,21 @@ export function Choices({
         <button
           type="button"
           disabled={blocked || busy}
-          aria-label={`${tr ? "Şimdi yükselt" : "Upgrade now"} · ${itemName(item, tr)}`}
-          aria-describedby={`option-${item.plan}`}
+          aria-label={`${tr ? "Yükseltmeyi incele" : "Review upgrade"} · ${itemName(item, tr)}`}
+          aria-describedby={`terms-${item.plan}`}
           onClick={() => void run({ kind: "change", item })}
         >
-          {tr ? "Şimdi yükselt" : "Upgrade now"}
+          {tr ? "Yükseltmeyi incele" : "Review upgrade"}
         </button>
       )}
       <button
         type="button"
         disabled={blocked || busy || paid.cancelled}
-        aria-label={`${tr ? "Dönem sonunda" : "At renewal"} · ${itemName(item, tr)}`}
-        aria-describedby={`option-${item.plan}`}
+        aria-label={`${tr ? "Dönem sonu değişikliğini incele" : "Review change at renewal"} · ${itemName(item, tr)}`}
+        aria-describedby={`terms-${item.plan}`}
         onClick={() => select(item)}
       >
-        {tr ? "Dönem sonunda" : "At renewal"}
+        {tr ? "Dönem sonu değişikliğini incele" : "Review change at renewal"}
       </button>
     </div>
   );
@@ -97,12 +119,10 @@ export function useSchedule(stamp: string) {
 }
 type ScheduleProps = Actions & ReturnType<typeof useSchedule> & Readonly<{ owner: string }>;
 
-function renewalLabel(data: Actions["data"], cancelled: boolean, tr: boolean) {
-  if (data.retryUntil) return localize(tr, "Retry until", "Yenileme için son tarih");
-  if (data.termPaused)
-    return localize(tr, "Term paused for review", "İnceleme sırasında dönem duraklatıldı");
-  if (cancelled) return localize(tr, "Moves to Free", "Free planına geçiş");
-  return localize(tr, "Next renewal", "Sonraki yenileme");
+function cancelLabel(data: Actions["data"], tr: boolean) {
+  return data.retryUntil
+    ? localize(tr, "Stop renewal retries", "Yenileme denemelerini durdur")
+    : localize(tr, "Cancel renewal", "Yenilemeyi kapat");
 }
 
 function scheduleCommand(decision: Decision, total: number, end: number): Command {
@@ -118,6 +138,7 @@ function RenewalConfirmation({
   tr,
   busy,
   restricted,
+  unverified,
   run,
   close,
   owner,
@@ -128,7 +149,7 @@ function RenewalConfirmation({
   Readonly<{ sub: NonNullable<Actions["data"]["subscription"]>; decision: Decision }>) {
   const { item, next, end } = sub;
   const target = typeof decision === "object" ? (decision ?? item) : (next ?? item);
-  const total = charge(target, data.taxBps).total;
+  const total = charge(target, data.taxBps, undefined, data.catalog[target.plan]).total;
   const cancelling = decision === "cancel";
   async function confirm() {
     if (await run(scheduleCommand(decision, total, end))) close();
@@ -137,9 +158,7 @@ function RenewalConfirmation({
     <Sheet
       close={close}
       title={
-        cancelling
-          ? localize(tr, "Cancel renewal", "Yenileme iptali")
-          : localize(tr, "Review renewal", "Yenilemeyi incele")
+        cancelling ? cancelLabel(data, tr) : localize(tr, "Review renewal", "Yenilemeyi incele")
       }
       busy={busy}
       tr={tr}
@@ -147,6 +166,21 @@ function RenewalConfirmation({
       <p>
         {owner} · {itemName(item, tr)}
       </p>
+      {unverified && (
+        <p role="alert">
+          {cancelling
+            ? localize(
+                tr,
+                "Last known renewal details. You can still cancel.",
+                "Son bilinen yenileme bilgileri. Yine de iptal edebilirsiniz.",
+              )
+            : localize(
+                tr,
+                "Last known renewal details. Close and refresh before confirming.",
+                "Son bilinen yenileme bilgileri. Onaylamadan önce kapatıp bilgileri yenileyin.",
+              )}
+        </p>
+      )}
       {cancelling ? (
         <p>
           {data.retryUntil
@@ -171,6 +205,9 @@ function RenewalConfirmation({
             )}
           </p>
           <strong>{itemName(target, tr)}</strong>
+          <small className="plan-terms">
+            {planTerms(target.plan, tr, data.catalog[target.plan].terms)}
+          </small>
           <Price tr={tr} data={data} value={total} />
           {next && (
             <small>
@@ -183,7 +220,13 @@ function RenewalConfirmation({
           )}
         </>
       )}
-      {!data.termPaused && <p>{when(end, tr)}</p>}
+      {!data.termPaused && (
+        <p>
+          {data.retryUntil
+            ? retryDates(end, data.retryUntil, tr)
+            : `${cancelling ? localize(tr, "Access ends", "Erişim sonu") : localize(tr, "Renewal date", "Yenileme tarihi")} · ${when(end, tr)}`}
+        </p>
+      )}
       {feedback && <p role="alert">{feedback}</p>}
       <button
         className="primary"
@@ -200,22 +243,27 @@ function RenewalConfirmation({
 }
 
 export function Schedule(props: ScheduleProps) {
-  const { data, tr, busy, restricted, decision, select } = props;
+  const { data, tr, busy, restricted, unverified, decision, select } = props;
   const sub = data.subscription;
-  if (!sub) return null;
-  const { item, next, end, cancelled, proposal } = sub;
+  const renewal = renewalInfo(data, tr, unverified, props.verificationHold);
+  if (!sub) return data.renewal ? <p>{renewal.text}</p> : null;
+  const { item, next, cancelled, proposal } = sub;
   const pause = data.termPaused;
   return (
-    <section className="panel stack">
-      <h2>{itemName(item, tr)}</h2>
-      {data.retryUntil && (
+    <section className="panel stack surface-card">
+      <h2 className="section-heading">
+        <Icon name="calendar" />
+        {itemName(item, tr)}
+      </h2>
+      {!unverified && data.retryUntil && (
         <p>
           {localize(
             tr,
             "Free limits apply. Auto-recharge is paused.",
             "Free sınırları geçerli. Otomatik yükleme duraklatıldı.",
           )}
-          {data.backup &&
+          {renewal.charge &&
+            data.backup &&
             localize(
               tr,
               " Your backup may be used after a decline.",
@@ -223,16 +271,26 @@ export function Schedule(props: ScheduleProps) {
             )}
         </p>
       )}
-      <p>
-        {renewalLabel(data, cancelled, tr)} {!pause && when(data.retryUntil ?? end, tr)}
-      </p>
-      {!cancelled && (
-        <div className="row between">
-          {itemName(next ?? item, tr)}{" "}
-          <Price tr={tr} data={data} value={charge(next ?? item, data.taxBps).total} />
+      {(sub.release?.number ?? 0) !== data.catalog[item.plan].number && !data.retryUntil && (
+        <div className="stack">
+          <p>
+            {localize(
+              tr,
+              "This plan has changed. You keep your purchased limits until the current term ends.",
+              "Bu planın koşulları değişti. Mevcut dönem sonuna kadar satın aldığınız limitler geçerli.",
+            )}
+          </p>
+          <small className="plan-terms">{planTerms(item.plan, tr, sub.release?.terms)}</small>
         </div>
       )}
-      {!sub.active && !cancelled && (
+      <p>{renewal.text}</p>
+      {renewal.charge && (
+        <div className="row between">
+          {itemName(renewal.charge.item, tr)}{" "}
+          <Price tr={tr} data={data} value={renewal.charge.total} />
+        </div>
+      )}
+      {!unverified && !sub.active && !cancelled && (
         <p role="alert">
           {data.retryUntil
             ? localize(
@@ -259,8 +317,18 @@ export function Schedule(props: ScheduleProps) {
         ) : (
           <>
             <button type="button" disabled={busy} onClick={() => select("cancel")}>
-              {localize(tr, "Cancel renewal", "Yenilemeyi kapat")}
+              {cancelLabel(data, tr)}
             </button>
+            {!unverified && !sub.active && !data.retryUntil && next && (
+              <button
+                type="button"
+                disabled={busy || restricted || pause}
+                onClick={() => select(next)}
+              >
+                {localize(tr, "Review scheduled renewal", "Planlanan yenilemeyi incele")} ·{" "}
+                {itemName(next, tr)}
+              </button>
+            )}
             {!data.retryUntil && (next || !sub.active) && (
               <button
                 type="button"

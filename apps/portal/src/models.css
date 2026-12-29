@@ -1,53 +1,275 @@
 .customer .model-list {
-  color: var(--text);
-  overflow-wrap: anywhere;
+  container: models / inline-size;
   font-variant-numeric: tabular-nums;
+  color: var(--text);
+
+  & :is(.model-intro, .model-availability, .model-filters) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+  }
+  & .model-intro {
+    margin-bottom: 0.9rem;
+  }
+  & .model-intro button {
+    margin-top: 0;
+  }
+  & .model-availability {
+    margin-top: -0.45rem;
+    margin-bottom: 0.45rem;
+  }
+  & .model-state {
+    flex: 1 1 9.5rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  & .model-state svg {
+    margin-right: 0.18rem;
+  }
+  & .model-state small {
+    margin-top: 0.3rem;
+  }
+  & .model-criteria {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(10rem, 23%) auto;
+    gap: 0.8rem;
+    align-items: end;
+  }
+  & .model-criteria label {
+    font-size: 0.86rem;
+    font-weight: 620;
+  }
+  & .model-criteria :is(input, select) {
+    display: block;
+    width: 100%;
+    margin-top: 0.36rem;
+    font-weight: 400;
+    padding-inline: 0.75rem;
+  }
+  & .model-criteria input::placeholder {
+    color: var(--muted);
+  }
+  & .model-criteria :is(button, select, input) {
+    min-height: max(44px, 2.85rem);
+    border-radius: 0.7rem;
+  }
+  & button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--selected);
+    border-color: var(--accent);
+  }
+  & .model-filters {
+    min-height: 2.7rem;
+    margin-block: 0.4rem -0.65rem;
+    font-size: 0.86rem;
+  }
+  & .model-filters output {
+    color: var(--ink);
+    font-weight: 610;
+  }
+  & .model-empty {
+    text-align: center;
+    padding: 2.6rem 0;
+    color: var(--accent);
+  }
+  & .model-empty strong {
+    display: block;
+    margin-top: 0.7rem;
+    font-size: 1.05rem;
+  }
+  & .model-group {
+    margin-top: 1.8rem;
+  }
+  & .model-group h2 {
+    margin-bottom: 0.9rem;
+  }
+  & .model-picks {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    gap: 1rem;
+  }
+  & .model-card {
+    margin: 0;
+    background: var(--sheet);
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 1.125rem;
+  }
+  & .model-card:is([open], :hover, :focus-within) {
+    border-color: var(--accent);
+  }
+  & .model-card summary {
+    padding: 1.1rem;
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.85rem;
+    list-style: none;
+    border-radius: inherit;
+  }
+  & .model-card summary::-webkit-details-marker {
+    display: none;
+  }
+  & .model-chevron {
+    grid-area: 1 / 2;
+    color: var(--muted);
+  }
+  & :where(.model-card[open]) .model-chevron {
+    transform: rotate(180deg);
+  }
+  & .model-pick {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 660;
+    color: var(--accent);
+  }
+  & .model-pick svg {
+    width: 2rem;
+    height: 2rem;
+    padding: 0.38rem;
+    border-radius: 0.6rem;
+    background: var(--selected);
+  }
+  & .model-identity {
+    display: grid;
+    gap: 0.24rem;
+    line-height: 1.35;
+  }
+  & .model-identity strong {
+    font-size: 1.06rem;
+    letter-spacing: -0.022em;
+  }
+  & .model-identity > span {
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-weight: 440;
+  }
+  & .model-card small {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.42rem;
+    font-size: 0.82rem;
+    font-weight: 550;
+    line-height: 1.5;
+  }
+  & .model-card small svg {
+    margin-top: 0.12rem;
+  }
+  & .model-card .included {
+    color: var(--accent);
+  }
+  & .model-card .extra {
+    color: var(--caution);
+  }
+  & .model-picks :is(.model-identity, small) {
+    grid-column: 1 / -1;
+  }
+  & .model-others {
+    display: grid;
+    gap: 0.6rem;
+  }
+  & .model-others summary {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) auto;
+    column-gap: 1.2rem;
+  }
+  & .model-others .model-chevron {
+    grid-column: 3;
+  }
+  & .model-specs {
+    border-top: 1px solid var(--border);
+    margin-inline: 1.1rem;
+    padding-block: 1rem 1.1rem;
+    font-size: 0.84rem;
+  }
+  & .model-specs dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+    gap: 0.8rem;
+    margin: 0;
+  }
+  & .model-specs dt {
+    color: var(--muted);
+  }
+  & .model-specs dd {
+    margin: 0;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  & .model-specs code {
+    user-select: all;
+    font: 0.84rem / 1.45 var(--mono);
+  }
+  & .model-specs ul {
+    margin: 0.95rem 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  & .model-specs li {
+    font-size: 0.78rem;
+    padding: 0.17rem 0.48rem;
+    background: var(--tint);
+    border-radius: 0.42rem;
+  }
 }
-.customer .model-toolbar {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin: 1.2rem 0;
+@container models (width < 46rem) {
+  .customer .model-list {
+    & .model-criteria {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    & .model-criteria label:first-child {
+      grid-column: 1 / -1;
+    }
+    & .model-picks {
+      grid-template-columns: 1fr;
+      gap: 0.6rem;
+    }
+    & .model-picks summary {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    & .model-picks .model-pick {
+      grid-column: 1 / 3;
+    }
+    & .model-picks .model-identity {
+      grid-column: 1;
+    }
+    & .model-picks small {
+      grid-column: 2 / -1;
+    }
+    & .model-picks .model-chevron {
+      grid-column: 3;
+    }
+  }
 }
-.customer .model-toolbar label {
-  flex: 1 1 14rem;
-  min-width: 0;
-}
-.customer .model-toolbar input {
-  width: 100%;
-  display: block;
-  margin-top: 0.35rem;
-}
-.customer .model-toolbar button[aria-pressed="true"] {
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-  background: var(--selected);
-  border-color: var(--accent);
-}
-.customer .model-list details {
-  border-top: 1px solid var(--border);
-  padding: 0.3rem 0;
-}
-.customer .model-list summary {
-  cursor: pointer;
-  padding: 0.9rem 0.2rem;
-  color: var(--ink);
-  line-height: 1.8;
-}
-.customer .model-list summary span {
-  color: var(--accent);
-  background: var(--selected);
-  font-size: 0.85rem;
-  padding: 0.2rem 0.5rem;
-  border-radius: 0.35rem;
-}
-.customer .model-toolbar output,
-.customer .model-list small {
-  color: var(--muted);
-  font-size: 0.9rem;
-  display: block;
-}
-.customer .model-list details p {
-  margin: 0 0 0.8rem 0.25rem;
+@container models (width < 30rem) {
+  .customer .model-list {
+    & .model-criteria {
+      grid-template-columns: 1fr;
+    }
+    & .model-card summary {
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding: 0.95rem;
+      gap: 0.7rem;
+    }
+    & .model-card small,
+    & .model-picks .model-identity {
+      grid-column: 1 / -1;
+    }
+    & .model-card .model-chevron {
+      grid-column: 2;
+    }
+    & .model-picks .model-pick {
+      grid-column: 1;
+    }
+    & .model-specs {
+      margin-inline: 0.95rem;
+    }
+  }
 }

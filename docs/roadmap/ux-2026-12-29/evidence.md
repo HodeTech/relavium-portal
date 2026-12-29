@@ -1,0 +1,53 @@
+# Evidence and repeat procedure
+
+**29 December 2026 · UTC · individual pilot · offline, synthetic data**
+
+[Review](README.md) · [Actions](actions.md) · [Geometry observations](measurements.csv) · [Customer](customer.md) · [Commerce](commerce.md) · [Admin](admin.md)
+
+## Inputs and boundaries
+
+The reviewed Portal files match `c46f2052366407026994a53599a3dfbfc71e45ff`. The initial working copy at `ee22a84` already contained the UAT fixes. The [previous isolated suite](../uat-2026-12-28/follow-up.md#combined-verification) and current application inputs match on SHA-256 `d9209db7bedb8997df2a5d2a78ecfac60e242a516b17bf80fbed9a54d5bf424f`. Frozen lock SHA-256 `e8dc23a466a42db449f97353dee880f700aaf1c0be374606e27c41ae0c940d7d`. An instrumented disposable copy had input SHA-256 `e84962e28e6e35cb7fce63b0b2aeaf699bf8ab659df93b3301b23e22c6640b94`. Only temporary browser test tools differed. No application or test change is proposed for merge in this review.
+
+[P00-08](../entry-review.md#isolated-development) is Accepted. Used the [private environment](../../runbooks/development-environment.md#isolation-check) with a disposable PostgreSQL writer on a private socket, synthetic accounts, devices, staff, orders, offers and service doubles. Node 22.23.1, pnpm 10.34.10, Bun 1.5.0, Darwin arm64, sandboxed Chromium 161.0.8219.4. Playwright used private profiles, offline mode and intercepted fixture origins. No external callback, payment, sign-in, provider access, delivery, host or product change. This setup does not demonstrate operating-system-wide egress control.
+
+## Check log
+
+Each verdict belongs only to the assertion in that row. A passing scripted task can expose a separate usability failure. Section IDs in the domain reviews identify design recommendations and review findings, including source-only risks.
+
+| ID | Verdict | Scope and observation |
+| --- | --- | --- |
+| R1 | PASS | Separate local `node tools/browser.mjs preview` on the rebuilt static entries checked EN/TR Portal and Admin. [Preview](../../../packages/ui/src/index.tsx) shows an offline example, language and sample states. It does not include authenticated menu functionality. Preserve the environment label and distinct workspace titles. |
+| R2 | PASS | 11:57:56–12:02:07. Frozen offline install, `pnpm build` on five consumers and `pnpm test:accounts` with temporary measurement hooks. Seed and restore passed. The [browser journeys](../../../tools/accounts.mjs) completed four private checkouts, two simulated hosted continuations, staff and role changes, four EN/TR account and device runs including model, history, spending, support and status. Coverage includes campaign and management exercises. This was not a new run of all UAT cases. |
+| R3 | PASS | Separate offline design study. Rebuilt `node tools/customer-preview.mjs`, fixed Istanbul time at 22 December 13:35. In Turkish light and English dark, used Enter on the eight available destinations at each of 320, 390, 600, 768, 900, 1024, 1180 and 1440 × 850. All 128 selections reached the intended H1 at scroll top with the matching current marker. The ten compact configurations returned focus to Menu on Escape. No page fault or unexpected request. Models is intentionally absent in this sample. |
+| R3b | FAIL | Proposed navigation criterion. Across those 128 transitions the URL fragment remained empty and browser history depth did not change. Reload from Billing at 1180 returned to the sample Usage page in both runs. [Customer navigation](../../../apps/portal/src/portal.tsx) stores ordinary destinations in component state. Receipt, refund and subscription fragments are special cases. Sample language reset is not evidence of lost account preferences. |
+| R4 | FAIL | 12:01:33–37. Fresh offline [Admin private entry](../../../apps/admin/src/private.tsx), non-owner with one synthetic goodwill resource, intercepted valid staff view, EN/TR × 320/1180. After review, changing the reason reset the unsubmitted form. Re-entering the same illustrative $5 decision with Training selected sent a financial command. The stub returned 503 each time. “Record decision” stayed enabled. The next click reused the original decision ID. Collapsing and reopening the section lost the warning and confirmation. Reviewing and sending the same reference and amount again produced a new decision ID in all four configurations. No financial service received a command. This proves UI ambiguity and loss of continuity only. |
+| R5 | PASS | All 472 captured document widths were within the viewport. The results include transitional states and repeated views. See the separate field and focus failures below. |
+| R6 | FAIL | At 320 px the decimal amounts split inside preset buttons. The Admin campaign date entry also hid part of the value. Width alone misses both problems. See [commerce](commerce.md) and [Admin](admin.md). |
+| R7 | FAIL | English Admin, 320 × 850. After staging refund approval, focus was on the body. Seven inputs or buttons belonging to correction and goodwill were ahead of the action pair. Cancel and Record decision started 1,388 and 1,433 px from the visible top. Neither was visible. |
+| R8 | PASS | Independent calculation of the static color pairs in the [design review](design.md). The checks concern solid foreground and background values only. |
+| R9 | NOT RUN | Real participants, speech output, physical mobile input, other browser engines and the full font, forced-color and contrast matrix. Prior [zoom evidence](../uat-2026-12-28/follow-up.md#browser-and-accessibility) applies only to its named surfaces. |
+| R10 | BLOCKED | P00-07 remains Planned. Production identities, merchant, real mail, connected CLI, public status and acceptance on a common candidate require the [full prerequisites](../entry-review.md#real-integration). P11 and P12 workspaces remain outside this individual pilot. |
+
+The first R4 probe waited on a control that disappeared on the reason change. The completed probe explicitly reopened the disclosure and entered the example again before measuring uncertain outcomes. Do not infer that a previous reason was silently submitted.
+
+## Reading the measurements
+
+The [CSV](measurements.csv) contains layout metadata for 110 checkpoint labels, including repeats. Each row is one observation. The `account` group has 230 rows, `checkout` 200 and `staff` 42. There were 76 observations with an open native dialog. Customer areas and checkout used both languages at 320 and 1180. Admin switched languages, roles, actions and widths along the journey. Six additional widths sampled selected setup, dashboard, billing, plans and owner states. Each was 850 CSS px high. Timing, membership, available actions, translated length and open panels affect height. Never use these counts as unique screens, full cross-product coverage or task success rates.
+
+For repeat measurement use an isolated copy of the [account harness](../../../tools/accounts.mjs) after each named wait and before the next action. Record document scroll height and width, viewport, scroll top, active element tag, and visible H1/H2 top positions in DOM order. Round bounding boxes after adding scroll offset. Count rendered buttons, links, inputs, selects, textareas, summaries and elements with tabindex zero, including disabled controls. Exclude hidden, empty-box and explicitly inert elements. This is a density indicator. It includes controls behind a native modal and says nothing about their tab order. Record an open modal separately. Capture no field contents, personal identifiers, device codes or order references. The temporary probes added observations and viewport resizes, preserving the original application and assertions. Exact measurement hooks are not a committed test command.
+
+| Reproduction in the private harness | Observation |
+| --- | --- |
+| `customer` after first success → [usage journey](../../../tools/usage-journey.mjs) after opening the populated report | TR 320. The page grew from 2,597 to 6,709 px. Spending moved from y=894 to 5,006. At TR 1180 it moved from 644 to 3,892. The selected report state included expanded detail. |
+| `checkoutBrowser` with a profile before setup, then [offers](../../../tools/campaign-journey.mjs) and annual choice | TR 320. Billing reached 2,407 px. On the offer-heavy Plans view the individual plans heading began at 1,838 px. At 1180 it began at 1,067. The heading and the first plan row are separate measurements. |
+| `adminBrowser` after owner sign-in, then after choosing a reason and switching to TR | EN 1180 owner view was 6,023 px with 125 rendered controls and no navigation landmark. TR 320 owner view was 10,601 px, again with 125 controls. They are two example states. The limited worker began with 19 controls at TR 320. |
+| `verifyFinance` after staging approval and before recording it | The `ad-decision-en-320` row has a scroll top of 5,781 and 154 controls. Check the next actionable elements in [Finance](../../../apps/admin/src/finance.tsx). Reproduce R7 using viewport-relative button coordinates and focus, independently of total page height. |
+| [Management](../../../tools/management-journey.mjs) after a failed review and [Inbox](../../../tools/support-journey.mjs) after a note | Largest observed document was 15,337 px during retry at EN 320. Largest observed control count was 168 at EN 1180 with a note. These came from different states. |
+
+For each fix, capture the exact role, locale, screen size, active target, state before and after, visible decision, downstream result and recovery. Keep pending outcomes open until readback. Use [the action plan](actions.md) for repeat criteria.
+
+## Review integrity
+
+Cross-checked source references for all 20 customer, 12 Admin and five shared UI TSX files in the three source directories. The filters and navigation in the local Turkish briefing were exercised at 320, 390, 768, 1180 and 1440 px, including all 17 proposed menu destinations, priority and area filters, search, image enlargement and Escape. The briefing is a private review aid. The shared Markdown files and CSV contain the engineering record.
+
+Matched the 49 unique findings to one primary work package each and checked the 12 P1 items against the summary. Verified relative links, source ranges and Markdown table rendering. Compared the 116 registered tasks, 226 direct dependencies and 34 cross-team handoffs with the owning plans. Both dependency traversals were acyclic. The full integration prerequisites still precede P10-04. The prior decision and UAT maps still index 136 product questions and 48 journeys. This traceability check does not expand runtime coverage.

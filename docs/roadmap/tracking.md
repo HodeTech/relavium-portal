@@ -39,9 +39,9 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P00-01 Confirm seller and territory coverage](p00-entry-conditions.md#p00-01-confirm-seller-and-territory-coverage) | — | Owner review | — |
 | [P00-02 Secure one payment agreement](p00-entry-conditions.md#p00-02-secure-one-payment-agreement) | — | Owner review | [Dodo first](../decisions/0019-merchant-boundary.md) · written acceptance pending |
 | [P00-03 Qualify provider rights](p00-entry-conditions.md#p00-03-qualify-provider-rights) | — | Owner review | — |
-| [P00-04 Document data and operating controls](p00-entry-conditions.md#p00-04-document-data-and-operating-controls) | P00-01, P00-03 | Planned | — |
+| [P00-04 Document data and operating controls](p00-entry-conditions.md#p00-04-document-data-and-operating-controls) | P00-01, P00-03 | Planned | [Draft processing inventory](uat-2026-12-28/processing-review.md) · reviewers need actual seller and route evidence. |
 | [P00-05 Reconcile existing contracts and decisions](p00-entry-conditions.md#p00-05-reconcile-existing-contracts-and-decisions) | — | Accepted | Codex · 2026-12-22 · [R5-00 handoff](p00-reconciliation.md) · two independent review rounds, shared amendments remain with Relavium |
-| [P00-06 Settle financial edge cases](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) | P00-01, P00-02, P00-05 | In progress | Codex · 2026-12-23 · [Owner decisions K1–K5](../decisions/0016-individual-pilot-policy.md) · Owner and Portal to verify seller scope, merchant terms and [signed examples](verification.md#individual-pilot-policy-checks). |
+| [P00-06 Settle financial edge cases](p00-entry-conditions.md#p00-06-settle-financial-edge-cases) | P00-01, P00-02, P00-05 | In progress | Codex · 2026-12-23 · [Owner decisions K1–K5](../decisions/0016-individual-pilot-policy.md) · Owner and Portal to verify seller scope, merchant terms and [signed examples](verification.md#individual-pilot-policy-checks) using the [comparison worksheet](uat-2026-12-28/financial-review.md). |
 | [P00-07 Check Product Phase 1 and R1](p00-entry-conditions.md#p00-07-check-product-phase-1-and-r1) | P00-01, P00-02, P00-03, P00-04, P00-05, P00-06, R5-00 | Planned | — |
 | [P00-08 Authorize isolated development](p00-entry-conditions.md#p00-08-authorize-isolated-development) | — | Accepted | [Owner decision · 2026-12-19](../decisions/0007-isolated-development.md) · scope only |
 
@@ -86,7 +86,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P03-02 Separate editing from approval](p03-model-publication.md#p03-02-separate-editing-from-approval) | P03-01, P02-05, C5-06 | In progress | [Complete](p03-evidence.md#intake-and-authority) | Portal · verify current staff permissions, withdrawal and approval history with connected identities and candidates. |
 | [P03-03 Qualify deployments across families](p03-model-publication.md#p03-03-qualify-deployments-across-families) | P03-02, P04-01 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Owner and Portal · establish P00-03 rights and P00-07 clearance, then qualify each route, region, price and usage record. |
 | [P03-04 Publish one immutable inventory](p03-model-publication.md#p03-04-publish-one-immutable-inventory) | P03-03 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Portal and Catalog · verify the publisher, authorized promotion after P03-05 validation and recovery with restrictions intact. |
-| [P03-05 Apply eligibility and recommendations](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations) | P03-04, P02-01 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Portal and Relavium · verify real membership, Free and paid choices and CLI selection against current terms. |
+| [P03-05 Apply eligibility and recommendations](p03-model-publication.md#p03-05-apply-eligibility-and-recommendations) | P03-04, P02-01 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Codex · 2026-12-29 · [J02 local fix](uat-2026-12-28/follow-up.md#customer-retests). Portal and Relavium verify real membership, consent, Free and paid choices and CLI selection. |
 | [P03-06 Compare public and account results](p03-model-publication.md#p03-06-compare-public-and-account-results) | P03-05, C5-08, R5-07, P05-03 | In progress | [Complete](p03-evidence.md#releases-and-readback) | Catalog, Portal and Relavium · compare one connected release across four readers and verify withdrawal during an admitted call. |
 
 ## P04
@@ -118,7 +118,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | [P05-02 Schedule work fairly](p05-inference-gateway.md#p05-02-schedule-work-fairly) | P04-05, P03-05, P04-08 | In progress | [Complete](p05-evidence.md#capacity-and-custody) | Portal · prove shared capacity across processes, failover, load and reviewed R5-00 safeguards. |
 | [P05-03 Stream and finish requests](p05-inference-gateway.md#p05-03-stream-and-finish-requests) | P05-01, P05-02 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Portal · verify authenticated transport, real timing, metering, cache, interruption and recovery per route. |
 | [P05-04 Handle media and long-running jobs](p05-inference-gateway.md#p05-04-handle-media-and-long-running-jobs) | P05-03 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Portal · qualify provider job identity, media transfer, cancellation charges and restart on each supported route. |
-| [P05-05 Constrain fallback and abuse response](p05-inference-gateway.md#p05-05-constrain-fallback-and-abuse-response) | P05-03, P04-06 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Portal and Relavium · repeat the consent and stop cases with approved routes, R5-00 policy and the client. |
+| [P05-05 Constrain fallback and abuse response](p05-inference-gateway.md#p05-05-constrain-fallback-and-abuse-response) | P05-03, P04-06 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Codex · 2026-12-29 · [J16 Portal checks](uat-2026-12-28/qualification.md#j16--return-from-byok). Portal and Relavium repeat with approved routes, R5-00 policy and installed CLI. |
 | [P05-06 Reconcile actual costs](p05-inference-gateway.md#p05-06-reconcile-actual-costs) | P05-04, P05-05, P04-07 | In progress | [Complete](p05-evidence.md#delivery-and-accounting) | Portal and billing reviewer · verify scheduled comparison with actual exports, invoices, escalation and corrections. |
 | [P05-07 Prove the first Managed run](p05-inference-gateway.md#p05-07-prove-the-first-managed-run) | P05-06, P03-06, R5-13 | Blocked | [Portal rehearsal only](p05-evidence.md#client-handoff) | Relavium supplies R5-13. Portal and Relavium repeat on joint staging after P00-07 with a permitted Free route. |
 
@@ -131,7 +131,7 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
 | [P06-01 Bind the payment provider](p06-checkout.md#p06-01-bind-the-payment-provider) | P01-06, P04-02 | In progress | [Complete](p06-evidence.md#payment-authority-and-recovery) | Codex · 2026-12-25 · [Dodo offline profile](p06-evidence.md#dodo-protocol-rehearsal). Owner · confirm P00-02 and P00-07. Portal · qualify merchant capabilities and retries. |
-| [P06-02 Define the billing profile and prices](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | P06-01, P02-02 | In progress | [Complete](p06-evidence.md#profile-and-prices) | Portal and merchant · verify recipient fields, tax, FX and written USD terms at P00-06. |
+| [P06-02 Define the billing profile and prices](p06-checkout.md#p06-02-define-the-billing-profile-and-prices) | P06-01, P02-02 | In progress | [Complete](p06-evidence.md#profile-and-prices) | Codex · 2026-12-29 · [Dynamic prices and billing](ux-2026-12-29/plan-catalog.md). Portal and merchant · verify recipient fields, tax, FX and written USD terms at P00-06. |
 | [P06-03 Process payment outcomes once](p06-checkout.md#p06-03-process-payment-outcomes-once) | P06-01 | In progress | [Complete](p06-evidence.md#payment-authority-and-recovery) | Portal · verify authentic sandbox notifications, recovery and processor settlement. |
 | [P06-04 Activate individual subscriptions](p06-checkout.md#p06-04-activate-individual-subscriptions) | P06-02, P06-03, P04-03 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Portal · repeat all ten combinations on the approved rail with the supported client. |
 | [P06-05 Accept manual top-ups](p06-checkout.md#p06-05-accept-manual-top-ups) | P06-02, P06-03, P04-04 | In progress | [Complete](p06-evidence.md#terms-and-funds) | Owner and Portal · qualify custom bounds, capture time, tax and receipts. |
@@ -164,40 +164,42 @@ Apply these conditions **in addition** to the direct prerequisites below. The re
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
-| [P08-01 Complete the customer dashboard](p08-operations.md#p08-01-complete-the-customer-dashboard) | P02-02, P04-06, P06-04, P06-06, R5-11 | In progress | [Complete](p08-evidence.md#customer-history) | Relavium and Portal · compare the same account, term, limits, warnings and reset times with R5-11. |
+| [P08-01 Complete the customer dashboard](p08-operations.md#p08-01-complete-the-customer-dashboard) | P02-02, P04-06, P06-04, P06-06, R5-11 | In progress | [Complete](p08-evidence.md#customer-history) | Codex · 2026-12-29 · [Dashboard and customer experience](ux-2026-12-29/customer-redesign.md). Relavium and Portal · compare the same account, term, limits, warnings and reset times with R5-11. |
 | [P08-02 Explain historical usage](p08-operations.md#p08-02-explain-historical-usage) | P08-01, P05-06, P05-07 | In progress | [Complete](p08-evidence.md#customer-history) | Portal and Relavium · reconcile request details and corrections with the P05-07 first run and P05-06 costs. |
 | [P08-03 Build operational views](p08-operations.md#p08-03-build-operational-views) | P02-05, P03-06, P07-07 | In progress | [Complete](p08-evidence.md#staff-operations) | Portal operations · verify historical amounts, grants and diagnostics with the accepted staff, model and financial readers. |
 | [P08-04 Unify customer support](p08-operations.md#p08-04-unify-customer-support) | P02-05, P06-07, P07-04, P08-02 | In progress | [Complete](p08-evidence.md#support-and-language) | HodeConnect and Portal · qualify inbound threads and scoped replies, then verify the same refund case from both entry points. |
-| [P08-05 Validate language, accessibility and privacy](p08-operations.md#p08-05-validate-language-accessibility-and-privacy) | P08-03, P08-04, P08-06 | In progress | [Complete](p08-evidence.md#support-and-language) | Portal QA · complete the bilingual staff, checkout and accessibility checks and repeat with integrated status at P10-04. |
-| [P08-06 Manage plans and customer changes](p08-operations.md#p08-06-manage-plans-and-customer-changes) | P08-03, P07-02 | In progress | [Complete](p08-evidence.md#staff-operations) | Billing and Portal · verify approved terms, notices, paid rights and renewal consent against checkout and usage limits. |
+| [P08-05 Validate language, accessibility and privacy](p08-operations.md#p08-05-validate-language-accessibility-and-privacy) | P08-03, P08-04, P08-06 | In progress | [Complete](p08-evidence.md#support-and-language) | Codex · 2026-12-29 · [Portal UX delivery and local retests](ux-2026-12-29/delivery.md) · [J02 and J27 local retests](uat-2026-12-28/follow-up.md). QA complete spoken and physical checks, bilingual staff and connected checkout and status at P10-04. |
+| [P08-06 Manage plans and customer changes](p08-operations.md#p08-06-manage-plans-and-customer-changes) | P08-03, P07-02 | In progress | [Complete](p08-evidence.md#staff-operations) | Codex · 2026-12-29 · [Plan editor and approved prices](ux-2026-12-29/plan-catalog.md). Billing and Portal · verify approved terms, notices, paid rights and renewal consent against checkout and usage limits. |
 
 ## P09
 
 **[Promotions and contribution reporting](p09-campaigns.md)** · 5 tasks · [Isolated input review](p08-evidence.md#p09-input-review)
 
-**Isolated implementation complete · 5 of 5 · 2026-12-28.** Codex started the [private implementation](../decisions/0022-isolated-campaigns.md) on 2026-12-28. The [reviewed candidate](p09-evidence.md) remains on development. Full acceptance requires the direct inputs, the checks below and the [phase exit](p09-campaigns.md#phase-exit).
+**Isolated implementation complete · 5 of 5 · 2026-12-28.** Codex started the [private implementation](../decisions/0022-isolated-campaigns.md) on 2026-12-28. [PR 10](p09-evidence.md#pr-10-merge-verification) merged it into Master at `b11b561`. Full acceptance requires the direct inputs, the checks below and the [phase exit](p09-campaigns.md#phase-exit).
 
 | Task | Direct prerequisites | Full task state | Isolated delivery | Remaining evidence and owner |
 | --- | --- | --- | --- | --- |
-| [P09-01 Define campaign terms](p09-campaigns.md#p09-01-define-campaign-terms) | P02-05, P06-04, P04-02 | In progress | [Complete](p09-evidence.md#terms-and-audience) | Portal and billing · validate approved terms, caps and loss review with the accepted staff and checkout profiles. |
+| [P09-01 Define campaign terms](p09-campaigns.md#p09-01-define-campaign-terms) | P02-05, P06-04, P04-02 | In progress | [Complete](p09-evidence.md#terms-and-audience) | Codex · 2026-12-29 · [Repricing and campaign review](ux-2026-12-29/plan-catalog.md). Portal and billing · validate approved terms, caps and loss review with the accepted staff and checkout profiles. |
 | [P09-02 Target and distribute codes](p09-campaigns.md#p09-02-target-and-distribute-codes) | P09-01 | In progress | [Complete](p09-evidence.md#terms-and-audience) | Portal and HodeConnect · qualify separate campaign authority, consent at release, suppression, recovery and load isolation. |
-| [P09-03 Redeem atomically](p09-campaigns.md#p09-03-redeem-atomically) | P09-02, P06-03 | In progress | [Complete](p09-evidence.md#reservation-and-spending) | Portal and merchant · verify net prices, held funds, duplicate events, cancellations and late captures on the approved route. |
+| [P09-03 Redeem atomically](p09-campaigns.md#p09-03-redeem-atomically) | P09-02, P06-03 | In progress | [Complete](p09-evidence.md#reservation-and-spending) | Codex · 2026-12-29 · [T06 refusal and replay](uat-2026-12-28/financial-review.md#t06-regression-evidence). Portal and merchant qualify net prices, benefits, holds, duplicates, cancellations and late capture. |
 | [P09-04 Apply credits at the correct rate](p09-campaigns.md#p09-04-apply-credits-at-the-correct-rate) | P09-03, P07-06, P04-05 | In progress | [Complete](p09-evidence.md#reservation-and-spending) | Portal and gateway · compare actual costs, expiring lots and customer deductions with the accepted journal. |
 | [P09-05 Warn and report contribution](p09-campaigns.md#p09-05-warn-and-report-contribution) | P09-04, P08-03 | In progress | [Complete](p09-evidence.md#contribution-and-renewals) | Billing and operations · confirm the renewal denominator and reconcile joint reports with actual principal, fees, refunds and usage. |
 
 ## P10
 
-**[Public individual pilot and M6](p10-pilot-release.md)** · 7 tasks
+**[Public individual pilot and M6](p10-pilot-release.md)** · 7 tasks · [Input review](p09-evidence.md#p10-input-review)
+
+Prepare simulations under P00-08. Real qualification requires [P00-07](entry-review.md#real-integration) and the direct inputs below.
 
 | Task | Direct prerequisites | State | Evidence or blocker |
 | --- | --- | --- | --- |
-| [P10-01 Qualify model recommendations](p10-pilot-release.md#p10-01-qualify-model-recommendations) | P05-07, C5-10 | Planned | — |
-| [P10-02 Measure capacity and cost](p10-pilot-release.md#p10-02-measure-capacity-and-cost) | P05-07, P08-03 | Planned | — |
-| [P10-03 Prove recovery and operating readiness](p10-pilot-release.md#p10-03-prove-recovery-and-operating-readiness) | P10-02, P07-07 | Planned | — |
-| [P10-04 Verify the full candidate](p10-pilot-release.md#p10-04-verify-the-full-candidate) | P00-07, P10-01, P10-03, P08-05, P09-05, R5-14, C5-10 | Planned | — |
-| [P10-05 Authorize and verify live checkout](p10-pilot-release.md#p10-05-authorize-and-verify-live-checkout) | P10-04 | Planned | — |
-| [P10-06 Open the public pilot](p10-pilot-release.md#p10-06-open-the-public-pilot) | P10-05 | Planned | — |
-| [P10-07 Review the first operating period](p10-pilot-release.md#p10-07-review-the-first-operating-period) | P10-06 | Later | — |
+| [P10-01 Qualify model recommendations](p10-pilot-release.md#p10-01-qualify-model-recommendations) | P05-07, C5-10 | Planned | Relavium and Catalog · installed CLI run and eligible release offers. |
+| [P10-02 Measure capacity and cost](p10-pilot-release.md#p10-02-measure-capacity-and-cost) | P05-07, P08-03 | Planned | Portal operations · integrated run and verified operational views for load and cost comparisons. |
+| [P10-03 Prove recovery and operating readiness](p10-pilot-release.md#p10-03-prove-recovery-and-operating-readiness) | P10-02, P07-07 | Planned | Portal and UptimeFinch · measured capacity, financial reconciliation and independent recovery drills. |
+| [P10-04 Verify the full candidate](p10-pilot-release.md#p10-04-verify-the-full-candidate) | P00-07, P10-01, P10-03, P08-05, P09-05, R5-14, C5-10 | Planned | [Isolated UAT · 2026-12-28](uat-2026-12-28/report.md) · [29 December follow-up](uat-2026-12-28/follow-up.md) · Release owners still need one candidate across all 48 scenarios, including [campaign qualification](#p09), mail and status evidence. |
+| [P10-05 Authorize and verify live checkout](p10-pilot-release.md#p10-05-authorize-and-verify-live-checkout) | P10-04 | Planned | Owner and billing · separate live authority and a reconciled controlled purchase. |
+| [P10-06 Open the public pilot](p10-pilot-release.md#p10-06-open-the-public-pilot) | P10-05 | Planned | Release owners · signed go decision and public readback of compatible versions. |
+| [P10-07 Review the first operating period](p10-pilot-release.md#p10-07-review-the-first-operating-period) | P10-06 | Later | Operations and billing · first-period cost, settlement, support and incident review. |
 
 ## P11
 

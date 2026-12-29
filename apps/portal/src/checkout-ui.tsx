@@ -1,6 +1,6 @@
 export { localize } from "@portal/ui/localize";
 
-import type { Billing, CheckoutAction, ReturnView } from "@portal/contracts/checkout";
+import type { Billing, CheckoutAction, PlanTerms, ReturnView } from "@portal/contracts/checkout";
 import { concurrency, windowShares } from "@portal/contracts/checkout";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 export type Command = CheckoutAction["command"];
@@ -9,6 +9,8 @@ export type Actions = Readonly<{
   tr: boolean;
   busy: boolean;
   restricted: boolean;
+  unverified: boolean;
+  verificationHold: boolean;
   feedback: string | undefined;
   run: (command: Command, message?: string) => Promise<Billing | undefined>;
 }>;
@@ -25,24 +27,56 @@ export function cents(text: string, tr: boolean) {
   const [whole, fraction = ""] = text.split(/[.,]/);
   return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
 }
+export function localizedAmount(draft: { text: string; tr: boolean }, tr: boolean) {
+  return draft.tr === tr || cents(draft.text, draft.tr) < 0
+    ? draft.text
+    : draft.text.replace(/[.,]/, tr ? "," : ".");
+}
 export function country(code: string, tr: boolean) {
   return new Intl.DisplayNames(tr ? "tr" : "en", { type: "region" }).of(code) ?? code;
 }
-export function planTerms(plan: keyof typeof windowShares, tr: boolean) {
-  const [week, five] = windowShares[plan];
-  const [normal, peak] = concurrency[plan];
-  return [
-    tr ? "Aylık kullanım hakkı" : "Monthly allowance",
-    week && (tr ? `Haftalık sınır (aylık pay) %${week}` : `Weekly limit: ${week}% of monthly`),
-    five && (tr ? `5 saatlik sınır (haftalık pay) %${five}` : `5-hour limit: ${five}% of weekly`),
-    tr
-      ? `Paralel istek ${normal} / ${peak} (yoğun kullanım)`
-      : `Concurrent calls: ${normal} / ${peak} (burst)`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+export function planTerms(plan: keyof typeof windowShares, tr: boolean, terms?: PlanTerms) {
+  const [week, five] = terms ? [terms.week, terms.short] : windowShares[plan];
+  const [normal, peak] = terms ? [terms.normal, terms.peak] : concurrency[plan];
+  return (
+    <>
+      <span>{tr ? "Aylık kullanım hakkı" : "Monthly allowance"}</span>
+      <span>
+        {week
+          ? tr
+            ? `Haftalık · aylık hakka oranı %${week}`
+            : `Weekly · ${week}% of monthly`
+          : tr
+            ? "Ayrı haftalık sınır yok"
+            : "No separate weekly cap"}
+      </span>
+      <span>
+        {five
+          ? tr
+            ? `5 saat · haftalık hakka oranı %${five}`
+            : `5 hours · ${five}% of weekly`
+          : tr
+            ? "Ayrı 5 saatlik sınır yok"
+            : "No separate 5-hour cap"}
+      </span>
+      <span>
+        {tr
+          ? `Eşzamanlı istek · ${normal} normal, ${peak} yoğun`
+          : `Concurrent calls · ${normal} normal, ${peak} burst`}
+      </span>
+    </>
+  );
 }
-function RateInfo({ tr }: Readonly<{ tr: boolean }>) {
+function rateExplanation(tr: boolean, refund: boolean) {
+  if (refund)
+    return tr
+      ? "İade tutarı USD olarak hesaplanır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir."
+      : "Refund amounts are calculated in USD. The local amount is an estimate and may vary with your bank’s exchange rate.";
+  return tr
+    ? "Ödeme USD olarak alınır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir."
+    : "You’ll be charged in USD. The local amount is an estimate and may vary with your bank’s exchange rate.";
+}
+function RateInfo({ tr, refund }: Readonly<{ tr: boolean; refund: boolean }>) {
   const id = useId();
   const ref = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
@@ -60,20 +94,35 @@ function RateInfo({ tr }: Readonly<{ tr: boolean }>) {
         setOpen(false);
       }
     }
+    const body = box.closest(".payment-body");
     const position = () => {
-      const bounds = box.closest("dialog")?.getBoundingClientRect();
-      const x = box.getBoundingClientRect().left;
+      const bounds = body?.getBoundingClientRect();
+      const { left: x, top, bottom } = box.getBoundingClientRect();
       const left = (bounds?.left ?? 0) + 12;
       const right = (bounds?.right ?? innerWidth) - 12;
       tip.style.maxWidth = `${Math.max(0, right - left)}px`;
       tip.style.left = `${Math.max(left, Math.min(x, right - tip.offsetWidth)) - x}px`;
+      const above = top - (bounds?.top ?? 0);
+      const below = (bounds?.bottom ?? innerHeight) - bottom;
+      const flip = below < tip.offsetHeight && above > below;
+      tip.style.top = flip ? "auto" : "100%";
+      tip.style.bottom = flip ? "100%" : "auto";
     };
     position();
+    // Text scaling and a late font load can move or resize the open help
+    // without a viewport resize. Only observe while the help is visible.
+    const observer = new ResizeObserver(position);
+    observer.observe(box);
+    observer.observe(tip);
+    if (body) observer.observe(body);
     window.addEventListener("resize", position);
+    body?.addEventListener("scroll", position);
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", dismissTooltip);
     return () => {
+      observer.disconnect();
       window.removeEventListener("resize", position);
+      body?.removeEventListener("scroll", position);
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", dismissTooltip);
     };
@@ -115,9 +164,7 @@ function RateInfo({ tr }: Readonly<{ tr: boolean }>) {
         i
       </button>
       <small hidden={!open} id={id} role="tooltip">
-        {tr
-          ? "Ödeme USD olarak alınır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir."
-          : "You’ll be charged in USD. The local amount is an estimate and may vary with your bank’s exchange rate."}
+        {rateExplanation(tr, refund)}
       </small>
     </span>
   );
@@ -126,7 +173,8 @@ export function Price({
   data,
   tr,
   value,
-}: Readonly<{ data: Billing; tr: boolean; value: number }>) {
+  refund = false,
+}: Readonly<{ data: Billing; tr: boolean; value: number; refund?: boolean }>) {
   return (
     <div className="money">
       <strong>{usd(value, tr)}</strong>
@@ -138,7 +186,7 @@ export function Price({
             currency: data.currency,
             currencyDisplay: "code",
           }).format((value * data.rate) / 1000000)}
-          <RateInfo tr={tr} />
+          <RateInfo tr={tr} refund={refund} />
         </div>
       )}
     </div>

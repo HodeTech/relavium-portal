@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { planExercise } from "../apps/api/src/access/plan-exercise.ts";
+import { checkout } from "../apps/api/src/checkout/service.ts";
+import { termCeilings } from "../apps/api/src/ledger/windows.ts";
+import { annualSavings, type PlanRelease } from "../packages/contracts/src/checkout.ts";
 import {
   baseline,
   type Manage,
@@ -20,6 +23,105 @@ type Run = (
   task: Manage["task"],
   options?: { resource?: string; actor?: "staff" | "owner"; decision?: string; error?: number },
 ) => Promise<ManageReply | undefined>;
+async function activationBoundary(setup: Setup, effective: number, samePlan: boolean) {
+  const lab = await fixture(
+    setup,
+    samePlan ? "atpublication" : "otherpublication",
+    undefined,
+    effective - 1,
+  );
+  try {
+    const q = await lab.preview(samePlan ? plus : pro);
+    // Confirm, claim and open the handoff transaction just before activation.
+    // Only its last clock check sees the new terms.
+    let reads = 0;
+    const service = checkout(
+      lab.account,
+      lab.receipts,
+      lab.rail,
+      () => lab.rates,
+      () => (++reads < 4 ? effective - 1 : effective),
+    );
+    const result = await service.customer(
+      lab.sid,
+      lab.action({ kind: "confirm", order: q.id, consent: "pay-usd" }, q.revision),
+    );
+    assert.equal(lab.rail.sent.has(q.id), !samePlan);
+    assert.equal(result.history[0]?.status, samePlan ? "cancelled" : "pending");
+  } finally {
+    await lab.close();
+  }
+}
+async function checkoutRevisions(setup: Setup, release: PlanRelease, successor: PlanRelease) {
+  await activationBoundary(setup, release.effective, true);
+  await activationBoundary(setup, release.effective, false);
+  const start = release.effective - 1000;
+  const lab = await fixture(setup, "editionbuyer", undefined, start);
+  const late = await fixture(setup, "editionlate", undefined, start);
+  try {
+    const initial = await lab.read();
+    assert.equal(initial.catalog.Plus.number, 0);
+    assert.equal(initial.catalogUntil, release.effective);
+    const old = await lab.preview(plus);
+    const prior = await late.order(plus);
+    assert.equal(old.principal, 20000);
+    lab.advance(1000);
+    late.advance(1000);
+    // A submitted quote retains the former package even if capture is later.
+    late.rail.event(prior.id, "paid", late.clock());
+    assert.equal(await late.service.poll(late.scope, prior.id), "paid");
+    const held = await late.read();
+    assert.equal(held.subscription?.active, false);
+    assert.equal(held.subscription?.release, undefined);
+    assert.equal(held.catalog.Plus.number, release.number);
+    const historical = await late.submit({ kind: "document", order: prior.id });
+    assert.equal(historical.document?.quote.principal, 20000);
+    const available = await lab.read();
+    assert.deepEqual(available.catalog.Plus, release);
+    assert.deepEqual(annualSavings(release.terms), {
+      regular: 28800,
+      saved: 4800,
+      percent: 100 / 6,
+      monthly: 2000,
+    });
+    assert.equal(annualSavings({ monthly: 2000, annual: 24000 }).saved, 0);
+    await assert.rejects(
+      lab.submit({ kind: "confirm", order: old.id, consent: "pay-usd" }),
+      /stale/,
+    );
+    await assert.rejects(lab.preview(plus), /stale/);
+    const next = await lab.submit({ kind: "preview", item: plus, edition: release.number });
+    const q = next.preview;
+    assert(q && q.principal === 24000 && q.release?.number === release.number);
+    await lab.submit({ kind: "confirm", order: q.id, consent: "pay-usd" });
+    lab.rail.event(q.id, "paid", lab.clock());
+    assert.equal(await lab.service.poll(lab.scope, q.id), "paid");
+    const term = (await lab.usage.inspect(lab.scope)).term;
+    assert(term && term.release?.terms.normal === 7);
+    assert.deepEqual(termCeilings(term), [12000000, 4800000, 1440000]);
+    assert.equal((await lab.read()).subscription?.active, true);
+    lab.advance(successor.effective - release.effective);
+    const revisited = await lab.read();
+    assert.equal(revisited.catalog.Plus.number, successor.number);
+    assert.equal(revisited.subscription?.release?.number, release.number);
+    assert.equal(revisited.subscription?.active, false);
+    assert(revisited.subscription);
+    const consent = {
+      kind: "schedule",
+      item: null,
+      end: revisited.subscription.end,
+      total: 20000,
+      consent: "renew-usd",
+    } as const;
+    await assert.rejects(lab.submit(consent), /stale/);
+    const authorized = await lab.submit({ ...consent, edition: successor.number });
+    assert.equal(authorized.subscription?.active, true);
+    assert.equal(authorized.subscription?.release?.number, release.number);
+  } finally {
+    await lab.close();
+    await late.close();
+  }
+}
 async function planSuite(
   setup: Setup,
   run: Run,
@@ -53,10 +155,15 @@ async function planSuite(
   };
   assert(!planTerms.safeParse({ ...terms, peak: 1 }).success);
   assert(!planTerms.safeParse({ ...terms, week: null }).success);
+  const tiny = { ...terms, monthly: 1, annual: 12, week: 1, short: 1 };
+  assert(!planTerms.safeParse(tiny).success);
+  assert(planTerms.safeParse({ ...tiny, short: 2 }).success);
   await run({ kind: "terms", plan }, { error: 403 });
   await run({ kind: "terms", plan }, { resource, actor: "staff", error: 403 });
   const first = await inspect();
-  const effective = first.asOf + 86400000;
+  // The catalog is global. Isolate this timeline from other suites that advance
+  // the shared baseline by several years to exercise annual renewals.
+  const effective = Date.UTC(new Date(first.asOf).getUTCFullYear() + 15, 0, 1);
   const draft = { kind: "draft", plan, terms, effective, expected: first.expected } as const;
   await run({ ...draft, effective: 1 }, { resource, error: 409 });
   const [owner] = await root`select id, revision from workforce.session cross join workforce.policy
@@ -79,6 +186,7 @@ async function planSuite(
       return response?.result;
     };
     assert.equal(await direct(draft, "invalid"), null);
+    assert.deepEqual(await direct({ ...draft, terms: tiny }, "training"), { error: "conflict" });
     assert.deepEqual(await direct({ ...draft, terms: { ...terms, peak: 1 } }, "training"), {
       error: "conflict",
     });
@@ -241,6 +349,8 @@ async function planSuite(
   review = await inspect();
   assert.equal(review.scheduled?.number, restored.number);
   assert.deepEqual(review.current?.terms, terms);
+  assert(review.current && review.scheduled);
+  await checkoutRevisions(setup, review.current, review.scheduled);
   now = later - 1;
   assert.equal(buyer.preview("obsolete", 12).cents, 24000);
   now = later;

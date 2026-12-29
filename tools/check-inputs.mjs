@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { checkBrowser } from "./boundaries.mjs";
 import { imports } from "./check-workspaces.mjs";
 import { promote, release, trustedStore } from "./releases.mjs";
@@ -40,6 +40,15 @@ for (const name of ["node:fs", "fs", "node:path", "node:fs/promises"]) {
     /Node dependency/,
   );
   assert.throws(() => checkBrowser(name, "apps/portal"), /outside browser scope/);
+}
+for (const surface of ["admin", "portal"]) {
+  const root = resolve("apps", surface);
+  for (const asset of ["dm-sans.woff2", "dm-sans-extended.woff2", "dm-sans-license.txt"])
+    checkBrowser(resolve("packages/ui/brand", asset), root);
+  assert.throws(
+    () => checkBrowser(resolve("packages/ui/package.json"), root),
+    /outside browser scope/,
+  );
 }
 await assert.rejects(release("invalid"), /single known application/);
 assert.throws(() => platformTools("darwin-x64"), /Unsupported build host/);

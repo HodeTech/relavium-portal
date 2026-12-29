@@ -353,6 +353,7 @@ export class Dispatch {
           scope: id.scope,
           kind: r.kind,
           plan: r.plan,
+          ...(t.capacity ? { capacity: t.capacity } : {}),
           quota: t.quota,
           host: t.host,
           region: t.region,

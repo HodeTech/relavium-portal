@@ -95,7 +95,11 @@ export const hostView = address
   })
   .refine((v) => v.pending === ["reserved", "unknown", "sent"].includes(v.state));
 export type View = z.infer<typeof hostView>;
+export const termCapacity = z
+  .tuple([z.int().positive().max(1000), z.int().positive().max(1000)])
+  .refine(([normal, peak]) => normal <= peak);
 export const ticket = address.extend({
+  capacity: termCapacity.optional(),
   host: modelId,
   region: intent.shape.region,
   model: modelId,

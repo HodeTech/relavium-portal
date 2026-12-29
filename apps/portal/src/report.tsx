@@ -383,13 +383,16 @@ export function Activity({
   return (
     <section className="trend">
       <div className="report-top">
-        <div className="report-period">
-          <h2 tabIndex={-1} ref={reportTitle}>
+        <div className="report-period" aria-live="polite">
+          <h2 id="report-title" tabIndex={-1} ref={reportTitle}>
             {tr ? "İstekler" : "Requests"}
           </h2>
           <small>
             {period.at(0)?.label}
             {period.length > 1 && ` – ${period.at(-1)?.label}`}
+          </small>
+          <small>
+            {tr ? "İstek sayısı" : "Total requests"} · {rows.length.toLocaleString(lang)}
           </small>
           {detail !== undefined && (
             <button
@@ -443,9 +446,27 @@ export function Activity({
         ) : (
           <div className="empty">
             <b>{tr ? "Bu seçimde istek yok." : "No requests match these filters."}</b>
-            <button className="text-button" type="button" onClick={() => setModel(-1)}>
-              {tr ? "Tüm modelleri göster" : "Show all models"}
-            </button>
+            {model >= 0 &&
+            days
+              .slice(range[0], (range[1] ?? days.length - 1) + 1)
+              .some((d) => d.requests.length) ? (
+              <button className="text-button" type="button" onClick={() => chooseModel(-1)}>
+                {tr ? "Tüm modelleri göster" : "Show all models"}
+              </button>
+            ) : (
+              <button
+                className="text-button"
+                type="button"
+                onClick={() =>
+                  picker.current
+                    ?.closest(".filters")
+                    ?.querySelector<HTMLButtonElement>("button[aria-haspopup=dialog]")
+                    ?.click()
+                }
+              >
+                {tr ? "Dönemi değiştir" : "Change period"}
+              </button>
+            )}
           </div>
         )}
       </div>

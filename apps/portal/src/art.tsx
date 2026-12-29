@@ -1,6 +1,9 @@
 import { PortalMark } from "@portal/ui";
 
 const paths = {
+  dashboard: "M3 10 12 3l9 7v10H3zM9 20v-7h6v7",
+  wallet: "M20 8V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h16v12H5a2 2 0 0 1-2-2V6m18 6h-5v4h5",
+  settings: "M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
   setup:
     "M14 5a12 12 0 0 1 7-2 12 12 0 0 1-2 7l-8 8-5-5zM9 10H4l-2 4 5 1m7 0v5l-4 2-1-5M5 18l-2 3 3-1M16 8h.1",
   models: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",

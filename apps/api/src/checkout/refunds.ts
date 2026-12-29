@@ -89,6 +89,7 @@ export async function file(ctx: Context, op: FileCommand, r: Order, blocked: boo
       prior &&
         ((prior.state === "pending" && prior.amount === op.amount) || prior.state === "filed"),
     );
+    requireThat(v.amount === op.amount, "stale");
     return finish(ctx, r, false, "withdrawn");
   }
   requireThat(v.state === "available" || v.state === "filed", "stale");

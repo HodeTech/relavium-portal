@@ -7,6 +7,7 @@ import { meter } from "../apps/api/src/ledger/store.ts";
 import { scheduleSubscriptions, serviceDue } from "../apps/worker/src/subscriptions.ts";
 import { type Terms, terms } from "../packages/contracts/src/campaigns.ts";
 import { prices } from "../packages/contracts/src/checkout.ts";
+import { baseline } from "../packages/contracts/src/management.ts";
 import { type CampaignAction, campaignReply, staffView } from "../packages/contracts/src/staff.ts";
 import { fixture, type Setup, whileBlocked } from "./checkout.ts";
 import { campaign, credit, discount } from "./fixtures/campaigns.ts";
@@ -251,6 +252,146 @@ async function fences(setup: Setup) {
   }
 }
 
+async function repricing(
+  setup: Setup,
+  resource: string,
+  send: (task: CampaignAction["task"], status?: number) => Promise<string>,
+) {
+  const { root } = setup;
+  const effective = Date.UTC(2070, 0, 1);
+  const prior = effective - 1000;
+  const ends = effective + day;
+  const [clock] =
+    await root`select pg_get_functiondef('workforce.plan_time()'::regprocedure) as definition`;
+  assert(clock);
+  const l = await fixture(setup, "repriced", undefined, prior);
+  const held = await fixture(setup, "priceheld", undefined, prior);
+  const offer = terms.parse({
+    code: "REVIEWPRICE",
+    format: "shared",
+    distribution: "portal",
+    audience: { kind: "all" },
+    starts: prior,
+    ends,
+    count: 10,
+    budget: 10000,
+    perAccount: 1,
+    combine: false,
+    benefit: {
+      kind: "discount",
+      plan: "One",
+      cents: 400,
+      alternatives: [{ plan: "Pro", cents: 500 }],
+    },
+  });
+  const id = uuid(),
+    target = { id, expected: 1 };
+  const old = await campaign(root, "PRICEOLD", { benefit: offer.benefit, starts: prior, ends });
+  const grant = await campaign(root, "PRICEGRANT", { starts: prior, ends });
+  const item = { ...plus, plan: "One" } as const;
+  async function activate(plan: "One" | "Pro", monthly: number) {
+    const release = {
+      plan,
+      effective,
+      terms: { ...baseline(plan).terms, monthly, annual: monthly * 10 },
+    };
+    const [row] =
+      await root`insert into workforce.management(actor,decision,resource,intent,outcome,release)
+      values('owner',gen_random_uuid(),${resource},'{"task":{"kind":"approve"}}','allowed',${root.json(release)}) returning number`;
+    assert(row);
+    return Number(row.number);
+  }
+  try {
+    const q = (await held.submit({ kind: "preview", item, codes: ["PRICEOLD"] })).preview;
+    assert(q && q.principal === 600);
+    await confirm(held, q.id);
+    await send({ kind: "draft", id, expected: 0, terms: offer });
+    const review = () => send({ kind: "review", ...target });
+    const publish = {
+      kind: "publish",
+      ...target,
+      review: await review(),
+      contribution: 50,
+      acknowledge: false,
+    } as const;
+    const edition = await activate("One", 899);
+    // Advance the trusted staff clock only in the isolated database.
+    await root.unsafe(`create or replace function workforce.plan_time() returns bigint language sql volatile
+      set search_path=pg_catalog,pg_temp as $$select ${effective}::bigint$$`);
+    l.advance(1000);
+    held.advance(1000);
+    held.rail.event(q.id, "paid", held.clock());
+    assert.equal(await held.service.poll(held.scope, q.id), "paid");
+    const offers = (await l.read()).campaigns?.offers;
+    assert.deepEqual(
+      offers?.filter((x) => x.id === old).map((x) => x.plan),
+      ["Pro"],
+    );
+    assert(offers?.some((x) => x.id === grant));
+    const preview = (code: string) => l.submit({ kind: "preview", item, edition, codes: [code] });
+    await assert.rejects(preview("PRICEOLD"), /ineligible/);
+    await send(publish, 409);
+    const loss = { ...publish, review: await review(), contribution: -0.5 };
+    await send(loss, 409);
+    await activate("Pro", 4999);
+    // A non-worst alternative changed. Matching the same loss is insufficient.
+    await send({ ...loss, acknowledge: true }, 409);
+    await send({ ...loss, review: await review(), acknowledge: true });
+    const fresh = (await preview(offer.code)).preview;
+    assert(fresh && fresh.principal === 499);
+    await confirm(l, fresh.id);
+
+    // A raised monthly price can support discounts above the old list price.
+    const raised = await fixture(setup, "raisedprice", undefined, effective);
+    try {
+      const campaignId = uuid();
+      const draft = (cents: number) => ({
+        id: campaignId,
+        kind: "draft" as const,
+        expected: 0,
+        terms: terms.parse({
+          ...offer,
+          code: "RAISEDONE",
+          benefit: { kind: "discount", plan: "One", cents },
+        }),
+      });
+      await send(draft(1200), 409);
+      const raisedEdition = await activate("One", 2000);
+      await send(draft(2000), 409);
+      await send(draft(1200));
+      const request = { id: campaignId, expected: 1 };
+      const acceptance = {
+        kind: "publish" as const,
+        ...request,
+        review: await send({ kind: "review", ...request }),
+        contribution: -250,
+      };
+      await send({ ...acceptance, acknowledge: false }, 409);
+      await send({ ...acceptance, acknowledge: true });
+      const { preview: order } = await raised.submit({
+        kind: "preview",
+        item,
+        edition: raisedEdition,
+        codes: ["RAISEDONE"],
+      });
+      assert(order && order.principal === 800 && order.benefits?.[0]?.cents === 1200);
+      await confirm(raised, order.id);
+      await activate("One", 1000);
+      raised.rail.event(order.id, "paid", raised.clock());
+      assert.equal(await raised.service.poll(raised.scope, order.id), "paid");
+      const history = await raised.submit({ kind: "document", order: order.id });
+      assert.equal(history.document?.quote.principal, 800);
+      await send({ kind: "review", id: campaignId, expected: 2 });
+      await send({ kind: "close", id: campaignId, expected: 2 });
+    } finally {
+      await raised.close();
+    }
+  } finally {
+    await root.unsafe(String(clock.definition));
+    await Promise.all([l.close(), held.close()]);
+  }
+}
+
 async function desk(setup: Setup) {
   const { root } = setup;
   const client = setup.connect("p_staff"),
@@ -292,6 +433,7 @@ async function desk(setup: Setup) {
       if (status === 200) campaignReply.parse(await response.json());
       return cmd.decisionId;
     }
+    await repricing(setup, campaignResource, send);
     await assert.rejects(
       client`insert into campaigns.revision(id,revision,state,terms) values(${id},1,'live',${JSON.stringify(input)}::text::jsonb)`,
       { code: "23514" },
@@ -344,7 +486,7 @@ async function desk(setup: Setup) {
     assert.equal(after.lots.size, 2);
     assert.equal((await l.preview({ ...plus, months: 12 })).principal, 20000);
     for (const [plan, price] of Object.entries(prices)) {
-      for (const cents of [price - 1, price]) {
+      for (const cents of [price - 1, price, 999999, 1000000]) {
         const term = { ...input, benefit: { kind: "discount", plan, cents } };
         const [row] =
           await client`select campaigns.valid_offer(${JSON.stringify(term)}::text::jsonb) as valid`;

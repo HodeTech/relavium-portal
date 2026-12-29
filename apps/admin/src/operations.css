@@ -35,3 +35,59 @@
   background: #12493f;
   color: white;
 }
+.workspace .operations {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.ops-totals {
+  border-block-start: 2px solid #176658;
+  margin-block: 1.5rem;
+}
+.ops-totals h4 {
+  color: #145849;
+  margin-block: 0.85rem;
+}
+.ops-totals.current-page {
+  border-color: #456688;
+}
+.ops-totals.current-page h4 {
+  color: #294c6f;
+}
+.ops-comparison {
+  display: none;
+}
+@container (min-width: 38rem) {
+  .ops-cards {
+    display: none;
+  }
+  .ops-comparison {
+    display: block;
+    overflow-x: auto;
+  }
+  .ops-comparison table {
+    border-collapse: collapse;
+    min-width: 100%;
+  }
+  .ops-comparison :is(td, th) {
+    min-width: 9rem;
+    padding: 0.65rem;
+    border-block-end: 1px solid #d0deda;
+    text-align: end;
+  }
+  .ops-comparison tr > :first-child {
+    text-align: start;
+    position: sticky;
+    left: 0;
+    background: white;
+    min-width: 10rem;
+  }
+  .ops-comparison thead th {
+    background: #e7f4f0;
+  }
+  .current-page .ops-comparison thead th {
+    background: #edf4fb;
+  }
+  .ops-comparison tbody tr:nth-last-child(2) {
+    font-weight: 700;
+  }
+}

@@ -151,6 +151,7 @@ export const workspaceError = z.strictObject({
     "throttled",
     "pending-work",
     "stale",
+    "price",
     "pending",
     "recipient",
     "ineligible",

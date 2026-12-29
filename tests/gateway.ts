@@ -5,6 +5,7 @@ import { activity, successful } from "../apps/api/src/ledger/activity.ts";
 import { gatewayAuthority, type Profile } from "../apps/api/src/ledger/admission.ts";
 import { type Entry, event, replay } from "../apps/api/src/ledger/journal.ts";
 import { type Book, open, transferOf } from "../apps/api/src/ledger/model.ts";
+import { project } from "../apps/api/src/ledger/projection.ts";
 import { nightly } from "../apps/api/src/ledger/reconcile.ts";
 import type { meter } from "../apps/api/src/ledger/store.ts";
 import { windows } from "../apps/api/src/ledger/windows.ts";
@@ -22,8 +23,18 @@ import {
 import { observations } from "../apps/gateway/src/observation.ts";
 import { Scheduler } from "../apps/gateway/src/schedule.ts";
 import type { Address, Intent, Report, View } from "../packages/contracts/src/gateway.ts";
+import { readLimits } from "../packages/contracts/src/limits.ts";
 import { deployments } from "./fixtures/deployments.ts";
-import { counts, enable, purchase, term } from "./fixtures/ledger.ts";
+import {
+  counts,
+  dispatch,
+  enable,
+  grant,
+  purchase,
+  request as reserve,
+  settle,
+  term,
+} from "./fixtures/ledger.ts";
 import { approve, candidate, promote } from "./fixtures/releases.ts";
 
 type Writer = ReturnType<typeof meter>;
@@ -585,6 +596,7 @@ export async function gatewaySuite(env: Setup) {
     controlAbort,
     mediaBudget,
     boundaries,
+    returnAvailability,
   ]) {
     await run(env);
     await env.disconnect();
@@ -1715,4 +1727,112 @@ async function boundaries(env: Setup) {
   );
   assert.equal((await g.run("wrong-address")).state, "lookup");
   assert.equal((await g.book()).operations.get("wrong-address")?.actual, undefined);
+}
+
+// J16. The host owns BYOK and its return preference. Both confirmation and
+// prior opt-in lead to the same new Managed request at this boundary.
+async function returnAvailability(env: Setup) {
+  const hour = 3600000;
+  const week = 168 * hour;
+  const saved = env.time();
+  const start = Math.ceil(saved / 1000) * 1000;
+  const at = (instant: number) => env.advance(instant - env.time());
+  at(start);
+  const g = await setup(env, "return", "Plus");
+  const before = view(await g.run("prior"));
+  assert.equal(before.state, "success");
+  assert.equal(before.included, true);
+  const prior = (await g.book()).operations.get("prior");
+  assert.ok(prior);
+  assert.equal(prior.actual?.provider, 4);
+
+  // Fill four separate Plus windows up to 875,000 provider micro-USD each.
+  for (let i = 0; i < 4; i++) {
+    at(start + i * 5 * hour);
+    const r = reserve(prior.request.device, `fill-${i}`, i ? 875000 : 874996, env.time());
+    await g.writer.record(g.scope, r.operation, r);
+    await g.writer.record(g.scope, `dispatch-${i}`, dispatch(r));
+    await g.writer.record(g.scope, `settle-${i}`, settle(r));
+  }
+  const limits = async () => project(await g.book(), g.scope, env.time());
+  const refresh = () => {
+    g.profile.checked = env.time();
+    g.profile.readbackUntil = env.time() + 300000;
+  };
+  at(start + 20 * hour - 1);
+  const full = await limits();
+  assert.deepEqual(readLimits(full, g.scope), full);
+  assert.equal(full.windows.monthly?.usedBps, 3500);
+  assert.equal(full.windows.five?.state, "exhausted");
+  assert.equal(full.windows.weekly?.state, "exhausted");
+  assert.equal(full.next, "stop");
+  assert.deepEqual(full.actions, ["wait", "review-spending", "plan"]);
+
+  at(start + 20 * hour);
+  const short = await limits();
+  assert.deepEqual(readLimits(short, g.scope, full), short);
+  assert.equal(short.windows.five?.state, "next");
+  assert.equal(short.windows.five?.reset, null);
+  assert.equal(short.windows.weekly?.reset, start + week);
+  assert.equal(short.windows.weekly?.state, "exhausted");
+  assert.equal(short.next, "stop");
+  assert.deepEqual(short.actions, full.actions);
+  refresh();
+  assert.equal((await g.run("too-early")).state, "denied");
+  assert.equal((await g.book()).seq, full.sequence);
+
+  // "continue" can mean credit. It does not establish included eligibility.
+  await env.service(g.token, "worker").record(g.scope, "gift", grant("gift", "goodwill", 10));
+  at(start + week - 1);
+  const funded = await limits();
+  assert.deepEqual(readLimits(funded, g.scope, short), funded);
+  assert.equal(funded.next, "goodwill");
+  assert.deepEqual(funded.actions, ["continue"]);
+  assert.equal(funded.windows.weekly?.state, "exhausted");
+  refresh();
+  g.profile.readbackUntil = start + week;
+  assert.equal((await g.run("credit-only", { maxUSD: null })).state, "denied");
+
+  at(start + week);
+  const ready = await limits();
+  assert.deepEqual(readLimits(ready, g.scope, funded), ready);
+  assert.equal(readLimits(funded, g.scope, ready), "stale");
+  assert.equal(ready.next, "included");
+  assert.equal(ready.windows.weekly?.reset, start + 2 * week);
+  assert.equal(ready.windows.weekly?.usedBps, 0);
+  assert.equal(ready.windows.five?.reset, null);
+  assert.equal(ready.sequence, funded.sequence);
+  assert.equal((await g.run("stale-models")).state, "denied");
+  refresh();
+  g.profile.available = (route) => route.model.id !== before.model;
+  assert.equal((await g.run("missing-model")).state, "denied");
+  g.profile.available = () => true;
+  assert.equal((await g.book()).seq, ready.sequence);
+  assert.equal(g.sends.length, 1);
+
+  const resumed = view(await g.run("resume", { offer: before.model }));
+  assert.equal(resumed.state, "success");
+  assert.equal(resumed.included, true);
+  assert.equal(resumed.model, before.model);
+  assert.deepEqual(await g.gateway.status(g.token, target(resumed)), resumed);
+  const after = await limits();
+  assert.deepEqual(readLimits(after, g.scope, ready), after);
+  assert.deepEqual(after.balances, funded.balances);
+  assert.equal(after.daily.paid, 0);
+  assert.equal(after.windows.five?.reset, start + week + 5 * hour);
+  assert.equal(windows(await g.book(), env.time()).monthly.used, 3500004);
+
+  await g.account.record(g.scope, "upgrade", { ...term("Pro", env.time()), term: "new" });
+  const changed = await limits();
+  assert.deepEqual(readLimits(changed, g.scope, after), changed);
+  assert.equal(changed.plan, "Pro");
+  assert.equal((await g.run("old-plan")).state, "denied");
+  const intent = g.request("revoked", { plan: "Pro" });
+  const prepared = await g.access.prepare(g.token, intent, 1, "fresh", intent.deadline, null);
+  await env.root`delete from identity.session where id=${g.token}`;
+  await assert.rejects(prepared.hold(), /owner/);
+  assert.equal((await g.run("revoked", { plan: "Pro" })).state, "denied");
+  assert.equal((await g.book()).seq, changed.sequence);
+  assert.equal(g.sends.length, 2);
+  at(saved);
 }

@@ -2,24 +2,32 @@ import {
   type Billing,
   charge,
   immediate,
-  prices,
   type ReturnView,
   type Subscription,
   transfer,
 } from "@portal/contracts/checkout";
 import { useLayoutEffect, useRef, useState } from "react";
-import { type Actions, localize, Price, refundStatus } from "./checkout-ui.tsx";
+import { type Actions, localize, Price, refundStatus, usd } from "./checkout-ui.tsx";
 import { itemName, Sheet, when } from "./payments.tsx";
 
 function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data: Billing }>) {
   if (!v.basis || v.item.kind !== "subscription") return null;
   const prior = v.item,
     basis = v.basis;
-  const options = (Object.keys(prices) as Subscription["plan"][])
+  const options = (Object.keys(data.catalog) as Subscription["plan"][])
     .flatMap((plan) =>
       ([1, 12] as const).map((months) => ({ kind: "subscription" as const, plan, months })),
     )
-    .filter((x) => immediate(prior, x));
+    .filter((x) => immediate(prior, x))
+    .map((item) => ({
+      item,
+      due: transfer(
+        basis,
+        charge(item, 0, undefined, data.catalog[item.plan]).principal,
+        data.taxBps,
+      ),
+    }))
+    .filter(({ due }) => due.total > 0 && due.principal > 0);
   return (
     <>
       <p>
@@ -28,20 +36,17 @@ function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data:
           : `Withdrawal restores ${prior.plan} and your remaining allowances. Any new payment requires a fresh price and separate confirmation. If payment fails you keep ${prior.plan}.`}
       </p>
       {options.length > 0 && (
-        <details open>
+        <details className="upgrade-estimates">
           <summary>
             {tr
               ? "Geri çekme sonrası tahmini yükseltme fiyatları"
               : "Estimated upgrades after withdrawal"}
           </summary>
-          {options.map((x) => {
-            const due = transfer(basis, charge(x, 0).principal, data.taxBps).total;
-            return due > 0 ? (
-              <div className="row between" key={`${x.plan}-${x.months}`}>
-                {itemName(x, tr)} <Price data={data} tr={tr} value={due} />
-              </div>
-            ) : null;
-          })}
+          {options.map(({ item, due }) => (
+            <div className="row between" key={`${item.plan}-${item.months}`}>
+              {itemName(item, tr)} <Price data={data} tr={tr} value={due.total} />
+            </div>
+          ))}
         </details>
       )}
     </>
@@ -206,14 +211,14 @@ export function Refund({
   error,
 }: Props) {
   const { amount, order, sequence, state } = v;
-  const stamp = [data.revision, state, amount, v.waiting, sequence].join("/");
+  const stamp = [data.revision, state, amount, v.waiting, sequence, v.filed, v.deadline].join("/");
   const [confirmation, setConfirmation] = useState<string>();
   const confirm = stamp === confirmation;
-  const confirmButton = useRef<HTMLButtonElement>(null);
+  const consequence = useRef<HTMLParagraphElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
   const prior = useRef(stamp);
   useLayoutEffect(() => {
-    if (confirm) confirmButton.current?.focus();
+    if (confirm) consequence.current?.focus();
     else if (prior.current !== stamp) summary.current?.focus();
     prior.current = stamp;
   }, [confirm, stamp]);
@@ -245,13 +250,22 @@ export function Refund({
       {amount > 0 && (
         <div className="row between">
           <span>{label}</span>
-          <Price data={data} value={amount} tr={tr} />
+          <Price data={data} value={amount} tr={tr} refund />
         </div>
       )}
-      <small>
-        {v.filed ? localize(tr, "Filed", "Başvuru") : localize(tr, "File before", "Son başvuru")} ·{" "}
-        {when(v.filed ?? v.deadline, tr)}
-      </small>
+      <div id="refund-dates">
+        {v.filed && (
+          <small>
+            {localize(tr, "Filed", "Başvuru tarihi")} · {when(v.filed, tr)}
+          </small>
+        )}
+        <small>
+          {v.filed
+            ? localize(tr, "Original filing deadline", "İlk başvuru için son tarih")
+            : localize(tr, "File before", "Son başvuru")}{" "}
+          · {when(v.deadline, tr)}
+        </small>
+      </div>
       <p
         ref={summary}
         tabIndex={-1}
@@ -261,10 +275,17 @@ export function Refund({
       </p>
       <RefundConditions v={v} tr={tr} options={options} />
       {plan && state === "pending" && !confirm && <Estimates v={v} tr={tr} data={data} />}
+      {(canFile || pending) && (
+        <strong id="refund-decision">
+          {itemName(v.item, tr)}
+          {amount > 0 && ` · ${label} · ${usd(amount, tr)}`}
+        </strong>
+      )}
       {canFile && !confirm && (
         <button
           type="button"
           disabled={blocked}
+          aria-describedby="refund-decision refund-dates"
           onClick={() =>
             void run({ kind: "file", order, sequence, amount, consent: "request-return" })
           }
@@ -281,33 +302,35 @@ export function Refund({
           </button>
           {confirm ? (
             <>
-              <p>
-                <output id="withdraw-consequence">
-                  {plan &&
-                    state === "pending" &&
-                    localize(
-                      tr,
-                      "Your remaining paid time and allowances resume. No new payment will be made.",
-                      "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz.",
-                    )}{" "}
-                  {!plan &&
-                    localize(
-                      tr,
-                      "The refund hold on unused funds will be lifted.",
-                      "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar.",
-                    )}{" "}
-                  {localize(
+              <p
+                ref={consequence}
+                tabIndex={-1}
+                id="withdraw-consequence"
+                aria-describedby="refund-decision refund-dates"
+              >
+                {plan &&
+                  state === "pending" &&
+                  localize(
                     tr,
-                    "This closes your request. The original deadline does not change.",
-                    "Talep kapanır. İlk başvuru süresi uzamaz.",
-                  )}
-                </output>
+                    "Your remaining paid time and allowances resume. No new payment will be made.",
+                    "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz.",
+                  )}{" "}
+                {!plan &&
+                  localize(
+                    tr,
+                    "The refund hold on unused funds will be lifted.",
+                    "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar.",
+                  )}{" "}
+                {localize(
+                  tr,
+                  "This closes your request. You cannot reopen it here. The original deadline does not change.",
+                  "Talep kapanır. Bu ekrandan yeniden açamazsınız. İlk başvuru süresi uzamaz.",
+                )}
               </p>
               <button
-                ref={confirmButton}
                 type="button"
                 disabled={blocked}
-                aria-describedby="withdraw-consequence"
+                aria-describedby="withdraw-consequence refund-decision refund-dates"
                 onClick={() =>
                   void run(
                     { kind: "withdraw", order, amount, consent: "close-request" },

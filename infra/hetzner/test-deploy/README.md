@@ -116,6 +116,9 @@ Before the rename on 2026-12-20 all four restricted SSH probes passed, all origi
 and both application service PIDs remained unchanged. Use only the active identities for new installation checks. The receiver tests exercise a
 successful switch, manual reversal, interruption, failed HTTPS guard, invalid archives
 and wrong digest in temporary directories. [Installer tests](test_install.py) use synthetic file trees and command substitutes. Run `python3 -B -m unittest` in this directory with Bash, jq, sha256sum and PyYAML or yq v4. From the repository root, run `actionlint .github/workflows/helsinki-test.yml` and `shellcheck infra/hetzner/*.sh infra/hetzner/portal.command infra/hetzner/test-deploy/install.sh`. Follow up on skipped native checks in CI using the approved environment with all dependencies installed. Native checks use `sshd -t` and `sshd -T` with a disposable host key, `caddy validate` on the private configuration and `systemd-analyze verify` on the units when available. Use `python3 -B -m unittest -v` to see individual skip reasons. No listeners, Linux namespaces, host firewall or actual account changes are exercised.
+
+For an offline Linux rehearsal verify the actual Caddy binary against the [loopback configuration](../Caddyfile). Ubuntu 24.04's Caddy 2.6.2 rejected `persist_config off` in the [29 December check](../../../docs/roadmap/uat-2026-12-28/follow-up.md#linux-verification). Caddy 2.10.2 validated it. Keep the setting intact. For unit verification include the WireGuard service template alongside systemd, Caddy and OpenSSH. Run the checks without activating services.
+
 After `pnpm run check:preview` on the clean candidate, start at the repository root. Use a new private directory outside the checkout to reproduce the deterministic USTAR bytes.
 
 ```sh

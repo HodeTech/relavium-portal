@@ -55,13 +55,15 @@
       }
     }
     & .activity-line {
+      overflow-wrap: anywhere;
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: 1rem;
       width: 100%;
       text-align: start;
       font-weight: 400;
-      padding-block: 0.85rem;
+      padding: 1rem 0.5rem;
+      align-items: center;
       background: transparent;
       border: none;
       border-bottom: 1px solid var(--border);
@@ -79,6 +81,105 @@
           text-align: start;
         }
       }
+    }
+  }
+}
+
+.customer .activity {
+  & .activity-scale {
+    font-size: 0.86rem;
+    gap: 0.4rem;
+    margin-bottom: 0.5rem;
+  }
+  & .report-links {
+    padding-block: 0.7rem;
+    border-block: 1px solid var(--border);
+  }
+  & :is(#request-history, #report-title, #daily-breakdown, #model-breakdown) {
+    scroll-margin-top: 5.5rem;
+  }
+  & [aria-current="true"] {
+    background: var(--selected);
+    padding: 0.8rem;
+    border-radius: 0.6rem;
+  }
+}
+.customer .activity {
+  --gap: 1rem;
+  & .activity-totals {
+    background: var(--paper);
+    border-radius: 1rem;
+    padding: 1rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    & b {
+      margin-top: 0.3rem;
+      font-size: 1.18rem;
+      letter-spacing: -0.025em;
+    }
+  }
+  & .columns {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    gap: 1.45rem;
+  }
+  & .report-links {
+    gap: 0.55rem;
+  }
+  & .report-links button {
+    background: var(--tint);
+    border-color: transparent;
+    color: var(--accent);
+  }
+  & .report-links button:hover {
+    background: var(--selected);
+  }
+  & .activity-bars {
+    height: 9rem;
+    gap: min(0.32rem, 1%);
+    background: repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px 25%);
+    & div {
+      border-radius: 0.35rem 0.35rem 0 0;
+      background: var(--accent);
+    }
+  }
+
+  & .activity-line small {
+    margin-top: 0.2rem;
+  }
+  & .activity-breakdown {
+    font-size: 0.875rem;
+  }
+  & .activity-breakdown .row {
+    gap: 0.38rem;
+  }
+}
+@container usage (width < 30rem) {
+  .customer .activity .activity-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .customer .activity .row {
+    gap: 0.5rem;
+  }
+  .customer .activity .row button {
+    padding-inline: 0.65rem;
+  }
+}
+.customer .activity {
+  & .activity-bars > [data-selected="true"] {
+    background: var(--rust);
+  }
+  & .day-picker {
+    background: var(--paper);
+    padding: 0.85rem;
+    border-radius: 0.8rem;
+    font-size: 0.84rem;
+    & input[type="range"] {
+      accent-color: var(--accent);
+      cursor: pointer;
+      border: none;
+      padding: 0;
+      margin: 0;
+      background: transparent;
+      min-height: 44px;
     }
   }
 }

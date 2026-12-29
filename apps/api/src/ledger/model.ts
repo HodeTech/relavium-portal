@@ -1,4 +1,5 @@
 import { planName as plans, preference } from "@portal/contracts/access";
+import { type PlanRelease, planRelease } from "@portal/contracts/checkout";
 import { gatewayTime, gatewayMoney as money, pinned, transfer } from "@portal/contracts/gateway";
 
 export { plans };
@@ -33,6 +34,7 @@ const origin = { lot: ref, origin: ref, currency: kind("USD"), amountUSD: money 
 export const command = z.discriminatedUnion("type", [
   o({
     type: kind("term"),
+    release: planRelease.optional(),
     term: ref,
     plan: plans,
     anchor: time,
@@ -40,7 +42,11 @@ export const command = z.discriminatedUnion("type", [
     renewalOf: ref.optional(),
     upgradeOf: ref.optional(),
     calendar: z.enum(["utc-clamp-fixture", "utc-activation-1"]),
-  }).refine((t) => !(t.renewalOf && t.upgradeOf)),
+  }).refine(
+    (t) =>
+      !(t.renewalOf && t.upgradeOf) &&
+      (!t.release || (t.release.plan === t.plan && t.release.number > 0)),
+  ),
   o({ type: kind("adopt") }),
   o({ type: kind("renew"), term: ref, months: z.union([kind(1), kind(12)]) }),
   o({ type: kind("pause"), term: ref, free: ref }),
@@ -128,6 +134,7 @@ export const command = z.discriminatedUnion("type", [
 export type Command = z.infer<typeof command>;
 export type Input<T extends Command["type"]> = Extract<Command, { type: T }>;
 export type Term = {
+  release?: PlanRelease;
   id: string;
   plan: Plan;
   anchor: number;

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { held } from "../ledger/funds.ts";
@@ -100,7 +101,11 @@ function activation(ctx: Context, r: Order) {
     key = `paid-${id}`;
   const c = ctx.history.prior.get(key)?.input;
   return item.kind === "subscription"
-    ? c?.type === "term" && c.term === key && c.plan === item.plan && c.months === item.months
+    ? c?.type === "term" &&
+        c.term === key &&
+        c.plan === item.plan &&
+        c.months === item.months &&
+        isDeepStrictEqual(c.release, r.quote.release)
     : c?.type === "purchase" &&
         c.lot === key &&
         c.origin === `payment-${r.payment}` &&

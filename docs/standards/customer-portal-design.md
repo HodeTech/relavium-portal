@@ -56,19 +56,26 @@ The [site stylesheet](../../../Relavium/site/styles.css) pairs warm paper with p
 
 The first draft used a landscape, repeated plan labels and boxes. The next version removed those elements but used a large editorial title and a full-width toolbar. The current workspace has one full-height navigation rail on wide displays. Language, theme and sign-out sit at the foot of that rail. The header and menu dialog take over below 61 rem. Current account and plan stay by the title. Device management remains one click away and its summary follows the report.
 
+### Customer colors after owner selection
+
+On 29 December 2026 the owner chose Midnight Blue and a matching light palette for the individual portal. The [customer theme](../../apps/portal/src/customer.css) governs the installation commands, copy controls, skip button and selection as well as the shell. The [dashboard](../../apps/portal/src/dashboard.css) uses a navy to blue gradient in both modes. Keep alert and brand accents distinguishable. Device preferences and the existing page-level theme switch still determine the active mode.
+
 | Element | Light role | Dark role | Reason |
 | --- | --- | --- | --- |
-| Canvas and primary ink | `#fdfefc` and `#172b25` | `#121917` and `#f9f7ef` | Retain a subtle warm tint and give dense rows a quiet background. |
-| Text and dividers | `#586760` and `#dfe5e1` | `#a9b9b2` and `#303d37` | Separate controls and data with thin rules. |
-| Active item | `#17694f` on `#e0efe8` | `#84d5b5` on `#324b3b` | Mark the current page with weight, fill and an explicit accessible state. |
-| Rust accent | `#b74b25` | `#fa996b` | Identify the diagonal of the mark and the environment indicator. |
-| Keyboard focus | `#4475a5` | `#90c0f3` | Keep focus separate from the active navigation state. |
+| Canvas and primary ink | `#f3f7fc` and `#10243f` | `#0b1324` and `#f1f7ff` | Use the canvas inside command boxes on raised cards. |
+| Cards and rail | `#ffffff` | `#121f35` and `#0e192d` | Distinguish content and navigation from the page. |
+| Secondary text and dividers | `#4c6380` and `#d8e3f1` | `#a4b8d5` and `#283c59` | Keep explanatory text legible. |
+| Active item | `#095d9e` on `#dcebfd` | `#70c5ff` on `#163f62` | Pair the accent with weight, fill and an explicit accessible state. |
+| Warm accent | `#a6441a` | `#ffbd80` | Identify the mark and the environment indicator. |
+| Keyboard focus | `#136fc5` | `#94d5ff` | Keep focus separate from selection. Use white on the dashboard banner. |
+
+See the [verification record](../roadmap/ux-2026-12-29/customer-redesign.md#midnight-blue-and-light-theme) for tested views and limitations.
 
 ### The Portal mark
 
-The [original robot](../../../Relavium/assets/brand/relavium.svg) and [Catalog variant](../../../relavium-catalog/assets/brand/README.md) use a face and antenna. The first Portal adaptation added an arch that read like a headset. The new [Access monogram](../../packages/ui/src/portal-mark.tsx) uses an open R with a separate rust diagonal. It keeps the pine ink and rounded outline without the fine lines of the robot. It is a local design alternative for owner review. It does not change the main website, Catalog or staff identity.
+The [original robot](../../../Relavium/assets/brand/relavium.svg) and [Catalog variant](../../../relavium-catalog/assets/brand/README.md) use a face and antenna. The first Portal adaptation added an arch that read like a headset. The new [Access monogram](../../packages/ui/src/portal-mark.tsx) uses an open R with a separate rust diagonal. It keeps the pine ink and rounded outline without the fine lines of the robot. The [private staff frame](../../packages/ui/src/private.tsx) shares that mark and retains an explicit Admin label even in the compact header. This local implementation leaves the main website and Catalog unchanged.
 
-The mark uses a transparent 40-unit view box, 34 CSS pixels in the rail and 32 in the compact header. The adjacent wordmark reads **Relavium Access**. Avoid duplicating the name in the decorative SVG. The same component appears in the static customer sample.
+On the customer side the mark uses a transparent 40-unit view box, 34 CSS pixels in the rail and 32 in the compact header. The adjacent wordmark reads **Relavium Access**. Avoid duplicating the name in the decorative SVG. The same component appears in the static customer sample.
 
 ### Type and delivery
 
@@ -82,10 +89,12 @@ The [font recipe](../../apps/portal/brand/README.md) records local sources, subs
 | --- | --- | --- |
 | Sign-in and recovery | Use one form column. Keep email verification separate from device approval. Explain the recovery effect before requesting a code. | Invalid input, failed delivery, resend, expired code and return to email. A standalone design file disables credential entry. |
 | First use | Four steps lead from install to the first request. Keep both command strings selectable. | Deny clipboard permission and tap the next control immediately. Check that the reserved feedback line prevents a moving target. |
-| Usage | Display the account, plan and any reported windows before the dated report. The device summary is secondary. | Visit Usage during setup. Verify the explicit unavailable state. After the first confirmed success, reload and check the new landing page independently of metering. |
-| CLI devices | Distinguish review, consent, completion in the terminal and revocation. Preserve device references when names repeat. | A stale, expired or revoked request cannot be approved. Cancel returns focus to the initiating control. A new revision invalidates the old confirmation. |
+| Dashboard | Show current plan, billing status when enabled, applicable limits, separate balances, up to three devices with references and a report shortcut. | Open it from setup, then verify a new visit after first success. Suppress unverified balances and keep a pending lookup visible. Explicit device and billing destinations still win. |
+| Usage | Keep the plan and windows independent of Reports and Spending settings. Explain what a period includes. | Open a report, inspect one day by keyboard, switch to spending, then return to the same dates and history page. Check the spending deep link, recovery and focus. |
+| Models | Group recommendations separately. Combine search, capability and plan inclusion. | Clear filters after no results, then simulate an outdated inventory and an unverified spending preference. |
+| Connected devices | Distinguish review, consent, completion in the terminal and revocation. Preserve device references when names repeat. | A stale, expired or revoked request cannot be approved. Cancel returns focus to the initiating control. A new revision invalidates the old confirmation. |
 | Account | Separate language from currency. Keep sign-in links under the current owner. | Change a preference in another session, review the new server state and retry deliberately. USD remains authoritative. |
-| Plans and billing | Identify the individual plan, shared limits across personal devices, and billing scope. Offer routes to Usage, CLI devices and invoices. | In the bound private journey, compare USD plans and optional estimates. Confirm the recipient, tax, renewal and total. Show pending until verification. Recheck document access for every download. |
+| Plans and billing | Identify the individual plan, shared limits across personal devices, and billing scope. Offer routes to Usage, Connected devices and invoices. | In the bound private journey, compare USD plans and optional estimates. Confirm the recipient, tax, renewal and total. Show pending until verification. Recheck document access for every download. |
 | Privacy and support | Explain local custody and selected context. Offer focused help topics and font notices. | Confirm that the rehearsal promises no message delivery and that a user can reach device controls without opening a case. |
 
 ## Review boundaries

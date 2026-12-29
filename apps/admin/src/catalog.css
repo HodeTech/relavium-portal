@@ -30,3 +30,34 @@
   padding-block: 0.9rem;
   font-weight: 600;
 }
+.catalog-columns,
+.publication-state {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.catalog-columns > * {
+  min-width: 0;
+}
+.publication-state,
+.catalog-restrictions {
+  border-radius: 0.65rem;
+  padding: 1rem;
+  background: #e9f3ef;
+}
+.catalog-desk .catalog-restrictions h3 {
+  margin-top: 0;
+}
+.catalog-desk .model-access {
+  margin-top: 1rem;
+  border-top: 1px solid #b5cfc5;
+}
+.catalog-desk .catalog-columns small {
+  display: block;
+  padding: 0.25rem 0.35rem;
+  font-weight: 500;
+}
+.catalog-desk .catalog-columns [aria-invalid="true"] {
+  border: 2px solid #9a331d;
+}

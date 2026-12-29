@@ -19,6 +19,7 @@ export interface LocalServices {
   catalogDesk?: boolean;
   ledger?: boolean;
   financialResource?: (resource: string) => boolean;
+  financeStatus?: NonNullable<Checkout["financeStatus"]>;
   finance?: (
     scope: string,
     input: import("../checkout/finance.ts").StaffInstruction,

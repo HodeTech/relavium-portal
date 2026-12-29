@@ -1,11 +1,13 @@
 import { type Billing, charge, profile, type Quote, recharge } from "@portal/contracts/checkout";
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./art.tsx";
 import {
   type Actions,
   type Command,
   cents,
   country,
   localize,
+  localizedAmount,
   Price,
   planTerms,
   refundStatus,
@@ -24,6 +26,79 @@ export function itemName(item: Quote["item"], tr: boolean) {
   const period =
     item.months === 12 ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık");
   return `${item.plan} · ${period}`;
+}
+export function retryDates(end: number, deadline: number, tr: boolean) {
+  return `${localize(tr, "Paid term ended", "Ücretli dönem sona erdi")} · ${when(end, tr)}. ${localize(tr, "Retry until", "Yenileme için son tarih")} · ${when(deadline, tr)}`;
+}
+
+// A service interval can exist without a renewal instruction (e.g. hosted checkout).
+export function renewalInfo(
+  data: Billing,
+  tr: boolean,
+  unverified = false,
+  verificationHold = false,
+) {
+  const sub = data.subscription;
+  const end = sub?.end ?? data.renewal;
+  const accessEnd = end ? `${localize(tr, "Access ends", "Erişim sonu")} · ${when(end, tr)}` : "";
+  function status(text: string) {
+    return { text, charge: undefined };
+  }
+  if (unverified)
+    return status(localize(tr, "Renewal status unverified", "Yenileme durumu doğrulanamadı"));
+  if (data.termPaused)
+    return status(
+      localize(tr, "Paid term paused for review", "Ücretli dönem inceleme için duraklatıldı"),
+    );
+  if (sub?.cancelled)
+    return status(`${localize(tr, "Renewal cancelled", "Yenileme iptal edildi")}. ${accessEnd}`);
+  if (!sub || data.lifecycle === false)
+    return status(
+      end
+        ? `${accessEnd}. ${localize(tr, "Automatic renewal is off.", "Otomatik yenileme kapalı.")}`
+        : localize(tr, "No scheduled renewal", "Planlanmış yenileme yok"),
+    );
+  const dates = data.retryUntil ? retryDates(sub.end, data.retryUntil, tr) : accessEnd;
+  // The order summary does not distinguish a renewal from an upgrade.
+  // A submitted subscription payment can outlive its retry window.
+  if (data.inFlight?.item.kind === "subscription") {
+    const pending = localize(
+      tr,
+      "Subscription payment unresolved. Check payment status.",
+      "Abonelik ödemesi sonuçlanmadı. Ödeme durumunu kontrol edin.",
+    );
+    return status(data.retryUntil ? `${pending} ${dates}` : pending);
+  }
+  if (data.pendingCase?.state === "filed" && data.pendingCase.item.kind === "subscription")
+    return status(
+      `${localize(tr, "Renewal on hold during refund review", "İade incelemesi sırasında yenileme beklemede")}. ${dates}`,
+    );
+  if (verificationHold)
+    return status(
+      `${localize(tr, "Renewal on hold until account verification", "Hesap doğrulanana kadar yenileme beklemede")}. ${dates}`,
+    );
+  if (!sub.active || !data.primary || !data.profileEligible || data.dispute || !data.renewal)
+    return status(
+      `${localize(tr, "Renewal on hold", "Yenileme beklemede")}${sub.next ? ` · ${itemName(sub.next, tr)}` : ""}. ${dates}`,
+    );
+  const item = sub.next ?? sub.item;
+  return {
+    text: data.retryUntil
+      ? dates
+      : `${localize(tr, "Next renewal", "Sonraki yenileme")} · ${when(sub.end, tr)}`,
+    charge: { item, total: charge(item, data.taxBps, undefined, data.catalog[item.plan]).total },
+  };
+}
+export function renewalText(
+  data: Billing,
+  tr: boolean,
+  unverified = false,
+  verificationHold = false,
+) {
+  const info = renewalInfo(data, tr, unverified, verificationHold);
+  return info.charge
+    ? `${info.text} · ${itemName(info.charge.item, tr)} · ${usd(info.charge.total, tr)}`
+    : info.text;
 }
 function method(id: string, tr: boolean, hosted?: string[]) {
   if (hosted?.includes(id))
@@ -52,7 +127,10 @@ function discountRows(q: Quote, tr: boolean) {
   const discount = q.benefits?.find((x) => x.kind === "discount");
   if (!discount) return [];
   return [
-    [tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)],
+    [
+      tr ? "Liste fiyatı" : "List price",
+      usd(charge(q.item, 0, undefined, q.release).principal, tr),
+    ],
     [tr ? "İlk ay indirimi" : "First-month discount", usd(-discount.cents, tr)],
   ] as const;
 }
@@ -115,15 +193,15 @@ export function Sheet({
         if (!busy) close();
       }}
     >
-      <div className="stack">
-        <div className="row between">
+      <div className="payment-layout">
+        <div className="row between payment-heading">
           <h2 id={id}>{title}</h2>
           <button type="button" onClick={close} disabled={busy}>
             {tr ? "Kapat" : "Close"}
           </button>
         </div>
         <output>{busy && (tr ? "İşlem kontrol ediliyor…" : "Checking the result…")}</output>
-        <div aria-busy={busy} className="stack">
+        <div aria-busy={busy} className="stack payment-body">
           {children}
         </div>
       </div>
@@ -140,6 +218,7 @@ function renewalTime(q: Quote, months: number) {
 export function Review({
   elapsed,
   restricted,
+  unverified,
   feedback,
   quote: q,
   owner,
@@ -197,32 +276,44 @@ export function Review({
       {q.benefits && <PreviewNotice tr={tr} />}
       {q.item.kind === "subscription" ? (
         <>
-          <small>{planTerms(q.item.plan, tr)}</small>
+          <small className="plan-terms">{planTerms(q.item.plan, tr, q.release?.terms)}</small>
           <p>
             {q.item.months === 12
               ? localize(
                   tr,
-                  "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
-                  "10 aylık tutar peşin ödenir. Haklar 12 ay boyunca her ay yenilenir.",
+                  "Pay the annual price upfront. Allowances refresh each month for 12 months.",
+                  "Yıllık tutar peşin ödenir. Haklar 12 ay boyunca her ay yenilenir.",
                 )
               : localize(tr, "Allowances refresh monthly.", "Kullanım hakkı aylıktır.")}
           </p>
           <p>
-            {q.cycle?.kind === "change"
+            {!q.cycle
               ? localize(
                   tr,
-                  "After verification, the term starts from the payment date. Estimated renewal if paid now",
-                  "Doğrulama sonrası dönem ödeme tarihinden başlar. Şimdi ödenirse tahmini yenileme",
+                  "The plan starts on payment verification. Estimated access end if activated now",
+                  "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini erişim sonu",
                 )
-              : localize(
-                  tr,
-                  "The plan starts on payment verification. Estimated renewal if activated now",
-                  "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
-                )}{" "}
-            · {when(renewalTime(q, q.item.months), tr)} · {usd(charge(q.item, q.taxBps).total, tr)}{" "}
-            {q.item.months === 12
-              ? localize(tr, "annually", "yıllık")
-              : localize(tr, "monthly", "aylık")}
+              : q.cycle.kind === "change"
+                ? localize(
+                    tr,
+                    "After verification, the term starts from the payment date. Estimated renewal if paid now",
+                    "Doğrulama sonrası dönem ödeme tarihinden başlar. Şimdi ödenirse tahmini yenileme",
+                  )
+                : localize(
+                    tr,
+                    "The plan starts on payment verification. Estimated renewal if activated now",
+                    "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
+                  )}{" "}
+            · {when(renewalTime(q, q.item.months), tr)}
+            {q.cycle && (
+              <>
+                {" "}
+                · {usd(charge(q.item, q.taxBps, undefined, q.release).total, tr)}{" "}
+                {q.item.months === 12
+                  ? localize(tr, "annually", "yıllık")
+                  : localize(tr, "monthly", "aylık")}
+              </>
+            )}
           </p>
           <small>
             {!q.cycle
@@ -266,6 +357,15 @@ export function Review({
         )}{" "}
         · {localize(tr, "Quote expires", "Teklif sonu")} · {when(q.expires, tr)}
       </small>
+      {unverified && (
+        <p role="alert">
+          {localize(
+            tr,
+            "Payment details unverified. Close this review and refresh before confirming.",
+            "Ödeme bilgileri doğrulanamadı. Onaylamadan önce bu incelemeyi kapatıp bilgileri yenileyin.",
+          )}
+        </p>
+      )}
       {restricted && feedback && <p role="alert">{feedback}</p>}
       {expired ? (
         <p role="alert">
@@ -276,14 +376,24 @@ export function Review({
           )}
         </p>
       ) : (
-        <button
-          type="button"
-          className="primary"
-          disabled={busy || restricted}
-          onClick={() => void run({ kind: "confirm", order: q.id, consent: "pay-usd" })}
-        >
-          {localize(tr, "Confirm test payment", "Deneme ödemesini onayla")} · {usd(q.total, tr)}
-        </button>
+        <div className="payment-decision">
+          <strong id="payment-selection">
+            {itemName(q.item, tr)} ·{" "}
+            {localize(tr, "Pay now including tax", "Şimdi ödenecek, vergi dahil")}
+          </strong>
+          <button
+            type="button"
+            className="primary"
+            aria-describedby="payment-selection"
+            disabled={busy || restricted}
+            onClick={() => {
+              if (elapsed() >= lifetime) setExpired(true);
+              else void run({ kind: "confirm", order: q.id, consent: "pay-usd" });
+            }}
+          >
+            {localize(tr, "Confirm test payment", "Deneme ödemesini onayla")} · {usd(q.total, tr)}
+          </button>
+        </div>
       )}
     </Sheet>
   );
@@ -297,7 +407,10 @@ function rows({ quote: q, captured }: Issued, tr: boolean) {
     [tr ? "İşlem" : "Item", itemName(q.item, tr)],
     ...(q.cycle?.kind === "change"
       ? [
-          [tr ? "Liste fiyatı" : "List price", usd(charge(q.item, 0).principal, tr)],
+          [
+            tr ? "Liste fiyatı" : "List price",
+            usd(charge(q.item, 0, undefined, q.release).principal, tr),
+          ],
           [tr ? "Aktarılan değer" : "Transfer credit", usd(-q.cycle.credit, tr)],
         ]
       : []),
@@ -415,7 +528,15 @@ export function Document({
     </Sheet>
   );
 }
-export function History({ tr, data, busy, run, restricted }: Actions) {
+function HistoryRows({
+  tr,
+  data,
+  busy,
+  run,
+  restricted,
+}: Pick<Actions, "tr" | "data" | "busy" | "run" | "restricted">) {
+  const [kind, setKind] = useState("all");
+  const rows = kind === "all" ? data.history : data.history.filter((row) => row.item.kind === kind);
   const states = {
     pending: tr ? "Bekliyor" : "Pending",
     paid: tr ? "Ödendi" : "Paid",
@@ -424,41 +545,80 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
     cancelled: tr ? "İptal" : "Cancelled",
   };
   return (
-    <section className="panel stack" data-return-id="billing-history">
-      <div className="row between">
-        <h2 id="billing-history" tabIndex={-1}>
-          {tr ? "Ödeme geçmişi" : "Payment history"}
-        </h2>
-        <button type="button" disabled={busy} onClick={() => void run({ kind: "read" })}>
-          {tr ? "En yeni işlemler" : "Latest payments"}
-        </button>
-      </div>
-      {data.history.length === 0 ? (
-        <p>{tr ? "Henüz ödeme yok." : "No payments yet."}</p>
+    <>
+      {data.history.length > 1 && (
+        <div className="row between payment-filter">
+          <label>
+            {tr ? "Bu sayfada göster" : "Show on this page"}
+            <select
+              id="billing-history-filter"
+              value={kind}
+              onChange={(e) => setKind(e.target.value)}
+            >
+              <option value="all">{tr ? "Tüm işlemler" : "All payments"}</option>
+              <option value="subscription">{tr ? "Abonelikler" : "Subscriptions"}</option>
+              <option value="manual">{tr ? "Manuel yüklemeler" : "Manual top-ups"}</option>
+              <option value="automatic">{tr ? "Otomatik yüklemeler" : "Automatic top-ups"}</option>
+            </select>
+          </label>
+          <output htmlFor="billing-history-filter">
+            {tr ? "Gösterilen" : "Showing"} · {rows.length} / {data.history.length}
+          </output>
+        </div>
+      )}
+      {rows.length === 0 ? (
+        <div className="history-empty">
+          <strong>
+            {tr ? "Bu sayfada eşleşen işlem yok." : "No matching payments on this page."}
+          </strong>
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => {
+              setKind("all");
+              document.getElementById("billing-history-filter")?.focus();
+            }}
+          >
+            {tr ? "Tüm işlemleri göster" : "Show all payments"}
+          </button>
+        </div>
       ) : (
         <ul>
-          {data.history.map((r) => (
+          {rows.map((r) => (
             <li className="checkout-row" key={r.order}>
-              <div>
-                <b>{itemName(r.item, tr)}</b>
-                {(r.claim || (r.captured && r.status !== "review")) && (
-                  <span hidden id={`receipt-info-${r.order}`}>
-                    {`${itemName(r.item, tr)} · ${when(r.captured ?? r.created, tr)} · ${usd(r.total, tr)} · ${tr ? "Sipariş" : "Order"} ${r.order.slice(-6)}`}
-                  </span>
-                )}
-                <small>
-                  {r.captured
-                    ? localize(tr, "Paid", "Ödendi")
-                    : localize(tr, "Created", "Oluşturuldu")}{" "}
-                  ·{" "}
-                  <time dateTime={new Date(r.captured ?? r.created).toISOString()}>
-                    {when(r.captured ?? r.created, tr)}
-                  </time>
-                </small>
+              <div className="payment-kind">
+                <span className="tile">
+                  <Icon
+                    name={
+                      r.item.kind === "subscription"
+                        ? "plans"
+                        : r.item.kind === "automatic"
+                          ? "refresh"
+                          : "wallet"
+                    }
+                  />
+                </span>
+                <div>
+                  <b>{itemName(r.item, tr)}</b>
+                  {(r.claim || (r.captured && r.status !== "review")) && (
+                    <span hidden id={`receipt-info-${r.order}`}>
+                      {`${itemName(r.item, tr)} · ${when(r.captured ?? r.created, tr)} · ${usd(r.total, tr)} · ${tr ? "Sipariş" : "Order"} ${r.order.slice(-6)}`}
+                    </span>
+                  )}
+                  <small>
+                    {!r.captured && localize(tr, "Created · ", "Oluşturuldu · ")}
+                    <time dateTime={new Date(r.captured ?? r.created).toISOString()}>
+                      {when(r.captured ?? r.created, tr)}
+                    </time>
+                  </small>
+                  <small className="payment-reference">
+                    {tr ? "Sipariş" : "Order"} · {r.order.slice(-6)}
+                  </small>
+                </div>
               </div>
-              <div>
-                {usd(r.total, tr)}
-                <small>
+              <div className="payment-state">
+                <strong>{usd(r.total, tr)}</strong>
+                <small className="payment-result" data-state={r.status}>
                   {states[r.status]}
                   {r.claim &&
                     r.claim.state !== "available" &&
@@ -476,35 +636,77 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
                   )}
                 </small>
               </div>
-              {r.captured && r.status !== "review" && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  id={`receipt-${r.order}`}
-                  aria-describedby={`receipt-info-${r.order}`}
-                  onClick={() => void run({ kind: "document", order: r.order })}
-                >
-                  {r.item.kind === "subscription"
-                    ? localize(tr, "Open invoice", "Faturayı aç")
-                    : localize(tr, "Open receipt", "Makbuzu aç")}
-                </button>
-              )}
-              {r.claim && (
-                <button
-                  type="button"
-                  id={`return-${r.order}`}
-                  aria-describedby={`receipt-info-${r.order}`}
-                  disabled={busy || restricted}
-                  onClick={() => void run({ kind: "return", order: r.order })}
-                >
-                  {r.claim.state === "available"
-                    ? localize(tr, "Review refund", "İadeyi incele")
-                    : localize(tr, "Refund details", "İade ayrıntıları")}
-                </button>
-              )}
+              <div className="order-actions">
+                {r.captured && r.status !== "review" && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    id={`receipt-${r.order}`}
+                    aria-describedby={`receipt-info-${r.order}`}
+                    onClick={() => void run({ kind: "document", order: r.order })}
+                  >
+                    <Icon name="receipt" size={16} />
+                    {r.item.kind === "subscription"
+                      ? localize(tr, "Open invoice", "Faturayı aç")
+                      : localize(tr, "Open receipt", "Makbuzu aç")}
+                  </button>
+                )}
+                {r.claim && (
+                  <button
+                    type="button"
+                    id={`return-${r.order}`}
+                    aria-describedby={`receipt-info-${r.order}`}
+                    disabled={busy || restricted}
+                    onClick={() => void run({ kind: "return", order: r.order })}
+                  >
+                    {r.claim.state === "available"
+                      ? localize(tr, "Review refund", "İadeyi incele")
+                      : localize(tr, "Refund details", "İade ayrıntıları")}
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
+      )}
+    </>
+  );
+}
+
+export function History({ tr, data, busy, run, restricted }: Actions) {
+  return (
+    <section className="panel stack surface-card billing-history" data-return-id="billing-history">
+      <div className="row between">
+        <h2 className="section-heading" id="billing-history" tabIndex={-1}>
+          <Icon name="receipt" />
+          {tr ? "Ödeme geçmişi" : "Payment history"}
+        </h2>
+        <button type="button" disabled={busy} onClick={() => void run({ kind: "read" })}>
+          <Icon name="refresh" size={16} />
+          {tr ? "En yeni işlemler" : "Latest payments"}
+        </button>
+      </div>
+      {data.history.length === 0 ? (
+        <div className="history-empty">
+          <span className="tile">
+            <Icon name="receipt" size={20} />
+          </span>
+          <strong>{tr ? "Henüz ödeme yok." : "No payments yet."}</strong>
+          <small>
+            {tr
+              ? "Ödeme sonrasında faturalarınızı ve makbuzlarınızı burada bulabilirsiniz."
+              : "After a payment, look here for your invoices and receipts."}
+          </small>
+        </div>
+      ) : (
+        <HistoryRows
+          key={data.history.map((r) => r.order).join("/")}
+          data={data}
+          tr={tr}
+          busy={busy}
+          run={run}
+          restricted={restricted}
+        />
       )}
       {data.next && (
         <button
@@ -513,6 +715,7 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
           onClick={() => void run({ kind: "read", before: data.next ?? 1 })}
         >
           {tr ? "Önceki işlemler" : "Older payments"}
+          <Icon name="down" size={16} />
         </button>
       )}
     </section>
@@ -659,28 +862,43 @@ function Changes({
   }
 }
 function Profile({ tr, busy, data, ask, restricted }: Controls) {
+  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState(false);
   return (
-    <section className="panel stack" data-return-id="billing-profile">
-      <h2 id="billing-profile" tabIndex={-1}>
+    <section className="panel stack surface-card billing-profile" data-return-id="billing-profile">
+      <h2 className="section-heading" id="billing-profile" tabIndex={-1}>
+        <Icon name="account" />
         {tr ? "Fatura profili" : "Billing profile"}
       </h2>
       <p>
         {tr
-          ? "Sadece örnek bilgi girin. İşletme adına fatura almak hesabınızı bireysel olarak bırakır."
+          ? "Yalnızca örnek bilgiler girin. İşletme adına fatura alsanız da hesabınız bireysel kalır."
           : "Use sample details only. Business invoicing keeps your account individual."}
       </p>
       <form
-        className="checkout-form"
+        className="checkout-form profile-fields"
+        data-unsaved={dirty}
+        onChange={(e) => {
+          const form = new FormData(e.currentTarget);
+          setDirty(
+            form.get("kind") !== (data.profile?.kind ?? "personal") ||
+              form.get("recipient") !== (data.profile?.recipient ?? "") ||
+              form.get("country") !== (data.profile?.country ?? "US"),
+          );
+        }}
         onSubmit={(e) => {
           e.preventDefault();
+          if (busy || restricted) return;
           const result = profile.safeParse(Object.fromEntries(new FormData(e.currentTarget)));
           setError(!result.success);
-          if (result.success)
-            ask(
-              { kind: "profile", profile: result.data },
-              tr ? "Profil kaydedildi." : "Profile saved.",
-            );
+          if (!result.success) {
+            e.currentTarget.querySelector<HTMLInputElement>('input[name="recipient"]')?.focus();
+            return;
+          }
+          ask(
+            { kind: "profile", profile: result.data },
+            tr ? "Profil kaydedildi." : "Profile saved.",
+          );
         }}
       >
         <label>
@@ -713,12 +931,15 @@ function Profile({ tr, busy, data, ask, restricted }: Controls) {
           </select>
         </label>
         <button type="submit" disabled={busy || restricted}>
+          <Icon name="check" size={16} />
           {tr ? "Profili kaydet" : "Save profile"}
         </button>
       </form>
       {error && (
         <p id="recipient-error" role="alert">
-          {tr ? "Geçerli bir ad girin." : "Enter a valid name."}
+          {tr
+            ? "Ad veya şirket adını girin. Harf, rakam, boşluk ve şu işaretleri kullanabilirsiniz . , ' & ( ) -"
+            : "Enter a name or business using letters, numbers, spaces or these symbols . , ' & ( ) -"}
         </p>
       )}
     </section>
@@ -744,47 +965,136 @@ export function rechargeStatus(data: Billing, tr: boolean) {
   };
   return reasons[data.reason];
 }
-function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
+function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Controls) {
   const [error, setError] = useState<string[]>([]);
   const rule = data.recharge;
   const locale = tr ? "tr-TR" : "en-US";
-  const [amount, setAmount] = useState(rule?.cents ?? 0);
+  type Field = "threshold" | "cents" | "cap";
+  const [drafts, setDrafts] = useState<Partial<Record<Field, { text: string; tr: boolean }>>>({});
+  function valueFor(k: Field) {
+    const draft = drafts[k];
+    if (!draft) return rule ? (rule[k] / 100).toLocaleString(locale, { useGrouping: false }) : "";
+    return localizedAmount(draft, tr);
+  }
+  const amount = cents(valueFor("cents"), tr);
   const gross =
     amount >= 500 && amount <= 20000
       ? charge({ kind: "automatic", cents: amount }, data.taxBps).total
       : 0;
+  const fields = [
+    ["threshold", localize(tr, "Threshold", "Eşik")],
+    ["cents", localize(tr, "Amount", "Yükleme")],
+    ["cap", localize(tr, "Monthly cap", "Aylık yükleme tavanı")],
+  ] as const;
+  function parse(form: HTMLFormElement) {
+    const values = new FormData(form);
+    const input = Object.fromEntries(
+      fields.map(([key]) => [key, cents(String(values.get(key) ?? ""), tr)]),
+    );
+    const result = recharge.safeParse(input);
+    const invalid = result.success
+      ? []
+      : result.error.issues.map((i) => String(i.path[0] ?? "cap"));
+    const value = input.cents ?? -1;
+    if (
+      value >= 500 &&
+      value <= 20000 &&
+      (input.cap ?? -1) < charge({ kind: "automatic", cents: value }, data.taxBps).total
+    )
+      invalid.push("cap");
+    return { result, invalid };
+  }
+  const guidance = {
+    threshold: localize(
+      tr,
+      "Enter 0–10000 USD without grouping.",
+      "0–10000 USD girin. Binlik ayırıcı kullanmayın.",
+    ),
+    cents: localize(tr, "Enter 5–200 USD, for example 5.25.", "5–200 USD girin, örneğin 5,25."),
+    cap: gross
+      ? tr
+        ? `Vergi dahil en az ${usd(gross, tr)}, en fazla 10000 USD girin.`
+        : `Enter at least ${usd(gross, tr)} including tax, up to 10000 USD.`
+      : localize(
+          tr,
+          "Cover one charge including tax, up to 10000 USD.",
+          "Vergi dahil bir yüklemeyi karşılayan, en fazla 10000 USD girin.",
+        ),
+  };
   return (
-    <section className="panel stack" data-return-id="billing-auto">
+    <section className="panel stack surface-card billing-automatic" data-return-id="billing-auto">
       <div className="row between">
-        <h2 id="billing-auto" tabIndex={-1}>
+        <h2 className="section-heading" id="billing-auto" tabIndex={-1}>
+          <Icon name="refresh" />
           {localize(tr, "Auto-recharge", "Otomatik yükleme")}
         </h2>
-        <b>{rechargeStatus(data, tr)}</b>
+        <b
+          className="recharge-status"
+          data-active={!unverified && data.armed && data.reason === "allowed"}
+        >
+          {unverified
+            ? localize(
+                tr,
+                "Auto-recharge unverified. Last known amounts",
+                "Otomatik yükleme doğrulanamadı. Son bilinen tutarlar",
+              )
+            : rechargeStatus(data, tr)}
+        </b>
       </div>
       <p>
         {localize(
           tr,
           "When purchased funds fall to or below the threshold, charge the default method. Tax counts toward the monthly cap.",
-          "Bakiyeniz eşik değerine veya altına düştüğünde varsayılan yöntemle yükleme yapılır. Aylık limite vergi dahildir.",
+          "Satın aldığınız bakiye eşiğe veya altına düştüğünde varsayılan ödeme yöntemiyle yükleme yapılır. Aylık limite vergi dahildir.",
         )}
       </p>
-      <div className="row between">
-        <span>
-          {localize(tr, "This month", "Bu ay")} · {usd(data.committed, tr)}
-        </span>
-        <span>
-          {localize(tr, "Pending", "Bekleyen")} · {usd(data.pending, tr)}
-        </span>
-        {data.remaining !== null && (
-          <b>
-            {localize(tr, "Remaining", "Kalan")} · {usd(data.remaining, tr)}
-          </b>
-        )}
-      </div>
-      <small>
-        {localize(tr, "Cap resets", "Limit yenileme")} · {when(data.reset, tr)}
-      </small>
-      {!!gross && data.primary && (
+      {(rule || data.committed > 0 || data.pending > 0) && (
+        <div className="auto-usage">
+          <dl className="recharge-summary">
+            <div>
+              <dt>{localize(tr, "This month", "Bu ay")}</dt>
+              <dd>{usd(data.committed, tr)}</dd>
+            </div>
+            <div>
+              <dt>{localize(tr, "Pending", "Bekleyen")}</dt>
+              <dd>{usd(data.pending, tr)}</dd>
+            </div>
+            {data.remaining !== null && (
+              <div>
+                <dt>{localize(tr, "Remaining", "Kalan")}</dt>
+                <dd>{usd(data.remaining, tr)}</dd>
+              </div>
+            )}
+          </dl>
+          {rule && data.remaining !== null && !unverified && (
+            <div className="auto-limit" aria-hidden="true">
+              <span style={{ width: `${Math.min(100, (100 * data.committed) / rule.cap)}%` }} />
+              <span style={{ width: `${Math.min(100, (100 * data.pending) / rule.cap)}%` }} />
+            </div>
+          )}
+          <div className="row between">
+            {rule && (
+              <small>
+                {localize(tr, "Monthly cap", "Aylık yükleme tavanı")} · {usd(rule.cap, tr)}
+              </small>
+            )}
+            <small>
+              {localize(tr, "Cap resets", "Limit yenileme")} · {when(data.reset, tr)}
+            </small>
+          </div>
+        </div>
+      )}
+      {!unverified && !rule && (!data.primary || !data.profile) && (
+        <small className="auto-requirements">
+          <Icon name="lock" size={16} />
+          {localize(
+            tr,
+            "Auto-recharge requires a billing profile and a default payment method.",
+            "Otomatik yükleme için fatura profili ve varsayılan ödeme yöntemi gerekir.",
+          )}
+        </small>
+      )}
+      {!unverified && !!gross && data.primary && (
         <p>
           {method(data.primary, tr)} ·{" "}
           {localize(tr, "Each charge including tax", "Vergi dahil her yükleme")} · {usd(gross, tr)}
@@ -792,85 +1102,92 @@ function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
       )}
       {(rule || (data.primary && data.profile)) && (
         <form
-          className="checkout-form"
+          noValidate
+          className="checkout-form recharge-fields"
+          data-unsaved={fields.some(([key]) =>
+            rule ? cents(valueFor(key), tr) !== rule[key] : valueFor(key) !== "",
+          )}
           onSubmit={(e) => {
             e.preventDefault();
-            const fields = new FormData(e.currentTarget);
-            const result = recharge.safeParse(
-              Object.fromEntries(
-                Array.from(fields, ([k, v]) => [k, typeof v === "string" ? cents(v, tr) : -1]),
-              ),
-            );
-            if (!result.success || result.data.cap < gross) {
-              if (result.success) setError(["cap"]);
-              else setError(result.error.issues.map((i) => String(i.path[0] ?? "cap")));
+            if (busy || restricted || data.termPaused || !data.profileEligible) return;
+            const { result, invalid } = parse(e.currentTarget);
+            setError(invalid);
+            if (!result.success || invalid.length) {
+              const first = fields.find(([key]) => invalid.includes(key));
+              if (first)
+                e.currentTarget
+                  .querySelector<HTMLInputElement>(`input[name="${first[0]}"]`)
+                  ?.focus();
               return;
             }
-            setError([]);
             ask(
               { kind: "recharge", rule: result.data, taxBps: data.taxBps },
               localize(tr, "Recharge authorized.", "Yükleme izni kaydedildi."),
             );
           }}
         >
-          {(
-            [
-              ["threshold", localize(tr, "Threshold", "Eşik")],
-              ["cents", localize(tr, "Amount", "Yükleme")],
-              ["cap", localize(tr, "Monthly cap", "Aylık yükleme tavanı")],
-            ] as const
-          ).map(([k, title]) => (
-            <label key={k}>
-              {title} (USD)
+          <small id="auto-format">
+            {localize(
+              tr,
+              "Enter 10000 without a thousands separator. Use up to two decimal places.",
+              "10000 değerini binlik ayırıcı olmadan yazın. Virgülden sonra en fazla iki basamak girin.",
+            )}
+          </small>
+          {fields.map(([k, title]) => (
+            <div key={k}>
+              <label htmlFor={`auto-${k}`}>{title} (USD)</label>
               <input
+                id={`auto-${k}`}
                 required
                 name={k}
                 aria-invalid={error.includes(k)}
-                aria-describedby={error.includes(k) ? "auto-error" : undefined}
+                aria-describedby={`auto-${k}-help auto-format`}
                 onChange={(e) => {
-                  if (k === "cents") setAmount(cents(e.target.value, tr));
-                  setError([]);
+                  const text = e.currentTarget.value;
+                  setDrafts((prior) => ({ ...prior, [k]: { text, tr } }));
+                  if (error.length && e.currentTarget.form) {
+                    const { invalid } = parse(e.currentTarget.form);
+                    setError(error.filter((key) => invalid.includes(key)));
+                  }
                 }}
                 inputMode="decimal"
                 maxLength={8}
-                defaultValue={
-                  rule ? (rule[k] / 100).toLocaleString(locale, { useGrouping: false }) : ""
-                }
+                value={valueFor(k)}
               />
-            </label>
+              {error.includes(k) ? (
+                <p className="amount-issue" id={`auto-${k}-help`} role="alert">
+                  {guidance[k]}
+                </p>
+              ) : (
+                <small id={`auto-${k}-help`}>{guidance[k]}</small>
+              )}
+            </div>
           ))}
-          <button
-            type="submit"
-            disabled={busy || restricted || data.termPaused || !data.profileEligible}
-          >
-            {rule
-              ? localize(tr, "Update consent", "İzni güncelle")
-              : localize(tr, "Authorize auto-recharge", "Otomatik yüklemeye izin ver")}
-          </button>
+          <div className="row recharge-actions">
+            <button
+              type="submit"
+              disabled={busy || restricted || data.termPaused || !data.profileEligible}
+            >
+              {rule
+                ? localize(tr, "Update consent", "İzni güncelle")
+                : localize(tr, "Authorize auto-recharge", "Otomatik yüklemeye izin ver")}
+            </button>
+            {rule && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    { kind: "recharge", rule: null },
+                    localize(tr, "Auto-recharge disabled.", "Otomatik yükleme kapatıldı."),
+                  )
+                }
+              >
+                {localize(tr, "Disable auto-recharge", "Otomatik yüklemeyi kapat")}
+              </button>
+            )}
+          </div>
         </form>
-      )}
-      {error.length > 0 && (
-        <p role="alert" id="auto-error">
-          {localize(
-            tr,
-            "Use a decimal point. Enter a threshold of 0–10,000 USD, an amount of 5–200 USD and a cap covering the total with tax up to 10,000 USD.",
-            "Ondalık ayırıcı virgüldür. 0–10.000 USD eşik, 5–200 USD yükleme ve vergi dahil tutarı karşılayan en fazla 10.000 USD limit girin.",
-          )}
-        </p>
-      )}
-      {rule && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              { kind: "recharge", rule: null },
-              localize(tr, "Auto-recharge disabled.", "Otomatik yükleme kapatıldı."),
-            )
-          }
-        >
-          {localize(tr, "Disable auto-recharge", "Otomatik yüklemeyi kapat")}
-        </button>
       )}
     </section>
   );
@@ -878,9 +1195,10 @@ function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
 function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
   const done = localize(tr, "Payment methods updated.", "Ödeme yöntemleri güncellendi.");
   return (
-    <section className="panel stack" data-return-id="billing-methods">
+    <section className="panel stack surface-card billing-methods" data-return-id="billing-methods">
       <div className="row between">
-        <h2 id="billing-methods" tabIndex={-1}>
+        <h2 className="section-heading" id="billing-methods" tabIndex={-1}>
+          <Icon name="billing" />
           {localize(tr, "Payment methods", "Ödeme yöntemleri")}
         </h2>
         <button
@@ -894,23 +1212,19 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
       <p>
         {localize(
           tr,
-          "The default covers renewals and authorized auto-recharges. A backup may be used only after a declined renewal.",
-          "Varsayılan yöntem yenileme ve otomatik yükleme için kullanılır. Yedek yöntem yalnızca yenileme reddedilirse denenebilir.",
+          "The default method covers authorized auto-recharges. A backup cannot fund a top-up.",
+          "Onayladığınız otomatik yüklemelerde varsayılan yöntem kullanılır. Yedek yöntemle bakiye yüklenmez.",
         )}
       </p>
-      <small>
-        {data.subscription?.active && !data.subscription.cancelled && !data.termPaused
-          ? localize(
-              tr,
-              "Test renewals use your default method. A backup cannot fund a top-up.",
-              "Deneme yenilemeleri varsayılan yöntemi kullanır. Yedek yöntem bakiye yüklemez.",
-            )
-          : localize(
-              tr,
-              "Automatic renewal collection is off in this test. A backup cannot fund a top-up.",
-              "Bu denemede otomatik yenileme tahsilatı kapalıdır. Yedek yöntem bakiye yüklemez.",
-            )}
-      </small>
+      {data.lifecycle && (
+        <small>
+          {localize(
+            tr,
+            "Authorized renewals use your default method. A backup may be used only after a declined renewal.",
+            "Onayladığınız yenilemelerde varsayılan yöntem kullanılır. Yedek yöntem yalnızca yenileme reddedilirse denenebilir.",
+          )}
+        </small>
+      )}
       {!data.canAddMethod && (
         <small>
           {localize(
@@ -929,13 +1243,20 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
           )}
         </small>
       )}
-      <ul>
+      {data.methods.length === 0 && (
+        <div className="no-methods">
+          <Icon name="billing" size={24} />
+          {localize(tr, "No saved payment methods", "Kayıtlı ödeme yöntemi yok")}
+        </div>
+      )}
+      <ul className="saved-methods">
         {data.methods.map((id) => {
           const primary = id === data.primary;
           return (
-            <li className="row between" key={id}>
-              <div>
-                <span id={`method-${id}`}>{method(id, tr, data.hosted)}</span>
+            <li key={id}>
+              <div className="method-label">
+                <Icon name="billing" size={20} />
+                <b id={`method-${id}`}>{method(id, tr, data.hosted)}</b>
                 <small>
                   {primary && localize(tr, "Default", "Varsayılan")}
                   {!primary &&
@@ -943,7 +1264,7 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
                     localize(tr, "Renewal backup", "Yenileme yedeği")}
                 </small>
               </div>
-              <div className="row">
+              <div className="row method-actions">
                 {!primary && (
                   <>
                     <button
@@ -983,6 +1304,7 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
                     type="button"
                     disabled={busy || restricted}
                     aria-describedby={`method-${id}`}
+                    className="remove-method"
                     onClick={() => void run({ kind: "remove", method: id }, done)}
                   >
                     {localize(tr, "Remove", "Kaldır")}
@@ -996,11 +1318,16 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
     </section>
   );
 }
-function RenewalSummary({ data, tr }: Pick<Actions, "data" | "tr">) {
+export function RenewalSummary({
+  data,
+  tr,
+  unverified,
+  verificationHold,
+}: Pick<Actions, "data" | "tr" | "unverified" | "verificationHold">) {
   return (
     <>
-      {" "}
-      {data.subscription &&
+      {!unverified &&
+        data.subscription &&
         !data.retryUntil &&
         !data.subscription.active &&
         !data.subscription.cancelled && (
@@ -1010,24 +1337,27 @@ function RenewalSummary({ data, tr }: Pick<Actions, "data" | "tr">) {
               : "Renewal paused. Confirm again in Plans."}
           </p>
         )}
-      {data.renewal && (!data.subscription || data.subscription.active) && (
-        <section className="row between">
-          <b>
-            {data.retryUntil
-              ? localize(tr, "Retry until", "Yenileme için son tarih")
-              : localize(tr, "Estimated renewal", "Tahmini yenileme")}
-          </b>
-          {when(data.retryUntil ?? data.renewal, tr)}
-        </section>
-      )}
+      <small className="billing-renewal">
+        {renewalText(data, tr, unverified, verificationHold)}
+      </small>
     </>
   );
 }
 
-export function BillingControls(props: Actions & { owner: string; plan: string }) {
+export function BillingControls(
+  props: Actions & { owner: string; plan: string; memberRevision: number },
+) {
   const { tr, data, busy, run, restricted } = props;
-  const [pending, setPending] = useState<{ command: ConsentCommand; message: string }>();
-  const ask: Ask = (command, message) => setPending({ command, message });
+  // Language and display currency also advance the member revision. Keep
+  // unsaved text, but never carry a consent dialog into the new revision.
+  const [decision, setPending] = useState<{
+    command: ConsentCommand;
+    message: string;
+    revision: number;
+  }>();
+  const pending = decision?.revision === props.memberRevision ? decision : undefined;
+  const ask: Ask = (command, message) =>
+    setPending({ command, message, revision: props.memberRevision });
   const confirm = async () => {
     if (!pending || restricted || busy) return;
     if (await run(pending.command, pending.message)) setPending(undefined);
@@ -1035,15 +1365,22 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
   const hosted = !!data.primary && data.hosted?.includes(data.primary);
   return (
     <>
-      <RenewalSummary tr={tr} data={data} />
-      <Profile {...props} ask={ask} />
-      <PaymentMethods {...props} ask={ask} />
+      <div className="billing-settings">
+        <Profile {...props} ask={ask} />
+        <PaymentMethods {...props} ask={ask} />
+      </div>
       {hosted && !data.recharge ? (
-        <p id="billing-auto" tabIndex={-1}>
-          {tr
-            ? "Otomatik yükleme için kayıtlı bir yöntem seçin."
-            : "Select a saved method for auto-recharge."}
-        </p>
+        <section className="panel stack surface-card">
+          <h2 className="section-heading" id="billing-auto" tabIndex={-1}>
+            <Icon name="refresh" />
+            {localize(tr, "Auto-recharge", "Otomatik yükleme")}
+          </h2>
+          <p>
+            {tr
+              ? "Otomatik yükleme için kayıtlı bir yöntem seçin."
+              : "Select a saved method for auto-recharge."}
+          </p>
+        </section>
       ) : (
         <Automatic {...props} ask={ask} />
       )}
@@ -1058,12 +1395,22 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
           <p>
             {props.owner} · {props.plan}
           </p>
+          {props.unverified && (
+            <p role="alert">
+              {localize(
+                tr,
+                "Last known settings. Close and refresh before confirming.",
+                "Son bilinen ayarlar. Onaylamadan önce kapatıp bilgileri yenileyin.",
+              )}
+            </p>
+          )}
           <Changes data={data} tr={tr} command={pending.command} />
           {props.feedback && <p role="alert">{props.feedback}</p>}
           <small>
             {tr ? "Değişiklik kaydedildiğinde geçerli olur." : "Changes take effect when saved."}
           </small>
-          {data.recharge &&
+          {!props.unverified &&
+            data.recharge &&
             data.armed &&
             (pending.command.kind === "default" ||
               (pending.command.kind === "recharge" &&
@@ -1137,7 +1484,7 @@ function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing
       </small>
       <div className="row between">
         <span>{tr ? "Liste fiyatı" : "List price"}</span>
-        {usd(charge(q.item, 0).principal, tr)}
+        {usd(charge(q.item, 0, undefined, q.release).principal, tr)}
       </div>
       <div className="row between">
         <strong>{tr ? "Aktarılan değer" : "Transfer credit"}</strong>
@@ -1147,8 +1494,10 @@ function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing
         {tr
           ? "Ödeme başarısız olursa eski planınız devam eder. Başarılı ödeme anında haklar sıfırlanır. Yeni plan önceki yenileme veya iptal talimatının yerini alır. Bu yükseltme iade süresi başlatmaz."
           : "If payment fails you keep your current plan. At payment, allowances reset and this plan replaces any scheduled change or cancellation. Upgrades have no new refund window."}{" "}
-        {tr ? "Şimdi ödenirse sonraki aylık yenileme" : "Next monthly reset if paid now"} ·{" "}
-        {when(renewalTime(q, 1), tr)}
+        {tr
+          ? "Şimdi ödenirse sonraki aylık kullanım hakkı sıfırlaması"
+          : "Next monthly reset if paid now"}{" "}
+        · {when(renewalTime(q, 1), tr)}
       </small>
     </div>
   );

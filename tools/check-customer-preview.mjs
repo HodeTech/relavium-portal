@@ -9,6 +9,7 @@ export async function checkCustomerPreview(file, measure = false) {
   await withChromium(async (browser) => {
     const page = await browser.newPage({
       offline: true,
+      colorScheme: "light",
       timezoneId: "Europe/Istanbul",
       serviceWorkers: "block",
       hasTouch: true,
@@ -28,7 +29,7 @@ export async function checkCustomerPreview(file, measure = false) {
     if (measure) await page.coverage.startJSCoverage();
     await page.goto(url);
     const click = (name) => page.getByRole("button", { name, exact: true }).click();
-    await page.getByRole("slider").waitFor();
+    await page.locator(".overview").waitFor();
     for (const tr of [true, false]) {
       const copy = (english, turkish) => (tr ? turkish : english);
 
@@ -37,6 +38,18 @@ export async function checkCustomerPreview(file, measure = false) {
         (locale) => document.documentElement.lang === locale,
         copy("en", "tr"),
       );
+      await page
+        .getByRole("heading", { name: copy("Dashboard", "Genel bakış"), level: 1 })
+        .waitFor();
+      await click(copy("Get started", "Başlangıç"));
+      await checkCommandColors(page);
+      await click(copy("Dark theme", "Koyu tema"));
+      await page.locator(".surface.dark").waitFor();
+      await checkCommandColors(page);
+      await click(copy("Light theme", "Açık tema"));
+      await click(copy("Dashboard", "Genel bakış"));
+      await click(copy("Open usage report", "Kullanım raporunu aç"));
+      await page.getByRole("slider").waitFor();
       await checkDailyReport(page, tr);
       await click(copy("View plan", "Planı incele"));
       assert.equal(await page.locator(".personal-plan .row").count(), 3);
@@ -66,6 +79,27 @@ export async function checkCustomerPreview(file, measure = false) {
   return entries;
 }
 
+async function checkCommandColors(page) {
+  const commands = page.locator(".setup-guide .command");
+  await commands.first().waitFor();
+  const expected = await page.evaluate(() => ({
+    background: getComputedStyle(document.querySelector(".surface")).backgroundColor,
+    text: getComputedStyle(document.querySelector("main h1")).color,
+    icon: getComputedStyle(document.querySelector("nav [aria-current]")).color,
+  }));
+  const skip = page.locator(".skip-work");
+  await skip.focus();
+  assert.equal(await skip.evaluate((button) => getComputedStyle(button).color), expected.icon);
+  const rendered = await commands.evaluateAll((rows) =>
+    rows.map((row) => ({
+      background: getComputedStyle(row).backgroundColor,
+      text: getComputedStyle(row.querySelector("code")).color,
+      icon: getComputedStyle(row.querySelector("button svg")).color,
+    })),
+  );
+  assert.deepEqual(rendered, [expected, expected]);
+}
+
 async function checkLocalHours(browser, url) {
   for (const [snapshot, date, hours, timezoneId = "America/New_York"] of [
     ["2026-03-09T12:00:00-04:00", "2026-03-08", 23],
@@ -77,6 +111,7 @@ async function checkLocalHours(browser, url) {
     page.setDefaultTimeout(3500);
     await page.clock.setFixedTime(new Date(snapshot));
     await page.goto(url);
+    await page.locator('nav:visible [data-area="usage"]').click();
     await page.locator(".filters > button[aria-haspopup]").click();
     const dialog = page.getByRole("dialog");
     await dialog.locator("input").first().fill(date);

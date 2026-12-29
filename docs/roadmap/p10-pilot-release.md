@@ -2,7 +2,7 @@
 
 **Product Phase 2 · Build Phase 5 · Individual pilot · 2026-12-19**
 
-[Roadmap](README.md) · [Status and evidence](tracking.md#p10) · [Verification](verification.md)
+[Roadmap](README.md) · [Status and evidence](tracking.md#p10) · [Verification](verification.md) · [Input review after PR 10](p09-evidence.md#p10-input-review)
 
 Coordinate the release in Portal. The three Managed repositories and the independent [UptimeFinch integration](handoffs.md#uptimefinch-in-parallel) must supply compatible evidence for the same candidate. The internal Free demonstration in P05 never substitutes for an open, paid pilot.
 

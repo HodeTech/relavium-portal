@@ -240,6 +240,7 @@ export function gatewayAuthority(
       const chosen = structuredClone(binding());
       const { host, quota, route, data, country } = chosen;
       const term = current(book).id;
+      const terms = current(book).release?.terms;
       const cached = r.cache === "5m" ? input : 0;
       const target = { operation, attempt };
       const cmd: Input<"reserve"> = {
@@ -277,6 +278,7 @@ export function gatewayAuthority(
       }
       return {
         ticket: {
+          ...(terms ? { capacity: [terms.normal, terms.peak] as [number, number] } : {}),
           scope,
           ...target,
           host,
@@ -308,6 +310,7 @@ export function gatewayAuthority(
                 a?.status === "unknown" &&
                 a.candidate === clock() &&
                 current(b).id === term &&
+                current(b).release?.number === current(book).release?.number &&
                 !b.incident &&
                 b.policy.revision === policy &&
                 JSON.stringify(chosen) === JSON.stringify(binding()),

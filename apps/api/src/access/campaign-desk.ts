@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
-import { estimate, type Terms, terms } from "@portal/contracts/campaigns";
 import {
-  type CampaignAction,
-  type CampaignEntry,
-  type CampaignReply,
-  campaignReply,
-} from "@portal/contracts/staff";
+  estimate,
+  estimates,
+  type MonthlyPrices,
+  monthlyPrices,
+  type Terms,
+  terms,
+} from "@portal/contracts/campaigns";
+import { type CampaignAction, type CampaignReply, campaignReply } from "@portal/contracts/staff";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { campaignReport } from "../checkout/campaign-report.ts";
@@ -80,7 +82,15 @@ const rowSchema = z.object({
   revision: z.int().positive(),
   state: z.enum(["draft", "live", "closed"]),
   terms,
+  discount_prices: z.partialRecord(monthlyPrices.keyType, monthlyPrices.valueType),
 });
+async function currentPrices(db: DB) {
+  const [row] = await db.execute(sql`select campaigns.review_prices() as prices`);
+  return monthlyPrices.parse(row?.prices);
+}
+function discountPrices(t: Terms, monthly: MonthlyPrices) {
+  return Object.fromEntries(estimates(t, monthly).map(({ plan, price }) => [plan, price]));
+}
 async function latest(db: DB, id: string) {
   const [row] = await db.execute(
     sql`select * from campaigns.revision where id=${id} order by revision desc limit 1`,
@@ -98,7 +108,12 @@ async function list(db: DB, after: string | undefined, details: boolean): Promis
     state: rowSchema.shape.state.parse(r.state),
     ...(details ? { code: String(r.code) } : {}),
   }));
-  return { kind: "list", items, next: rows.length > 20 ? (items.at(-1)?.id ?? null) : null };
+  return {
+    kind: "list",
+    items,
+    monthlyPrices: details ? await currentPrices(db) : undefined,
+    next: rows.length > 20 ? (items.at(-1)?.id ?? null) : null,
+  };
 }
 async function fits(db: DB, id: string, next: Terms, prior: Terms | undefined) {
   if (!prior) {
@@ -125,16 +140,19 @@ async function reviewed(
   db: DB,
   input: CampaignAction,
   t: Extract<Task, { kind: "publish" }>,
-  current: CampaignEntry,
+  value: Terms,
+  monthly: MonthlyPrices,
 ) {
-  const contribution = estimate(current.terms)?.contribution ?? null;
+  const contribution = estimate(value, monthly)?.contribution ?? null;
   if (
+    estimates(value, monthly).some((e) => e.net <= 0) ||
     t.contribution !== contribution ||
     (contribution !== null && contribution < 0 && !t.acknowledge)
   )
     return false;
   const [found] = await db.execute(sql`select 1 from campaigns.decision
  where actor=${input.actor} and decision=${t.review} and result->>'kind'='review'
+ and coalesce(result->'discountPrices','{}'::jsonb)=${JSON.stringify(discountPrices(value, monthly))}::jsonb
  and intent @> ${JSON.stringify({ id: t.id, expected: t.expected, revision: input.revision, reason: input.reason })}::jsonb`);
   return !!found;
 }
@@ -175,17 +193,22 @@ async function write(
   if (t.kind === "draft" && current?.state === "live" && !allowed.includes(publish))
     throw new Denied("authority");
   if (t.kind === "draft" && !(await fits(db, t.id, next, current?.terms))) return;
-  if (
-    t.kind === "publish" &&
-    (current?.state !== "draft" ||
-      next.ends <= (await instant(db)) ||
-      !(await reviewed(db, input, t, current)))
-  )
-    return;
+  let binding = {};
+  if (t.kind === "draft" && next.benefit.kind === "discount") {
+    const monthly = await currentPrices(db);
+    if (estimates(next, monthly).some((e) => e.net <= 0)) return;
+    binding = discountPrices(next, monthly);
+  }
+  if (t.kind === "publish") {
+    if (current?.state !== "draft" || next.ends <= (await instant(db))) return;
+    const monthly = await currentPrices(db);
+    if (!(await reviewed(db, input, t, next, monthly))) return;
+    binding = discountPrices(next, monthly);
+  }
   const state = { draft: "draft", publish: "live", close: "closed" }[t.kind];
   const revision = t.expected + 1;
-  await db.execute(sql`insert into campaigns.revision(id,revision,terms,state)
-  values(${t.id},${revision},${JSON.stringify(next)}::jsonb,${state})`);
+  await db.execute(sql`insert into campaigns.revision(id,revision,terms,state,discount_prices)
+  values(${t.id},${revision},${JSON.stringify(next)}::jsonb,${state},${JSON.stringify(binding)}::jsonb)`);
   return { kind: "recorded", id: t.id, revision };
 }
 async function perform(
@@ -197,8 +220,16 @@ async function perform(
   const task = input.task;
   if (task.kind === "list") return list(db, task.after, canReview(allowed));
   if (task.kind === "review") {
-    const entry = await latest(db, task.id);
-    if (entry?.revision !== task.expected) return;
+    const row = await latest(db, task.id);
+    if (row?.revision !== task.expected) return;
+    const { discount_prices: binding, ...entry } = row;
+    const monthly = await currentPrices(db);
+    const pausedPlans =
+      entry.state === "live"
+        ? estimates(entry.terms, monthly)
+            .filter((e) => e.price !== binding[e.plan])
+            .map((e) => e.plan)
+        : [];
     const [prior] =
       entry.revision === 1
         ? []
@@ -207,7 +238,12 @@ async function perform(
           );
     return {
       kind: "review",
-      entry: { ...entry, previous: prior ? terms.parse(prior.terms) : undefined },
+      entry: {
+        ...entry,
+        monthlyPrices: monthly,
+        pausedPlans: pausedPlans.length ? pausedPlans : undefined,
+        previous: prior ? terms.parse(prior.terms) : undefined,
+      },
     };
   }
   if (task.kind === "report") {
@@ -260,6 +296,11 @@ async function claimDecision(db: DB, actor: string, op: string, reading: boolean
 }
 function decisionSummary(result?: Result) {
   if (result?.kind === "recorded") return result;
+  if (result?.kind === "review")
+    return {
+      kind: result.kind,
+      discountPrices: discountPrices(result.entry.terms, result.entry.monthlyPrices),
+    };
   if (result?.kind === "report") return { kind: result.kind, ids: result.ids };
   return { kind: result?.kind ?? "conflict" };
 }
