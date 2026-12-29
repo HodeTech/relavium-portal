@@ -40,6 +40,7 @@ import { campaignJourney, offersBeforeBilling } from "./campaign-journey.mjs";
 import { withChromium } from "./chromium.mjs";
 import { browserLines, writeReport } from "./lines.mjs";
 import { verifyManagement } from "./management-journey.mjs";
+import { modelSpending } from "./model-journey.mjs";
 import { checkStatusLink, statusJourney } from "./status-journey.mjs";
 import { inboxJourney, supportJourney } from "./support-journey.mjs";
 import { usageJourney } from "./usage-journey.mjs";
@@ -333,6 +334,11 @@ async function deliverView(route, delivery, res, headers) {
       report[field] += delivery.clockOffset ?? 0;
     if (view.catalog) view.catalog.checked += delivery.clockOffset ?? 0;
     if (delivery.extraChoice) report.economical.push("opus");
+    return route.fulfill({ headers, json: view });
+  }
+  if (delivery.modelUsage) {
+    const view = await res.json();
+    view.usage = delivery.modelUsage(view.scope);
     return route.fulfill({ headers, json: view });
   }
   if (delivery.example)
@@ -634,6 +640,7 @@ async function customer(browser, tr, width) {
   });
   await fits();
   await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+  await modelSpending({ page, button, heading, copy, openMenu, fits, delivery, holdRead, reload });
   await openMenu(page);
   const models = copy("Models", "Modeller");
   delivery.clockOffset = tr ? 3600000 : -3600000;
@@ -665,9 +672,15 @@ async function customer(browser, tr, width) {
   resumeCatalog();
   await search.fill("opus");
   await page
-    .getByText(copy("Extra Usage · Confirmation required", "Ek Kullanım · Onay gerekir"), {
-      exact: true,
-    })
+    .getByText(
+      copy(
+        "Extra Usage · Enable to use your prepaid balance",
+        "Ek Kullanım · Ön ödemeli bakiyenizi kullanmak için açın",
+      ),
+      {
+        exact: true,
+      },
+    )
     .waitFor();
   await page.locator(".model-list summary").press("Enter");
   await page.locator(".model-list summary").focus();
@@ -1983,6 +1996,36 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.keyboard.press("Escape");
     await page.waitForFunction((order) => document.activeElement?.id === `receipt-${order}`, id);
     assert(await focused(opener));
+    const refundHelp = t(
+      "Refund amounts are calculated in USD. The local amount is an estimate and may vary with your bank’s exchange rate.",
+      "İade tutarı USD olarak hesaplanır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir.",
+    );
+    const purchaseHelp = t(
+      "You’ll be charged in USD. The local amount is an estimate and may vary with your bank’s exchange rate.",
+      "Ödeme USD olarak alınır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir.",
+    );
+    const checkRateHelp = async (price, expected, interaction) => {
+      const control = price.getByRole("button", {
+        name: t("Exchange rate information", "Kur bilgisi"),
+      });
+      if (interaction === "tap") await control.tap();
+      else if (interaction === "hover") await control.hover();
+      else await control.focus();
+      const tip = price.getByRole("tooltip");
+      await tip.waitFor();
+      assert.equal(await tip.innerText(), expected);
+      assert.equal(await control.getAttribute("aria-describedby"), await tip.getAttribute("id"));
+      assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+      await page.keyboard.press("Escape");
+      await tip.waitFor({ state: "hidden" });
+      assert(await dialog.isVisible());
+    };
+    const amount = dialog.locator(".money").first();
+    await page.locator(`#return-${id}`).click();
+    await dialog.getByText(t("Refund preview", "İade önizlemesi")).waitFor();
+    await checkRateHelp(amount, refundHelp, width === 320 ? "tap" : "hover");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await button(t("Explore plans", "Planları incele")).click();
     await campaignJourney(page, tr, delivery, offers, reload, rates, id);
     await button(t("Annual", "Yıllık")).tap();
@@ -1992,13 +2035,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await review.focus();
     await review.press("Enter");
     await dialog.waitFor();
-    await dialog
-      .getByRole("button", { name: t("Exchange rate information", "Kur bilgisi") })
-      .focus();
-    await dialog.getByRole("tooltip").waitFor();
-    assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
-    await page.keyboard.press("Escape");
-    assert(await dialog.isVisible());
+    await checkRateHelp(amount, purchaseHelp, "focus");
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.activeElement?.textContent?.includes("Plus"));
     await review.tap();
@@ -2067,11 +2104,13 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await dialog.getByText(t("Refund preview", "İade önizlemesi")).waitFor();
       await dialog.getByText(email, { exact: false }).waitFor();
       await dialog.getByText(t(/Current plan · Plus/, /Mevcut plan · Plus/)).waitFor();
+      await checkRateHelp(amount, refundHelp, "focus");
       assert.equal(await page.locator("#language-description").count(), 1);
       await fits();
       await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
       await page.waitForFunction((id) => document.activeElement?.id === `return-${id}`, order);
       await page.locator(`#return-${order}`).click();
+      await checkRateHelp(amount, refundHelp, "focus");
       if (width === 1180) {
         delivery.priorUsage = true;
         await button(t("Confirm refund request", "İade talebini onayla")).click();
@@ -2115,12 +2154,16 @@ async function checkoutBrowser(browser, width, routed, tr) {
         .getByRole("heading", { name: t("Refund under review", "İade talebi inceleniyor") })
         .waitFor();
       assert.equal(rail.sent.size, sent);
+      await checkRateHelp(amount, refundHelp, width === 320 ? "tap" : "focus");
+      await checkRateHelp(dialog.locator("details .money").first(), purchaseHelp, "focus");
       await dialog
         .getByRole("button", { name: t("Withdraw refund request", "İade talebimi geri çek") })
         .click();
       const withdraw = button(t("Confirm withdrawal", "Geri çekmeyi onayla"));
       await withdraw.waitFor();
       assert(await focused(withdraw));
+      await dialog.getByText(t(/No new payment will be made/, /Yeni bir ödeme yapılmaz/)).waitFor();
+      await checkRateHelp(amount, refundHelp, width === 320 ? "tap" : "focus");
       await withdraw.press("Enter");
       await page.locator(".owner").getByText(/Plus/).waitFor();
       await navigate(page, rail.notices.get(`${scope}/${order}`).link);

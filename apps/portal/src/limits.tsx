@@ -83,6 +83,26 @@ const blocks = {
     "Paket kullanımınızın doğrulanması bekleniyor.",
   ],
 };
+export function extraUsageHint(usage: Limits | undefined, tr: boolean) {
+  if (!usage)
+    return localize(
+      tr,
+      "Check spending settings before use",
+      "Kullanmadan önce harcama ayarlarını kontrol edin",
+    );
+  if (usage.extraReason) return blocks[usage.extraReason][tr ? 1 : 0];
+  return usage.extraState === "allowed"
+    ? localize(
+        tr,
+        "Uses prepaid balance without another prompt if funds and limits allow",
+        "Bakiye ve limitler yeterliyse ön ödemeli bakiyeniz ek onay olmadan kullanılır",
+      )
+    : localize(
+        tr,
+        "Enable to use your prepaid balance",
+        "Ön ödemeli bakiyenizi kullanmak için açın",
+      );
+}
 function idleWindow(state: string, tr: boolean) {
   if (state === "uncertain") return localize(tr, "Checking dispatch", "Gönderim doğrulanıyor");
   if (state === "first")

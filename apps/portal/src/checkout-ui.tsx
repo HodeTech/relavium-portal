@@ -42,7 +42,16 @@ export function planTerms(plan: keyof typeof windowShares, tr: boolean) {
     .filter(Boolean)
     .join(" · ");
 }
-function RateInfo({ tr }: Readonly<{ tr: boolean }>) {
+function rateExplanation(tr: boolean, refund: boolean) {
+  if (refund)
+    return tr
+      ? "İade tutarı USD olarak hesaplanır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir."
+      : "Refund amounts are calculated in USD. The local amount is an estimate and may vary with your bank’s exchange rate.";
+  return tr
+    ? "Ödeme USD olarak alınır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir."
+    : "You’ll be charged in USD. The local amount is an estimate and may vary with your bank’s exchange rate.";
+}
+function RateInfo({ tr, refund }: Readonly<{ tr: boolean; refund: boolean }>) {
   const id = useId();
   const ref = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
@@ -115,9 +124,7 @@ function RateInfo({ tr }: Readonly<{ tr: boolean }>) {
         i
       </button>
       <small hidden={!open} id={id} role="tooltip">
-        {tr
-          ? "Ödeme USD olarak alınır. Yerel para birimindeki tutar yaklaşıktır ve bankanızın uyguladığı döviz kuruna göre değişebilir."
-          : "You’ll be charged in USD. The local amount is an estimate and may vary with your bank’s exchange rate."}
+        {rateExplanation(tr, refund)}
       </small>
     </span>
   );
@@ -126,7 +133,8 @@ export function Price({
   data,
   tr,
   value,
-}: Readonly<{ data: Billing; tr: boolean; value: number }>) {
+  refund = false,
+}: Readonly<{ data: Billing; tr: boolean; value: number; refund?: boolean }>) {
   return (
     <div className="money">
       <strong>{usd(value, tr)}</strong>
@@ -138,7 +146,7 @@ export function Price({
             currency: data.currency,
             currencyDisplay: "code",
           }).format((value * data.rate) / 1000000)}
-          <RateInfo tr={tr} />
+          <RateInfo tr={tr} refund={refund} />
         </div>
       )}
     </div>

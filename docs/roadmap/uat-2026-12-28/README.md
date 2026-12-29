@@ -4,7 +4,7 @@
 
 [Final report and open findings](report.md) · [Result by case and environment](results.md) · [Run and review checkpoints](review.md)
 
-**29 December follow-up** · [Engineering actions](actions.md) · [Project owner actions](owner-actions.md)
+**29 December follow-up** · [Fixes, test results and remaining gaps](follow-up.md) · [Engineering actions](actions.md) · [Project owner actions](owner-actions.md)
 
 ## Scope and decision
 

@@ -245,7 +245,7 @@ export function Refund({
       {amount > 0 && (
         <div className="row between">
           <span>{label}</span>
-          <Price data={data} value={amount} tr={tr} />
+          <Price data={data} value={amount} tr={tr} refund />
         </div>
       )}
       <small>

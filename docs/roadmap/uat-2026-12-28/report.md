@@ -6,7 +6,9 @@
 
 [All 143 results](results.md) · [Plan](README.md) · [Recorded runs](execution.md) · [Review log](review.md) · [Register](../tracking.md#p10)
 
-**29 December follow-up** · [Engineering actions](actions.md) · [Project owner actions](owner-actions.md)
+**29 December follow-up** · [Fixes, test results and remaining gaps](follow-up.md) · [Engineering actions](actions.md) · [Project owner actions](owner-actions.md)
+
+Both customer messages passed local retests on 29 December. The counts and findings below preserve the 28 December baseline. Connected acceptance and release remain on hold.
 
 ## What the results cover
 

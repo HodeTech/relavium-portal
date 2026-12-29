@@ -133,16 +133,26 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     observer.observe(button);
     return () => observer.disconnect();
   }, [scope, checking]);
+  const [usageStale, setUsageStale] = useState(false);
+  useLayoutEffect(() => {
+    setUsageStale(false);
+    if (!user?.usage) return;
+    const invalidate = () => setUsageStale(true);
+    window.addEventListener("private-usage", invalidate);
+    return () => window.removeEventListener("private-usage", invalidate);
+  }, [user?.usage]);
   useLayoutEffect(() => {
     const live = user?.usage;
     if (!live || busy || checking) return;
     let cancelled = false;
     let timer: number;
+    const lifetime = live.refreshAt - live.asOf;
     async function reload() {
+      if (state.elapsed() >= lifetime) setUsageStale(true);
       const ok = await refresh(undefined, "", true, true);
       if (!cancelled && ok === false) timer = window.setTimeout(reload, 15000);
     }
-    const delay = live.refreshAt - live.asOf - state.elapsed();
+    const delay = lifetime - state.elapsed();
     timer = window.setTimeout(reload, Math.max(200, live.lookup ? Math.min(15000, delay) : delay));
     return () => {
       cancelled = true;
@@ -405,6 +415,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       key={user.scope}
                       tr={tr}
                       data={user.inventory}
+                      usage={usageStale ? undefined : user.usage}
                       elapsed={state.elapsed}
                       refresh={refresh}
                       busy={busy}

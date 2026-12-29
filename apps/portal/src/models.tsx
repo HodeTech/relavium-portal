@@ -1,6 +1,7 @@
 import type { AccountView } from "@portal/contracts/access";
 import { freshnessMs } from "@portal/contracts/catalog";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { extraUsageHint } from "./limits.tsx";
 import "./models.css";
 
 const ranks = {
@@ -17,6 +18,7 @@ const capabilities = {
 };
 type Props = Readonly<{
   data: AccountView["inventory"];
+  usage: AccountView["usage"];
   elapsed: () => number;
   tr: boolean;
   refresh: (
@@ -49,11 +51,6 @@ function availability(offline: boolean, failed: boolean, invalid: boolean, missi
   if (missing) return statusText.failed;
   return statusText.stale;
 }
-const accessLabels = {
-  included: ["Included", "Plana dahil"],
-  extra: ["Extra Usage · Confirmation required", "Ek Kullanım · Onay gerekir"],
-};
-
 function useAvailability({
   data,
   busy,
@@ -135,7 +132,7 @@ function useAvailability({
     status: availability(offline, failed, invalid, !data),
   };
 }
-export function Models({ data, tr, refresh, skip, busy, elapsed }: Props) {
+export function Models({ data, usage, tr, refresh, skip, busy, elapsed }: Props) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [included, setIncluded] = useState(false);
@@ -146,6 +143,11 @@ export function Models({ data, tr, refresh, skip, busy, elapsed }: Props) {
     refresh,
   });
   const index = tr ? 1 : 0;
+  const currentUsage = usage && elapsed() < usage.refreshAt - usage.asOf ? usage : undefined;
+  const accessLabels = {
+    included: tr ? "Plana dahil" : "Included",
+    extra: `${tr ? "Ek Kullanım" : "Extra Usage"} · ${extraUsageHint(currentUsage, tr)}`,
+  };
   const number = (n: number) => n.toLocaleString(tr ? "tr-TR" : "en-US");
   const offers =
     data?.offers.filter(
@@ -223,7 +225,7 @@ export function Models({ data, tr, refresh, skip, busy, elapsed }: Props) {
                     {tr ? "Önerilen" : "Recommended"} · {ranks[model.pick][index]}
                   </span>
                 )}
-                <small>{accessLabels[model.access][index]}</small>
+                <small>{accessLabels[model.access]}</small>
               </summary>
               <p>
                 {tr ? "Geliştirici" : "Developer"} {model.developer} · {tr ? "Bağlam" : "Context"}{" "}

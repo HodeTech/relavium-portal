@@ -433,6 +433,8 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
     channel.onmessage = (event) => {
       clearTimeout(timer);
       if (event.data === "usage") {
+        // Invalidate funding hints before waiting for the new account view.
+        if (path === "account") window.dispatchEvent(new Event("private-usage"));
         const sync = () => {
           if (activeAction.current) timer = window.setTimeout(sync, 250);
           else
