@@ -1261,8 +1261,22 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
   await page.getByText(copy(/That code is invalid/, /Kod geçersiz veya/)).waitFor();
   assert.deepEqual(await outstanding(), original);
   await fillProof(input, recovery.code);
-  await input.press("Enter");
-  await heading(ready);
+  // The recovery acknowledgement survives one failed account readback.
+  const accountPath = "**/private/v1/account";
+  let reads = 0;
+  const interrupt = (route) => {
+    if (route.request().postDataJSON().action === "view" && ++reads === 1)
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return route.fallback();
+  };
+  if (tokens.length) await page.route(accountPath, interrupt);
+  try {
+    await input.press("Enter");
+    await heading(ready);
+    if (tokens.length) assert.equal(reads, 2);
+  } finally {
+    if (tokens.length) await page.unroute(accountPath, interrupt);
+  }
   await button(copy("Reconnect CLI", "CLI bağlantısını yeniden kur")).waitFor();
   await button(copy("Review sign-in methods", "Giriş yöntemlerini incele")).waitFor();
   assert.deepEqual(await outstanding(), { active: 0, approved: 0, pending: false });
@@ -1361,6 +1375,14 @@ async function verifyFinance(owner) {
     const orderInput = desk.getByLabel("Order ID", { exact: true });
     assert.equal(await orderInput.inputValue(), q.id);
     assert(await focused(orderInput));
+    const adjustment = desk.locator("form").filter({ hasText: "Service recovery ID" });
+    await adjustment.getByLabel("Service recovery ID").fill(gift);
+    await adjustment.getByLabel("USD").fill("5");
+    await button("Review goodwill").click();
+    await record.waitFor();
+    await button("Inspect refund request").click();
+    assert.equal(await record.count(), 0);
+    assert(await focused(orderInput));
     assert.equal(requests.length, 0);
     await button("Inspect request").click();
     await desk
@@ -1391,8 +1413,12 @@ async function verifyFinance(owner) {
       await page.unroute(path, drop);
     }
     assert.equal(await record.count(), 0);
-    await desk.locator("summary", { hasText: "Original decision" }).click();
-    await desk.locator("summary", { hasText: "Original decision" }).click();
+    await desk.getByRole("heading", { name: "Original decision" }).waitFor();
+    await history.getByRole("searchbox").fill("Billing example");
+    await history.getByRole("button", { name: "Billing example" }).click();
+    await button("Inspect refund request").click();
+    assert(await focused(desk.locator(".finance-outcome")));
+    assert.equal(await orderInput.count(), 0);
     await target.selectOption({ label: "Plan terms · simulation" });
     await desk.getByText(/Select the original account/).waitFor();
     assert.equal(await check.count(), 0);
@@ -1409,8 +1435,13 @@ async function verifyFinance(owner) {
     await button("Refresh").click();
     await why.selectOption("case-review");
     await check.click();
+    await desk.getByText(/Approve refund.*5\.00/).waitFor();
     await retry.click();
     await recorded.waitFor();
+    const receipt = desk.locator(".finance-receipt");
+    await receipt.getByText(requests[1].decisionId).waitFor();
+    await receipt.getByText(/Approve refund.*5\.00/).waitFor();
+    await receipt.getByText(financeResource).waitFor();
     assert.deepEqual(requests[4], requests[1]);
     assert.equal((await lab.read()).history[0].claim.state, "approved");
     assert.deepEqual(await markers(), []);
@@ -1486,6 +1517,8 @@ async function verifyFinance(owner) {
       }
       await check.click();
       await recorded.waitFor();
+      await receipt.getByText(issued.decisionId).waitFor();
+      assert.equal(await receipt.getByText(/USD/).count(), 0);
       assert.equal(requests.length, before + 1);
       assert.equal(requests.at(-1).action, "finance-status");
       assert.equal(requests.at(-1).decisionId, issued.decisionId);
@@ -1510,13 +1543,51 @@ async function verifyFinance(owner) {
     );
     await owner.fits();
     await operations.getByText(/Active · Page/).waitFor();
-    for (let i = 0; i < 9; i++) await lab.pay({ kind: "manual", cents: 500 + i });
-    const subscription = await verifyManagement(owner, async () => {
-      const [row] =
-        await root`select floor(extract(epoch from clock_timestamp())*1000)::float8 as now`;
-      lab.advance(Math.max(0, Number(row.now) - lab.clock() - 60000));
-      return lab.pay({ kind: "subscription", plan: "Plus", months: 1 });
-    });
+    for (let i = 0; i < 7; i++) await lab.pay({ kind: "manual", cents: 500 + i });
+    // A customer withdraws a pending claim while the reviewer still has the old approval.
+    for (const stale of [true, false]) {
+      const contested = await lab.pay({ kind: "manual", cents: stale ? 507 : 508 });
+      const { order, amount, sequence } = (
+        await lab.submit({ kind: "return", order: contested.id })
+      ).request;
+      await lab.submit({ kind: "file", order, amount, sequence, consent: "request-return" });
+      await open();
+      await orderInput.fill(order);
+      await button("Inspect request").click();
+      await button("Approve eligible request").click();
+      await lab.submit({ kind: "withdraw", order, amount, consent: "close-request" });
+      const unavailable = (route) =>
+        route.request().postDataJSON().task?.includeClosed
+          ? route.fulfill({ status: 503, json: { error: "unavailable" } })
+          : route.fallback();
+      if (stale) await page.route(path, unavailable);
+      try {
+        await record.click();
+        await receipt
+          .getByText(
+            stale
+              ? /Current request status unavailable/
+              : /Refund request withdrawn by the customer/,
+          )
+          .waitFor();
+      } finally {
+        if (stale) await page.unroute(path, unavailable);
+      }
+      await desk.getByText(/Action refused/).waitFor();
+      assert.equal(await record.count(), 0);
+      assert.equal((await lab.read()).history[0].claim.state, "withdrawn");
+      assert.deepEqual(await markers(), []);
+    }
+    const subscription = await verifyManagement(
+      owner,
+      async () => {
+        const [row] =
+          await root`select floor(extract(epoch from clock_timestamp())*1000)::float8 as now`;
+        lab.advance(Math.max(0, Number(row.now) - lab.clock() - 60000));
+        return lab.pay({ kind: "subscription", plan: "Plus", months: 1 });
+      },
+      () => root`update workforce.policy set revision=revision+1`,
+    );
     await root`select helpdesk.append(${scope},'browserlab','portal',${root.json({
       messageId: crypto.randomUUID(),
       task: { kind: "open", topic: "billing", body: "Example billing question" },
@@ -1686,6 +1757,11 @@ async function adminBrowser(browser) {
   await owner.page.getByLabel("Staff member").selectOption("staff");
   await owner.page.setViewportSize({ width: 320, height: 850 });
   await permission.uncheck();
+  assert.ok(await role.isDisabled());
+  await reason.selectOption("training");
+  assert.equal(await permission.isChecked(), false);
+  await reason.selectOption("access-review");
+  assert.equal(await permission.isChecked(), false);
   assert.ok(await role.isDisabled());
   assert.equal(
     await owner.button("Assign role").getAttribute("aria-describedby"),
@@ -1880,16 +1956,20 @@ async function verifyRenewalLabels({ page, button, t, width, refreshBilling, wai
     hosted: [active.primary],
   };
   const path = "**/private/v1/account";
+  const hold = Promise.withResolvers();
   const render = (route) => {
     const input = route.request().postDataJSON();
     return input.action === "checkout" && input.command.kind === "read"
-      ? route.fulfill({ json: projection })
+      ? hold.promise.then(() => route.fulfill({ json: projection }))
       : route.fallback();
   };
   const ends = t(/Access ends.*Automatic renewal is off/, /Erişim sonu.*Otomatik yenileme kapalı/);
   await page.route(path, render);
   try {
-    await waitForBillingRead(refreshBilling);
+    await refreshBilling();
+    await page.getByText(t("Renewal status unverified", "Yenileme durumu doğrulanamadı")).waitFor();
+    assert.equal(await page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/)).count(), 0);
+    hold.resolve();
     await page.getByText(ends).waitFor();
     assert.equal(await button(t("Cancel renewal", "Yenilemeyi kapat")).count(), 0);
     await button(t("Manage billing", "Ödemeleri yönet")).click();
@@ -1908,6 +1988,8 @@ async function verifyRenewalLabels({ page, button, t, width, refreshBilling, wai
       .waitFor();
     await button(t("Manage auto-recharge", "Otomatik yüklemeyi yönet")).click();
     await page.getByRole("heading", { name: t("Unverified", "Doğrulanamadı") }).waitFor();
+    await page.getByText(t("Renewal status unverified", "Yenileme durumu doğrulanamadı")).waitFor();
+    assert.equal(await page.getByText(ends).count(), 0);
     assert(await button(t("Review top-up", "Yüklemeyi incele")).isDisabled());
     await button(t("Refresh spending details", "Harcama bilgilerini yenile")).click();
     await page.getByRole("heading", { name: t("Unverified", "Doğrulanamadı") }).waitFor({
@@ -1938,7 +2020,56 @@ async function verifyRenewalLabels({ page, button, t, width, refreshBilling, wai
     await dialog.getByText(interval, { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    const next = page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/));
+    const ended = Date.now() - 4 * 86400000;
+    const paid = active.history.find((r) => r.item.kind === "subscription" && r.status === "paid");
+    const topUp = active.history.find((r) => r.item.kind === "manual" && r.status === "paid");
+    assert(paid && topUp);
+    projection = {
+      ...active,
+      renewal: ended,
+      subscription: { ...active.subscription, end: ended },
+      inFlight: {
+        order: crypto.randomUUID(),
+        item: paid.item,
+        total: paid.total,
+        created: ended,
+        captured: null,
+        status: "pending",
+        refunded: false,
+      },
+    };
+    await waitForBillingRead(refreshBilling);
+    await page
+      .getByText(t(/Subscription payment unresolved/, /Abonelik ödemesi sonuçlanmadı/))
+      .waitFor();
+    assert.equal(await next.count(), 0);
+    assert(await button(t("Check payment status", "Ödeme durumunu kontrol et")).isEnabled());
+    for (const line of [paid, topUp]) {
+      projection = {
+        ...active,
+        pendingCase: {
+          order: line.order,
+          item: line.item,
+          state: "filed",
+          filed: Date.now(),
+          deadline: Date.now() + 86400000,
+          sequence: active.sequence,
+          amount: line.total,
+          waiting: true,
+        },
+      };
+      await waitForBillingRead(refreshBilling);
+      if (line === topUp) await next.waitFor();
+      else {
+        await page
+          .getByText(t(/Renewal on hold during refund/, /İade incelemesi sırasında yenileme/))
+          .waitFor();
+        assert.equal(await next.count(), 0);
+      }
+    }
   } finally {
+    hold.resolve();
     await page.unroute(path, render);
   }
   await waitForBillingRead(refreshBilling);
@@ -1988,6 +2119,8 @@ async function checkoutBrowser(browser, width, routed, tr) {
       );
     assert.equal(priorView.parse(await readAccount()).plan, "Free");
     services.checkout = (s) => (s === scope ? service : undefined);
+    // Start the account lifetime on the fast clock. The quote itself uses server time.
+    if (routed) await page.clock.setFixedTime(Date.now() + 600000);
     await reload(page);
     await heading(t("Get started", "Başlangıç"));
     assert.equal(priorView.safeParse(await readAccount()).success, false);
@@ -2075,12 +2208,21 @@ async function checkoutBrowser(browser, width, routed, tr) {
       const hostedPlan = page.getByRole("dialog");
       await hostedPlan.getByText(t(/Estimated access end/, /tahmini erişim sonu/)).waitFor();
       assert.doesNotMatch(await hostedPlan.innerText(), t(/Estimated renewal/, /tahmini yenileme/));
+      const pay = hostedPlan.locator("button.primary");
+      assert(await pay.isEnabled());
+      await page.evaluate(() => window.dispatchEvent(new Event("private-usage")));
+      await hostedPlan
+        .getByText(t(/Payment details unverified/, /Ödeme bilgileri doğrulanamadı/))
+        .waitFor();
+      assert(await pay.isDisabled());
       await page.keyboard.press("Escape");
-      await button(t("Manage billing", "Ödemeleri yönet")).click();
+      await waitForBillingRead(() =>
+        button(t("Refresh spending details", "Harcama bilgilerini yenile")).click(),
+      );
+      await navigate(page, `${portal}/account#billing`);
       await topUp.waitFor();
       assert.equal(fixture.creates, 0);
       // A fast client clock must not suppress an unexpired server quote.
-      await page.clock.setFixedTime(Date.now() + 600000);
       await button(t("Review top-up", "Yüklemeyi incele")).click();
       const dialog = page.getByRole("dialog");
       await dialog.locator("button.primary").press("Enter");
@@ -2089,6 +2231,10 @@ async function checkoutBrowser(browser, width, routed, tr) {
       });
       await link.waitFor();
       assert.equal(await link.getAttribute("href"), `https://checkout.invalid/${fixture.session}`);
+      await page.evaluate(() => window.dispatchEvent(new Event("private-usage")));
+      await page.getByRole("heading", { name: t("Unverified", "Doğrulanamadı") }).waitFor();
+      assert(await link.isVisible());
+      assert(await button(t("Check payment status", "Ödeme durumunu kontrol et")).isEnabled());
       await fits();
       await reload(page);
       await link.waitFor();
@@ -2182,6 +2328,7 @@ async function checkoutBrowser(browser, width, routed, tr) {
     delivery.checkoutOffline = true;
     await topUp.click();
     await page.getByText(t(/Showing the last details/, /Son bilgiler gösteriliyor/)).waitFor();
+    await page.getByText(t(/Auto-recharge unverified/, /Otomatik yükleme doğrulanamadı/)).waitFor();
     assert((await topUp.isDisabled()) && (await page.locator("#billing-history").isVisible()));
     delivery.checkoutOffline = false;
     await button(t("Refresh status", "Durumu yenile")).click();

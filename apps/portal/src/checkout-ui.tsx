@@ -9,6 +9,7 @@ export type Actions = Readonly<{
   tr: boolean;
   busy: boolean;
   restricted: boolean;
+  unverified: boolean;
   feedback: string | undefined;
   run: (command: Command, message?: string) => Promise<Billing | undefined>;
 }>;

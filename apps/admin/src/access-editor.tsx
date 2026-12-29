@@ -39,6 +39,11 @@ type Props = Readonly<{
 }>;
 export function Editor({ user, busy, tr, send, why }: Props) {
   const [review, stage] = useState<Change>();
+  const purpose = useRef(why);
+  useLayoutEffect(() => {
+    if (purpose.current !== why) stage(undefined);
+    purpose.current = why;
+  }, [why]);
   const [role, setRole] = useState("");
   const [dirty, setDirty] = useState(false);
   const input = useRef<HTMLInputElement>(null);

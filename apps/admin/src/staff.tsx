@@ -418,7 +418,6 @@ function Console({
       )}
       {user.owner && (
         <Editor
-          key={why}
           why={reason.safeParse(why).data}
           user={user}
           busy={busy || !why}
@@ -462,17 +461,10 @@ export function Admin() {
     user?.actor === retry.actor &&
     user.accounts?.includes(retry.resource) &&
     user.queue?.some((q) => q.resource === retry.resource) &&
-    user.resources.some(
-      (r) =>
-        r.id === retry.resource &&
-        r.permissions.includes("support") &&
-        (retry.task.kind !== "reply" ||
-          !retry.task.refund ||
-          r.permissions.includes("payment.read")),
-    );
+    user.resources.some((r) => r.id === retry.resource && r.permissions.includes("support"));
   useEffect(() => {
-    if (user && retry && !allowed) setRetry(undefined);
-  }, [user, retry, allowed]);
+    if (user && retry && user.actor !== retry.actor) setRetry(undefined);
+  }, [user, retry]);
   useEffect(() => {
     if (user && pendingCampaign && pendingCampaign.action.actor !== user.actor)
       setPendingCampaign(undefined);

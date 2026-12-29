@@ -203,6 +203,27 @@ function kindLabel(kind: FinanceStatus["kind"], tr: boolean) {
   if (kind === "correction") return localize(tr, "Usage correction", "Kullanım düzeltmesi");
   return localize(tr, "Goodwill credit", "Telafi kredisi");
 }
+const refundStates = {
+  withdrawn: ["Refund request withdrawn by the customer.", "Müşteri iade talebini geri çekti."],
+  denied: ["Refund request denied.", "İade talebi reddedildi."],
+  approved: ["Refund approved.", "İade onaylandı."],
+  submitted: ["Refund submitted for payment.", "İade ödemeye iletildi."],
+  failed: ["Refund payment failed.", "İade ödemesi başarısız oldu."],
+  posted: ["Refund payment posted.", "İade ödemesi kaydedildi."],
+  pending: [
+    "The request is still open. Inspect it again before deciding.",
+    "Talep açık. Karar vermeden önce tekrar inceleyin.",
+  ],
+  unavailable: [
+    "Current request status unavailable. Inspect the order again.",
+    "Güncel talep durumuna ulaşılamadı. Siparişi tekrar inceleyin.",
+  ],
+} as const;
+type Receipt = {
+  marker: Marker;
+  task: Decision | undefined;
+  refund?: keyof typeof refundStates;
+};
 
 function Desk({
   user,
@@ -218,6 +239,7 @@ function Desk({
   const [draft, setDraft] = useState<Instruction>();
   const [invalid, setInvalid] = useState(false);
   const [status, setStatus] = useState<Status>();
+  const [receipt, setReceipt] = useState<Receipt>();
   const [sending, setSending] = useState(false);
   const pending = recovery.pending.find(({ marker }) => marker.resource === row.id);
   const focused = useRef<string>("");
@@ -225,6 +247,7 @@ function Desk({
   const outcome = useRef<HTMLDivElement>(null);
   const order = useRef<HTMLInputElement>(null);
   const disclosure = useRef<HTMLDetailsElement>(null);
+  const handedOff = useRef<Props["inspect"]>(undefined);
   const origin = useRef<HTMLElement | null>(null);
   const allows = (k: FinanceStatus["kind"]) => row.permissions.includes(k);
   const price = (x: number) =>
@@ -240,6 +263,7 @@ function Desk({
     setDraft(undefined);
     setInvalid(false);
     setStatus(undefined);
+    setReceipt(undefined);
   }, []);
   useLayoutEffect(() => {
     if (draft) prompt.current?.focus();
@@ -250,23 +274,66 @@ function Desk({
     if (message && message !== focused.current) outcome.current?.focus();
     focused.current = message;
   }, [busy, sending, message]);
+  const pendingId = pending?.marker.decisionId;
   useLayoutEffect(() => {
-    if (inspect?.resource !== row.id || !order.current || !disclosure.current) return;
+    if (inspect?.resource !== row.id || handedOff.current === inspect) return;
+    if (pendingId) {
+      handedOff.current = inspect;
+      outcome.current?.focus();
+      return;
+    }
+    // Reset the staged decision first so React can re-enable the order input.
+    if (draft) {
+      reset();
+      return;
+    }
+    if (!order.current || !disclosure.current) return;
+    handedOff.current = inspect;
     reset();
     disclosure.current.open = true;
     order.current.value = inspect.order;
     order.current.focus();
-  }, [inspect, row.id, reset]);
+  }, [inspect, row.id, reset, draft, pendingId]);
 
   async function inspectOrder(c: Finance) {
     const response = financeReply.safeParse(await refresh(c, "", false));
-    if (response.success && "order" in response.data) setReview(response.data);
+    if (response.success && "expected" in response.data) setReview(response.data);
     else setStatus("inspection");
   }
-  function finish(marker: Marker, result: "recorded" | "refused") {
-    setStatus(recovery.settle(marker) ? result : "storage");
+  async function finish(marker: Marker, result: "recorded" | "refused", original?: Instruction) {
+    if (!recovery.settle(marker)) {
+      setStatus("storage");
+      return;
+    }
+    const task = original?.task;
+    setStatus(result);
+    setReceipt({ marker, task });
+    if (result !== "refused" || !original || task?.kind !== "refund") return;
+    // Recover the latest scoped case separately from the immutable refusal.
+    // A failed inspection never removes or reverses that refusal.
+    const raw = await refresh(
+      {
+        action: "finance",
+        actor: user.actor,
+        revision: user.revision,
+        resource: row.id,
+        why: original.why,
+        decisionId: crypto.randomUUID(),
+        task: { kind: "inspect", order: task.order, includeClosed: true },
+      },
+      "",
+      false,
+    );
+    const latest = financeReply.safeParse(raw).data;
+    const refund =
+      latest && "order" in latest && latest.order === task.order
+        ? "closed" in latest
+          ? latest.closed
+          : "pending"
+        : "unavailable";
+    setReceipt({ marker, task, refund });
   }
-  async function check(marker: Marker) {
+  async function check(marker: Marker, original?: Instruction) {
     const { kind, resource, decisionId } = marker;
     const { actor, revision } = user;
     setStatus(undefined);
@@ -285,7 +352,7 @@ function Desk({
     )
       setStatus("unavailable");
     else if (result.state === "unknown") setStatus("unknown");
-    else finish(marker, result.state);
+    else await finish(marker, result.state, original);
   }
   async function commit(c: Instruction, existing?: Marker) {
     if (busy || c.why !== why || c.revision !== user.revision || !allows(c.task.kind)) return;
@@ -298,14 +365,15 @@ function Desk({
     setSending(true);
     const raw = await refresh(c, "", false);
     const response = financeReply.safeParse(raw).data;
-    if (response && "recorded" in response) finish(marker, "recorded");
+    if (response && "recorded" in response) await finish(marker, "recorded", c);
     // A rejection on a retry need not describe the first submission.
-    else if (workspaceError.safeParse(raw).data?.error === "conflict") await check(marker);
+    else if (workspaceError.safeParse(raw).data?.error === "conflict") await check(marker, c);
     setSending(false);
   }
   function prepare(task: Finance["task"]) {
     if (!why || busy) return;
     setStatus(undefined);
+    setReceipt(undefined);
     if (task.kind !== "refund") setReview(undefined);
     const c: Finance = {
       action: "finance",
@@ -332,6 +400,32 @@ function Desk({
     <>
       <div ref={outcome} tabIndex={-1} className="finance-outcome">
         {status && <Notice status={status} tr={tr} />}
+        {receipt && allows(receipt.marker.kind) && receipt.marker.resource === row.id && (
+          <div className="finance-receipt">
+            <p>
+              {row.label} · <code>{row.id}</code>
+            </p>
+            <p>
+              {receipt.task ? decisionLabel(receipt.task, tr) : kindLabel(receipt.marker.kind, tr)}
+              {receipt.task && (
+                <>
+                  {" "}
+                  ·{" "}
+                  {price(
+                    receipt.task.kind === "refund"
+                      ? receipt.task.amount / 100
+                      : Number(receipt.task.amountUSD),
+                  )}
+                </>
+              )}
+            </p>
+            <p>
+              {localize(tr, "Decision ID", "Karar kimliği")} ·{" "}
+              <code>{receipt.marker.decisionId}</code>
+            </p>
+            {receipt.refund && <p role="status">{refundStates[receipt.refund][tr ? 1 : 0]}</p>}
+          </div>
+        )}
         {pending && (
           <>
             <p role={sending ? "status" : "alert"}>
@@ -345,18 +439,18 @@ function Desk({
               <code>{pending.marker.decisionId}</code>
             </p>
             {intent && (
-              <details open>
-                <summary>{localize(tr, "Original decision", "İlk karar")}</summary>
+              <div>
+                <h3>{localize(tr, "Original decision", "İlk karar")}</h3>
                 <Confirmation row={row} tr={tr} t={intent.task} price={price} />
                 <p>
                   {localize(tr, "Original reason", "İlk gerekçe")} · {reasonLabel(intent.why, tr)}
                 </p>
-              </details>
+              </div>
             )}
             <button
               type="button"
               disabled={busy || sending}
-              onClick={() => void check(pending.marker)}
+              onClick={() => void check(pending.marker, intent)}
             >
               {localize(tr, "Check decision status", "Karar durumunu kontrol et")}
             </button>

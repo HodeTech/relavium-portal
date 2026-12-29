@@ -29,7 +29,7 @@ async function verifyPages(page, delivery) {
   }
 }
 
-async function reconcile(page, button, delivery, target, lost = "reply") {
+async function reconcile(page, button, delivery, target, lost, rotate) {
   const attempts = [];
   const path = "**/private/v1/staff";
   const miss = (route) =>
@@ -66,11 +66,22 @@ async function reconcile(page, button, delivery, target, lost = "reply") {
     assert(await button("Retry original action").isDisabled());
     await why.selectOption("case-review");
     assert.equal(attempts.length, 1);
-    await button("Retry original action").click();
+    if (rotate) {
+      await rotate();
+      await button("Refresh").click();
+      await page
+        .locator(".manage")
+        .getByText(/Select the original target/)
+        .waitFor();
+      await target.selectOption({ label: "Billing example" });
+      await why.selectOption("case-review");
+      await button("Recover original decision").click();
+    } else await button("Retry original action").click();
     await page
       .locator(".manage")
-      .getByText(/Action recorded/)
+      .getByText(rotate && lost === "request" ? /Action refused/ : /Action recorded/)
       .waitFor();
+    assert.equal(await button("Recover original decision").count(), 0);
     assert.equal(attempts.length, 2);
     assert.deepEqual(attempts[1], attempts[0]);
   } finally {
@@ -98,7 +109,7 @@ async function exerciseSubscription(area, button, confirm, prepare) {
   await area.getByText("Renewal cancelled.").waitFor();
   return order;
 }
-export async function verifyManagement({ page, button, fits, delivery }, prepare) {
+export async function verifyManagement({ page, button, fits, delivery }, prepare, rotate) {
   await verifyPages(page, delivery);
   const area = page.locator(".manage");
   const target = page.getByLabel("Change target");
@@ -132,9 +143,13 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   await button("Go back").click();
   assert(await button("Suspend access").evaluate((el) => el === document.activeElement));
   await button("Suspend access").press("Enter");
-  await reconcile(page, button, delivery, target);
+  await reconcile(page, button, delivery, target, "reply", rotate);
   await inspect.click();
   await page.locator(".operations .ops-overview").waitFor({ state: "hidden" });
+  await button("Restore access").click();
+  // An unreceived request cannot start new work after a policy change.
+  await reconcile(page, button, delivery, target, "request", rotate);
+  await inspect.click();
   await button("Restore access").click();
   await confirm();
   await inspect.click();

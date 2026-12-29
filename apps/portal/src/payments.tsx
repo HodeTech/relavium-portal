@@ -30,13 +30,15 @@ export function retryDates(end: number, deadline: number, tr: boolean) {
 }
 
 // A service interval can exist without a renewal instruction (e.g. hosted checkout).
-export function renewalInfo(data: Billing, tr: boolean) {
+export function renewalInfo(data: Billing, tr: boolean, unverified = false) {
   const sub = data.subscription;
   const end = sub?.end ?? data.renewal;
   const accessEnd = end ? `${localize(tr, "Access ends", "Erişim sonu")} · ${when(end, tr)}` : "";
   function status(text: string) {
     return { text, charge: undefined };
   }
+  if (unverified)
+    return status(localize(tr, "Renewal status unverified", "Yenileme durumu doğrulanamadı"));
   if (data.termPaused)
     return status(
       localize(tr, "Paid term paused for review", "Ücretli dönem inceleme için duraklatıldı"),
@@ -50,6 +52,20 @@ export function renewalInfo(data: Billing, tr: boolean) {
         : localize(tr, "No scheduled renewal", "Planlanmış yenileme yok"),
     );
   const dates = data.retryUntil ? retryDates(sub.end, data.retryUntil, tr) : accessEnd;
+  // The order summary does not distinguish a renewal from an upgrade.
+  // A submitted subscription payment can outlive its retry window.
+  if (data.inFlight?.item.kind === "subscription") {
+    const pending = localize(
+      tr,
+      "Subscription payment unresolved. Check payment status.",
+      "Abonelik ödemesi sonuçlanmadı. Ödeme durumunu kontrol edin.",
+    );
+    return status(data.retryUntil ? `${pending} ${dates}` : pending);
+  }
+  if (data.pendingCase?.state === "filed" && data.pendingCase.item.kind === "subscription")
+    return status(
+      `${localize(tr, "Renewal on hold during refund review", "İade incelemesi sırasında yenileme beklemede")}. ${dates}`,
+    );
   if (!sub.active || !data.primary || !data.profileEligible || data.dispute || !data.renewal)
     return status(`${localize(tr, "Renewal on hold", "Yenileme beklemede")}. ${dates}`);
   const item = sub.next ?? sub.item;
@@ -60,8 +76,8 @@ export function renewalInfo(data: Billing, tr: boolean) {
     charge: { item, total: charge(item, data.taxBps).total },
   };
 }
-export function renewalText(data: Billing, tr: boolean) {
-  const info = renewalInfo(data, tr);
+export function renewalText(data: Billing, tr: boolean, unverified = false) {
+  const info = renewalInfo(data, tr, unverified);
   return info.charge
     ? `${info.text} · ${itemName(info.charge.item, tr)} · ${usd(info.charge.total, tr)}`
     : info.text;
@@ -181,6 +197,7 @@ function renewalTime(q: Quote, months: number) {
 export function Review({
   elapsed,
   restricted,
+  unverified,
   feedback,
   quote: q,
   owner,
@@ -319,6 +336,15 @@ export function Review({
         )}{" "}
         · {localize(tr, "Quote expires", "Teklif sonu")} · {when(q.expires, tr)}
       </small>
+      {unverified && (
+        <p role="alert">
+          {localize(
+            tr,
+            "Payment details unverified. Close this review and refresh before confirming.",
+            "Ödeme bilgileri doğrulanamadı. Onaylamadan önce bu incelemeyi kapatıp bilgileri yenileyin.",
+          )}
+        </p>
+      )}
       {restricted && feedback && <p role="alert">{feedback}</p>}
       {expired ? (
         <p role="alert">
@@ -797,7 +823,7 @@ export function rechargeStatus(data: Billing, tr: boolean) {
   };
   return reasons[data.reason];
 }
-function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
+function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Controls) {
   const [error, setError] = useState<string[]>([]);
   const rule = data.recharge;
   const locale = tr ? "tr-TR" : "en-US";
@@ -812,7 +838,15 @@ function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
         <h2 id="billing-auto" tabIndex={-1}>
           {localize(tr, "Auto-recharge", "Otomatik yükleme")}
         </h2>
-        <b>{rechargeStatus(data, tr)}</b>
+        <b>
+          {unverified
+            ? localize(
+                tr,
+                "Auto-recharge unverified. Last known amounts",
+                "Otomatik yükleme doğrulanamadı. Son bilinen tutarlar",
+              )
+            : rechargeStatus(data, tr)}
+        </b>
       </div>
       <p>
         {localize(
@@ -837,7 +871,7 @@ function Automatic({ tr, busy, data, run, ask, restricted }: Controls) {
       <small>
         {localize(tr, "Cap resets", "Limit yenileme")} · {when(data.reset, tr)}
       </small>
-      {!!gross && data.primary && (
+      {!unverified && !!gross && data.primary && (
         <p>
           {method(data.primary, tr)} ·{" "}
           {localize(tr, "Each charge including tax", "Vergi dahil her yükleme")} · {usd(gross, tr)}
@@ -1045,11 +1079,12 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
     </section>
   );
 }
-function RenewalSummary({ data, tr }: Pick<Actions, "data" | "tr">) {
+function RenewalSummary({ data, tr, unverified }: Pick<Actions, "data" | "tr" | "unverified">) {
   return (
     <>
       {" "}
-      {data.subscription &&
+      {!unverified &&
+        data.subscription &&
         !data.retryUntil &&
         !data.subscription.active &&
         !data.subscription.cancelled && (
@@ -1061,7 +1096,7 @@ function RenewalSummary({ data, tr }: Pick<Actions, "data" | "tr">) {
         )}
       {(data.renewal || data.subscription || data.termPaused) && (
         <section className="row between">
-          <b>{renewalText(data, tr)}</b>
+          <b>{renewalText(data, tr, unverified)}</b>
         </section>
       )}
     </>
@@ -1079,7 +1114,7 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
   const hosted = !!data.primary && data.hosted?.includes(data.primary);
   return (
     <>
-      <RenewalSummary tr={tr} data={data} />
+      <RenewalSummary tr={tr} data={data} unverified={props.unverified} />
       <Profile {...props} ask={ask} />
       <PaymentMethods {...props} ask={ask} />
       {hosted && !data.recharge ? (
@@ -1102,12 +1137,22 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
           <p>
             {props.owner} · {props.plan}
           </p>
+          {props.unverified && (
+            <p role="alert">
+              {localize(
+                tr,
+                "Last known settings. Close and refresh before confirming.",
+                "Son bilinen ayarlar. Onaylamadan önce kapatıp bilgileri yenileyin.",
+              )}
+            </p>
+          )}
           <Changes data={data} tr={tr} command={pending.command} />
           {props.feedback && <p role="alert">{props.feedback}</p>}
           <small>
             {tr ? "Değişiklik kaydedildiğinde geçerli olur." : "Changes take effect when saved."}
           </small>
-          {data.recharge &&
+          {!props.unverified &&
+            data.recharge &&
             data.armed &&
             (pending.command.kind === "default" ||
               (pending.command.kind === "recharge" &&

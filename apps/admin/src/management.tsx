@@ -582,7 +582,11 @@ function Panel({
     const data = manageReply.safeParse(result);
     if (!data.success || data.data.kind !== (pending ? "recorded" : item.task.kind)) {
       const reason = workspaceError.safeParse(result).data?.error;
-      if (pending && (submitted || !["denied", "invalid", "conflict"].includes(reason ?? ""))) {
+      // A retry can lose access to an existing receipt. Only a definitive
+      // conflict retires that submitted identity without a positive receipt.
+      const terminal =
+        reason === "conflict" || (!submitted && (reason === "denied" || reason === "invalid"));
+      if (pending && !terminal) {
         prompt.current?.focus();
         return;
       }
@@ -686,8 +690,8 @@ function Panel({
               {pending.revision !== user.revision
                 ? localize(
                     tr,
-                    "Permissions changed. Ask an authorized reviewer to reconcile this decision ID before continuing.",
-                    "Yetkiler değişti. Devam etmeden önce yetkili bir inceleyiciyle bu karar kimliğini kayıtlardan doğrulayın.",
+                    "Permissions changed. Recover with the original reason and revision. Only an existing decision can be confirmed. Otherwise start a fresh review after the refusal.",
+                    "Yetkiler değişti. İlk gerekçe ve sürümle yalnızca kayıtlı bir kararı doğrulayabilirsiniz. İşlem reddedilirse yeni bir inceleme başlatın.",
                   )
                 : localize(
                     tr,
@@ -704,11 +708,13 @@ function Panel({
             )}
             <button
               type="button"
-              disabled={busy || pending.reason !== why || pending.revision !== user.revision}
+              disabled={busy || pending.reason !== why}
               onClick={() => void invoke(pending)}
             >
               {uncertain
-                ? localize(tr, "Retry original action", "İlk işlemi yeniden dene")
+                ? pending.revision === user.revision
+                  ? localize(tr, "Retry original action", "İlk işlemi yeniden dene")
+                  : localize(tr, "Recover original decision", "İlk kararın kaydını doğrula")
                 : localize(tr, "Confirm action", "İşlemi onayla")}
             </button>
           </div>

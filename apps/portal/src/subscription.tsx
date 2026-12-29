@@ -116,6 +116,7 @@ function RenewalConfirmation({
   tr,
   busy,
   restricted,
+  unverified,
   run,
   close,
   owner,
@@ -143,6 +144,21 @@ function RenewalConfirmation({
       <p>
         {owner} · {itemName(item, tr)}
       </p>
+      {unverified && (
+        <p role="alert">
+          {cancelling
+            ? localize(
+                tr,
+                "Last known renewal details. You can still cancel.",
+                "Son bilinen yenileme bilgileri. Yine de iptal edebilirsiniz.",
+              )
+            : localize(
+                tr,
+                "Last known renewal details. Close and refresh before confirming.",
+                "Son bilinen yenileme bilgileri. Onaylamadan önce kapatıp bilgileri yenileyin.",
+              )}
+        </p>
+      )}
       {cancelling ? (
         <p>
           {data.retryUntil
@@ -202,16 +218,16 @@ function RenewalConfirmation({
 }
 
 export function Schedule(props: ScheduleProps) {
-  const { data, tr, busy, restricted, decision, select } = props;
+  const { data, tr, busy, restricted, unverified, decision, select } = props;
   const sub = data.subscription;
-  if (!sub) return data.renewal ? <p>{renewalInfo(data, tr).text}</p> : null;
+  const renewal = renewalInfo(data, tr, unverified);
+  if (!sub) return data.renewal ? <p>{renewal.text}</p> : null;
   const { item, next, cancelled, proposal } = sub;
-  const renewal = renewalInfo(data, tr);
   const pause = data.termPaused;
   return (
     <section className="panel stack">
       <h2>{itemName(item, tr)}</h2>
-      {data.retryUntil && (
+      {!unverified && data.retryUntil && (
         <p>
           {localize(
             tr,
@@ -234,7 +250,7 @@ export function Schedule(props: ScheduleProps) {
           <Price tr={tr} data={data} value={renewal.charge.total} />
         </div>
       )}
-      {!sub.active && !cancelled && (
+      {!unverified && !sub.active && !cancelled && (
         <p role="alert">
           {data.retryUntil
             ? localize(

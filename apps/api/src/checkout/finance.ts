@@ -143,6 +143,16 @@ export function staffFinance(locked: Lock, clock?: () => number) {
         if (t.kind === "dismiss") return dismiss(ctx, input, source);
         const r = await find(ctx, t.order),
           v = offer(ctx, r);
+        if (
+          t.kind === "inspect" &&
+          t.includeClosed &&
+          v &&
+          ["withdrawn", "denied", "approved", "submitted", "failed", "posted"].includes(v.state)
+        ) {
+          const response = financeReply.parse({ order: t.order, closed: v.state });
+          await record(ctx.db, scope, input, ctx.now, response);
+          return response;
+        }
         requireThat(
           v?.state === "pending" ||
             v?.state === "consumed" ||

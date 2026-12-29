@@ -807,6 +807,9 @@ function Checkout({
   const { setEntries } = draft;
   const [credit, setCredit] = useState<Billing["creditStatus"]>();
   const [loaded, setLoaded] = useState(false);
+  // Keep previous terms marked until a new billing projection arrives, even
+  // after the invalidation event has been consumed or the read has failed.
+  const [awaitingBilling, setAwaitingBilling] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [failure, setFailure] = useState<Failure>();
   const [decision, setDecision] = useState<Billing["request"]>();
@@ -846,6 +849,7 @@ function Checkout({
         setFailure(recheck ? reviewFailure(failure) : failure);
         return;
       }
+      setAwaitingBilling(false);
       const confirmed = creditOperation(command, base.operation);
       if (confirmed) {
         clearCredit(scope, confirmed);
@@ -936,6 +940,7 @@ function Checkout({
     setInvalidated(false);
     const id = clearLocator();
     if (id === undefined) return; // The new billing mount owns the request.
+    setAwaitingBilling(true);
     let command: Command = { kind: "read" };
     if (id !== null) command = id;
     else if (pending) command = { kind: "creditStatus", operation: pending };
@@ -1059,6 +1064,12 @@ function Checkout({
     setInvalidated(true);
   }
   async function run(command: Command, message = "") {
+    if (
+      command.kind === "confirm" &&
+      (usageStale || (user.usage && state.elapsed() >= user.usage.refreshAt - user.usage.asOf))
+    )
+      return;
+    if (command.kind === "status" || command.kind === "read") setAwaitingBilling(true);
     beginCommand(command);
     const confirmingOffer =
       command.kind === "confirm" && data?.preview?.id === command.order && !!data.preview.benefits;
@@ -1107,9 +1118,19 @@ function Checkout({
         retry={() => (pending ? setInvalidated(true) : void run({ kind: "status" }))}
       />
     );
-  const restricted =
-    verify || stale || failure === "refresh" || failure === "credit" || invalidated;
-  const props = { data, tr, busy, run, restricted, feedback: failure && failureText(failure, tr) };
+  const checking =
+    stale || failure === "refresh" || failure === "credit" || invalidated || awaitingBilling;
+  const restricted = verify || checking;
+  const unverified = usageStale || checking;
+  const props = {
+    data,
+    tr,
+    busy,
+    run,
+    restricted,
+    unverified,
+    feedback: failure && failureText(failure, tr),
+  };
   const mismatch = !!data.profile && !data.profileEligible;
   const missing = !data.primary || !data.profile;
   // A stale balance cannot initiate funding. An existing payment still needs its server-controlled continuation.
@@ -1230,6 +1251,7 @@ function Checkout({
           <Review
             key={data.preview.id}
             {...props}
+            restricted={blocked}
             close={close}
             owner={user.email}
             planName={user.plan}

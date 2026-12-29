@@ -956,7 +956,13 @@ async function race(l: Lab, source: string) {
   const loser = withdrew ? results[1] : results[0];
   assert(loser.status === "rejected" && loser.reason instanceof Denied);
   assert.match(loser.reason.message, /^(stale|conflict)$/);
-  assert.equal((await review(l, order)).state, withdrew ? "withdrawn" : "approved");
+  const closed = withdrew ? "withdrawn" : "approved";
+  assert.equal((await review(l, order)).state, closed);
+  const inspect = await l.finance({ kind: "inspect", order, includeClosed: true });
+  assert.deepEqual(await l.service.finance?.(l.scope, inspect), { order, closed });
+  assert.deepEqual(await l.service.finance?.(l.scope, inspect), { order, closed });
+  const legacy = await l.finance({ kind: "inspect", order });
+  await assert.rejects(l.service.finance?.(l.scope, legacy) ?? Promise.resolve(), Denied);
   const b = await l.read();
   assert(!b.termPaused);
   const book = await l.usage.inspect(l.scope);

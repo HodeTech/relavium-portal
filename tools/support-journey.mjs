@@ -194,7 +194,20 @@ export async function supportJourney({ page, button, t, fits, delivery, reauthor
   await pending.getByText("Follow-up from portal").waitFor();
   await fits();
   await page.context().clearCookies();
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const conflictOnRetry = page.viewportSize().width === 320;
+  if (conflictOnRetry) {
+    // The write conflicts and the account read that would disambiguate it gets a 401.
+    await page.route(path, conflict);
+    try {
+      const [failed] = await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith("/private/v1/account") && r.status() === 401),
+        resend.click(),
+      ]);
+      assert.equal(failed.request().postDataJSON().action, "view");
+    } finally {
+      await page.unroute(path, conflict);
+    }
+  } else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page
     .getByRole("heading", { name: t("Sign in or register", "Giriş yap veya kaydol"), level: 1 })
     .waitFor();
@@ -205,11 +218,11 @@ export async function supportJourney({ page, button, t, fits, delivery, reauthor
   await button(t("Review message", "Mesajı incele")).press("Enter");
   await pending.getByText("Follow-up from portal").waitFor();
   assert.equal(await page.getByText("Follow-up from portal").count(), 1);
-  assert.equal(replies.length, 2);
+  assert.equal(replies.length, conflictOnRetry ? 3 : 2);
   await resend.press("Enter");
   await thread.locator("article").getByText("Follow-up from portal").waitFor();
   page.off("request", capture);
-  assert.equal(replies.length, 3);
+  assert.equal(replies.length, conflictOnRetry ? 4 : 3);
   for (const attempt of replies.slice(1))
     assert.deepEqual(attempt, { ...replies[0], revision: attempt.revision });
   delivery.dropSupport = "read";
@@ -388,21 +401,34 @@ async function checkRestrictedReply({ page, button }, inbox, subscription) {
   );
   // Simulate a later view retaining support on this account, without payment access.
   const resource = await inbox.locator("select[name=customer]").inputValue();
+  const duplicate = crypto.randomUUID();
+  const name = "Billing example";
   const restricted = {
     ...snapshot,
     revision: snapshot.revision + 1,
     owner: false,
-    resources: snapshot.resources.map((r) =>
-      r.id === resource ? { ...r, permissions: ["support"] } : r,
-    ),
+    accounts: [...snapshot.accounts, duplicate],
+    queue: [
+      ...snapshot.queue.map((q) => (q.resource === resource ? { ...q, open: 1 } : q)),
+      { resource: duplicate, open: 1, waiting: 0, assigned: 0, updated: Date.now() },
+    ],
+    resources: [
+      ...snapshot.resources.map((r) =>
+        r.id === resource ? { ...r, permissions: ["support"] } : r,
+      ),
+      { id: duplicate, label: name, permissions: ["support"] },
+    ],
   };
-  let attempts = 0;
+  const attempts = [];
+  let restrict = true;
   const intercept = (route) => {
     const input = route.request().postDataJSON();
-    if (input.action === "view") return route.fulfill({ json: restricted });
+    if (input.action === "view" && restrict) return route.fulfill({ json: restricted });
     if (input.action === "inbox" && input.task.kind === "reply") {
-      attempts++;
-      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+      attempts.push(input);
+      if (attempts.length === 1)
+        return route.fulfill({ status: 503, json: { error: "unavailable" } });
+      if (attempts.length === 2) return route.fulfill({ status: 403, json: { error: "denied" } });
     }
     return route.fallback();
   };
@@ -418,9 +444,35 @@ async function checkRestrictedReply({ page, button }, inbox, subscription) {
     await pending.waitFor({ state: "detached" });
     await page.getByText(`Access revision ${restricted.revision}`, { exact: false }).waitFor();
     await inbox.getByRole("heading", { name: "Support inbox" }).waitFor();
-    assert.equal(await inbox.getByText(text).count(), 0);
-    assert.equal(await button("Retry sending this reply").count(), 0);
-    assert.equal(attempts, 1);
+    for (const id of [resource, duplicate]) {
+      const label = `${name} · ${id.slice(0, 8)}`;
+      assert.equal(await inbox.locator(`option[value="${id}"]`).innerText(), label);
+      await inbox.locator(".inbox-queue").getByText(label, { exact: true }).waitFor();
+    }
+    restrict = false;
+    // A denied replay also leaves the original outcome unresolved. Both paths
+    // mask the message, block new work and require a fresh authorized read.
+    const retry = button("Retry sending this reply");
+    for (const count of [1, 2]) {
+      await inbox
+        .getByRole("alert")
+        .filter({ hasText: /This action is hidden/ })
+        .waitFor();
+      assert.equal(await inbox.getByText(text).count(), 0);
+      assert.equal(await inbox.getByText(subscription).count(), 0);
+      assert.equal(await retry.count(), 0);
+      assert(await button("Load inbox").isDisabled());
+      assert(await inbox.locator("select[name=customer]").isDisabled());
+      await button("Refresh").click();
+      await pending.getByText(text).waitFor();
+      assert.equal(attempts.length, count);
+      await retry.press("Enter");
+    }
+    await inbox.locator("article").getByText(text).waitFor();
+    assert.equal(await inbox.locator("article").getByText(text).count(), 1);
+    assert.equal(attempts.length, 3);
+    assert.deepEqual(attempts[1], attempts[0]);
+    assert.deepEqual(attempts[2], attempts[0]);
   } finally {
     await page.unroute(path, intercept);
   }

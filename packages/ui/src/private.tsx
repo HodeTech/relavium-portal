@@ -174,7 +174,9 @@ async function send(path: "account" | "staff", body: Action) {
         result.data.decisionId !== input.decisionId)) ||
     (input.action === "finance" &&
       (input.task.kind === "inspect"
-        ? !("order" in result.data) || result.data.order !== input.task.order
+        ? !("order" in result.data) ||
+          result.data.order !== input.task.order ||
+          ("closed" in result.data && !input.task.includeClosed)
         : !("recorded" in result.data))) ||
     (input.action === "mail-summary" &&
       (!("actor" in result.data) || result.data.actor !== input.actor)) ||
@@ -292,6 +294,17 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
         ?.focus();
   }, [busy, checking, user, done, path]);
   const last = useRef<T | undefined>(undefined);
+  const usageGeneration = useRef(0);
+  const [usagePending, setUsagePending] = useState(false);
+  useLayoutEffect(() => {
+    if (path !== "account") return;
+    const invalidate = () => {
+      usageGeneration.current++;
+      setUsagePending(true);
+    };
+    window.addEventListener("private-usage", invalidate);
+    return () => window.removeEventListener("private-usage", invalidate);
+  }, [path]);
   const activeAction = useRef(false);
   const generation = useRef(0);
   const peers = useRef<BroadcastChannel | null>(null);
@@ -315,11 +328,15 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
       }
       const current = () => generation.current === run;
       const apply = async () => {
+        const epoch = usageGeneration.current;
         const timer = viewTimer();
         const raw = await send(path, { action: "view" });
         if (!current()) return;
         const value = decode(raw, last.current);
-        if (path === "account") last.current = value;
+        if (path === "account") {
+          last.current = value;
+          setUsagePending(epoch !== usageGeneration.current);
+        }
         setElapsed(() => timer);
         setRecovering(false);
         setUser(value);
@@ -352,12 +369,15 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           if (message && !sameMembership(action, last.current)) return { error: "unavailable" };
           if (current() && ["login", "verify", "signin"].includes(action.action)) {
             if (!signedIn) peers.current?.postMessage("reset");
-            return;
+            return signedIn && action.action === "verify" && action.recovery
+              ? { signedIn: true }
+              : undefined;
           }
         } catch (readError) {
           if (message && failureReason(readError) === "unavailable")
             return { error: "unavailable" };
-          return failedReadback(action, reason, readError);
+          failedReadback(action, reason, readError);
+          return message ? { error: "unavailable" } : undefined;
         }
         if (current() && !reportsFailure(action)) setError(reason);
       }
@@ -520,6 +540,7 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
   }, [lang, path]);
   return {
     user,
+    usagePending,
     recovering,
     elapsed,
     busy,

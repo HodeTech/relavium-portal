@@ -160,6 +160,25 @@ export async function modelSpending({
   await update(allowed);
   await viewUsage();
   await source.waitFor();
+  // A read already in flight at the next invalidation cannot re-authorize a hint.
+  const earlier = await holdRead(delivery, notify);
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("private-usage")));
+    await unverified();
+  } finally {
+    await page.evaluate(() => {
+      window.addEventListener(
+        "private-checkout",
+        () => document.body.setAttribute("data-synced", ""),
+        { once: true },
+      );
+    });
+    earlier();
+    await page.locator("body[data-synced]").waitFor();
+  }
+  await unverified();
+  await notify();
+  await source.waitFor();
   change(7, { control: "extra", enabled: false });
   delivery.readFailure = true;
   try {

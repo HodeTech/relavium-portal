@@ -160,7 +160,9 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
   }, [scope, checking]);
   const [invalidUsage, setInvalidUsage] = useState(false);
   const usage = user?.usage;
-  const usageStale = !!usage && (invalidUsage || state.elapsed() >= usage.refreshAt - usage.asOf);
+  const usageStale =
+    !!usage &&
+    (state.usagePending || invalidUsage || state.elapsed() >= usage.refreshAt - usage.asOf);
   useLayoutEffect(() => {
     setInvalidUsage(false);
     if (!usage) return;
@@ -172,11 +174,9 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
     };
     const timer = window.setTimeout(invalidate, Math.max(0, Math.ceil(lifetime - state.elapsed())));
     document.addEventListener("visibilitychange", checkExpiry);
-    window.addEventListener("private-usage", invalidate);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", checkExpiry);
-      window.removeEventListener("private-usage", invalidate);
     };
   }, [usage, state.elapsed]);
   useLayoutEffect(() => {

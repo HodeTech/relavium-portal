@@ -104,7 +104,11 @@ const finance = z.strictObject({
   resource: uuid,
   decisionId: uuid,
   task: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("inspect"), order: uuid }),
+    z.strictObject({
+      kind: z.literal("inspect"),
+      order: uuid,
+      includeClosed: z.literal(true).optional(),
+    }),
     z.strictObject({
       kind: z.literal("dismiss"),
       order: uuid,
@@ -139,6 +143,10 @@ const finance = z.strictObject({
 });
 export type Finance = z.infer<typeof finance>;
 export const financeReply = z.union([
+  z.strictObject({
+    order: uuid,
+    closed: z.enum(["withdrawn", "denied", "approved", "submitted", "failed", "posted"]),
+  }),
   z.strictObject({ recorded: z.literal(true) }),
   z.strictObject({
     order: uuid,
