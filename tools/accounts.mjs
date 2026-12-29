@@ -2731,6 +2731,22 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await page.keyboard.press("Escape");
     await info.tap();
     await page.getByRole("tooltip").waitFor();
+    // The help is already open when text is resized, without a window resize.
+    for (const size of ["200%", ""]) {
+      await page.evaluate((value) => {
+        document.documentElement.style.fontSize = value;
+      }, size);
+      await page.waitForFunction(() => {
+        const tip = document.querySelector('[role="tooltip"]:not([hidden])');
+        if (!tip) return false;
+        const bounds = tip.getBoundingClientRect();
+        return (
+          bounds.left >= 0 &&
+          bounds.right <= innerWidth &&
+          document.documentElement.scrollWidth <= innerWidth
+        );
+      });
+    }
     await fits();
     await info.tap();
     await page.getByRole("tooltip").waitFor({ state: "hidden" });

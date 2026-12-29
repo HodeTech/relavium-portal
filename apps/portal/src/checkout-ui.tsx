@@ -104,11 +104,18 @@ function RateInfo({ tr, refund }: Readonly<{ tr: boolean; refund: boolean }>) {
       tip.style.bottom = flip ? "100%" : "auto";
     };
     position();
+    // Text scaling and a late font load can move or resize the open help
+    // without a viewport resize. Only observe while the help is visible.
+    const observer = new ResizeObserver(position);
+    observer.observe(box);
+    observer.observe(tip);
+    if (body) observer.observe(body);
     window.addEventListener("resize", position);
     body?.addEventListener("scroll", position);
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", dismissTooltip);
     return () => {
+      observer.disconnect();
       window.removeEventListener("resize", position);
       body?.removeEventListener("scroll", position);
       document.removeEventListener("pointerdown", outside);
