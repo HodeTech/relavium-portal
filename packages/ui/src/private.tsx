@@ -377,6 +377,13 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
           if (message && failureReason(readError) === "unavailable")
             return { error: "unavailable" };
           failedReadback(action, reason, readError);
+          if (
+            signedIn &&
+            action.action === "verify" &&
+            action.recovery &&
+            failureReason(readError) === "unavailable"
+          )
+            return { signedIn: true };
           return message ? { error: "unavailable" } : undefined;
         }
         if (current() && !reportsFailure(action)) setError(reason);

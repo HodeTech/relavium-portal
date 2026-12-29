@@ -30,7 +30,12 @@ export function retryDates(end: number, deadline: number, tr: boolean) {
 }
 
 // A service interval can exist without a renewal instruction (e.g. hosted checkout).
-export function renewalInfo(data: Billing, tr: boolean, unverified = false) {
+export function renewalInfo(
+  data: Billing,
+  tr: boolean,
+  unverified = false,
+  verificationHold = false,
+) {
   const sub = data.subscription;
   const end = sub?.end ?? data.renewal;
   const accessEnd = end ? `${localize(tr, "Access ends", "Erişim sonu")} · ${when(end, tr)}` : "";
@@ -66,6 +71,10 @@ export function renewalInfo(data: Billing, tr: boolean, unverified = false) {
     return status(
       `${localize(tr, "Renewal on hold during refund review", "İade incelemesi sırasında yenileme beklemede")}. ${dates}`,
     );
+  if (verificationHold)
+    return status(
+      `${localize(tr, "Renewal on hold until account verification", "Hesap doğrulanana kadar yenileme beklemede")}. ${dates}`,
+    );
   if (!sub.active || !data.primary || !data.profileEligible || data.dispute || !data.renewal)
     return status(`${localize(tr, "Renewal on hold", "Yenileme beklemede")}. ${dates}`);
   const item = sub.next ?? sub.item;
@@ -76,8 +85,13 @@ export function renewalInfo(data: Billing, tr: boolean, unverified = false) {
     charge: { item, total: charge(item, data.taxBps).total },
   };
 }
-export function renewalText(data: Billing, tr: boolean, unverified = false) {
-  const info = renewalInfo(data, tr, unverified);
+export function renewalText(
+  data: Billing,
+  tr: boolean,
+  unverified = false,
+  verificationHold = false,
+) {
+  const info = renewalInfo(data, tr, unverified, verificationHold);
   return info.charge
     ? `${info.text} · ${itemName(info.charge.item, tr)} · ${usd(info.charge.total, tr)}`
     : info.text;
@@ -1079,7 +1093,12 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
     </section>
   );
 }
-function RenewalSummary({ data, tr, unverified }: Pick<Actions, "data" | "tr" | "unverified">) {
+function RenewalSummary({
+  data,
+  tr,
+  unverified,
+  verificationHold,
+}: Pick<Actions, "data" | "tr" | "unverified" | "verificationHold">) {
   return (
     <>
       {" "}
@@ -1096,7 +1115,7 @@ function RenewalSummary({ data, tr, unverified }: Pick<Actions, "data" | "tr" | 
         )}
       {(data.renewal || data.subscription || data.termPaused) && (
         <section className="row between">
-          <b>{renewalText(data, tr, unverified)}</b>
+          <b>{renewalText(data, tr, unverified, verificationHold)}</b>
         </section>
       )}
     </>
@@ -1114,7 +1133,12 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
   const hosted = !!data.primary && data.hosted?.includes(data.primary);
   return (
     <>
-      <RenewalSummary tr={tr} data={data} unverified={props.unverified} />
+      <RenewalSummary
+        verificationHold={props.verificationHold}
+        tr={tr}
+        data={data}
+        unverified={props.unverified}
+      />
       <Profile {...props} ask={ask} />
       <PaymentMethods {...props} ask={ask} />
       {hosted && !data.recharge ? (

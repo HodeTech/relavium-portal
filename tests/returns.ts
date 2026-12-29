@@ -1057,6 +1057,8 @@ async function continuous(l: Lab, source: string) {
   await usage.record(scope, "void", { type: "void", ...target(r), proof: "never-ran" });
   const next = await review(l, order);
   assert.equal(next.amount, 2000);
+  await assert.rejects(submit(withdraw(v)), /stale/);
+  assert.deepEqual(await review(l, order), next);
   await submit(file(next));
   await submit(withdraw(next));
   assert.equal((await usage.inspect(scope)).term?.plan, "Plus");

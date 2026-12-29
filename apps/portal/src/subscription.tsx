@@ -220,7 +220,7 @@ function RenewalConfirmation({
 export function Schedule(props: ScheduleProps) {
   const { data, tr, busy, restricted, unverified, decision, select } = props;
   const sub = data.subscription;
-  const renewal = renewalInfo(data, tr, unverified);
+  const renewal = renewalInfo(data, tr, unverified, props.verificationHold);
   if (!sub) return data.renewal ? <p>{renewal.text}</p> : null;
   const { item, next, cancelled, proposal } = sub;
   const pause = data.termPaused;

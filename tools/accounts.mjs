@@ -214,6 +214,7 @@ async function privateRequest(route, service, delivery) {
   }
   if (action === "campaign" && delivery.listGate && req.postDataJSON().task.kind === "list")
     await delivery.listGate.promise;
+  if (action === "checkout" && delivery.waitPreview) await delivery.waitPreview.promise;
   if (action === "send") await delivery.readyToSend;
   if (action === "signout" && delivery.signout === "before") return route.abort();
   let body = req.postDataBuffer();
@@ -341,6 +342,8 @@ async function deliverView(route, delivery, res, headers) {
     if (delivery.extraChoice) report.economical.push("opus");
     return route.fulfill({ headers, json: view });
   }
+  if (delivery.verificationHold)
+    return route.fulfill({ headers, json: { ...(await res.json()), sharing: "verify" } });
   if (delivery.modelUsage) {
     const view = await res.json();
     view.usage = delivery.modelUsage(view.scope);
@@ -1261,19 +1264,22 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
   await page.getByText(copy(/That code is invalid/, /Kod geçersiz veya/)).waitFor();
   assert.deepEqual(await outstanding(), original);
   await fillProof(input, recovery.code);
-  // The recovery acknowledgement survives one failed account readback.
+  // The recovery acknowledgement survives even when both account reads fail.
+  const failures = tr ? 1 : 2;
   const accountPath = "**/private/v1/account";
   let reads = 0;
   const interrupt = (route) => {
-    if (route.request().postDataJSON().action === "view" && ++reads === 1)
+    if (route.request().postDataJSON().action === "view" && ++reads <= failures)
       return route.fulfill({ status: 503, json: { error: "unavailable" } });
     return route.fallback();
   };
   if (tokens.length) await page.route(accountPath, interrupt);
   try {
     await input.press("Enter");
+    if (tokens.length && failures === 2)
+      await button(copy("Check status", "Durumu kontrol et")).click();
     await heading(ready);
-    if (tokens.length) assert.equal(reads, 2);
+    if (tokens.length) assert.equal(reads, failures + 1);
   } finally {
     if (tokens.length) await page.unroute(accountPath, interrupt);
   }
@@ -1436,7 +1442,9 @@ async function verifyFinance(owner) {
     await why.selectOption("case-review");
     await check.click();
     await desk.getByText(/Approve refund.*5\.00/).waitFor();
+    owner.delivery.dropFinance = true;
     await retry.click();
+    await check.click();
     await recorded.waitFor();
     const receipt = desk.locator(".finance-receipt");
     await receipt.getByText(requests[1].decisionId).waitFor();
@@ -1466,10 +1474,21 @@ async function verifyFinance(owner) {
       await form.getByLabel(label).fill(id);
       await form.getByLabel("USD").fill(amount);
       await button(action).click();
-      // The real writer commits, then its acknowledgement is lost.
+      // First lose the request, then lose the reply after the one committed retry.
+      await page.route(path, drop);
+      try {
+        await record.click();
+        await check.waitFor();
+      } finally {
+        await page.unroute(path, drop);
+      }
+      const original = requests.at(-1);
+      await check.click();
+      await retry.waitFor();
       owner.delivery.dropFinance = true;
-      await record.click();
+      await retry.click();
       await check.waitFor();
+      assert.deepEqual(requests.at(-1), original);
       const issued = requests.at(-1);
       assert.equal(issued.task.reference, id);
       const entries = await markers();
@@ -1524,7 +1543,6 @@ async function verifyFinance(owner) {
       assert.equal(requests.at(-1).decisionId, issued.decisionId);
       assert.deepEqual(await markers(), []);
     }
-    page.off("request", capture);
     const book = await usage.inspect(scope);
     assert.equal(book.lots.get(`paid-${first.id}`).restored, 20000000);
     assert.equal(book.lots.get(`case-${gift}`).amount, 50000000);
@@ -1543,7 +1561,47 @@ async function verifyFinance(owner) {
     );
     await owner.fits();
     await operations.getByText(/Active · Page/).waitFor();
-    for (let i = 0; i < 7; i++) await lab.pay({ kind: "manual", cents: 500 + i });
+    const denial = await lab.pay({ kind: "manual", cents: 500 });
+    const denied = (await lab.submit({ kind: "return", order: denial.id })).request;
+    await lab.submit({
+      kind: "file",
+      order: denied.order,
+      amount: denied.amount,
+      sequence: denied.sequence,
+      consent: "request-return",
+    });
+    await button("Türkçe").click();
+    await open();
+    await desk.getByLabel("Ödeme kaydı kimliği").fill(denial.id);
+    await button("Talebi incele").click();
+    await button("Uygun değil, reddet").click();
+    const statusTR = desk.getByRole("button", {
+      name: "Karar durumunu kontrol et",
+      disabled: false,
+    });
+    await page.route(path, drop);
+    try {
+      await button("Kararı kaydet").click();
+      await statusTR.waitFor();
+    } finally {
+      await page.unroute(path, drop);
+    }
+    const original = requests.at(-1);
+    assert.equal(original.task.kind, "refund");
+    assert.equal((await lab.read()).history[0].claim.state, "pending");
+    await statusTR.click();
+    owner.delivery.dropFinance = true;
+    await button("İlk kararı yeniden dene").click();
+    await statusTR.waitFor();
+    assert.deepEqual(requests.at(-1), original);
+    await statusTR.click();
+    await desk.getByText("Karar kaydedildi.", { exact: true }).waitFor();
+    await receipt.getByText(original.decisionId).waitFor();
+    assert.equal((await lab.read()).history[0].claim.state, "denied");
+    assert.deepEqual(await markers(), []);
+    await button("English").click();
+    page.off("request", capture);
+    for (let i = 1; i < 7; i++) await lab.pay({ kind: "manual", cents: 500 + i });
     // A customer withdraws a pending claim while the reviewer still has the old approval.
     for (const stale of [true, false]) {
       const contested = await lab.pay({ kind: "manual", cents: stale ? 507 : 508 });
@@ -2020,6 +2078,23 @@ async function verifyRenewalLabels({ page, button, t, width, refreshBilling, wai
     await dialog.getByText(interval, { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    const retryWindow = projection;
+    projection = { ...retryWindow, retryUntil: Date.now() - 1 };
+    await waitForBillingRead(refreshBilling);
+    await page.getByText(t("Renewal status unverified", "Yenileme durumu doğrulanamadı")).waitFor();
+    assert.equal(await page.getByText(interval, { exact: true }).count(), 0);
+    if (width === 320) await button(t("Menu", "Menü")).click();
+    await button(t("Usage", "Kullanım")).click();
+    await button(t("Retry billing check", "Ödeme kontrolünü tekrarla")).waitFor();
+    projection = retryWindow;
+    await button(t("Retry billing check", "Ödeme kontrolünü tekrarla")).click();
+    await page
+      .locator(".plan-overview")
+      .getByText(t(/Retry until/, /Yenileme için son tarih/))
+      .waitFor();
+    if (width === 320) await button(t("Menu", "Menü")).click();
+    await button(t("Plans", "Planlar")).click();
+    await page.getByText(interval, { exact: true }).waitFor();
     const next = page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/));
     const ended = Date.now() - 4 * 86400000;
     const paid = active.history.find((r) => r.item.kind === "subscription" && r.status === "paid");
@@ -2524,7 +2599,19 @@ async function checkoutBrowser(browser, width, routed, tr) {
     assert.equal(await annual.getAttribute("aria-pressed"), "false");
     const upgrade = button(t("Upgrade now · Pro · Annual", "Şimdi yükselt · Pro · Yıllık"));
     await button(t("Annual", "Yıllık")).tap();
-    await upgrade.click();
+    const waitPreview = Promise.withResolvers();
+    delivery.waitPreview = waitPreview;
+    try {
+      await upgrade.click();
+      await page
+        .locator("button[aria-pressed=true]:disabled")
+        .filter({ hasText: t("Annual", "Yıllık") })
+        .waitFor();
+      assert(await button(t("Monthly", "Aylık")).isDisabled());
+    } finally {
+      waitPreview.resolve();
+      delivery.waitPreview = undefined;
+    }
     await dialog.getByText(t("Transfer credit", "Aktarılan değer")).waitFor();
     await dialog.getByText(t("List price", "Liste fiyatı")).waitFor();
     await dialog
@@ -2533,6 +2620,27 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await fits();
     await dialog.getByRole("button", { name: t("Close", "Kapat"), exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
+    delivery.verificationHold = true;
+    const held = t(
+      /Renewal on hold until account verification/,
+      /Hesap doğrulanana kadar yenileme beklemede/,
+    );
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.getByText(held).waitFor();
+    assert(await button(t("Cancel renewal", "Yenilemeyi kapat")).isEnabled());
+    for (const name of [
+      t("Billing", "Faturalandırma"),
+      t("Usage", "Kullanım"),
+      t("Plans", "Planlar"),
+    ]) {
+      if (width === 320) await button(t("Menu", "Menü")).click();
+      await button(name).click();
+      await page.getByText(held).waitFor();
+      assert.equal(await page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/)).count(), 0);
+    }
+    delivery.verificationHold = false;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/)).waitFor();
     await verifyRenewalLabels({ page, button, t, width, refreshBilling, waitForBillingRead });
     await button(t("Cancel renewal", "Yenilemeyi kapat")).click();
     await button(t("Confirm cancellation", "İptali onayla")).click();

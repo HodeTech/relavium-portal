@@ -47,7 +47,7 @@ type PendingCampaign = Readonly<{
 }>;
 type PendingInbox = Readonly<{
   retry: InboxAction | undefined;
-  setRetry: (action: InboxAction | undefined) => void;
+  setRetry: (action: InboxAction, pending: boolean) => void;
 }>;
 type Pending = PendingCampaign &
   PendingInbox &
@@ -438,11 +438,17 @@ function Console({
 export function Admin() {
   // A missing view or expired session does not settle a submitted decision.
   const [pendingCampaign, setPendingCampaign] = useState<PendingDecision>();
-  const [retry, setRetry] = useState<InboxAction>();
+  const [retries, setRetries] = useState<InboxAction[]>([]);
+  function setRetry(action: InboxAction, pending: boolean) {
+    setRetries((list) => {
+      const rest = list.filter((item) => item.messageId !== action.messageId);
+      return pending ? [...rest, action] : rest;
+    });
+  }
   const clearPending = useRef<() => void>(() => {});
   const forget = useCallback(() => {
     setPendingCampaign(undefined);
-    setRetry(undefined);
+    setRetries([]);
     clearPending.current();
   }, []);
   const state = useWorkspace("staff", decode, forget);
@@ -456,15 +462,17 @@ export function Admin() {
       recovery.clear();
     };
   }, [decisions.clear, recovery.clear]);
-  const allowed =
-    retry &&
-    user?.actor === retry.actor &&
-    user.accounts?.includes(retry.resource) &&
-    user.queue?.some((q) => q.resource === retry.resource) &&
-    user.resources.some((r) => r.id === retry.resource && r.permissions.includes("support"));
+  const retry = retries.find(
+    (retry) =>
+      user?.actor === retry.actor &&
+      user.accounts?.includes(retry.resource) &&
+      user.queue?.some((q) => q.resource === retry.resource) &&
+      user.resources.some((r) => r.id === retry.resource && r.permissions.includes("support")),
+  );
   useEffect(() => {
-    if (user && retry && user.actor !== retry.actor) setRetry(undefined);
-  }, [user, retry]);
+    if (user && retries.some((item) => user.actor !== item.actor))
+      setRetries((list) => list.filter((item) => item.actor === user.actor));
+  }, [user, retries]);
   useEffect(() => {
     if (user && pendingCampaign && pendingCampaign.action.actor !== user.actor)
       setPendingCampaign(undefined);
@@ -493,7 +501,7 @@ export function Admin() {
         setDone("");
         setLang(tr ? "en" : "tr");
       }}
-      signout={user || pendingCampaign || retry || state.recovering ? signout : undefined}
+      signout={user || pendingCampaign || retries.length || state.recovering ? signout : undefined}
     >
       {user === null && (
         <section className="login">
@@ -534,7 +542,7 @@ export function Admin() {
         <StaffSession
           decisions={decisions}
           recovery={recovery}
-          retry={allowed ? retry : undefined}
+          retry={retry}
           setRetry={setRetry}
           elapsed={state.elapsed}
           key={user.actor}

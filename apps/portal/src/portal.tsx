@@ -111,8 +111,9 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
   const support = supportRecovery?.submitted;
   const [recoveredFor, setRecoveredFor] = useState<string>();
   useLayoutEffect(() => {
-    if (recoveredFor && user?.email !== recoveredFor) setRecoveredFor(undefined);
-  }, [recoveredFor, user?.email]);
+    if (recoveredFor && !state.recovering && user?.email !== recoveredFor)
+      setRecoveredFor(undefined);
+  }, [recoveredFor, user?.email, state.recovering]);
   const [link, setLink] = useState(() => location.hash);
   // A receipt hash changes the Commerce key. Hand it to the billing mount once.
   const receipt = useRef<{ kind: "return" | "document"; order: string } | null>(null);
@@ -393,7 +394,9 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                   <button
                     data-retry
                     type="button"
-                    onClick={() => (retainRequest ? void refresh() : location.reload())}
+                    onClick={() =>
+                      retainRequest || recoveredFor ? void refresh() : location.reload()
+                    }
                   >
                     {localize(tr, "Check status", "Durumu kontrol et")}
                   </button>

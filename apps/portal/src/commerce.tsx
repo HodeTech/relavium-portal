@@ -203,6 +203,7 @@ function Plans(
               <button
                 type="button"
                 key={String(y)}
+                disabled={props.busy}
                 aria-pressed={y === annual}
                 onClick={() => setAnnual(y)}
               >
@@ -652,7 +653,7 @@ function PlanOptions({
           )}
         </p>
       )}
-      {data.retryUntil && (
+      {!props.unverified && data.retryUntil && (
         <p>
           {localize(
             tr,
@@ -900,7 +901,7 @@ function Checkout({
     const bounds = [data?.reset, data?.retryUntil, data?.renewal].filter(
       (at): at is number => !!at && at > now,
     );
-    let firstExpiry = Infinity;
+    let firstExpiry = data?.retryUntil ?? Infinity;
     for (const offer of data?.campaigns?.offers ?? [])
       firstExpiry = Math.min(firstExpiry, offer.ends);
     for (const offer of data?.checkedOffers ?? []) firstExpiry = Math.min(firstExpiry, offer.ends);
@@ -1119,7 +1120,12 @@ function Checkout({
       />
     );
   const checking =
-    stale || failure === "refresh" || failure === "credit" || invalidated || awaitingBilling;
+    (!!data.retryUntil && data.retryUntil <= Date.now()) ||
+    stale ||
+    failure === "refresh" ||
+    failure === "credit" ||
+    invalidated ||
+    awaitingBilling;
   const restricted = verify || checking;
   const unverified = usageStale || checking;
   const props = {
@@ -1128,6 +1134,7 @@ function Checkout({
     busy,
     run,
     restricted,
+    verificationHold: verify,
     unverified,
     feedback: failure && failureText(failure, tr),
   };

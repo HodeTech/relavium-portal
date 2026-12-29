@@ -421,8 +421,21 @@ async function checkRestrictedReply({ page, button }, inbox, subscription) {
   };
   const attempts = [];
   let restrict = true;
+  let otherOnly = false;
   const intercept = (route) => {
     const input = route.request().postDataJSON();
+    if (input.action === "view" && otherOnly)
+      return route.fulfill({
+        json: {
+          ...restricted,
+          revision: restricted.revision + 1,
+          resources: restricted.resources.filter((r) => r.id === duplicate),
+          accounts: [duplicate],
+          queue: restricted.queue.slice(-1),
+        },
+      });
+    if (otherOnly && input.action === "inbox" && input.resource === duplicate)
+      return route.fulfill({ status: 403, json: { error: "denied" } });
     if (input.action === "view" && restrict) return route.fulfill({ json: restricted });
     if (input.action === "inbox" && input.task.kind === "reply") {
       attempts.push(input);
@@ -449,6 +462,17 @@ async function checkRestrictedReply({ page, button }, inbox, subscription) {
       assert.equal(await inbox.locator(`option[value="${id}"]`).innerText(), label);
       await inbox.locator(".inbox-queue").getByText(label, { exact: true }).waitFor();
     }
+    // Losing all support access to A must not let reads for B consume A's reply.
+    otherOnly = true;
+    await button("Refresh").click();
+    await page.getByLabel("Reason for action").selectOption("case-review");
+    await inbox.locator("select[name=customer]").selectOption(duplicate);
+    assert.equal(await inbox.getByText(text).count(), 0);
+    await button("Load inbox").click();
+    await inbox.getByText(/Review access and reload/).waitFor();
+    otherOnly = false;
+    await button("Refresh").click();
+    await inbox.getByText(/This action is hidden/).waitFor();
     restrict = false;
     // A denied replay also leaves the original outcome unresolved. Both paths
     // mask the message, block new work and require a fresh authorized read.

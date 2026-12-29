@@ -30,6 +30,7 @@ function BillingSnapshot({ user, data, refresh }: Props) {
     peer: number;
     value: Billing | null;
   }>();
+  const checkedExpiry = useRef<number | undefined>(undefined);
   const checkingSession = useRef<number | undefined>(undefined);
   const catchingUp = useRef(false);
   const tr = user.language === "tr";
@@ -79,9 +80,24 @@ function BillingSnapshot({ user, data, refresh }: Props) {
       window.clearTimeout(retry);
     };
   }, [refresh, user, peer, data.sequence]);
+  const cutoff = snapshot?.retryUntil;
+  useEffect(() => {
+    if (!cutoff) return;
+    const remaining = cutoff - Date.now();
+    const delay =
+      remaining <= 0 && checkedExpiry.current === cutoff ? 15000 : Math.max(0, remaining);
+    const timer = window.setTimeout(
+      () => {
+        if (Date.now() >= cutoff) checkedExpiry.current = cutoff;
+        setPeer((n) => n + 1);
+      },
+      Math.min(delay, 2147483647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [cutoff]);
   if (snapshot === undefined)
     return <small>{localize(tr, "Checking billing…", "Ödeme bilgileri kontrol ediliyor…")}</small>;
-  if (!snapshot)
+  if (!snapshot || (cutoff && cutoff <= Date.now()))
     return (
       <small>
         {localize(tr, "Could not verify billing settings.", "Ödeme ayarları doğrulanamadı.")}{" "}
@@ -99,8 +115,8 @@ function BillingSnapshot({ user, data, refresh }: Props) {
     );
   return (
     <small>
-      {renewalText(snapshot, tr)} · {localize(tr, "Auto-recharge", "Otomatik yükleme")}{" "}
-      {rechargeStatus(snapshot, tr)}
+      {renewalText(snapshot, tr, false, user.sharing === "verify")} ·{" "}
+      {localize(tr, "Auto-recharge", "Otomatik yükleme")} {rechargeStatus(snapshot, tr)}
     </small>
   );
 }

@@ -19,7 +19,7 @@ type Props = Readonly<{
   why: InboxAction["reason"] | undefined;
   changes: number;
   retry: InboxAction | undefined;
-  setRetry: (action: InboxAction | undefined) => void;
+  setRetry: (action: InboxAction, pending: boolean) => void;
   refresh: (input?: StaffAction, message?: string, read?: boolean) => Promise<unknown>;
 }>;
 type Ticket = InboxReply["tickets"][number];
@@ -608,7 +608,7 @@ function Desk({
       );
       return;
     }
-    if (input.task.kind !== "read") setRetry(parsed.data);
+    if (input.task.kind !== "read") setRetry(parsed.data, true);
     const result = await refresh(parsed.data, "", false);
     const data = checkedResult(result, input);
     const task = input.task;
@@ -621,7 +621,7 @@ function Desk({
       }
       if (task.kind !== "read" && (!reason || reason === "unavailable" || reason === "session"))
         return;
-      setRetry(undefined);
+      if (task.kind !== "read") setRetry(input, false);
       setError(
         t(
           "Review access and reload the latest request.",
@@ -630,7 +630,7 @@ function Desk({
       );
       return;
     }
-    setRetry(undefined);
+    if (task.kind !== "read") setRetry(input, false);
     reconcileDraft(task, data);
     setReadback({
       changes,
