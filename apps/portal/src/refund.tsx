@@ -206,14 +206,14 @@ export function Refund({
   error,
 }: Props) {
   const { amount, order, sequence, state } = v;
-  const stamp = [data.revision, state, amount, v.waiting, sequence].join("/");
+  const stamp = [data.revision, state, amount, v.waiting, sequence, v.filed, v.deadline].join("/");
   const [confirmation, setConfirmation] = useState<string>();
   const confirm = stamp === confirmation;
-  const confirmButton = useRef<HTMLButtonElement>(null);
+  const consequence = useRef<HTMLParagraphElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
   const prior = useRef(stamp);
   useLayoutEffect(() => {
-    if (confirm) confirmButton.current?.focus();
+    if (confirm) consequence.current?.focus();
     else if (prior.current !== stamp) summary.current?.focus();
     prior.current = stamp;
   }, [confirm, stamp]);
@@ -248,10 +248,19 @@ export function Refund({
           <Price data={data} value={amount} tr={tr} refund />
         </div>
       )}
-      <small>
-        {v.filed ? localize(tr, "Filed", "Başvuru") : localize(tr, "File before", "Son başvuru")} ·{" "}
-        {when(v.filed ?? v.deadline, tr)}
-      </small>
+      <div id="refund-dates">
+        {v.filed && (
+          <small>
+            {localize(tr, "Filed", "Başvuru tarihi")} · {when(v.filed, tr)}
+          </small>
+        )}
+        <small>
+          {v.filed
+            ? localize(tr, "Original filing deadline", "İlk başvuru için son tarih")
+            : localize(tr, "File before", "Son başvuru")}{" "}
+          · {when(v.deadline, tr)}
+        </small>
+      </div>
       <p
         ref={summary}
         tabIndex={-1}
@@ -281,33 +290,35 @@ export function Refund({
           </button>
           {confirm ? (
             <>
-              <p>
-                <output id="withdraw-consequence">
-                  {plan &&
-                    state === "pending" &&
-                    localize(
-                      tr,
-                      "Your remaining paid time and allowances resume. No new payment will be made.",
-                      "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz.",
-                    )}{" "}
-                  {!plan &&
-                    localize(
-                      tr,
-                      "The refund hold on unused funds will be lifted.",
-                      "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar.",
-                    )}{" "}
-                  {localize(
+              <p
+                ref={consequence}
+                tabIndex={-1}
+                id="withdraw-consequence"
+                aria-describedby="refund-dates"
+              >
+                {plan &&
+                  state === "pending" &&
+                  localize(
                     tr,
-                    "This closes your request. The original deadline does not change.",
-                    "Talep kapanır. İlk başvuru süresi uzamaz.",
-                  )}
-                </output>
+                    "Your remaining paid time and allowances resume. No new payment will be made.",
+                    "Kalan ücretli süreniz ve haklarınız geri gelir. Yeni bir ödeme yapılmaz.",
+                  )}{" "}
+                {!plan &&
+                  localize(
+                    tr,
+                    "The refund hold on unused funds will be lifted.",
+                    "Kullanılmamış bakiye üzerindeki iade kısıtı kalkar.",
+                  )}{" "}
+                {localize(
+                  tr,
+                  "This closes your request. You cannot reopen it here. The original deadline does not change.",
+                  "Talep kapanır. Bu ekrandan yeniden açamazsınız. İlk başvuru süresi uzamaz.",
+                )}
               </p>
               <button
-                ref={confirmButton}
                 type="button"
                 disabled={blocked}
-                aria-describedby="withdraw-consequence"
+                aria-describedby="withdraw-consequence refund-dates"
                 onClick={() =>
                   void run(
                     { kind: "withdraw", order, amount, consent: "close-request" },

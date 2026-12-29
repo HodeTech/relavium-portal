@@ -7,7 +7,19 @@ import { Icon } from "./art.tsx";
 import type { Workspace } from "./portal.tsx";
 
 const methods = { github: "GitHub", google: "Google" };
-export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline: boolean }>) {
+export const recoveryEffects = [
+  "Recovery ends other sessions, removes linked sign-in methods and cancels pending device approvals for this account.",
+  "Kurtarma diğer oturumları kapatır, bağlı giriş yöntemlerini kaldırır ve bu hesabın bekleyen cihaz onaylarını iptal eder.",
+] as const;
+export const reconnect = [
+  "All CLI devices disconnect. You’ll need to reconnect them. Local files and personal keys stay on each device.",
+  "Tüm CLI cihazlarının bağlantısı kesilir. Cihazları yeniden bağlamanız gerekir. Yerel dosyalar ve kişisel anahtarlar her cihazda korunur.",
+] as const;
+export function SignIn({
+  state,
+  offline,
+  onRecovered,
+}: Readonly<{ state: Workspace; offline: boolean; onRecovered: (email: string) => void }>) {
   const { lang, refresh, setDone, setError } = state;
   const busy = state.busy || offline;
   const [email, setEmail] = useState("");
@@ -20,6 +32,12 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
     ? localize(tr, "Recover account", "Hesabı kurtar")
     : localize(tr, "Sign in or register", "Giriş yap veya kaydol");
   const details = { email: email.trim(), language: lang, recovery };
+  const effects = recovery ? "recovery-effects" : undefined;
+  async function verify() {
+    const result = await refresh({ action: "verify", otp: code.current?.value ?? "", ...details });
+    if (recovery && result && typeof result === "object" && "signedIn" in result && result.signedIn)
+      onRecovered(details.email.toLowerCase());
+  }
   async function send() {
     if (!mailbox.safeParse(details.email).success) {
       setError("invalid");
@@ -57,19 +75,16 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
           </span>
         </h1>
         {recovery && (
-          <p>
-            {localize(
-              tr,
-              "Recovery ends other sessions and removes linked sign-in methods.",
-              "Kurtarma diğer oturumları kapatır ve bağlı giriş yöntemlerini kaldırır.",
-            )}
-          </p>
+          <div id={effects} className="warning">
+            <p>{recoveryEffects[tr ? 1 : 0]}</p>
+            <p>{reconnect[tr ? 1 : 0]}</p>
+          </div>
         )}
         {sent ? (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void refresh({ action: "verify", otp: code.current?.value ?? "", ...details });
+              void verify();
             }}
           >
             <p>
@@ -96,8 +111,8 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
                 pattern="[0-9]{6}"
               />
             </label>
-            <button disabled={busy} className="primary" type="submit">
-              {localize(tr, "Verify", "Doğrula")}
+            <button disabled={busy} className="primary" type="submit" aria-describedby={effects}>
+              {recovery ? entryTitle : localize(tr, "Verify", "Doğrula")}
             </button>
             <button disabled={busy} type="button" onClick={send}>
               {localize(tr, "Resend code", "Yeni kod gönder")}
@@ -139,7 +154,7 @@ export function SignIn({ state, offline }: Readonly<{ state: Workspace; offline:
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </label>
-              <button disabled={busy} className="primary" type="submit">
+              <button disabled={busy} className="primary" type="submit" aria-describedby={effects}>
                 <Icon name="mail" /> {localize(tr, "Send code", "Kod gönder")}
               </button>
             </form>

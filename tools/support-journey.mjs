@@ -1,5 +1,37 @@
 import assert from "node:assert/strict";
 
+function responseFor(page, action, kind) {
+  return page.waitForResponse((response) => {
+    if (!response.url().includes("/private/v1/") || response.request().method() !== "POST")
+      return false;
+    const request = response.request().postDataJSON();
+    return request?.action === action && request.task?.kind === kind;
+  });
+}
+
+// The first write does not reach the service. The next write is stored,
+// but its response is lost. Both require a deliberate retry under the same ID.
+async function interruptReply(page, action, send, retry, dropAcknowledgement) {
+  const path = action === "support" ? "**/private/v1/account" : "**/private/v1/staff";
+  const before = (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action === action && input.task.kind === "reply")
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return route.fallback();
+  };
+  await page.route(path, before);
+  try {
+    await send.click();
+    await retry.waitFor();
+  } finally {
+    await page.unroute(path, before);
+  }
+  dropAcknowledgement();
+  const [lost] = await Promise.all([responseFor(page, action, "reply"), retry.press("Enter")]);
+  assert.equal(lost.status(), 503);
+  await retry.waitFor();
+}
+
 // Save preferences outside the component so its first check uses a stale revision.
 async function advanceMembership(page) {
   const status = await page.evaluate(async () => {
@@ -26,7 +58,10 @@ async function retryOpen(page, button, t, delivery, visit) {
     }
     if (task.action === "support" && task.task.kind === "open") {
       attempts.push(task);
-      if (attempts.length === 1) delivery.dropSupport = "open";
+      // Fail before the writer sees the first request. Then lose its first saved reply.
+      if (attempts.length === 1)
+        return route.fulfill({ status: 503, json: { error: "unavailable" } });
+      if (attempts.length === 2) delivery.dropSupport = "open";
     }
     return route.fallback();
   };
@@ -34,8 +69,11 @@ async function retryOpen(page, button, t, delivery, visit) {
   try {
     delivery.readFailure = true;
     await button(t("Send request", "Talep gönder")).press("Enter");
-    const check = button(t("Check message", "Mesajı kontrol et"));
-    await check.waitFor();
+    const resend = button(t("Retry sending the same message", "Aynı mesajı yeniden gönder"));
+    const summary = page.locator(".support-pending");
+    await resend.waitFor();
+    await summary.getByText(t(/may send/, /gönderebilir/)).waitFor();
+    await summary.getByText(t(/Technical issue/, /Teknik sorun/)).waitFor();
     const retry = page.locator("[data-retry]");
     // Both a 503 and a malformed successful read must hide the pending message
     // without treating the interrupted account check as a sign-out.
@@ -44,19 +82,27 @@ async function retryOpen(page, button, t, delivery, visit) {
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await retry.waitFor();
       assert.equal(malformedView, false);
-      assert.equal(await check.count(), 0);
+      assert.equal(await resend.count(), 0);
+      assert.equal(await summary.count(), 0);
       delivery.readFailure = false;
       await retry.click();
-      await check.waitFor();
+      await resend.waitFor();
       assert.equal(attempts.length, 1);
     }
     await visit(t("Usage", "Kullanım"));
+    assert.equal(await summary.count(), 0);
     await visit(t("Support", "Destek"));
-    assert(await button(t("Send request", "Talep gönder")).isDisabled());
+    await summary.getByText("Example technical question", { exact: true }).waitFor();
+    assert.equal(await button(t("Send request", "Talep gönder")).count(), 0);
     await button(t("Türkçe", "English")).click();
-    await button(t("Mesajı kontrol et", "Check message")).waitFor();
+    await button(t("Aynı mesajı yeniden gönder", "Retry sending the same message")).waitFor();
     await button(t("English", "Türkçe")).click();
-    await check.waitFor();
+    await resend.waitFor();
+    assert.equal(attempts.length, 1);
+    const [lost] = await Promise.all([responseFor(page, "support", "open"), resend.tap()]);
+    assert.equal(lost.status(), 503);
+    await resend.waitFor();
+    assert.equal(attempts.length, 2);
     await advanceMembership(page);
     const stale = async () => {
       const conflict = page.waitForResponse(
@@ -65,21 +111,24 @@ async function retryOpen(page, button, t, delivery, visit) {
           r.request().postDataJSON()?.action === "support" &&
           r.status() === 409,
       );
-      await check.click();
+      await resend.click();
       await conflict;
-      await check.waitFor();
-      assert(await button(t("Send request", "Talep gönder")).isDisabled());
+      await resend.waitFor();
+      assert.equal(await button(t("Send request", "Talep gönder")).count(), 0);
     };
     delivery.readFailure = true;
     await stale();
     delivery.readFailure = false;
     await stale();
-    await check.click();
+    await resend.press("Enter");
     await page.locator(".support-thread").getByText("Example technical question").waitFor();
-    assert.equal(attempts.length, 4);
+    assert.equal(await summary.count(), 0);
+    assert.equal(await page.locator(".support-cases button[aria-pressed]").count(), 1);
+    assert.equal(attempts.length, 5);
     assert(attempts[1].revision > attempts[0].revision);
     assert.deepEqual(attempts[2], attempts[1]);
-    assert.equal(attempts[3].revision, attempts[1].revision + 1);
+    assert.deepEqual(attempts[3], attempts[1]);
+    assert.equal(attempts[4].revision, attempts[1].revision + 1);
     for (const attempt of attempts.slice(1))
       assert.deepEqual(attempt, { ...attempts[0], revision: attempt.revision });
   } finally {
@@ -87,7 +136,7 @@ async function retryOpen(page, button, t, delivery, visit) {
     await page.unroute(path, drop);
   }
 }
-export async function supportJourney({ page, button, t, fits, delivery }) {
+export async function supportJourney({ page, button, t, fits, delivery, reauthorize }) {
   const visit = async (name) => {
     const menu = button(t("Menu", "Menü"));
     if (await menu.isVisible()) await menu.click();
@@ -129,8 +178,40 @@ export async function supportJourney({ page, button, t, fits, delivery }) {
   await load.click();
   await area.locator(".support-cases button").first().click();
   assert.equal(await thread.locator("textarea[name=reply]").inputValue(), "Follow-up from portal");
-  await button(t("Send reply", "Yanıt gönder")).click();
+  const replies = [];
+  const capture = (request) => {
+    if (!request.url().endsWith("/private/v1/account")) return;
+    const input = request.postDataJSON();
+    if (input.action === "support" && input.task.kind === "reply") replies.push(input);
+  };
+  page.on("request", capture);
+  const resend = button(t("Retry sending the same message", "Aynı mesajı yeniden gönder"));
+  await interruptReply(page, "support", button(t("Send reply", "Yanıt gönder")), resend, () => {
+    delivery.dropSupport = "reply";
+  });
+  const pending = area.locator(".support-pending");
+  await pending.getByText(t(/Reply to request/, /Talebe yanıt/)).waitFor();
+  await pending.getByText("Follow-up from portal").waitFor();
+  await fits();
+  await page.context().clearCookies();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page
+    .getByRole("heading", { name: t("Sign in or register", "Giriş yap veya kaydol"), level: 1 })
+    .waitFor();
+  assert.equal(await pending.count(), 0);
+  assert.equal(await page.getByText("Follow-up from portal").count(), 0);
+  reauthorize();
+  await button(t("Continue with GitHub", "GitHub ile devam et")).tap();
+  await button(t("Review message", "Mesajı incele")).press("Enter");
+  await pending.getByText("Follow-up from portal").waitFor();
+  assert.equal(await page.getByText("Follow-up from portal").count(), 1);
+  assert.equal(replies.length, 2);
+  await resend.press("Enter");
   await thread.locator("article").getByText("Follow-up from portal").waitFor();
+  page.off("request", capture);
+  assert.equal(replies.length, 3);
+  for (const attempt of replies.slice(1))
+    assert.deepEqual(attempt, { ...replies[0], revision: attempt.revision });
   delivery.dropSupport = "read";
   await load.click();
   const retry = button(t("Retry loading", "Yeniden yükle"));
@@ -189,7 +270,47 @@ async function changePolicy(page) {
   assert.equal(result, 200);
 }
 
-async function checkLostReply({ page, button, delivery }, inbox) {
+async function interruptInbox({ page, button, delivery, fits }, kind, action, retry, context) {
+  const path = "**/private/v1/staff";
+  const attempts = [];
+  const drop = (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action === "inbox" && input.task.kind === kind) {
+      attempts.push(input);
+      if (attempts.length === 1)
+        return route.fulfill({ status: 503, json: { error: "unavailable" } });
+      if (attempts.length === 2) delivery.dropInbox = true;
+    }
+    return route.fallback();
+  };
+  await page.route(path, drop);
+  try {
+    await button(action).click();
+    const pending = page.locator(".inbox-pending");
+    for (const count of [1, 2]) {
+      await button(retry).waitFor();
+      await pending.getByText(context).waitFor();
+      await pending.getByText(/Billing example/).waitFor();
+      assert.equal(attempts.length, count);
+      await fits();
+      const [result] = await Promise.all([
+        responseFor(page, "inbox", kind),
+        button(retry).press("Enter"),
+      ]);
+      assert.equal(result.status(), count === 1 ? 503 : 200);
+    }
+    await pending.waitFor({ state: "hidden" });
+    await page.locator(".inbox-thread").waitFor();
+    assert.equal(attempts.length, 3);
+    assert.deepEqual(attempts[1], attempts[0]);
+    assert.deepEqual(attempts[2], attempts[0]);
+  } finally {
+    delivery.dropInbox = false;
+    await page.unroute(path, drop);
+  }
+}
+
+async function checkLostReply({ page, button, delivery, fits, heading }, inbox, verify) {
   const attempts = [];
   const capture = (request) => {
     if (!request.url().endsWith("/private/v1/staff")) return;
@@ -198,20 +319,45 @@ async function checkLostReply({ page, button, delivery }, inbox) {
   };
   page.on("request", capture);
   try {
-    // Discard a successful response only after the service saved the reply.
-    delivery.dropInbox = true;
-    await button("Send reply").click();
-    await button("Check inbox action").waitFor();
+    const retry = button("Retry sending this reply");
+    await interruptReply(page, "inbox", button("Send reply"), retry, () => {
+      delivery.dropInbox = true;
+    });
+    const pending = inbox.locator(".inbox-pending");
+    await retry.waitFor();
+    await pending.getByText(/refund link/).waitFor();
+    await pending.getByText(/Example answer from support/).waitFor();
+    assert.equal(await pending.getByText(/Private follow-up/).count(), 0);
+    await page.setViewportSize({ width: 320, height: 850 });
+    await button("Türkçe").click();
+    await button("Bu yanıtı yeniden gönder").waitFor();
+    await fits();
+    await button("English").click();
+    await page.setViewportSize({ width: 1180, height: 850 });
     assert.equal(await inbox.locator(".inbox-thread").count(), 0);
+    // Lose the session, then return as the same authorized operator.
+    await page.context().clearCookies();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await heading("Staff sign-in");
+    assert.equal(await pending.count(), 0);
+    assert.equal(await page.getByText("Example answer from support").count(), 0);
+    verify("owner");
+    await button("Sign in with passkey").tap();
+    await heading("Staff access");
+    await retry.waitFor();
+    assert.equal(await pending.getByText("Example answer from support").count(), 1);
     const reason = page.getByLabel("Reason for action");
     await reason.selectOption("training");
-    await button("Check inbox action").waitFor();
-    assert(await button("Check inbox action").isDisabled());
+    await retry.waitFor();
+    assert(await retry.isDisabled());
+    await pending.getByText(/Case review/).waitFor();
+    assert.equal(await pending.getByText("Example answer from support").count(), 0);
     await changePolicy(page);
     await button("Refresh").click();
     await page.getByText(/Access changed. Unsent drafts/).waitFor();
     await reason.selectOption("case-review");
-    await button("Check inbox action").press("Enter");
+    assert.equal(attempts.length, 2);
+    await retry.press("Enter");
     const answer = inbox.locator("article").filter({ hasText: "Example answer from support" });
     await answer.getByText("Email pending", { exact: true }).waitFor();
     await inbox
@@ -219,8 +365,9 @@ async function checkLostReply({ page, button, delivery }, inbox) {
       .filter({ hasText: /No email was sent/ })
       .waitFor();
     assert.equal(await answer.count(), 1);
-    assert.equal(attempts.length, 2);
+    assert.equal(attempts.length, 3);
     assert.deepEqual(attempts[0], attempts[1]);
+    assert.deepEqual(attempts[0], attempts[2]);
     assert.equal(attempts[0].task.refund, true);
   } finally {
     delivery.dropInbox = false;
@@ -228,7 +375,58 @@ async function checkLostReply({ page, button, delivery }, inbox) {
   }
 }
 
-export async function inboxJourney(owner, subscription) {
+async function checkRestrictedReply({ page, button }, inbox, subscription) {
+  const path = "**/private/v1/staff";
+  const snapshot = await page.evaluate(async () =>
+    (
+      await fetch("/private/v1/staff", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "view" }),
+      })
+    ).json(),
+  );
+  // Simulate a later view retaining support on this account, without payment access.
+  const resource = await inbox.locator("select[name=customer]").inputValue();
+  const restricted = {
+    ...snapshot,
+    revision: snapshot.revision + 1,
+    owner: false,
+    resources: snapshot.resources.map((r) =>
+      r.id === resource ? { ...r, permissions: ["support"] } : r,
+    ),
+  };
+  let attempts = 0;
+  const intercept = (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action === "view") return route.fulfill({ json: restricted });
+    if (input.action === "inbox" && input.task.kind === "reply") {
+      attempts++;
+      return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    }
+    return route.fallback();
+  };
+  await page.route(path, intercept);
+  try {
+    const text = "Interrupted refund link";
+    await inbox.locator("textarea[name=reply]").fill(text);
+    await inbox.locator("select[name=order]").selectOption(subscription);
+    await button("Send reply").press("Enter");
+    const pending = inbox.locator(".inbox-pending");
+    await pending.getByText(text).waitFor();
+    await button("Refresh").click();
+    await pending.waitFor({ state: "detached" });
+    await page.getByText(`Access revision ${restricted.revision}`, { exact: false }).waitFor();
+    await inbox.getByRole("heading", { name: "Support inbox" }).waitFor();
+    assert.equal(await inbox.getByText(text).count(), 0);
+    assert.equal(await button("Retry sending this reply").count(), 0);
+    assert.equal(attempts, 1);
+  } finally {
+    await page.unroute(path, intercept);
+  }
+}
+
+export async function inboxJourney(owner, subscription, verify) {
   const { page, button, fits } = owner;
   const inbox = page.locator(".inbox");
   const choose = inbox.locator("select[name=customer]");
@@ -259,7 +457,7 @@ export async function inboxJourney(owner, subscription) {
   assert.equal(await note.inputValue(), "Staff-only observation");
   await reply.fill("Example answer from support");
   const [selectedAgent] = await agent.selectOption({ index: 1 });
-  await button("Save assignment").click();
+  await interruptInbox(owner, "assign", "Save assignment", "Retry assignment", /Assignee/);
   await inbox.getByText("Request updated.").waitFor();
   assert.equal(await agent.inputValue(), selectedAgent);
   assert.equal(await note.inputValue(), "Staff-only observation");
@@ -271,20 +469,27 @@ export async function inboxJourney(owner, subscription) {
   assert.equal(await note.inputValue(), "");
   assert(await button("Add internal note").evaluate((el) => el === document.activeElement));
   assert.equal(await reply.inputValue(), "Example answer from support");
+  await note.fill("Second internal note");
+  await interruptInbox(owner, "note", "Add internal note", "Retry saving this note", /Staff only/);
+  assert.equal(
+    await inbox.locator("article.inbox-note").getByText("Second internal note").count(),
+    1,
+  );
+  assert.equal(await reply.inputValue(), "Example answer from support");
   const order = inbox.locator("select[name=order]");
   await order.selectOption(subscription);
   const selected = await order.locator("option:checked").innerText();
   assert.match(selected, /Plus.*UTC.*USD.*Paid/);
   assert(selected.endsWith(subscription.slice(0, 8)));
   await note.fill("Private follow-up");
-  await checkLostReply(owner, inbox);
+  await checkLostReply(owner, inbox, verify);
   assert.equal(await reply.inputValue(), "");
   assert.equal(await note.inputValue(), "");
   await note.fill("Private follow-up");
   const status = inbox.locator("select[name=status]");
   assert.equal(await status.inputValue(), "waiting");
   await status.selectOption("resolved");
-  await button("Update status").click();
+  await interruptInbox(owner, "status", "Update status", "Retry status change", /Resolved/);
   await inbox
     .locator("h3")
     .filter({ hasText: /Resolved/ })
@@ -308,4 +513,7 @@ export async function inboxJourney(owner, subscription) {
   await choose.selectOption("");
   assert.equal(await inbox.locator("article").count(), 0);
   await page.setViewportSize({ width: 1180, height: 850 });
+  await choose.selectOption({ label: "Billing example" });
+  await open();
+  await checkRestrictedReply(owner, inbox, subscription);
 }

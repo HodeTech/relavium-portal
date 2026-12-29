@@ -14,22 +14,54 @@ import {
   termsAt,
 } from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { reasonLabel } from "./management-reason.ts";
 import "./management.css";
 
-// Keep only submitted actions across panel changes. Each check replays the
-// original intent, including its reason and access revision, under live authority.
-export function useDecisions() {
-  const [items, setItems] = useState<Manage[]>([]);
-  function remember(item: Manage, unresolved: boolean) {
-    setItems((prior) => {
-      const others = prior.filter((p) => p.decisionId !== item.decisionId);
-      return unresolved ? [...others, item] : others;
+type Submission = { item: Manage; review: TermsReview | undefined };
+function permitted(user: StaffView, item: Manage) {
+  if (user.actor !== item.actor) return false;
+  const row = user.resources.find((r) => r.id === item.resource);
+  if (!row) return false;
+  switch (item.task.kind) {
+    case "draft":
+    case "approve":
+      return (
+        user.planResource === row.id &&
+        row.permissions.includes("plan.edit") &&
+        (item.task.kind === "draft" || user.owner)
+      );
+    case "suspend":
+    case "restore":
+      return user.accounts?.includes(row.id) && row.permissions.includes("suspension");
+    case "propose":
+    case "cancel":
+      return user.accounts?.includes(row.id) && row.permissions.includes("subscription.edit");
+    default:
+      return false;
+  }
+}
+
+// Expiry hides submitted commands until the operator authenticates again.
+// Only an explicit retry may submit the original command a second time.
+export function useDecisions(user: StaffView | null | undefined) {
+  const [submitted, setSubmitted] = useState<Submission[]>([]);
+  const actor = user?.actor;
+  const clear = useCallback(() => setSubmitted([]), []);
+  useLayoutEffect(() => {
+    if (actor) setSubmitted((items) => items.filter(({ item }) => item.actor === actor));
+  }, [actor]);
+  const items = user ? submitted.filter(({ item }) => permitted(user, item)) : [];
+  function remember(item: Manage, unresolved: boolean, review?: TermsReview) {
+    setSubmitted((prior) => {
+      const others = prior.filter((p) => p.item.decisionId !== item.decisionId);
+      return unresolved ? [...others, { item, review }] : others;
     });
   }
-  return { items, remember };
+  return { items, remember, clear };
 }
 type Props = Readonly<{
+  target: string;
   decisions: ReturnType<typeof useDecisions>;
   reviewVersion: number;
   user: StaffView;
@@ -505,8 +537,8 @@ function Panel({
 }: Props & Readonly<{ resource: StaffView["resources"][number] }>) {
   const [view, setView] = useState<ManageReply>();
   const [draft, setDraft] = useState<Manage>();
-  const submitted = decisions.items.find((item) => item.resource === resource.id);
-  const pending = submitted ?? draft;
+  const submitted = decisions.items.find(({ item }) => item.resource === resource.id);
+  const pending = submitted?.item ?? draft;
   const origin = useRef<HTMLElement | null>(null);
   const [retry, setRetry] = useState<Read>();
   const [plan, setPlan] = useState<Plan>("Plus");
@@ -544,12 +576,16 @@ function Panel({
   }
   async function invoke(item: Manage) {
     setRetry(undefined);
-    if (pending && !submitted) decisions.remember(item, true);
+    if (pending && !submitted)
+      decisions.remember(item, true, view?.kind === "terms" ? view : undefined);
     const result = await refresh(item, "", false);
     const data = manageReply.safeParse(result);
-    if (!data.success) {
+    if (!data.success || data.data.kind !== (pending ? "recorded" : item.task.kind)) {
       const reason = workspaceError.safeParse(result).data?.error;
-      if (pending && !["denied", "invalid", "conflict"].includes(reason ?? "")) return;
+      if (pending && (submitted || !["denied", "invalid", "conflict"].includes(reason ?? ""))) {
+        prompt.current?.focus();
+        return;
+      }
       const task = item.task;
       if (
         !pending &&
@@ -639,21 +675,24 @@ function Panel({
       {pending && (
         <div className="stack">
           <p ref={prompt} tabIndex={-1}>
-            {resource.label} · {consequence(pending.task, tr)}
+            {resource.label} · <code>{resource.id}</code> · {consequence(pending.task, tr)}
           </p>
-          <Confirmation task={pending.task} view={view} tr={tr} />
+          <Confirmation task={pending.task} view={submitted?.review ?? view} tr={tr} />
           {uncertain && !busy && (
             <p role="alert">
-              {pending.reason === why
+              {localize(tr, "Unconfirmed action", "Doğrulanmamış işlem")} ·{" "}
+              <code>{pending.decisionId}</code> · {reasonLabel(pending.reason, tr)}
+              <br />
+              {pending.revision !== user.revision
                 ? localize(
                     tr,
-                    "No confirmation received. Check the same action.",
-                    "Onay alınamadı. Aynı işlemi kontrol edin.",
+                    "Permissions changed. Ask an authorized reviewer to reconcile this decision ID before continuing.",
+                    "Yetkiler değişti. Devam etmeden önce yetkili bir inceleyiciyle bu karar kimliğini kayıtlardan doğrulayın.",
                   )
                 : localize(
                     tr,
-                    "Select the original reason to check this action.",
-                    "Bu işlemi kontrol etmek için ilk gerekçeyi seçin.",
+                    "Retrying may apply this change now. Select the original reason to retry the same action.",
+                    "Yeniden denerseniz bu değişiklik şimdi uygulanabilir. Aynı işlemi yeniden denemek için ilk gerekçeyi seçin.",
                   )}
             </p>
           )}
@@ -665,11 +704,11 @@ function Panel({
             )}
             <button
               type="button"
-              disabled={busy || pending.reason !== why}
+              disabled={busy || pending.reason !== why || pending.revision !== user.revision}
               onClick={() => void invoke(pending)}
             >
               {uncertain
-                ? localize(tr, "Check action", "İşlemi kontrol et")
+                ? localize(tr, "Retry original action", "İlk işlemi yeniden dene")
                 : localize(tr, "Confirm action", "İşlemi onayla")}
             </button>
           </div>
@@ -712,40 +751,32 @@ function Panel({
   );
 }
 export function Management(props: Props) {
-  const { user, tr, busy } = props;
-  const [selection, setSelection] = useState("");
+  const { user, tr, target } = props;
   const accounts = new Set(user.accounts);
   const rows = user.resources.filter(
     (row) =>
-      row.id === user.planResource ||
+      (row.id === user.planResource && row.permissions.includes("plan.edit")) ||
       (accounts.has(row.id) &&
         (row.permissions.includes("suspension") || row.permissions.includes("subscription.edit"))),
   );
-  if (!rows.length) return null;
-  const resource = rows.find((r) => r.id === selection);
+  const resource = rows.find((r) => r.id === target);
+  const other = props.decisions.items.filter(({ item }) => item.resource !== target);
+  if (!resource && !other.length) return null;
   return (
     <section className="panel stack manage">
       <h2>{localize(tr, "Account and plan changes", "Hesap ve plan değişiklikleri")}</h2>
-      <label>
-        {localize(tr, "Change target", "İşlem hedefi")}
-        <select
-          value={resource?.id ?? ""}
-          onChange={(e) => setSelection(e.target.value)}
-          disabled={busy}
-        >
-          <option value="">
-            {localize(tr, "Select an account or plan", "Bir hesap veya plan seçin")}
-          </option>
-          {rows.map((r) => (
-            <option value={r.id} key={r.id}>
-              {r.id === user.planResource
-                ? localize(tr, "Plan terms · simulation", "Plan koşulları · simülasyon")
-                : r.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {!props.why && (
+      {other.map(({ item }) => (
+        <p key={item.decisionId} role="status">
+          {localize(
+            tr,
+            "Unconfirmed action. Select the original target to review it.",
+            "Doğrulanmamış işlem var. İncelemek için ilk hedefi seçin.",
+          )}{" "}
+          {rows.find((r) => r.id === item.resource)?.label} · <code>{item.resource}</code> ·{" "}
+          {consequence(item.task, tr)}
+        </p>
+      ))}
+      {resource && !props.why && (
         <small>
           {localize(
             tr,
@@ -756,7 +787,15 @@ export function Management(props: Props) {
       )}
       {resource && (
         <Panel
-          key={[resource.id, user.actor, user.revision, props.why, props.reviewVersion].join("/")}
+          key={[
+            resource.id,
+            resource.permissions.toSorted().join(","),
+            user.actor,
+            user.owner,
+            user.revision,
+            props.why,
+            props.reviewVersion,
+          ].join("/")}
           {...props}
           resource={resource}
         />

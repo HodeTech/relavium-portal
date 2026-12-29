@@ -29,8 +29,8 @@ export function Warning({ user, busy, refresh }: Props) {
         {verify
           ? localize(
               tr,
-              "Signs of account sharing continued. Sign out and recover by email. CLI access is paused until verification.",
-              "Paylaşım belirtileri devam ediyor. Çıkış yapıp e-posta ile hesabı kurtarın. Doğrulama tamamlanana kadar CLI erişimi durduruldu.",
+              "Signs of account sharing continued. CLI access is paused. Sign out and recover by email. Recovery disconnects all CLI devices and cancels pending approvals. Reconnect your devices afterwards.",
+              "Paylaşım belirtileri devam ediyor. CLI erişimi durduruldu. Çıkış yapıp hesabı e-posta ile kurtarın. Kurtarma tüm CLI cihazlarının bağlantısını keser ve bekleyen onayları iptal eder. Ardından cihazlarınızı yeniden bağlayın.",
             )
           : localize(
               tr,
@@ -204,6 +204,7 @@ export function Devices({ user, busy, refresh, offline = false }: Props & { offl
             <label>
               {localize(tr, "CLI device code", "CLI cihaz kodu")}
               <input
+                id="cli-device-code"
                 name="code"
                 autoCapitalize="characters"
                 autoCorrect="off"

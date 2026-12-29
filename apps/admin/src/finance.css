@@ -5,3 +5,15 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+.finance {
+  overflow-wrap: anywhere;
+}
+.finance-confirm,
+.finance-outcome:not(:empty) {
+  border-inline-start: 0.25rem solid currentColor;
+  padding-inline-start: 1rem;
+  margin-block: 1rem;
+}
+.finance-outcome:empty {
+  display: none;
+}

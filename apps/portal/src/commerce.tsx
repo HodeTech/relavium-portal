@@ -20,7 +20,7 @@ import {
   refundStatus,
   usd,
 } from "./checkout-ui.tsx";
-import { money } from "./limits.tsx";
+import { money, VerifyUsage } from "./limits.tsx";
 import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
 import {
@@ -37,6 +37,7 @@ import "./commerce.css";
 
 type Props = Readonly<{
   user: AccountView;
+  usageStale: boolean;
   state: Workspace;
   area: "plans" | "billing";
   clearLocator: () => { kind: "return" | "document"; order: string } | null | undefined;
@@ -76,6 +77,8 @@ function changeKey(current: Billing) {
   return JSON.stringify([
     current.revision,
     current.subscription,
+    current.renewal,
+    current.retryUntil,
     current.profile,
     current.taxBps,
     current.primary,
@@ -170,8 +173,14 @@ type PlanActions = Actions & {
   pending: string | undefined;
   closeReview: (codes?: string[]) => void;
 };
+type PlanDraft = CodeDraft & { annual: boolean; setAnnual: (annual: boolean) => void };
 function Plans(
-  props: PlanActions & { owner: string; plan: string; values: ReturnType<typeof useCodes> },
+  props: PlanActions & {
+    owner: string;
+    plan: string;
+    values: ReturnType<typeof useCodes>;
+    period: PlanDraft;
+  },
 ) {
   const { data, tr, blocked } = props;
   const options = useSchedule(changeKey(data));
@@ -181,7 +190,7 @@ function Plans(
     values.duplicate ||
     values.incompatible ||
     (values.codes.length > 0 && (!!props.pending || !!data.subscription));
-  const [annual, setAnnual] = useState(false);
+  const { annual, setAnnual } = props.period;
   return (
     <>
       <Schedule {...props} restricted={blocked} {...options} />
@@ -617,7 +626,7 @@ function PlanOptions({
   navigate,
   blocked,
   ...props
-}: PlanActions & Pick<Props, "user" | "navigate"> & { draft: CodeDraft }) {
+}: PlanActions & Pick<Props, "user" | "navigate"> & { draft: PlanDraft }) {
   const { tr, data } = props;
   // Keep typed codes through display preference changes, but expire confirmations.
   const values = useCodes(data, props.closeReview, draft);
@@ -655,6 +664,7 @@ function PlanOptions({
       <Plans
         key={`${revision}/${verify}/${!!data.subscription}`}
         {...props}
+        period={draft}
         values={values}
         owner={user.email}
         plan={user.plan}
@@ -717,14 +727,19 @@ function BillingRetry({
 // Retain typed text only within this owner and plan while the customer sets up
 // billing. Each navigation discards the previous review and reads fresh terms.
 export function Commerce({ pageKey, ...props }: Props & { pageKey: string }) {
+  // Only comparison inputs survive a preference readback. Reviews stay revision-bound.
   const [entries, setEntries] = useState(["", ""]);
+  const [annual, setAnnual] = useState(false);
   const key = `${props.user.sharing}/${props.user.plan}`;
   const previous = useRef(key);
   useLayoutEffect(() => {
-    if (previous.current !== key) setEntries(["", ""]);
+    if (previous.current !== key) {
+      setEntries(["", ""]);
+      setAnnual(false);
+    }
     previous.current = key;
   }, [key]);
-  return <Checkout key={pageKey} {...props} draft={{ entries, setEntries }} />;
+  return <Checkout key={pageKey} {...props} draft={{ entries, setEntries, annual, setAnnual }} />;
 }
 function CreditFeedback({
   tr,
@@ -772,13 +787,14 @@ function CreditFeedback({
 }
 function Checkout({
   user,
+  usageStale,
   state,
   area,
   navigate,
   preferences,
   clearLocator,
   draft,
-}: Props & { draft: CodeDraft }) {
+}: Props & { draft: PlanDraft }) {
   const { refresh, busy, lang } = state,
     tr = lang === "tr";
   const { scope, revision } = user;
@@ -1096,7 +1112,9 @@ function Checkout({
   const props = { data, tr, busy, run, restricted, feedback: failure && failureText(failure, tr) };
   const mismatch = !!data.profile && !data.profileEligible;
   const missing = !data.primary || !data.profile;
-  const blocked = restricted || mismatch || missing || !!data.inFlight || data.dispute;
+  // A stale balance cannot initiate funding. An existing payment still needs its server-controlled continuation.
+  const blocked =
+    usageStale || restricted || mismatch || missing || !!data.inFlight || data.dispute;
   const plans = area === "plans";
   return (
     <div className="commerce stack">
@@ -1107,13 +1125,14 @@ function Checkout({
         disabled={busy || invalidated}
         preferences={preferences}
       />
+      {usageStale && <VerifyUsage user={user} busy={busy} refresh={refresh} />}
       <BillingMessages
         {...props}
         failure={failure}
         verify={verify}
         mismatch={mismatch && !failure}
         changed={changed && !decision && (!data.request || dismissed)}
-        stale={stale}
+        stale={stale && !usageStale}
         submitted={submitted}
         plans={plans}
         navigate={navigate}
@@ -1179,9 +1198,11 @@ function Checkout({
                 {localize(tr, "Available purchased funds", "Kullanılabilir satın alınmış bakiye")}
               </small>
               <h2>
-                {stale || !user.usage
-                  ? localize(tr, "Refreshing…", "Güncelleniyor…")
-                  : money(user.usage.balances.purchased, tr)}
+                {usageStale
+                  ? localize(tr, "Unverified", "Doğrulanamadı")
+                  : stale || !user.usage
+                    ? localize(tr, "Refreshing…", "Güncelleniyor…")
+                    : money(user.usage.balances.purchased, tr)}
               </h2>
             </div>
             <button type="button" disabled={busy} onClick={() => navigate("plans")}>
@@ -1192,6 +1213,7 @@ function Checkout({
           <Funding {...props} blocked={blocked} />
           <BillingControls
             {...props}
+            restricted={restricted || usageStale}
             key={`${changeKey(data)}/${revision}/${verify}/${failure === "refresh"}`}
             owner={user.email}
             plan={user.plan}

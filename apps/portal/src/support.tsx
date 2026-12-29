@@ -334,6 +334,58 @@ function Conversation({
   );
 }
 
+function PendingMessage({
+  task,
+  tr,
+  resend,
+}: Readonly<{ task: Exclude<Task, { kind: "read" }>; tr: boolean; resend: () => void }>) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return (
+    <section className="support-pending warning" aria-labelledby="pending-message">
+      <h2 id="pending-message" tabIndex={-1} ref={heading}>
+        {localize(tr, "Support message unconfirmed", "Destek mesajı doğrulanamadı")}
+      </h2>
+      <p role="alert" id="retry-effect">
+        {localize(
+          tr,
+          "Retrying may send this message to support now if it wasn’t saved. A saved message won’t be sent twice.",
+          "Yeniden denemek, kaydedilmediyse bu mesajı şimdi desteğe gönderebilir. Kaydedilmiş bir mesaj ikinci kez gönderilmez.",
+        )}
+      </p>
+      <p id="retry-destination">
+        {task.kind === "reply" ? (
+          <strong>
+            {localize(tr, "Reply to request", "Talebe yanıt")} · {task.ticket.slice(0, 8)}
+          </strong>
+        ) : (
+          <>
+            <strong>
+              {localize(tr, "New request", "Yeni talep")} · {topics[task.topic][tr ? 1 : 0]}
+            </strong>
+            {task.payment && (
+              <small>
+                {localize(tr, "Order", "Sipariş")} · {task.payment}
+              </small>
+            )}
+            {task.usage && (
+              <small>
+                {localize(tr, "Request", "İstek")} · {task.usage}
+              </small>
+            )}
+          </>
+        )}
+      </p>
+      <p dir="auto">{task.body}</p>
+      <button type="button" aria-describedby="retry-destination retry-effect" onClick={resend}>
+        {localize(tr, "Retry sending the same message", "Aynı mesajı yeniden gönder")}
+      </button>
+    </section>
+  );
+}
+
 export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
   const retry = submitted?.scope === user.scope ? submitted : undefined;
   const tr = user.language === "tr";
@@ -373,7 +425,7 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
       );
       return true;
     }
-    if (!reason || reason === "unavailable") return true;
+    if (!reason || reason === "unavailable" || reason === "session") return true;
 
     return false;
   }
@@ -395,7 +447,7 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
       );
       return;
     }
-    const task = input.task;
+    const task = command.data.task;
     if (task.kind !== "read" && !retry) setRetry(command.data);
     const result = await refresh(command.data, "", false);
     const data = supportReply.safeParse(result).data;
@@ -403,6 +455,10 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
       setRetry((held) => (held?.messageId === input.messageId ? undefined : held));
     if (
       data?.scope !== user.scope ||
+      (task.kind === "open" &&
+        (data.selected?.topic !== task.topic ||
+          data.selected.payment !== (task.payment ?? null) ||
+          data.selected.usage !== (task.usage ?? null))) ||
       ("ticket" in task && task.ticket && task.ticket !== data.selected?.id)
     ) {
       if (handleFailure(command.data, result)) return;
@@ -441,6 +497,9 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
   }
   return (
     <div className="support stack">
+      {retry && retry.task.kind !== "read" && !busy && (
+        <PendingMessage task={retry.task} tr={tr} resend={() => void invoke(retry)} />
+      )}
       <p id="safe-support">
         {localize(
           tr,
@@ -512,20 +571,6 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
           </button>
         </div>
       )}
-      {retry && !busy && (
-        <>
-          <p role="alert">
-            {localize(
-              tr,
-              "Delivery is unconfirmed. Check the same message before writing another.",
-              "Mesaj doğrulanamadı. Başka bir mesaj yazmadan önce aynı mesajı kontrol edin.",
-            )}
-          </p>
-          <button type="button" onClick={() => void invoke(retry)}>
-            {localize(tr, "Check message", "Mesajı kontrol et")}
-          </button>
-        </>
-      )}
       {saved && <output>{saved}</output>}
       {view?.selected && (
         <Conversation
@@ -542,7 +587,9 @@ export function Support({ user, busy, refresh, submitted, setRetry }: Props) {
           busy={locked}
         />
       )}
-      <NewRequest records={records} key={formKey} send={send} tr={tr} busy={locked} />
+      <div hidden={!!retry}>
+        <NewRequest records={records} key={formKey} send={send} tr={tr} busy={locked} />
+      </div>
     </div>
   );
 }

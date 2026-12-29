@@ -1,15 +1,30 @@
 import { workspaceError } from "@portal/contracts/access";
-import { type Finance, financeReply, type StaffView, staffAction } from "@portal/contracts/staff";
+import {
+  type Finance,
+  type FinanceStatus,
+  financeReply,
+  financeStatusReply,
+  type StaffView,
+  staffAction,
+} from "@portal/contracts/staff";
 import { localize } from "@portal/ui/localize";
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { Decision, Instruction, Marker, useFinance } from "./finance-recovery.ts";
+import { reasonLabel } from "./management-reason.ts";
+
+export { useFinance } from "./finance-recovery.ts";
+
 import "./finance.css";
 
 type Props = Readonly<{
   user: StaffView;
+  target: string;
+  recovery: ReturnType<typeof useFinance>;
+  inspect?: { resource: string; order: string } | undefined;
   tr: boolean;
   busy: boolean;
   why: Finance["why"] | undefined;
-  refresh: (input: Finance, message: string, read: boolean) => Promise<unknown>;
+  refresh: (input: Finance | FinanceStatus, message: string, read: boolean) => Promise<unknown>;
 }>;
 type Snapshot = {
   plan: string;
@@ -29,7 +44,6 @@ function field(form: FormData, name: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-type Decision = Exclude<Finance["task"], { kind: "inspect" | "dismiss" }>;
 function decisionLabel(task: Decision, tr: boolean) {
   switch (task.kind) {
     case "refund":
@@ -111,15 +125,11 @@ function Confirmation({
   tr,
   t,
   price,
-  reset,
-  commit,
 }: Readonly<{
   row: Row;
   tr: boolean;
   t: Decision;
   price: (amount: number) => string;
-  reset: () => void;
-  commit: () => void;
 }>) {
   return (
     <div>
@@ -157,23 +167,66 @@ function Confirmation({
         {localize(tr, "Reference", "Referans")} ·{" "}
         <code>{t.kind === "refund" ? t.order : t.reference}</code>
       </p>
-      <button type="button" onClick={reset}>
-        {localize(tr, "Cancel", "Vazgeç")}
-      </button>
-      <button type="button" onClick={commit}>
-        {localize(tr, "Record decision", "Kararı kaydet")}
-      </button>
     </div>
   );
 }
 
-function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Props) {
+function Notice({ status, tr }: Readonly<{ status: Status; tr: boolean }>) {
+  const text = {
+    refused: [
+      "Action refused. Review current permissions and details before starting a new review.",
+      "İşlem reddedildi. Yeni bir incelemeden önce yetkileri ve güncel bilgileri kontrol edin.",
+    ],
+    recorded: ["Decision recorded.", "Karar kaydedildi."],
+    inspection: [
+      "Inspection unavailable. Check this order and your access before inspecting again.",
+      "Talep incelenemedi. Tekrar incelemeden önce siparişi ve yetkilerinizi kontrol edin.",
+    ],
+    storage: [
+      "Decision ID could not be secured in this tab. Refresh and reconcile any pending decision before continuing.",
+      "Karar kimliği bu sekmede saklanamadı. Devam etmeden önce sayfayı yenileyip bekleyen kararı kayıtlardan doğrulayın.",
+    ],
+    unavailable: [
+      "Receipt unavailable. Check this same decision again before continuing.",
+      "Karar kaydına ulaşılamadı. Devam etmeden önce aynı kararı tekrar kontrol edin.",
+    ],
+    unknown: [
+      "No receipt or refusal found. The result is still unconfirmed.",
+      "Kayıt veya ret bulunamadı. Sonuç hâlâ doğrulanamadı.",
+    ],
+  } as const;
+  return <p role={status === "recorded" ? "status" : "alert"}>{text[status][tr ? 1 : 0]}</p>;
+}
+type Status = "recorded" | "refused" | "inspection" | "storage" | "unavailable" | "unknown";
+function kindLabel(kind: FinanceStatus["kind"], tr: boolean) {
+  if (kind === "refund") return localize(tr, "Refund review", "İade incelemesi");
+  if (kind === "correction") return localize(tr, "Usage correction", "Kullanım düzeltmesi");
+  return localize(tr, "Goodwill credit", "Telafi kredisi");
+}
+
+function Desk({
+  user,
+  tr,
+  busy,
+  refresh,
+  row,
+  why,
+  recovery,
+  inspect,
+}: Readonly<{ row: Row }> & Props) {
   const [review, setReview] = useState<Snapshot>();
-  const [pending, setPending] = useState<Finance>();
+  const [draft, setDraft] = useState<Instruction>();
   const [invalid, setInvalid] = useState(false);
-  const [failure, setFailure] = useState<"refused" | "unknown">();
-  const allows = (k: "goodwill" | "refund" | "correction") => row.permissions.includes(k);
-  if (!allows("goodwill") && !allows("refund") && !allows("correction")) return null;
+  const [status, setStatus] = useState<Status>();
+  const [sending, setSending] = useState(false);
+  const pending = recovery.pending.find(({ marker }) => marker.resource === row.id);
+  const focused = useRef<string>("");
+  const prompt = useRef<HTMLHeadingElement>(null);
+  const outcome = useRef<HTMLDivElement>(null);
+  const order = useRef<HTMLInputElement>(null);
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const origin = useRef<HTMLElement | null>(null);
+  const allows = (k: FinanceStatus["kind"]) => row.permissions.includes(k);
   const price = (x: number) =>
     new Intl.NumberFormat(localize(tr, "en-US", "tr-TR"), {
       style: "currency",
@@ -181,29 +234,79 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
       currencyDisplay: "code",
       maximumFractionDigits: 7,
     }).format(x);
-  async function invoke(c: Finance) {
-    setFailure(undefined);
-    const view = c.task.kind === "inspect";
+
+  const reset = useCallback(() => {
+    setReview(undefined);
+    setDraft(undefined);
+    setInvalid(false);
+    setStatus(undefined);
+  }, []);
+  useLayoutEffect(() => {
+    if (draft) prompt.current?.focus();
+  }, [draft]);
+  const message = (pending?.marker.decisionId ?? "") + (status ?? "");
+  useLayoutEffect(() => {
+    if (busy || sending) return;
+    if (message && message !== focused.current) outcome.current?.focus();
+    focused.current = message;
+  }, [busy, sending, message]);
+  useLayoutEffect(() => {
+    if (inspect?.resource !== row.id || !order.current || !disclosure.current) return;
+    reset();
+    disclosure.current.open = true;
+    order.current.value = inspect.order;
+    order.current.focus();
+  }, [inspect, row.id, reset]);
+
+  async function inspectOrder(c: Finance) {
+    const response = financeReply.safeParse(await refresh(c, "", false));
+    if (response.success && "order" in response.data) setReview(response.data);
+    else setStatus("inspection");
+  }
+  function finish(marker: Marker, result: "recorded" | "refused") {
+    setStatus(recovery.settle(marker) ? result : "storage");
+  }
+  async function check(marker: Marker) {
+    const { kind, resource, decisionId } = marker;
+    const { actor, revision } = user;
+    setStatus(undefined);
     const raw = await refresh(
-      c,
-      view ? "" : localize(tr, "Decision recorded.", "Karar kaydedildi."),
+      { action: "finance-status", actor, revision, resource, decisionId, kind },
+      "",
       false,
     );
-    const response = financeReply.safeParse(raw);
-    if (!response.success) {
-      const reason = workspaceError.safeParse(raw).data?.error;
-      if (reason === "denied" || reason === "conflict" || reason === "invalid") {
-        reset();
-        setFailure("refused");
-      } else setFailure("unknown");
+    const result = financeStatusReply.safeParse(raw).data;
+    if (
+      !result ||
+      result.actor !== actor ||
+      result.resource !== resource ||
+      result.kind !== kind ||
+      result.decisionId !== decisionId
+    )
+      setStatus("unavailable");
+    else if (result.state === "unknown") setStatus("unknown");
+    else finish(marker, result.state);
+  }
+  async function commit(c: Instruction, existing?: Marker) {
+    if (busy || c.why !== why || c.revision !== user.revision || !allows(c.task.kind)) return;
+    const marker = recovery.reserve(c, existing);
+    if (!marker) {
+      setStatus("storage");
       return;
     }
-    setPending(undefined);
-    setReview("order" in response.data ? response.data : undefined);
+    reset();
+    setSending(true);
+    const raw = await refresh(c, "", false);
+    const response = financeReply.safeParse(raw).data;
+    if (response && "recorded" in response) finish(marker, "recorded");
+    // A rejection on a retry need not describe the first submission.
+    else if (workspaceError.safeParse(raw).data?.error === "conflict") await check(marker);
+    setSending(false);
   }
   function prepare(task: Finance["task"]) {
     if (!why || busy) return;
-    setFailure(undefined);
+    setStatus(undefined);
+    if (task.kind !== "refund") setReview(undefined);
     const c: Finance = {
       action: "finance",
       why,
@@ -216,177 +319,249 @@ function Desk({ user, tr, busy, refresh, row, why }: Readonly<{ row: Row }> & Pr
     const ok = staffAction.safeParse(c).success;
     setInvalid(!ok);
     if (!ok) return;
-    if (task.kind === "inspect") void invoke(c);
-    else setPending(c);
+    if (task.kind === "inspect") void inspectOrder(c);
+    else if (task.kind !== "dismiss") {
+      origin.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setDraft({ ...c, task });
+    }
   }
-  function reset() {
-    setReview(undefined);
-    setPending(undefined);
-    setInvalid(false);
-    setFailure(undefined);
-  }
-  const t = pending?.task;
+  const t = draft?.task;
+  const intent = pending?.intent;
   return (
-    <details
-      onToggle={(e) => {
-        if (!e.currentTarget.open) reset();
-      }}
-    >
-      <summary>{row.label}</summary>
-      <fieldset disabled={busy || !why}>
-        {allows("refund") && (
-          <form
-            onChange={reset}
-            onSubmit={(e) => {
-              e.preventDefault();
-              const order = field(new FormData(e.currentTarget), "order");
-              prepare({ kind: "inspect", order });
-            }}
-          >
-            <label>
-              {localize(tr, "Order ID", "Ödeme kaydı kimliği")}
-              <input name="order" required autoComplete="off" />
-            </label>
-            <button type="submit">{localize(tr, "Inspect request", "Talebi incele")}</button>
-          </form>
-        )}
-        {review && (!t || t.kind === "refund") && (
+    <>
+      <div ref={outcome} tabIndex={-1} className="finance-outcome">
+        {status && <Notice status={status} tr={tr} />}
+        {pending && (
           <>
-            <ReviewSummary row={row} tr={tr} review={review} amount={price(review.amount / 100)} />
-            {!pending &&
-              (["eligible", "ineligible"] as const).map((reason) => (
+            <p role={sending ? "status" : "alert"}>
+              {sending
+                ? localize(tr, "Submitting decision…", "Karar gönderiliyor…")
+                : localize(tr, "Decision unconfirmed", "Karar doğrulanamadı")}{" "}
+              · {kindLabel(pending.marker.kind, tr)} · {row.label} · <code>{row.id}</code>
+            </p>
+            <p>
+              {localize(tr, "Decision ID", "Karar kimliği")} ·{" "}
+              <code>{pending.marker.decisionId}</code>
+            </p>
+            {intent && (
+              <details open>
+                <summary>{localize(tr, "Original decision", "İlk karar")}</summary>
+                <Confirmation row={row} tr={tr} t={intent.task} price={price} />
+                <p>
+                  {localize(tr, "Original reason", "İlk gerekçe")} · {reasonLabel(intent.why, tr)}
+                </p>
+              </details>
+            )}
+            <button
+              type="button"
+              disabled={busy || sending}
+              onClick={() => void check(pending.marker)}
+            >
+              {localize(tr, "Check decision status", "Karar durumunu kontrol et")}
+            </button>
+            {(!intent || intent.revision !== user.revision) && (
+              <p>
+                {localize(
+                  tr,
+                  "Only a receipt check is available. If unconfirmed, ask an authorized reviewer to reconcile this decision ID with the original records before continuing.",
+                  "Yalnızca karar kaydını kontrol edebilirsiniz. Sonuç doğrulanamazsa devam etmeden önce yetkili bir inceleyiciyle bu karar kimliğini asıl kayıtlardan doğrulayın.",
+                )}
+              </p>
+            )}
+            {intent && intent.revision === user.revision && status === "unknown" && (
+              <>
+                <p>
+                  {localize(
+                    tr,
+                    "Retrying may apply this decision now. Select the original reason to retry.",
+                    "Yeniden denerseniz bu karar şimdi uygulanabilir. Yeniden denemek için ilk gerekçeyi seçin.",
+                  )}
+                </p>
                 <button
-                  key={reason}
                   type="button"
-                  disabled={review.waiting || (review.blocked && reason === "eligible")}
-                  onClick={() =>
-                    prepare({
-                      kind: "refund",
-                      reason,
-                      order: review.order,
-                      amount: review.amount,
-                      expected: review.expected,
-                    })
-                  }
+                  disabled={busy || why !== intent.why}
+                  onClick={() => void commit(intent, pending.marker)}
                 >
-                  {reason === "eligible"
-                    ? localize(tr, "Approve eligible request", "Uygun, onayla")
-                    : localize(tr, "Deny ineligible request", "Uygun değil, reddet")}
+                  {localize(tr, "Retry original decision", "İlk kararı yeniden dene")}
                 </button>
-              ))}
+              </>
+            )}
           </>
         )}
-        {(["correction", "goodwill"] as const).map(
-          (kind) =>
-            allows(kind) && (
+      </div>
+      {!pending && (
+        <details
+          ref={disclosure}
+          onToggle={(e) => {
+            if (!e.currentTarget.open) reset();
+          }}
+        >
+          <summary>{row.label}</summary>
+          <fieldset disabled={busy || !why || status === "storage"}>
+            {allows("refund") && (
               <form
-                key={kind}
-                onChange={() => {
-                  if (t?.kind === kind) reset();
-                  else setInvalid(false);
-                }}
+                onChange={reset}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const form = new FormData(e.currentTarget);
-                  const reference = field(form, "reference");
-                  const [whole, part = ""] = field(form, "amount").split(localize(tr, ".", ","));
-                  const amountUSD = `${whole}.${part.padEnd(6, "0")}`;
-                  prepare(
-                    kind === "correction"
-                      ? { kind, amountUSD, reason: "meter-error", reference }
-                      : {
-                          kind,
-                          amountUSD,
-                          reason: "service-recovery",
-                          reference,
-                          validDays: Number(form.get("days")),
-                        },
-                  );
+                  const order = field(new FormData(e.currentTarget), "order");
+                  prepare({ kind: "inspect", order });
                 }}
               >
                 <label>
-                  {kind === "correction"
-                    ? localize(tr, "Verified error ID", "Doğrulanmış hata kimliği")
-                    : localize(tr, "Service recovery ID", "Telafi kaydı kimliği")}
-                  <input name="reference" required autoComplete="off" />
+                  {localize(tr, "Order ID", "Ödeme kaydı kimliği")}
+                  <input ref={order} name="order" required autoComplete="off" disabled={!!draft} />
                 </label>
-                <label>
-                  {localize(tr, "USD (decimal point)", "USD (ondalık virgül)")}
-                  <input
-                    name="amount"
-                    required
-                    pattern={`[0-9]+([${localize(tr, ".", ",")}][0-9]{1,${kind === "correction" ? 7 : 6}})?`}
-                    inputMode="decimal"
-                  />
-                </label>
-                {kind === "goodwill" && (
-                  <label>
-                    {localize(tr, "Valid days", "Geçerlilik (gün)")}
-                    <input
-                      name="days"
-                      required
-                      type="number"
-                      defaultValue="30"
-                      min="1"
-                      max="3650"
-                    />
-                  </label>
-                )}
-                <button type="submit">
-                  {kind === "correction"
-                    ? localize(tr, "Review correction", "Düzeltmeyi incele")
-                    : localize(tr, "Review goodwill", "Telafi kredisini incele")}
+                <button type="submit" disabled={!!draft}>
+                  {localize(tr, "Inspect request", "Talebi incele")}
                 </button>
               </form>
-            ),
-        )}
-        {invalid && (
-          <p role="alert">
-            {localize(tr, "Check the ID and amount.", "Kimliği ve tutarı kontrol edin.")}
-          </p>
-        )}
-        {failure === "refused" && (
-          <p role="alert">
-            {localize(
-              tr,
-              "Action refused. Check your permissions and review the current details before trying again.",
-              "İşlem reddedildi. Tekrar denemeden önce yetkilerinizi ve güncel bilgileri kontrol edin.",
             )}
-          </p>
-        )}
-        {failure === "unknown" && (
-          <p role="alert">
-            {localize(
-              tr,
-              "The result is unconfirmed. Inspect the request again or check the same decision.",
-              "Sonuç doğrulanamadı. Talebi yeniden inceleyin veya aynı kararı kontrol edin.",
+            {review && (!t || t.kind === "refund") && (
+              <>
+                <ReviewSummary
+                  row={row}
+                  tr={tr}
+                  review={review}
+                  amount={price(review.amount / 100)}
+                />
+                {!draft &&
+                  (["eligible", "ineligible"] as const).map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      disabled={review.waiting || (review.blocked && reason === "eligible")}
+                      onClick={() =>
+                        prepare({
+                          kind: "refund",
+                          reason,
+                          order: review.order,
+                          amount: review.amount,
+                          expected: review.expected,
+                        })
+                      }
+                    >
+                      {reason === "eligible"
+                        ? localize(tr, "Approve eligible request", "Uygun, onayla")
+                        : localize(tr, "Deny ineligible request", "Uygun değil, reddet")}
+                    </button>
+                  ))}
+              </>
             )}
-          </p>
-        )}
-        {pending && t && t.kind !== "inspect" && t.kind !== "dismiss" && (
-          <Confirmation
-            row={row}
-            tr={tr}
-            t={t}
-            price={price}
-            reset={reset}
-            commit={() => void invoke(pending)}
-          />
-        )}
-      </fieldset>
-    </details>
+            {draft && (
+              <div className="finance-confirm">
+                <h3 ref={prompt} tabIndex={-1}>
+                  {localize(tr, "Confirm decision", "Kararı onayla")}
+                </h3>
+                <Confirmation row={row} tr={tr} t={draft.task} price={price} />
+                <p>{reasonLabel(draft.why, tr)}</p>
+                <div className="actions">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraft(undefined);
+                      const original = origin.current;
+                      requestAnimationFrame(() => {
+                        if (original?.isConnected) original.focus();
+                        else order.current?.focus();
+                      });
+                    }}
+                  >
+                    {localize(tr, "Cancel", "Vazgeç")}
+                  </button>
+                  <button type="button" onClick={() => void commit(draft)}>
+                    {localize(tr, "Record decision", "Kararı kaydet")}
+                  </button>
+                </div>
+              </div>
+            )}
+            {(["correction", "goodwill"] as const).map(
+              (kind) =>
+                allows(kind) && (
+                  <form
+                    key={kind}
+                    hidden={!!draft}
+                    onChange={() => setInvalid(false)}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const form = new FormData(e.currentTarget);
+                      const reference = field(form, "reference");
+                      const [whole, part = ""] = field(form, "amount").split(
+                        localize(tr, ".", ","),
+                      );
+                      const amountUSD = `${whole}.${part.padEnd(6, "0")}`;
+                      prepare(
+                        kind === "correction"
+                          ? { kind, amountUSD, reason: "meter-error", reference }
+                          : {
+                              kind,
+                              amountUSD,
+                              reason: "service-recovery",
+                              reference,
+                              validDays: Number(form.get("days")),
+                            },
+                      );
+                    }}
+                  >
+                    <label>
+                      {kind === "correction"
+                        ? localize(tr, "Verified error ID", "Doğrulanmış hata kimliği")
+                        : localize(tr, "Service recovery ID", "Telafi kaydı kimliği")}
+                      <input name="reference" required autoComplete="off" />
+                    </label>
+                    <label>
+                      {localize(tr, "USD (decimal point)", "USD (ondalık virgül)")}
+                      <input
+                        name="amount"
+                        required
+                        pattern={`[0-9]+([${localize(tr, ".", ",")}][0-9]{1,${kind === "correction" ? 7 : 6}})?`}
+                        inputMode="decimal"
+                      />
+                    </label>
+                    {kind === "goodwill" && (
+                      <label>
+                        {localize(tr, "Valid days", "Geçerlilik (gün)")}
+                        <input
+                          name="days"
+                          required
+                          type="number"
+                          defaultValue="30"
+                          min="1"
+                          max="3650"
+                        />
+                      </label>
+                    )}
+                    <button type="submit">
+                      {kind === "correction"
+                        ? localize(tr, "Review correction", "Düzeltmeyi incele")
+                        : localize(tr, "Review goodwill", "Telafi kredisini incele")}
+                    </button>
+                  </form>
+                ),
+            )}
+            {invalid && (
+              <p role="alert">
+                {localize(tr, "Check the ID and amount.", "Kimliği ve tutarı kontrol edin.")}
+              </p>
+            )}
+          </fieldset>
+        </details>
+      )}
+    </>
   );
 }
 export function FinancialDesk(props: Props) {
-  const { user, tr } = props;
-  const rows = user.resources.filter(
+  const { user, tr, target, recovery } = props;
+  const row = user.resources.find(
     (r) =>
+      r.id === target &&
       user.finance?.includes(r.id) &&
       r.permissions.some((p) => ["refund", "goodwill", "correction"].includes(p)),
   );
-  if (!rows.length) return null;
+  const others = recovery.pending.filter(({ marker }) => marker.resource !== target);
+  if (!row && !others.length) return null;
   return (
-    <section>
+    <section className="finance">
       <h2>{localize(tr, "Refunds and adjustments", "İadeler ve düzeltmeler")}</h2>
       <p>
         {localize(
@@ -395,12 +570,25 @@ export function FinancialDesk(props: Props) {
           "Kararlar deneme hesabına kaydedilir. Gerçek ödeme yapılmaz.",
         )}
       </p>
-      {!props.why && (
+      {others.map(({ marker }) => (
+        <p role="status" key={marker.decisionId}>
+          {localize(
+            tr,
+            "Decision unconfirmed. Select the original account to check its receipt.",
+            "Karar doğrulanamadı. Kaydı kontrol etmek için ilk hesabı seçin.",
+          )}{" "}
+          {kindLabel(marker.kind, tr)} ·{" "}
+          {user.resources.find((r) => r.id === marker.resource)?.label} ·{" "}
+          <code>{marker.resource}</code>
+        </p>
+      ))}
+      {recovery.failed && <Notice tr={tr} status="storage" />}
+      {row && !props.why && (
         <p>{localize(tr, "Choose a reason for action first.", "Önce işlem gerekçesini seçin.")}</p>
       )}
-      {rows.map((row) => (
+      {row && !recovery.loading && !recovery.failed && (
         <Desk {...props} row={row} key={`${user.actor}-${user.revision}-${row.id}-${props.why}`} />
-      ))}
+      )}
     </section>
   );
 }

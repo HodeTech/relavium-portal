@@ -140,6 +140,7 @@ async function send(path: "account" | "staff", body: Action) {
   const schema =
     input.action === "campaign" ||
     input.action === "finance" ||
+    input.action === "finance-status" ||
     input.action === "inbox" ||
     input.action === "manage" ||
     input.action === "timeline" ||
@@ -160,6 +161,21 @@ async function send(path: "account" | "staff", body: Action) {
         result.data.actor !== input.actor ||
         result.data.resource !== input.resource ||
         result.data.decisionId !== input.decisionId)) ||
+    (input.action === "finance-status" &&
+      (!(
+        "decisionId" in result.data &&
+        "actor" in result.data &&
+        "resource" in result.data &&
+        "kind" in result.data
+      ) ||
+        result.data.actor !== input.actor ||
+        result.data.kind !== input.kind ||
+        result.data.resource !== input.resource ||
+        result.data.decisionId !== input.decisionId)) ||
+    (input.action === "finance" &&
+      (input.task.kind === "inspect"
+        ? !("order" in result.data) || result.data.order !== input.task.order
+        : !("recorded" in result.data))) ||
     (input.action === "mail-summary" &&
       (!("actor" in result.data) || result.data.actor !== input.actor)) ||
     (input.action === "inbox" &&
@@ -191,6 +207,7 @@ function reportsFailure(action: Action | undefined) {
     [
       "checkout",
       "finance",
+      "finance-status",
       "campaign",
       "manage",
       "timeline",
@@ -358,6 +375,8 @@ export function useWorkspace<T extends { language?: Language; expires: number }>
             body?.action === "inbox" ||
             body?.action === "support" ||
             body?.action === "campaign" ||
+            body?.action === "finance-status" ||
+            body?.action === "finance" ||
             body?.action === "manage")
         )
           return;

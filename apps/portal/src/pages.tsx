@@ -2,6 +2,7 @@ import type { AccountView } from "@portal/contracts/access";
 import { localize } from "@portal/ui/localize";
 import { Status, StatusLink } from "@portal/ui/status";
 import { type ReactNode, useRef, useState } from "react";
+import { reconnect, recoveryEffects } from "./account.tsx";
 import { PlanOverview } from "./activity.tsx";
 import { Icon } from "./art.tsx";
 import { notices } from "./fonts.ts";
@@ -160,6 +161,7 @@ export function Guide({ tr, busy, navigate, plan, active }: Page) {
 
 export function Usage({
   user,
+  usageStale,
   busy,
   navigate,
   refresh,
@@ -167,6 +169,7 @@ export function Usage({
   activity,
 }: Actions & {
   user: AccountView;
+  usageStale: boolean;
   refresh: Workspace["refresh"];
   summary: ReactNode;
   activity: ReactNode;
@@ -191,6 +194,7 @@ export function Usage({
         {user.usage && (
           <PlanOverview
             key={`${user.scope}/${user.revision}/${user.usage.sequence}`}
+            usageStale={usageStale}
             user={user}
             data={user.usage}
             busy={busy}
@@ -391,8 +395,8 @@ const questions = [
   [
     "How do I recover my account?",
     "Hesabımı nasıl kurtarırım?",
-    "Sign out and choose Recover account. Verification by email ends other sessions and removes linked sign-in methods.",
-    "Çıkış yapın ve Hesabı kurtar seçeneğini kullanın. E-posta ile doğrulama diğer oturumları kapatır ve bağlı giriş yöntemlerini kaldırır.",
+    `Sign out and choose Recover account. Verify by email. ${recoveryEffects[0]} ${reconnect[0]}`,
+    `Çıkış yapın ve Hesabı kurtar seçeneğini kullanın. E-posta ile doğrulayın. ${recoveryEffects[1]} ${reconnect[1]}`,
   ],
   [
     "Can I still use my own keys?",

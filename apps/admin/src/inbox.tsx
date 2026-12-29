@@ -8,6 +8,7 @@ import {
 } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
 import { useLayoutEffect, useRef, useState } from "react";
+import { reasonLabel } from "./management-reason.ts";
 import { Operations } from "./operations.tsx";
 import "./inbox.css";
 
@@ -404,6 +405,112 @@ function Saved({ delivery, tr }: Readonly<{ delivery: InboxReply["delivery"]; tr
     );
   return <output>{localize(tr, "Request updated.", "Talep güncellendi.")}</output>;
 }
+const retryLabels = {
+  assign: ["Retry assignment", "Atamayı yeniden dene"],
+  status: ["Retry status change", "Durum değişikliğini yeniden dene"],
+  note: ["Retry saving this note", "Bu notu yeniden kaydet"],
+  reply: ["Retry sending this reply", "Bu yanıtı yeniden gönder"],
+} as const;
+const retryEffects = {
+  assign: ["This may change the assignee now.", "Bu işlem görevliyi şimdi değiştirebilir."],
+  status: ["This may change the status now.", "Bu işlem durumu şimdi değiştirebilir."],
+  note: ["This may save the internal note now.", "Bu işlem iç notu şimdi kaydedebilir."],
+  reply: [
+    "This may post the reply to the customer and queue an email now.",
+    "Bu işlem yanıtı şimdi müşteriye gösterebilir ve e-postayı sıraya ekleyebilir.",
+  ],
+} as const;
+
+function PendingAction({
+  input,
+  user,
+  why,
+  tr,
+  submit,
+}: Pick<Props, "user" | "why" | "tr"> & {
+  input: InboxAction;
+  submit: () => void;
+}) {
+  const { task, resource, actor, reason } = input;
+  const row = user.resources.find((r) => r.id === resource);
+  const index = tr ? 1 : 0;
+  if (task.kind === "read" || actor !== user.actor || !row?.permissions.includes("support"))
+    return null;
+  if (task.kind === "reply" && task.refund && !row.permissions.includes("payment.read"))
+    return (
+      <p role="alert">
+        {localize(
+          tr,
+          "Access changed. This action is hidden. Ask an authorized operator to reconcile it.",
+          "Yetkiler değişti. İşlem gizlendi. Yetkili bir görevlinin sonucu doğrulamasını isteyin.",
+        )}
+      </p>
+    );
+  return (
+    <section className="inbox-pending" aria-labelledby="inbox-target">
+      <h3 id="inbox-target">
+        {row.label} · {resource.slice(0, 8)} · {localize(tr, "Request", "Talep")} ·{" "}
+        {task.ticket.slice(0, 8)}
+      </h3>
+      <p>
+        {localize(tr, "Original reason", "İlk gerekçe")} · {reasonLabel(reason, tr)}
+      </p>
+      <p id="inbox-retry-effect">{retryEffects[task.kind][index]}</p>
+      {why === reason ? (
+        <>
+          {task.kind === "assign" && (
+            <p>
+              {localize(tr, "Assignee", "Görevli")} ·{" "}
+              {task.assignee ?? localize(tr, "Unassigned", "Atanmamış")}
+            </p>
+          )}
+          {task.kind === "status" && (
+            <p>
+              {localize(tr, "New status", "Yeni durum")} · {stateLabels[task.state][index]}
+            </p>
+          )}
+          {task.kind === "note" && (
+            <div className="inbox-note">
+              <strong>
+                {localize(tr, "Internal note · Staff only", "İç not · Yalnızca personel")}
+              </strong>
+              <p dir="auto">{task.body}</p>
+            </div>
+          )}
+          {task.kind === "reply" && (
+            <>
+              <strong>{localize(tr, "Reply to customer", "Müşteriye yanıt")}</strong>
+              <p dir="auto">{task.body}</p>
+              {task.refund && (
+                <p>
+                  {localize(tr, "Includes a refund link", "İade bağlantısı içerir")} ·{" "}
+                  {task.order ?? localize(tr, "Linked order", "Bağlı sipariş")}
+                </p>
+              )}
+            </>
+          )}
+        </>
+      ) : (
+        <p>
+          {localize(
+            tr,
+            "Select the original reason to review this action.",
+            "İşlemi incelemek için ilk gerekçeyi seçin.",
+          )}
+        </p>
+      )}
+      <button
+        type="button"
+        disabled={why !== reason}
+        aria-describedby="inbox-target inbox-retry-effect"
+        onClick={submit}
+      >
+        {retryLabels[task.kind][index]}
+      </button>
+    </section>
+  );
+}
+
 function Desk({
   user,
   busy,
@@ -456,7 +563,8 @@ function Desk({
     }
   }
   async function invoke(input: InboxAction) {
-    if (busy || input.resource !== resource || input.actor !== user.actor) return;
+    if (busy || input.resource !== resource || input.actor !== user.actor || input.reason !== why)
+      return;
     setError("");
     const parsed = inboxAction.safeParse(input);
     if (!parsed.success) {
@@ -475,7 +583,8 @@ function Desk({
     if (!data) {
       setReadback(undefined);
       const reason = workspaceError.safeParse(result).data?.error;
-      if (task.kind !== "read" && (!reason || reason === "unavailable")) return;
+      if (task.kind !== "read" && (!reason || reason === "unavailable" || reason === "session"))
+        return;
       setRetry(undefined);
       setError(
         t(
@@ -520,25 +629,19 @@ function Desk({
         <p role="alert" ref={alert} tabIndex={-1}>
           {error ||
             t(
-              "Result unconfirmed. Check this action before continuing.",
-              "Sonuç doğrulanmadı. Devam etmeden önce işlemi kontrol edin.",
+              "Result unconfirmed. Review the original action before retrying. A saved action won’t be applied twice.",
+              "Sonuç doğrulanmadı. Yeniden denemeden önce ilk işlemi inceleyin. Kaydedilmiş işlem ikinci kez uygulanmaz.",
             )}
         </p>
       )}
       {retry && !busy && (
-        <>
-          {why !== retry.reason && (
-            <small>
-              {t(
-                "Select the original reason to check this reply.",
-                "Yanıtı kontrol etmek için ilk gerekçeyi seçin.",
-              )}
-            </small>
-          )}
-          <button type="button" disabled={why !== retry.reason} onClick={() => void invoke(retry)}>
-            {t("Check inbox action", "Destek işlemini kontrol et")}
-          </button>
-        </>
+        <PendingAction
+          input={retry}
+          user={user}
+          why={why}
+          tr={tr}
+          submit={() => void invoke(retry)}
+        />
       )}
       {current?.saved && !error && !busy && <Saved delivery={current.data.delivery} tr={tr} />}
       {view && <Tickets view={view} offset={offset} locked={locked} tr={tr} send={send} />}

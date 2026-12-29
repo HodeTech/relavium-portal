@@ -29,8 +29,13 @@ async function verifyPages(page, delivery) {
   }
 }
 
-async function reconcile(page, button, delivery, target) {
+async function reconcile(page, button, delivery, target, lost = "reply") {
   const attempts = [];
+  const path = "**/private/v1/staff";
+  const miss = (route) =>
+    route.request().postDataJSON().action === "manage"
+      ? route.fulfill({ status: 503, json: { error: "unavailable" } })
+      : route.fallback();
   const capture = (request) => {
     if (!request.url().endsWith("/private/v1/staff")) return;
     const input = request.postDataJSON();
@@ -38,17 +43,30 @@ async function reconcile(page, button, delivery, target) {
   };
   page.on("request", capture);
   try {
-    delivery.dropManage = true;
+    delivery.dropManage = lost === "reply";
+    if (lost === "request") await page.route(path, miss);
     await button("Confirm action").click();
-    await button("Check action").waitFor();
-    await target.selectOption({ label: "Plan terms · simulation" });
-    assert.equal(await button("Check action").count(), 0);
+    await button("Retry original action").waitFor();
+    await page
+      .locator(".manage")
+      .getByText(/Retrying may apply this change now/)
+      .waitFor();
+    if (lost === "request") await page.unroute(path, miss);
+    const plan = attempts[0].task.kind === "approve";
+    await target.selectOption({ label: plan ? "Billing example" : "Plan terms · simulation" });
+    assert.equal(await button("Retry original action").count(), 0);
+    await page
+      .locator(".manage")
+      .getByText(/Select the original target/)
+      .waitFor();
     const why = page.getByLabel("Reason for action");
     await why.selectOption("training");
-    await target.selectOption({ label: "Billing example" });
-    assert(await button("Check action").isDisabled());
+    await target.selectOption({ label: plan ? "Plan terms · simulation" : "Billing example" });
+    if (plan) await page.locator(".manage").getByText("Local notice preview").waitFor();
+    assert(await button("Retry original action").isDisabled());
     await why.selectOption("case-review");
-    await button("Check action").click();
+    assert.equal(attempts.length, 1);
+    await button("Retry original action").click();
     await page
       .locator(".manage")
       .getByText(/Action recorded/)
@@ -56,6 +74,7 @@ async function reconcile(page, button, delivery, target) {
     assert.equal(attempts.length, 2);
     assert.deepEqual(attempts[1], attempts[0]);
   } finally {
+    if (lost === "request") await page.unroute(path, miss);
     delivery.dropManage = false;
     page.off("request", capture);
   }
@@ -82,7 +101,7 @@ async function exerciseSubscription(area, button, confirm, prepare) {
 export async function verifyManagement({ page, button, fits, delivery }, prepare) {
   await verifyPages(page, delivery);
   const area = page.locator(".manage");
-  const target = area.getByLabel("Change target");
+  const target = page.getByLabel("Change target");
   const inspect = button("Review account access");
   const confirm = async () => {
     await area.getByRole("button", { name: "Confirm action" }).click();
@@ -142,7 +161,7 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   await area.getByText(/requires your confirmation/).waitFor();
   await page.setViewportSize({ width: 320, height: 850 });
   await fits();
-  await confirm();
+  await reconcile(page, button, delivery, target, "request");
   await button("Compare terms").click();
   await area.getByText(/Scheduled · Plus/).waitFor();
   assert.equal(await area.getByRole("button", { name: "Review activation" }).count(), 0);

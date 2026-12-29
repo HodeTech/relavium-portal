@@ -12,7 +12,13 @@ import type { Workspace } from "./portal.tsx";
 import "./limits.css";
 
 type Change = Extract<CustomerAction, { action: "spending" }>["change"];
-type Props = { user: AccountView; data: Limits; busy: boolean; refresh: Workspace["refresh"] };
+type Props = {
+  user: AccountView;
+  data: Limits;
+  busy: boolean;
+  refresh: Workspace["refresh"];
+  usageStale: boolean;
+};
 export function money(amount: number, tr: boolean) {
   return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
     style: "currency",
@@ -122,8 +128,69 @@ function nextRequest(data: Limits, tr: boolean) {
   if (!data.active) return localize(tr, "Plan expired", "Plan süresi doldu");
   return nextLabel[data.next][tr ? 1 : 0];
 }
-export function Allowances({ user, data, busy, refresh }: Readonly<Props>) {
+export function VerifyUsage({
+  user,
+  busy,
+  refresh,
+}: Readonly<Pick<Props, "user" | "busy" | "refresh">>) {
   const tr = user.language === "tr";
+  const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function retry() {
+    setChecking(true);
+    setFailed(false);
+    const ok = await refresh(undefined, "", true, true);
+    if (ok === true) window.dispatchEvent(new Event("private-checkout"));
+    setChecking(false);
+    setFailed(ok === false);
+  }
+  return (
+    <div className="row">
+      <div>
+        <output>
+          {failed
+            ? localize(
+                tr,
+                "Refresh failed. Check spending permission again.",
+                "Güncelleme başarısız oldu. Harcama iznini tekrar kontrol edin.",
+              )
+            : localize(
+                tr,
+                "Balance and spending permission are unverified.",
+                "Bakiye ve harcama izni doğrulanamadı.",
+              )}
+        </output>
+        {user.usage && (
+          <small>
+            {localize(tr, "Last checked", "Son kontrol")} · {date(user.usage.asOf, tr)}
+          </small>
+        )}
+      </div>
+      <button type="button" disabled={busy || checking} onClick={() => void retry()}>
+        {checking
+          ? localize(tr, "Checking…", "Kontrol ediliyor…")
+          : localize(tr, "Refresh spending details", "Harcama bilgilerini yenile")}
+      </button>
+    </div>
+  );
+}
+export function Allowances({ user, data, busy, refresh, usageStale }: Readonly<Props>) {
+  const tr = user.language === "tr";
+  if (usageStale)
+    return (
+      <div className="limits">
+        <VerifyUsage user={user} busy={busy} refresh={refresh} />
+        {data.lookup && (
+          <output>
+            {localize(
+              tr,
+              "Do not resend. Check the pending request first.",
+              "Tekrar göndermeyin. Önce bekleyen isteği kontrol edin.",
+            )}
+          </output>
+        )}
+      </div>
+    );
   const labels = tr
     ? { five: "5 saat", weekly: "Haftalık", monthly: "Aylık" }
     : { five: "5 hours", weekly: "Weekly", monthly: "Monthly" };
@@ -304,7 +371,17 @@ function summary(d: Limits["daily"], tr: boolean, asOf: number) {
     </p>
   );
 }
-export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
+function requiresFreshUsage(change: Change) {
+  return change.control === "daily" || change.enabled;
+}
+export function Spending({
+  user,
+  data,
+  busy,
+  refresh,
+  usageStale,
+  elapsed,
+}: Readonly<Props & { elapsed: () => number }>) {
   const tr = user.language === "tr";
   const [daily, setDaily] = useState(decimal(data.daily.limitUSD ?? "", tr));
   const [monthly, setMonthly] = useState(decimal(data.monthly.limitUSD ?? "", tr));
@@ -318,6 +395,7 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   const stale =
     !!intent &&
     (expired ||
+      (usageStale && requiresFreshUsage(intent.change)) ||
       intent.preview.sequence !== data.sequence + 1 ||
       data.asOf >= intent.preview.refreshAt);
   const [error, setError] = useState<"daily" | "fallback">();
@@ -345,6 +423,7 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
     };
   }, [intent]);
   async function review(change: Change, trigger: HTMLButtonElement) {
+    if (usageStale && requiresFreshUsage(change)) return;
     const parsed = preference.safeParse(change);
     setError(undefined);
     if (!parsed.success) {
@@ -389,7 +468,10 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
   }
   async function save() {
     if (!intent || stale || busy) return;
-    if (intent.remaining() <= 0) {
+    if (
+      intent.remaining() <= 0 ||
+      (requiresFreshUsage(intent.change) && elapsed() >= data.refreshAt - data.asOf)
+    ) {
       setExpired(true);
       return;
     }
@@ -474,9 +556,8 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
       </div>
     );
   }
-  return (
-    <section className="panel spending" id="spending" tabIndex={-1}>
-      <h2>{localize(tr, "Spending preferences", "Harcama ayarları")}</h2>
+  const controls = !usageStale && (
+    <>
       <p>
         {localize(tr, "Available balances · Purchased", "Kullanılabilir bakiye · Satın alınan")}{" "}
         {money(data.balances.purchased, tr)} · {localize(tr, "Goodwill", "Hediye")}{" "}
@@ -588,11 +669,53 @@ export function Spending({ user, data, busy, refresh }: Readonly<Props>) {
           </div>
         </fieldset>
       )}
+    </>
+  );
+  return (
+    <section className="panel spending" id="spending" tabIndex={-1}>
+      <h2>{localize(tr, "Spending preferences", "Harcama ayarları")}</h2>
+      {usageStale && (
+        <>
+          <p>
+            {localize(
+              tr,
+              "Spending settings are unverified. Refresh spending details above before increasing access.",
+              "Harcama ayarları doğrulanamadı. İzinleri artırmadan önce yukarıdan harcama bilgilerini yenileyin.",
+            )}
+          </p>
+          {data.extra && (
+            <button
+              type="button"
+              disabled={busy || !!intent}
+              onClick={(e) => void review({ control: "extra", enabled: false }, e.currentTarget)}
+            >
+              {localize(tr, "Review disabling Extra Usage", "Ek Kullanımı kapatmayı incele")}
+            </button>
+          )}
+          {(data.fallback || data.monthly.limitUSD) && (
+            <button
+              type="button"
+              disabled={busy || !!intent}
+              onClick={(e) =>
+                void review(
+                  { control: "fallback", enabled: false, monthlyUSD: null },
+                  e.currentTarget,
+                )
+              }
+            >
+              {localize(tr, "Disable fallback and remove limit", "Geçişi kapat ve limiti kaldır")}
+            </button>
+          )}
+        </>
+      )}
+      {controls}
       {intent && (
         <div className="spend-review">
           <h3>{localize(tr, "Review change", "Değişikliği inceleyin")}</h3>
           <p id="review-amount">
-            {user.email} · {describe(data)} → {describe(intent.preview)}
+            {user.email} ·{" "}
+            {usageStale ? localize(tr, "Unverified", "Doğrulanamadı") : describe(data)} →{" "}
+            {describe(intent.preview)}
           </p>
           <div id="review-effect">
             {stale && (

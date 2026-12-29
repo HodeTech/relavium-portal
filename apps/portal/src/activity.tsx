@@ -10,7 +10,7 @@ import { localize } from "@portal/ui/localize";
 import { readBilling } from "@portal/ui/private";
 import { useEffect, useRef, useState } from "react";
 import { money } from "./limits.tsx";
-import { rechargeStatus, Sheet, when } from "./payments.tsx";
+import { rechargeStatus, renewalText, Sheet, when } from "./payments.tsx";
 import type { Area, Workspace } from "./portal.tsx";
 import "./activity.css";
 
@@ -22,18 +22,6 @@ type Props = Readonly<{
 }>;
 type Row = Activity["rows"][number];
 type Summary = Activity["totals"];
-
-function renewal(v: Billing, tr: boolean) {
-  if (v.termPaused) return localize(tr, "Paid term paused", "Ücretli dönem duraklatıldı");
-  if (v.retryUntil)
-    return `${localize(tr, "Retry until", "Yenileme için son tarih")} · ${when(v.retryUntil, tr)}`;
-  if (v.subscription?.cancelled) return localize(tr, "Renewal cancelled", "Yenileme iptal edildi");
-  if (v.subscription && !v.subscription.active)
-    return localize(tr, "Renewal on hold", "Yenileme beklemede");
-  if (v.renewal)
-    return `${localize(tr, "Next renewal", "Sonraki yenileme")} · ${when(v.renewal, tr)}`;
-  return localize(tr, "No scheduled renewal", "Planlanmış yenileme yok");
-}
 
 function BillingSnapshot({ user, data, refresh }: Props) {
   const [peer, setPeer] = useState(0);
@@ -111,26 +99,41 @@ function BillingSnapshot({ user, data, refresh }: Props) {
     );
   return (
     <small>
-      {renewal(snapshot, tr)} · {localize(tr, "Auto-recharge", "Otomatik yükleme")}{" "}
+      {renewalText(snapshot, tr)} · {localize(tr, "Auto-recharge", "Otomatik yükleme")}{" "}
       {rechargeStatus(snapshot, tr)}
     </small>
   );
 }
 
-export function PlanOverview(props: Props & Readonly<{ navigate: (id: Area) => void }>) {
-  const { user, busy, navigate } = props;
+export function PlanOverview(
+  props: Props & Readonly<{ navigate: (id: Area) => void; usageStale: boolean }>,
+) {
+  const { user, busy, navigate, usageStale } = props;
   const tr = user.language === "tr";
   return (
     <div className="row between plan-overview">
       <div>
-        <strong>{user.plan}</strong>
-        {user.period && (
+        <strong>
+          {usageStale && `${localize(tr, "Last known plan", "Son bilinen plan")} · `}
+          {user.plan}
+        </strong>
+        {usageStale && (
+          <small>
+            {localize(
+              tr,
+              "Plan and billing unverified. Last checked",
+              "Plan ve faturalandırma doğrulanamadı. Son kontrol",
+            )}{" "}
+            · {when(props.data.asOf, tr)}
+          </small>
+        )}
+        {user.period && !usageStale && (
           <small>
             {localize(tr, "Plan period", "Plan dönemi")} · {when(user.period.anchor, tr)}
             {user.period.end && <> – {when(user.period.end, tr)}</>}
           </small>
         )}
-        {user.checkoutEnabled && <BillingSnapshot {...props} />}
+        {user.checkoutEnabled && !usageStale && <BillingSnapshot {...props} />}
       </div>
       {user.checkoutEnabled && (
         <button

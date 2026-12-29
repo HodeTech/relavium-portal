@@ -18,7 +18,7 @@ import {
   redeem,
   select,
 } from "./campaigns.ts";
-import { exception, release, staffFinance } from "./finance.ts";
+import { exception, readDecision, release, staffFinance } from "./finance.ts";
 import { associate, type Merchant, purchase, remember, selected } from "./merchant.ts";
 import {
   applyOutcome,
@@ -458,6 +458,7 @@ export function checkout(
       ),
     comparePeriod: (scope: string, value: unknown) =>
       locked(scope, "term", null, (ctx) => compare(ctx, value), m ? "compare" : "inbox"),
+    financeStatus: m ? undefined : readDecision(account),
     finance: m ? undefined : staffFinance(locked, clock),
     releaseRefund: m ? undefined : release(locked),
     external: (scope: string, input: unknown) =>

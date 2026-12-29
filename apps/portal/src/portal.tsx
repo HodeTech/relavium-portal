@@ -2,7 +2,14 @@ import { type AccountView, accountView, currency, readLimits } from "@portal/con
 import type { SupportAction } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
 import { notice, useWorkspace } from "@portal/ui/private";
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Account, SignIn } from "./account.tsx";
 import { ActivityPanel } from "./activity.tsx";
 import { Brand, Icon } from "./art.tsx";
@@ -65,8 +72,18 @@ function decode(data: unknown, prev?: AccountView) {
 }
 export type Workspace = ReturnType<typeof useWorkspace<AccountView>>;
 export function Portal() {
-  const state = useWorkspace("account", decode, clearCreditCache);
-  return <Customer state={state} />;
+  // Only an unresolved submission may survive a temporary loss of the account view.
+  const [submitted, setRetry] = useState<SupportAction>();
+  const forget = useCallback(() => {
+    clearCreditCache();
+    setRetry(undefined);
+  }, []);
+  const state = useWorkspace("account", decode, forget);
+  const owner = state.user?.scope;
+  useLayoutEffect(() => {
+    if (owner && submitted && submitted.scope !== owner) setRetry(undefined);
+  }, [owner, submitted]);
+  return <Customer state={state} supportRecovery={{ submitted, setRetry }} />;
 }
 
 function needsRecovery(state: Workspace, support?: SupportAction, scope?: string) {
@@ -75,7 +92,12 @@ function needsRecovery(state: Workspace, support?: SupportAction, scope?: string
 }
 
 type Sample = Readonly<{ asOf: number; summary: ReactNode; activity: ReactNode; enter: ReactNode }>;
-export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?: Sample }>) {
+type CustomerProps = Readonly<{
+  state: Workspace;
+  sample?: Sample;
+  supportRecovery?: Pick<ComponentProps<typeof Support>, "submitted" | "setRetry">;
+}>;
+export function Customer({ state, sample, supportRecovery }: CustomerProps) {
   const { user, lang, busy, checking, error, done, setLang, setError, setDone, refresh } = state;
   const [page, setPage] = useState<Area>();
   const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -86,7 +108,11 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   const otherLanguage = tr ? "en" : "tr";
   const areaTitle = (id: Area) => titles[id][tr ? 1 : 0];
   const scope = user?.scope;
-  const [support, setSupport] = useState<SupportAction>();
+  const support = supportRecovery?.submitted;
+  const [recoveredFor, setRecoveredFor] = useState<string>();
+  useLayoutEffect(() => {
+    if (recoveredFor && user?.email !== recoveredFor) setRecoveredFor(undefined);
+  }, [recoveredFor, user?.email]);
   const [link, setLink] = useState(() => location.hash);
   // A receipt hash changes the Commerce key. Hand it to the billing mount once.
   const receipt = useRef<{ kind: "return" | "document"; order: string } | null>(null);
@@ -111,7 +137,6 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   useLayoutEffect(() => {
     if (retainRequest) return;
     if (prior.current !== scope) {
-      setSupport(undefined);
       receipt.current = null;
       setPage(undefined);
       if (prior.current && link) {
@@ -133,14 +158,27 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     observer.observe(button);
     return () => observer.disconnect();
   }, [scope, checking]);
-  const [usageStale, setUsageStale] = useState(false);
+  const [invalidUsage, setInvalidUsage] = useState(false);
+  const usage = user?.usage;
+  const usageStale = !!usage && (invalidUsage || state.elapsed() >= usage.refreshAt - usage.asOf);
   useLayoutEffect(() => {
-    setUsageStale(false);
-    if (!user?.usage) return;
-    const invalidate = () => setUsageStale(true);
+    setInvalidUsage(false);
+    if (!usage) return;
+    // An outstanding action can postpone the read, never the expiry of a spending hint.
+    const invalidate = () => setInvalidUsage(true);
+    const lifetime = usage.refreshAt - usage.asOf;
+    const checkExpiry = () => {
+      if (state.elapsed() >= lifetime) invalidate();
+    };
+    const timer = window.setTimeout(invalidate, Math.max(0, Math.ceil(lifetime - state.elapsed())));
+    document.addEventListener("visibilitychange", checkExpiry);
     window.addEventListener("private-usage", invalidate);
-    return () => window.removeEventListener("private-usage", invalidate);
-  }, [user?.usage]);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", checkExpiry);
+      window.removeEventListener("private-usage", invalidate);
+    };
+  }, [usage, state.elapsed]);
   useLayoutEffect(() => {
     const live = user?.usage;
     if (!live || busy || checking) return;
@@ -148,7 +186,6 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
     let timer: number;
     const lifetime = live.refreshAt - live.asOf;
     async function reload() {
-      if (state.elapsed() >= lifetime) setUsageStale(true);
       const ok = await refresh(undefined, "", true, true);
       if (!cancelled && ok === false) timer = window.setTimeout(reload, 15000);
     }
@@ -179,6 +216,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
   }, []);
   function navigate(id: Area) {
     if (busy) return;
+    setRecoveredFor(undefined);
     drawer.current?.close();
     if (link) {
       receipt.current = null;
@@ -366,7 +404,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
               {user === null && (
                 <>
                   {sample?.enter}
-                  <SignIn state={state} offline={Boolean(sample)} />
+                  <SignIn state={state} offline={Boolean(sample)} onRecovered={setRecoveredFor} />
                 </>
               )}
               {user && controls && (
@@ -385,6 +423,48 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                     )}
                   </div>
                   <Warning {...controls} />
+                  {user.email === recoveredFor && (
+                    <section className="sample-notice">
+                      <p role="status">
+                        {localize(
+                          tr,
+                          "Account recovered. Connect your CLI devices again and link any sign-in methods you want to keep using.",
+                          "Hesap kurtarıldı. CLI cihazlarınızı ve kullanmaya devam etmek istediğiniz giriş yöntemlerini yeniden bağlayın.",
+                        )}
+                      </p>
+                      <div className="actions">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            navigate("devices");
+                            requestAnimationFrame(() =>
+                              document.getElementById("cli-device-code")?.focus(),
+                            );
+                          }}
+                        >
+                          {localize(tr, "Reconnect CLI", "CLI bağlantısını yeniden kur")}
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => navigate("account")}>
+                          {localize(tr, "Review sign-in methods", "Giriş yöntemlerini incele")}
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                  {area !== "support" && support?.scope === user.scope && (
+                    <div className="warning">
+                      <p>
+                        {localize(
+                          tr,
+                          "Support message unconfirmed.",
+                          "Destek mesajı doğrulanamadı.",
+                        )}
+                      </p>
+                      <button type="button" disabled={busy} onClick={() => navigate("support")}>
+                        {localize(tr, "Review message", "Mesajı incele")}
+                      </button>
+                    </div>
+                  )}
                   {area === "devices" && (
                     <Devices offline={Boolean(sample)} key={user.scope} {...controls} />
                   )}
@@ -392,6 +472,7 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   {(area === "plans" || area === "billing") && user.checkoutEnabled && (
                     <Commerce
                       key={user.scope}
+                      usageStale={usageStale}
                       pageKey={`${area}-${link}`}
                       area={area}
                       user={user}
@@ -425,11 +506,18 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                   {area === "usage" && (
                     <Usage
                       {...controls}
+                      usageStale={usageStale}
                       navigate={navigate}
                       summary={
                         sample?.summary ??
                         (user.usage && (
-                          <Allowances user={user} data={user.usage} busy={busy} refresh={refresh} />
+                          <Allowances
+                            user={user}
+                            data={user.usage}
+                            busy={busy}
+                            refresh={refresh}
+                            usageStale={usageStale}
+                          />
                         ))
                       }
                       activity={
@@ -444,7 +532,9 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                               refresh={refresh}
                             />
                             <Spending
-                              key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
+                              elapsed={state.elapsed}
+                              key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}-${usageStale}`}
+                              usageStale={usageStale}
                               user={user}
                               data={user.usage}
                               busy={busy}
@@ -455,13 +545,8 @@ export function Customer({ state, sample }: Readonly<{ state: Workspace; sample?
                       }
                     />
                   )}
-                  {area === "support" && !sample && (
-                    <Support
-                      key={user.scope}
-                      {...controls}
-                      submitted={support}
-                      setRetry={setSupport}
-                    />
+                  {area === "support" && !sample && supportRecovery && (
+                    <Support key={user.scope} {...controls} {...supportRecovery} />
                   )}
                   {(area === "privacy" ||
                     area === "support" ||

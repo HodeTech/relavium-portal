@@ -1,5 +1,19 @@
 .workspace .inbox {
   overflow-wrap: anywhere;
+  & .inbox-pending {
+    display: grid;
+    gap: 0.8rem;
+    justify-items: start;
+    padding: 1rem;
+    border: 1px solid #a65a01;
+    border-radius: 0.5rem;
+    & :is(h3, p) {
+      margin: 0;
+    }
+    & [dir="auto"] {
+      white-space: pre-wrap;
+    }
+  }
   & textarea {
     display: block;
     width: 100%;

@@ -152,7 +152,24 @@ export const financeReply = z.union([
     subscription: z.boolean(),
   }),
 ]);
+const receipt = {
+  actor: principal,
+  resource: uuid,
+  kind: z.enum(["refund", "goodwill", "correction"]),
+  decisionId: uuid,
+};
+const financeStatus = z.strictObject({
+  action: z.literal("finance-status"),
+  revision: change.revision,
+  ...receipt,
+});
+export type FinanceStatus = z.infer<typeof financeStatus>;
+export const financeStatusReply = z.strictObject({
+  ...receipt,
+  state: z.enum(["recorded", "refused", "unknown"]),
+});
 export const staffAction = z.discriminatedUnion("action", [
+  financeStatus,
   campaignAction,
   finance,
   manage,
@@ -233,6 +250,7 @@ const recorded = z.union([
 export const staffReplies = {
   campaign: campaignReply,
   finance: financeReply,
+  "finance-status": financeStatusReply,
   manage: manageReply,
   timeline: timelineReply,
   "mail-summary": operationsMail,

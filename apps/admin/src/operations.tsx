@@ -15,6 +15,9 @@ type Props = Readonly<{
   busy: boolean;
   tr: boolean;
   only?: string;
+  target?: string;
+  choose?: (resource: string) => void;
+  inspect?: (item: { resource: string; order: string }) => void;
   why: Inquiry["reason"] | undefined;
   refresh: (body: StaffAction, message: string, read: boolean) => Promise<unknown>;
 }>;
@@ -162,8 +165,10 @@ function Results({ report, tr }: { readonly report: Report; readonly tr: boolean
 }
 function Payments({
   payments,
+  inspect,
   tr,
 }: {
+  readonly inspect: ((order: string) => void) | undefined;
   readonly payments: NonNullable<Timeline["payments"]>;
   readonly tr: boolean;
 }) {
@@ -198,13 +203,18 @@ function Payments({
               {localize(tr, "Refund", "İade")} · {state(r.claim)} · {money(r.amount, 100)}
             </p>
           )}
+          {inspect && (r.claim === "filed" || r.claim === "pending") && (
+            <button type="button" onClick={() => inspect(r.order)}>
+              {localize(tr, "Inspect refund request", "İade talebini incele")}
+            </button>
+          )}
         </article>
       ))}
     </>
   );
 }
 
-export function Operations({ user, busy, why, refresh, tr, only }: Props) {
+export function Operations({ user, busy, why, refresh, tr, only, target, choose, inspect }: Props) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<Timeline>();
   const [limit, setLimit] = useState(8);
@@ -235,15 +245,21 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
       accounts.has(row.id) &&
       (row.permissions.includes("payment.read") || row.permissions.includes("report")),
   );
-  if (!records.length) return null;
   const heading = only ? "ops-thread-title" : "ops-title";
   const normalize = (text: string) => text.trim().toLocaleLowerCase(tr ? "tr-TR" : "en-US");
   const matches = records.filter((row) => normalize(row.label).includes(normalize(query)));
-  const selected = records.find((row) => row.id === result?.resource);
+  const selected = records.find(
+    (row) => row.id === result?.resource && (only ?? target) === row.id,
+  );
+  useLayoutEffect(() => {
+    if (result && !selected) setResult(undefined);
+  }, [selected, result]);
+  if (!records.length) return null;
   async function load(resource: string, offset = 0, snapshot?: string) {
     if (!why || busy) return;
     setFailed(false);
     setResult(undefined);
+    choose?.(resource);
     const active = context.current;
     const parsed = timelineReply.safeParse(
       await refresh(
@@ -273,7 +289,11 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
   }
   return (
     <section className="operations" aria-labelledby={heading}>
-      <h2 id={heading}>{t("Account activity", "Hesap hareketleri")}</h2>
+      <h2 id={heading}>
+        {only
+          ? t("Activity for this support account", "Bu destek hesabının hareketleri")
+          : t("Account activity", "Hesap hareketleri")}
+      </h2>
       {!only && (
         <label>
           {t("Search by account label", "Hesap adına göre ara")}
@@ -309,6 +329,9 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
             onClick={() => void load(row.id)}
           >
             {only ? t("View account activity", "Hesap hareketlerini görüntüle") : row.label}
+            {!only && records.some((r) => r.label === row.label && r.id !== row.id) && (
+              <> · {row.id}</>
+            )}
           </button>
         ))}
       </div>
@@ -331,7 +354,20 @@ export function Operations({ user, busy, why, refresh, tr, only }: Props) {
             {selected.label} · {result.active ? t("Active", "Etkin") : t("Suspended", "Askıda")} ·{" "}
             {t("Page", "Sayfa")} {1 + result.offset / pageSize}
           </h3>
-          {result.payments && <Payments payments={result.payments} tr={tr} />}
+          {result.payments && (
+            <Payments
+              payments={result.payments}
+              tr={tr}
+              inspect={
+                inspect &&
+                !busy &&
+                user.finance?.includes(selected.id) &&
+                selected.permissions.includes("refund")
+                  ? (order) => inspect({ resource: selected.id, order })
+                  : undefined
+              }
+            />
+          )}
           {result.report && <Results report={result.report} tr={tr} />}
           <div className="actions">
             <button

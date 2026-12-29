@@ -25,6 +25,47 @@ export function itemName(item: Quote["item"], tr: boolean) {
     item.months === 12 ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık");
   return `${item.plan} · ${period}`;
 }
+export function retryDates(end: number, deadline: number, tr: boolean) {
+  return `${localize(tr, "Paid term ended", "Ücretli dönem sona erdi")} · ${when(end, tr)}. ${localize(tr, "Retry until", "Yenileme için son tarih")} · ${when(deadline, tr)}`;
+}
+
+// A service interval can exist without a renewal instruction (e.g. hosted checkout).
+export function renewalInfo(data: Billing, tr: boolean) {
+  const sub = data.subscription;
+  const end = sub?.end ?? data.renewal;
+  const accessEnd = end ? `${localize(tr, "Access ends", "Erişim sonu")} · ${when(end, tr)}` : "";
+  function status(text: string) {
+    return { text, charge: undefined };
+  }
+  if (data.termPaused)
+    return status(
+      localize(tr, "Paid term paused for review", "Ücretli dönem inceleme için duraklatıldı"),
+    );
+  if (sub?.cancelled)
+    return status(`${localize(tr, "Renewal cancelled", "Yenileme iptal edildi")}. ${accessEnd}`);
+  if (!sub || data.lifecycle === false)
+    return status(
+      end
+        ? `${accessEnd}. ${localize(tr, "Automatic renewal is off.", "Otomatik yenileme kapalı.")}`
+        : localize(tr, "No scheduled renewal", "Planlanmış yenileme yok"),
+    );
+  const dates = data.retryUntil ? retryDates(sub.end, data.retryUntil, tr) : accessEnd;
+  if (!sub.active || !data.primary || !data.profileEligible || data.dispute || !data.renewal)
+    return status(`${localize(tr, "Renewal on hold", "Yenileme beklemede")}. ${dates}`);
+  const item = sub.next ?? sub.item;
+  return {
+    text: data.retryUntil
+      ? dates
+      : `${localize(tr, "Next renewal", "Sonraki yenileme")} · ${when(sub.end, tr)}`,
+    charge: { item, total: charge(item, data.taxBps).total },
+  };
+}
+export function renewalText(data: Billing, tr: boolean) {
+  const info = renewalInfo(data, tr);
+  return info.charge
+    ? `${info.text} · ${itemName(info.charge.item, tr)} · ${usd(info.charge.total, tr)}`
+    : info.text;
+}
 function method(id: string, tr: boolean, hosted?: string[]) {
   if (hosted?.includes(id))
     return `${tr ? "Güvenli ödeme sayfası" : "Hosted checkout"} · ${id.slice(-6).toUpperCase()}`;
@@ -208,21 +249,33 @@ export function Review({
               : localize(tr, "Allowances refresh monthly.", "Kullanım hakkı aylıktır.")}
           </p>
           <p>
-            {q.cycle?.kind === "change"
+            {!q.cycle
               ? localize(
                   tr,
-                  "After verification, the term starts from the payment date. Estimated renewal if paid now",
-                  "Doğrulama sonrası dönem ödeme tarihinden başlar. Şimdi ödenirse tahmini yenileme",
+                  "The plan starts on payment verification. Estimated access end if activated now",
+                  "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini erişim sonu",
                 )
-              : localize(
-                  tr,
-                  "The plan starts on payment verification. Estimated renewal if activated now",
-                  "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
-                )}{" "}
-            · {when(renewalTime(q, q.item.months), tr)} · {usd(charge(q.item, q.taxBps).total, tr)}{" "}
-            {q.item.months === 12
-              ? localize(tr, "annually", "yıllık")
-              : localize(tr, "monthly", "aylık")}
+              : q.cycle.kind === "change"
+                ? localize(
+                    tr,
+                    "After verification, the term starts from the payment date. Estimated renewal if paid now",
+                    "Doğrulama sonrası dönem ödeme tarihinden başlar. Şimdi ödenirse tahmini yenileme",
+                  )
+                : localize(
+                    tr,
+                    "The plan starts on payment verification. Estimated renewal if activated now",
+                    "Ödeme doğrulanınca plan başlar. Bugün başlarsa tahmini yenileme",
+                  )}{" "}
+            · {when(renewalTime(q, q.item.months), tr)}
+            {q.cycle && (
+              <>
+                {" "}
+                · {usd(charge(q.item, q.taxBps).total, tr)}{" "}
+                {q.item.months === 12
+                  ? localize(tr, "annually", "yıllık")
+                  : localize(tr, "monthly", "aylık")}
+              </>
+            )}
           </p>
           <small>
             {!q.cycle
@@ -894,23 +947,19 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
       <p>
         {localize(
           tr,
-          "The default covers renewals and authorized auto-recharges. A backup may be used only after a declined renewal.",
-          "Varsayılan yöntem yenileme ve otomatik yükleme için kullanılır. Yedek yöntem yalnızca yenileme reddedilirse denenebilir.",
+          "The default method covers authorized auto-recharges. A backup cannot fund a top-up.",
+          "Onayladığınız otomatik yüklemelerde varsayılan yöntem kullanılır. Yedek yöntemle bakiye yüklenmez.",
         )}
       </p>
-      <small>
-        {data.subscription?.active && !data.subscription.cancelled && !data.termPaused
-          ? localize(
-              tr,
-              "Test renewals use your default method. A backup cannot fund a top-up.",
-              "Deneme yenilemeleri varsayılan yöntemi kullanır. Yedek yöntem bakiye yüklemez.",
-            )
-          : localize(
-              tr,
-              "Automatic renewal collection is off in this test. A backup cannot fund a top-up.",
-              "Bu denemede otomatik yenileme tahsilatı kapalıdır. Yedek yöntem bakiye yüklemez.",
-            )}
-      </small>
+      {data.lifecycle && (
+        <small>
+          {localize(
+            tr,
+            "Authorized renewals use your default method. A backup may be used only after a declined renewal.",
+            "Onayladığınız yenilemelerde varsayılan yöntem kullanılır. Yedek yöntem yalnızca yenileme reddedilirse denenebilir.",
+          )}
+        </small>
+      )}
       {!data.canAddMethod && (
         <small>
           {localize(
@@ -1010,14 +1059,9 @@ function RenewalSummary({ data, tr }: Pick<Actions, "data" | "tr">) {
               : "Renewal paused. Confirm again in Plans."}
           </p>
         )}
-      {data.renewal && (!data.subscription || data.subscription.active) && (
+      {(data.renewal || data.subscription || data.termPaused) && (
         <section className="row between">
-          <b>
-            {data.retryUntil
-              ? localize(tr, "Retry until", "Yenileme için son tarih")
-              : localize(tr, "Estimated renewal", "Tahmini yenileme")}
-          </b>
-          {when(data.retryUntil ?? data.renewal, tr)}
+          <b>{renewalText(data, tr)}</b>
         </section>
       )}
     </>
@@ -1147,8 +1191,10 @@ function Credit({ q, tr, data }: Readonly<{ q: Quote; tr: boolean; data: Billing
         {tr
           ? "Ödeme başarısız olursa eski planınız devam eder. Başarılı ödeme anında haklar sıfırlanır. Yeni plan önceki yenileme veya iptal talimatının yerini alır. Bu yükseltme iade süresi başlatmaz."
           : "If payment fails you keep your current plan. At payment, allowances reset and this plan replaces any scheduled change or cancellation. Upgrades have no new refund window."}{" "}
-        {tr ? "Şimdi ödenirse sonraki aylık yenileme" : "Next monthly reset if paid now"} ·{" "}
-        {when(renewalTime(q, 1), tr)}
+        {tr
+          ? "Şimdi ödenirse sonraki aylık kullanım hakkı sıfırlaması"
+          : "Next monthly reset if paid now"}{" "}
+        · {when(renewalTime(q, 1), tr)}
       </small>
     </div>
   );

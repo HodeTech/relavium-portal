@@ -1,4 +1,4 @@
-import { type Finance, financeReply } from "@portal/contracts/staff";
+import { type Finance, type FinanceStatus, financeReply } from "@portal/contracts/staff";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import type postgres from "postgres";
@@ -20,6 +20,17 @@ export interface Adjustments {
   ): { lot: string; attempt: string; verifiedOvercharge: string } | undefined;
   // Independent issuer evidence identifies the exact signal with no cash effect.
   dismissed?(scope: string, evidence: string): unknown;
+}
+// No checkout maintenance or writer is entered by a receipt lookup.
+export function readDecision(account: postgres.Sql) {
+  return async (scope: string, input: FinanceStatus) => {
+    const [match] = await account`select exists(
+      select from metering.decisions
+      where scope=${scope} and actor=${input.actor} and decision=${input.decisionId}
+      and intent->>'resource'=${input.resource} and intent#>>'{task,kind}'=${input.kind}
+    ) as recorded`;
+    return z.boolean().parse(match?.recorded);
+  };
 }
 function intent({ staffSession: _, ...input }: StaffInstruction) {
   return JSON.stringify(input);

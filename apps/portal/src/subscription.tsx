@@ -1,7 +1,7 @@
 import { charge, immediate, type Subscription } from "@portal/contracts/checkout";
 import { useRef, useState } from "react";
 import { type Actions, type Command, localize, Price } from "./checkout-ui.tsx";
-import { itemName, Sheet, when } from "./payments.tsx";
+import { itemName, renewalInfo, retryDates, Sheet, when } from "./payments.tsx";
 
 type Decision = "cancel" | "resume" | Subscription | null;
 function reviewCodes(codes: string[]) {
@@ -97,12 +97,10 @@ export function useSchedule(stamp: string) {
 }
 type ScheduleProps = Actions & ReturnType<typeof useSchedule> & Readonly<{ owner: string }>;
 
-function renewalLabel(data: Actions["data"], cancelled: boolean, tr: boolean) {
-  if (data.retryUntil) return localize(tr, "Retry until", "Yenileme için son tarih");
-  if (data.termPaused)
-    return localize(tr, "Term paused for review", "İnceleme sırasında dönem duraklatıldı");
-  if (cancelled) return localize(tr, "Moves to Free", "Free planına geçiş");
-  return localize(tr, "Next renewal", "Sonraki yenileme");
+function cancelLabel(data: Actions["data"], tr: boolean) {
+  return data.retryUntil
+    ? localize(tr, "Stop renewal retries", "Yenileme denemelerini durdur")
+    : localize(tr, "Cancel renewal", "Yenilemeyi kapat");
 }
 
 function scheduleCommand(decision: Decision, total: number, end: number): Command {
@@ -137,9 +135,7 @@ function RenewalConfirmation({
     <Sheet
       close={close}
       title={
-        cancelling
-          ? localize(tr, "Cancel renewal", "Yenileme iptali")
-          : localize(tr, "Review renewal", "Yenilemeyi incele")
+        cancelling ? cancelLabel(data, tr) : localize(tr, "Review renewal", "Yenilemeyi incele")
       }
       busy={busy}
       tr={tr}
@@ -183,7 +179,13 @@ function RenewalConfirmation({
           )}
         </>
       )}
-      {!data.termPaused && <p>{when(end, tr)}</p>}
+      {!data.termPaused && (
+        <p>
+          {data.retryUntil
+            ? retryDates(end, data.retryUntil, tr)
+            : `${cancelling ? localize(tr, "Access ends", "Erişim sonu") : localize(tr, "Renewal date", "Yenileme tarihi")} · ${when(end, tr)}`}
+        </p>
+      )}
       {feedback && <p role="alert">{feedback}</p>}
       <button
         className="primary"
@@ -202,8 +204,9 @@ function RenewalConfirmation({
 export function Schedule(props: ScheduleProps) {
   const { data, tr, busy, restricted, decision, select } = props;
   const sub = data.subscription;
-  if (!sub) return null;
-  const { item, next, end, cancelled, proposal } = sub;
+  if (!sub) return data.renewal ? <p>{renewalInfo(data, tr).text}</p> : null;
+  const { item, next, cancelled, proposal } = sub;
+  const renewal = renewalInfo(data, tr);
   const pause = data.termPaused;
   return (
     <section className="panel stack">
@@ -215,7 +218,8 @@ export function Schedule(props: ScheduleProps) {
             "Free limits apply. Auto-recharge is paused.",
             "Free sınırları geçerli. Otomatik yükleme duraklatıldı.",
           )}
-          {data.backup &&
+          {renewal.charge &&
+            data.backup &&
             localize(
               tr,
               " Your backup may be used after a decline.",
@@ -223,13 +227,11 @@ export function Schedule(props: ScheduleProps) {
             )}
         </p>
       )}
-      <p>
-        {renewalLabel(data, cancelled, tr)} {!pause && when(data.retryUntil ?? end, tr)}
-      </p>
-      {!cancelled && (
+      <p>{renewal.text}</p>
+      {renewal.charge && (
         <div className="row between">
-          {itemName(next ?? item, tr)}{" "}
-          <Price tr={tr} data={data} value={charge(next ?? item, data.taxBps).total} />
+          {itemName(renewal.charge.item, tr)}{" "}
+          <Price tr={tr} data={data} value={renewal.charge.total} />
         </div>
       )}
       {!sub.active && !cancelled && (
@@ -259,7 +261,7 @@ export function Schedule(props: ScheduleProps) {
         ) : (
           <>
             <button type="button" disabled={busy} onClick={() => select("cancel")}>
-              {localize(tr, "Cancel renewal", "Yenilemeyi kapat")}
+              {cancelLabel(data, tr)}
             </button>
             {!data.retryUntil && (next || !sub.active) && (
               <button

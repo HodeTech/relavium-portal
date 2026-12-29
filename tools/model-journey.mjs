@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { project } from "../apps/api/src/ledger/projection.ts";
-import { enable, purchase } from "../tests/fixtures/ledger.ts";
+import { dispatch, enable, purchase, request, settle } from "../tests/fixtures/ledger.ts";
 import { simulation } from "../tests/money.ts";
 
 // Exercise the real limits reader with a separate journal. No merchant or inference request.
@@ -39,6 +39,23 @@ export async function modelSpending({
     "Check spending settings before use",
     "Kullanmadan önce harcama ayarlarını kontrol edin",
   );
+  const usage = copy("Usage", "Kullanım");
+  const viewUsage = async () => {
+    await button(copy("Skip for now", "Şimdilik atla")).click();
+    await heading(usage);
+  };
+  const refresh = page.locator(".limits").getByRole("button", {
+    name: copy("Refresh spending details", "Harcama bilgilerini yenile"),
+  });
+  async function unverified() {
+    await refresh.waitFor();
+    assert.equal(
+      await page.locator(".limits strong, .spending legend, .spending input").count(),
+      0,
+    );
+    assert.equal(await page.locator(".spend-review").count(), 0);
+    await fits();
+  }
   async function expectHint(text) {
     await hint.first().waitFor();
     assert.deepEqual(await hint.allTextContents(), [text, text]);
@@ -79,8 +96,7 @@ export async function modelSpending({
   );
   ledger.write(purchase("cash", "12.000000", now));
   await update(allowed);
-  await button(copy("Skip for now", "Şimdilik atla")).click();
-  await heading(copy("Usage", "Kullanım"));
+  await viewUsage();
   await open();
   await expectHint(allowed);
   const change = (expected, input) => ledger.write({ type: "policy", expected, change: input });
@@ -98,21 +114,81 @@ export async function modelSpending({
   try {
     await page.getByText(unavailable, { exact: true }).first().waitFor();
     await expectHint(unavailable);
+    await viewUsage();
+    await unverified();
+    await open();
     change(4, { control: "daily", capUSD: "10.000000" });
     delivery.modelUsage = current;
   } finally {
     resumeExpiry();
   }
   await page.getByText(allowed, { exact: true }).first().waitFor();
+  // A failed first request can use up the included window. The next source
+  // must disappear immediately when a peer withdraws permission.
+  const first = request(crypto.randomUUID(), "metered", 18750, now, "eligible", 5);
+  ledger.write(first);
+  ledger.write(dispatch(first));
+  ledger.write({ ...settle(first), outcome: "failure" });
+  await viewUsage();
+  await notify();
+  const source = page
+    .locator(".limits")
+    .getByText(copy("Purchased balance", "Satın alınan bakiye"), { exact: true });
+  await source.waitFor();
   change(5, { control: "extra", enabled: false });
   const resume = await holdRead(delivery, notify);
   try {
-    await page.getByText(unavailable, { exact: true }).first().waitFor();
-    await expectHint(unavailable);
+    await unverified();
+    await page
+      .locator(".spending")
+      .getByRole("button", {
+        name: copy("Review disabling Extra Usage", "Ek Kullanımı kapatmayı incele"),
+      })
+      .waitFor();
+    await open();
+    // A newly mounted model list rechecks the catalog before offering spending advice.
+    await page
+      .getByText(copy("Checking availability…", "Model erişimi kontrol ediliyor…"), { exact: true })
+      .waitFor();
+    assert.equal(await hint.count(), 0);
   } finally {
     resume();
   }
   await page.getByText(disabled, { exact: true }).first().waitFor();
+  await expectHint(disabled);
+  change(6, { control: "extra", enabled: true });
+  await update(allowed);
+  await viewUsage();
+  await source.waitFor();
+  change(7, { control: "extra", enabled: false });
+  delivery.readFailure = true;
+  try {
+    await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/private/v1/account") &&
+          r.request().postDataJSON()?.action === "view" &&
+          r.status() === 503,
+      ),
+      notify(),
+    ]);
+    await unverified();
+    await refresh.click();
+    await page
+      .locator(".limits")
+      .getByText(copy(/Refresh failed/, /Güncelleme başarısız/))
+      .waitFor();
+    await unverified();
+  } finally {
+    delivery.readFailure = false;
+  }
+  await refresh.click();
+  await page
+    .locator(".limits")
+    .getByText(copy(/No eligible funds/, /Uygun bakiye yok/))
+    .waitFor();
+  await button(copy("Enable Extra Usage", "Ek Kullanımı aç")).waitFor();
+  await open();
   await expectHint(disabled);
   delivery.modelUsage = undefined;
   await reload(page);
