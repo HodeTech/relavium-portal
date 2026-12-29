@@ -212,7 +212,12 @@
   & .trace {
     color: var(--one);
   }
-  & .plot g[data-selected="true"] circle {
+  & .plot rect {
+    stroke: var(--sheet);
+    stroke-width: 0.8;
+    paint-order: stroke fill;
+  }
+  & .plot g[data-selected="true"] :is(circle, rect) {
     stroke: var(--ink);
     stroke-width: 1.5;
   }
@@ -229,7 +234,7 @@
     overflow: visible;
   }
   & .plot:has([data-selected="true"]) g[data-selected="false"] {
-    opacity: 0.6;
+    opacity: 0.9;
   }
   & .plot > input {
     appearance: none;

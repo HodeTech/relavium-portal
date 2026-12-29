@@ -87,6 +87,9 @@ async function checkCommandColors(page) {
     text: getComputedStyle(document.querySelector("main h1")).color,
     icon: getComputedStyle(document.querySelector("nav [aria-current]")).color,
   }));
+  const skip = page.locator(".skip-work");
+  await skip.focus();
+  assert.equal(await skip.evaluate((button) => getComputedStyle(button).color), expected.icon);
   const rendered = await commands.evaluateAll((rows) =>
     rows.map((row) => ({
       background: getComputedStyle(row).backgroundColor,

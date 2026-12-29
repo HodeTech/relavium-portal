@@ -238,8 +238,8 @@ body:has(.workspace) {
   z-index: 10;
   inset-block-start: 0.5rem;
   inset-inline-start: 0.5rem;
-  background: #fff;
-  color: #125a45;
+  background: var(--sheet, #fff);
+  color: var(--accent, #125a45);
 }
 :is(.workspace, .customer) button.skip-work:not(:focus) {
   clip-path: inset(100%);
