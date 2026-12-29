@@ -1,6 +1,6 @@
 import type { AccountView } from "@portal/contracts/access";
 import { type AccountInventory, freshnessMs, picks } from "@portal/contracts/catalog";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 import { extraUsageHint } from "./limits.tsx";
 import "./models.css";
@@ -17,6 +17,8 @@ const capabilities = {
   media: ["Media", "Medya"],
   cache: ["Caching", "Önbellek"],
 };
+type ModelFilters = { query: string; included: boolean; feature: Feature | "" };
+export const emptyModelFilters: ModelFilters = { query: "", included: false, feature: "" };
 type Props = Readonly<{
   data: AccountView["inventory"];
   usage: AccountView["usage"];
@@ -30,7 +32,8 @@ type Props = Readonly<{
   ) => Promise<unknown>;
   skip: () => void;
   spending: (() => void) | undefined;
-  includedOnly?: boolean;
+  filters: ModelFilters;
+  setFilters: (filters: ModelFilters) => void;
   busy: boolean;
 }>;
 const statusText = {
@@ -160,6 +163,7 @@ function ModelCard({
   open,
   access,
   showId,
+  displaced,
   onToggle,
 }: Readonly<{
   model: Offer;
@@ -167,6 +171,7 @@ function ModelCard({
   open: boolean;
   access: string;
   showId: boolean;
+  displaced: RefObject<string | undefined>;
   onToggle: (open: boolean) => void;
 }>) {
   const index = tr ? 1 : 0;
@@ -175,7 +180,18 @@ function ModelCard({
   const supported = features.filter((key) => model[key]);
   return (
     <details className="model-card" open={open} onToggle={(e) => onToggle(e.currentTarget.open)}>
-      <summary>
+      <summary
+        data-model-id={model.id}
+        ref={useCallback(
+          (node: HTMLElement | null) => {
+            if (!node) return;
+            return () => {
+              if (document.activeElement === node) displaced.current = model.id;
+            };
+          },
+          [displaced, model.id],
+        )}
+      >
         {model.pick && (
           <span className="model-pick">
             <Icon name={rankIcons[model.pick]} size={18} />
@@ -241,12 +257,22 @@ export function Models({
   spending,
   busy,
   elapsed,
-  includedOnly = false,
+  filters,
+  setFilters,
 }: Props) {
   const [expanded, setExpanded] = useState<string[]>([]);
-  const [query, setQuery] = useState("");
-  const [included, setIncluded] = useState(includedOnly);
-  const [feature, setFeature] = useState<Feature | "">("");
+  const { query, included, feature } = filters;
+  // A new recommendation can move the same summary into a different section.
+  const displaced = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const id = displaced.current;
+    displaced.current = undefined;
+    if (!id || document.activeElement !== document.body) return;
+    const summaries = document.querySelectorAll<HTMLElement>("summary[data-model-id]");
+    Array.from(summaries)
+      .find((el) => el.dataset.modelId === id)
+      ?.focus();
+  });
   const search = useRef<HTMLInputElement>(null);
   const { age, check, loading, fresh, offline, unavailable, status } = useAvailability({
     data,
@@ -276,6 +302,7 @@ export function Models({
   const renderModel = (model: Offer) => (
     <ModelCard
       key={model.id}
+      displaced={displaced}
       model={model}
       tr={tr}
       access={accessLabels[model.access]}
@@ -357,7 +384,7 @@ export function Models({
               }
               ref={search}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => setFilters({ ...filters, query: e.target.value })}
             />
           </label>
           <label>
@@ -365,7 +392,7 @@ export function Models({
             <select
               disabled={unavailable}
               value={feature}
-              onChange={(e) => setFeature(e.target.value as Feature | "")}
+              onChange={(e) => setFilters({ ...filters, feature: e.target.value as Feature | "" })}
             >
               <option value="">{tr ? "Tüm özellikler" : "All capabilities"}</option>
               {features.map((key) => (
@@ -379,7 +406,7 @@ export function Models({
             type="button"
             disabled={unavailable}
             aria-pressed={included}
-            onClick={() => setIncluded(!included)}
+            onClick={() => setFilters({ ...filters, included: !included })}
           >
             <Icon name={included ? "check" : "plans"} size={16} />
             {tr ? "Yalnızca plana dahil" : "Included only"}
@@ -396,9 +423,7 @@ export function Models({
                 type="button"
                 className="text-button"
                 onClick={() => {
-                  setQuery("");
-                  setIncluded(false);
-                  setFeature("");
+                  setFilters(emptyModelFilters);
                   search.current?.focus();
                 }}
               >

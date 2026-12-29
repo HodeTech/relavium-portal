@@ -722,6 +722,17 @@ async function customer(browser, tr, width) {
     await button(copy("Included only", "Yalnızca plana dahil")).getAttribute("aria-pressed"),
     "true",
   );
+  const catalogSearch = page.getByLabel(copy("Search models", "Model ara"));
+  await catalogSearch.fill("test filter");
+  await settings.click();
+  await page.locator("#spending:focus").waitFor();
+  await page.goBack();
+  await heading(copy("Models", "Modeller"));
+  assert.equal(await catalogSearch.inputValue(), "test filter");
+  assert.equal(
+    await button(copy("Included only", "Yalnızca plana dahil")).getAttribute("aria-pressed"),
+    "true",
+  );
   await page.goBack();
   await heading(setup);
   await page.goForward();
@@ -1036,6 +1047,19 @@ async function customer(browser, tr, width) {
       await reload(page);
       await heading(usage);
       await page.getByText(expected).first().waitFor();
+      if (example === "pending" || example === "review") {
+        await openMenu(page);
+        await button(setup).click();
+        await heading(setup);
+        assert.equal(
+          await page
+            .getByRole("heading", { name: copy("Make your first request", "İlk isteği gönderin") })
+            .count(),
+          0,
+        );
+        await page.goBack();
+        await heading(usage);
+      }
       if (example === "full") {
         const shortcut = page.getByRole("link", {
           name: copy("Review spending settings", "Harcama ayarlarını incele"),

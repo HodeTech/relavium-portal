@@ -265,11 +265,20 @@ function Breakdown({ item, label, tr }: Readonly<{ item: Summary; label: string;
   );
 }
 
-function Trends({ view, tr }: Readonly<{ view: Activity; tr: boolean }>) {
+function Trends({
+  view,
+  tr,
+  selectedAt,
+  setSelectedAt,
+}: Readonly<{
+  view: Activity;
+  tr: boolean;
+  selectedAt: number | undefined;
+  setSelectedAt: (at: number | undefined) => void;
+}>) {
   const fmt = new Intl.DateTimeFormat(tr ? "tr" : "en", { day: "numeric", month: "short" });
   const max = Math.max(1, ...view.days.map((d) => d.requests));
   const peak = view.days.find((d) => d.requests === max);
-  const [selectedAt, setSelectedAt] = useState<number>();
   const day = view.days.find((d) => d.at === selectedAt) ?? peak ?? view.days[0];
   const first = view.days[0],
     last = view.days.at(-1);
@@ -518,7 +527,6 @@ function List({
   const { offset, rows, totals } = view;
   return (
     <>
-      <Trends view={view} tr={tr} />
       <div>
         <h3 id="request-history" tabIndex={-1}>
           {localize(tr, "Request history", "İstek geçmişi")}
@@ -616,6 +624,7 @@ export function ActivityPanel({
   visible,
 }: Props & Readonly<{ visible: boolean }>) {
   const [report, setReport] = useState<Report>();
+  const [selectedAt, setSelectedAt] = useState<number>();
   const [loading, setLoading] = useState(false);
   const focus = useRef<string | undefined>(undefined);
   const tr = user.language === "tr";
@@ -789,6 +798,7 @@ export function ActivityPanel({
             tr={tr}
             browse={browse}
           />
+          <Trends view={view} tr={tr} selectedAt={selectedAt} setSelectedAt={setSelectedAt} />
           <List period={report.period} view={view} busy={busy || loading} tr={tr} browse={browse} />
           {!view.detail && report.selected && (
             <button

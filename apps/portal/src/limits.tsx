@@ -420,7 +420,39 @@ function summary(d: Limits["daily"], tr: boolean, asOf: number) {
 function requiresFreshUsage(change: Change) {
   return change.control === "daily" || change.enabled;
 }
-export function Spending({
+type SpendingProps = Readonly<Props & { visible: boolean; elapsed: () => number }>;
+
+function useAmountDraft(limit: string | null, tr: boolean) {
+  const [draft, setDraft] = useState<{ limit: string | null; tr: boolean; text: string }>();
+  useEffect(() => {
+    if (draft && draft.limit !== limit) setDraft(undefined);
+  }, [draft, limit]);
+  const current = draft?.limit === limit ? draft : undefined;
+  let text = current?.text ?? decimal(limit ?? "", tr);
+  if (current && current.tr !== tr && amount(text, current.tr))
+    text = tr ? text.replace(".", ",") : text.replace(",", ".");
+  return [text, (value: string) => setDraft({ limit, tr, text: value })] as const;
+}
+
+// Keep independent edits, never an approval, across preference and limit revisions.
+export function Spending(props: SpendingProps) {
+  const { data, user } = props;
+  const tr = user.language === "tr";
+  const dailyDraft = useAmountDraft(data.daily.limitUSD, tr);
+  const monthlyDraft = useAmountDraft(data.monthly.limitUSD, tr);
+  return (
+    <SpendingForm
+      {...props}
+      key={`${data.revision}-${user.revision}`}
+      dailyDraft={dailyDraft}
+      monthlyDraft={monthlyDraft}
+    />
+  );
+}
+
+function SpendingForm({
+  dailyDraft,
+  monthlyDraft,
   user,
   data,
   busy,
@@ -428,10 +460,13 @@ export function Spending({
   usageStale,
   elapsed,
   visible,
-}: Readonly<Props & { visible: boolean; elapsed: () => number }>) {
+}: SpendingProps & {
+  dailyDraft: ReturnType<typeof useAmountDraft>;
+  monthlyDraft: ReturnType<typeof useAmountDraft>;
+}) {
   const tr = user.language === "tr";
-  const [daily, setDaily] = useState(decimal(data.daily.limitUSD ?? "", tr));
-  const [monthly, setMonthly] = useState(decimal(data.monthly.limitUSD ?? "", tr));
+  const [daily, setDaily] = dailyDraft;
+  const [monthly, setMonthly] = monthlyDraft;
   const [intent, setIntent] = useState<{
     change: Change;
     operation: string;

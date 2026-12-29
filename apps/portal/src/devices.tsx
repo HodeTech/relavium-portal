@@ -310,7 +310,12 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
     data: ReturnType<typeof devicePage.parse>;
     cursors: string[];
   }>();
-  const current = page?.source === user ? page : undefined;
+  const current =
+    page?.source.scope === user.scope &&
+    page.source.revision === user.revision &&
+    page.source.next === user.next
+      ? page
+      : undefined;
   const { devices, next } = current?.data ?? user;
   const paged = !!current || !!next;
   // A background read can reset pagination. Never apply page two's filter to page one.
@@ -381,6 +386,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
           disabled={busy}
           onClick={() => {
             setConfirmation(undefined);
+            setPage(undefined);
             setSearch("");
             void refresh();
           }}

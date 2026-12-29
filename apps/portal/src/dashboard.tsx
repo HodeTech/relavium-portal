@@ -307,7 +307,7 @@ export function Usage(
           <Spending
             visible={spending}
             elapsed={elapsed}
-            key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}`}
+            key={`${user.scope}-${user.usage.term}-${user.plan}-${user.sharing}`}
             usageStale={usageStale}
             user={user}
             data={user.usage}

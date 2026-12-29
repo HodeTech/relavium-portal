@@ -16,7 +16,7 @@ import { Brand, Icon } from "./art.tsx";
 import { Commerce } from "./commerce.tsx";
 import { Dashboard, Usage } from "./dashboard.tsx";
 import { Devices, Warning } from "./devices.tsx";
-import { Models } from "./models.tsx";
+import { emptyModelFilters, Models } from "./models.tsx";
 import { Guide, Info } from "./pages.tsx";
 import { clearCreditCache, readCredit } from "./promotions.tsx";
 import { Support } from "./support.tsx";
@@ -119,7 +119,7 @@ type CustomerProps = Readonly<{
 export function Customer({ state, sample, supportRecovery }: CustomerProps) {
   const { user, lang, busy, checking, error, done, setLang, setError, setDone, refresh } = state;
   const [page, setPage] = useState<Area | undefined>(currentSection);
-  const [included, setIncluded] = useState(false);
+  const [filters, setFilters] = useState(emptyModelFilters);
   const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
   const heading = useRef<HTMLHeadingElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -159,7 +159,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
     if (retainRequest) return;
     if (prior.current && prior.current !== scope) {
       receipt.current = null;
-      setIncluded(false);
+      setFilters(emptyModelFilters);
       setPage(undefined);
       if (link || history.state) {
         setLink("");
@@ -245,7 +245,6 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
       setDone("");
       setError("");
       setLink(hash);
-      setIncluded(false);
       setPage(next);
       if (!hash && area === selectedArea(user, next, hash)) heading.current?.focus();
     },
@@ -261,13 +260,20 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
     setPage(undefined);
     history.replaceState(null, "", location.pathname + location.search);
   }, [scope, checking, page, user?.catalogEnabled, sample]);
+  // Follow a shortcut once. Background account checks must not interrupt a task.
+  const followed = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!scope || checking) return;
     const id = shortcutTarget(area, link);
-    if (!id) return;
+    if (!scope || !id) {
+      followed.current = undefined;
+      return;
+    }
+    const target = `${scope}/${id}`;
+    if (checking || followed.current === target) return;
     const find = () => {
       const el = document.getElementById(id);
       if (!el) return false;
+      followed.current = target;
       el.focus({ preventScroll: true });
       el.scrollIntoView({ block: "start" });
       // History restoration may scroll again after popstate. Only follow
@@ -303,7 +309,7 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
       visit(id, false, shortcut);
     }
     setLink(shortcut);
-    if (id !== "models") setIncluded(false);
+    if (id === "models" && area !== "models") setFilters(emptyModelFilters);
     setPage(id);
     setDone("");
     setError("");
@@ -589,9 +595,10 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                   {area === "setup" && (
                     <Guide
                       browseIncluded={() => {
-                        setIncluded(true);
                         navigate("models");
+                        setFilters({ ...emptyModelFilters, included: true });
                       }}
+                      usage={user.usage}
                       catalogEnabled={!!user.catalogEnabled}
                       plan={user.plan}
                       active={sample ? true : !!user.usage?.active && !usageStale}
@@ -602,7 +609,8 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                   )}
                   {area === "models" && (
                     <Models
-                      includedOnly={included}
+                      filters={filters}
+                      setFilters={setFilters}
                       key={user.scope}
                       tr={tr}
                       data={user.inventory}

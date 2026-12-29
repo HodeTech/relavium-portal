@@ -58,8 +58,11 @@ export function Guide({
   plan,
   active,
   catalogEnabled,
+  usage,
   browseIncluded,
-}: Page & { catalogEnabled: boolean; browseIncluded: () => void }) {
+}: Page & { catalogEnabled: boolean; usage: AccountView["usage"]; browseIncluded: () => void }) {
+  const pending = !!usage?.lookup || usage?.next === "wait";
+  const checkUsage = pending || (active && (usage?.next === "stop" || usage?.next === "review"));
   return (
     <div className="stack setup-guide">
       <p className="intro">
@@ -129,7 +132,31 @@ export function Guide({
               </button>
             )}
           </li>
-          {active ? (
+          {checkUsage ? (
+            <li>
+              <h2>
+                {pending
+                  ? localize(tr, "Check request status", "İstek durumunu kontrol edin")
+                  : localize(tr, "Check your usage", "Kullanımınızı kontrol edin")}
+              </h2>
+              <p>
+                {pending
+                  ? localize(
+                      tr,
+                      "Do not resend the request until its outcome is known.",
+                      "Sonucu netleşene kadar isteği tekrar göndermeyin.",
+                    )
+                  : localize(
+                      tr,
+                      "Review your limits and available balances before sending a request.",
+                      "İstek göndermeden önce limitlerinizi ve kullanılabilir bakiyenizi inceleyin.",
+                    )}
+              </p>
+              <button disabled={busy} type="button" onClick={() => navigate("usage")}>
+                {localize(tr, "View usage", "Kullanımı görüntüle")}
+              </button>
+            </li>
+          ) : active ? (
             <li>
               <h2>{localize(tr, "Make your first request", "İlk isteği gönderin")}</h2>
               <p>

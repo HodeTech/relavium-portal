@@ -190,6 +190,7 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
     await day.press("End");
     assert.notEqual(await day.getAttribute("aria-valuetext"), start);
     assert.equal(await day.inputValue(), "29");
+    await day.press("Home");
     await funding(page, t);
     assert.equal(new Set(await page.locator(".activity-line").allTextContents()).size, 8);
     await button(t("Models in this period", "Dönemdeki modeller")).press("Enter");
@@ -200,7 +201,7 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
     await button(t("Reports", "Raporlar")).press("Enter");
     await page.locator("#report-title:focus").waitFor();
     await row.waitFor();
-    assert.equal(await day.inputValue(), "29");
+    assert.equal(await day.inputValue(), "0");
     await button(t("History", "Geçmiş")).press("Enter");
     await page.locator("#request-history:focus").waitFor();
     const bars = page.locator(".activity-bars > div");
@@ -244,6 +245,14 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
     const limit = page.locator("#daily");
     const draft = t("2.36", "2,36");
     await limit.fill(draft);
+    await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith(path) && r.request().postDataJSON().action === "view",
+      ),
+      page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+    ]);
+    await page.locator("#daily:focus").waitFor();
+    assert.equal(await limit.inputValue(), draft);
     await page.goForward();
     await page.locator("#report-title:focus").waitFor();
     assert.equal(await page.locator("dialog[open]").count(), 0);
@@ -276,6 +285,7 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
       .waitFor();
     await page.keyboard.press("Escape");
     assert.deepEqual(attempts.at(-1), first);
+    assert.equal(await day.inputValue(), "0");
     await button(t("Previous page", "Önceki sayfa")).click();
     await page.getByText(t("Attempts · 1–8 / 9", "Denemeler · 1–8 / 9"), { exact: true }).waitFor();
     await page.locator("#request-history:focus").waitFor();
@@ -298,6 +308,7 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
         const reports = button(t("Reports", "Raporlar"));
         assert(await reports.isEnabled());
         assert.equal(attempts.length, before);
+        assert.equal(await limit.inputValue(), draft);
         await Promise.all([
           page.waitForRequest(
             (r) => r.url().endsWith(path) && r.postDataJSON()?.action === "activity",
@@ -315,6 +326,7 @@ export async function usageJourney({ page, button, t, fits, openMenu }) {
         await button(t("Retry report", "Raporu yeniden yükle")).press("Enter");
         await page.locator("#request-history:focus").waitFor();
       } else await row.waitFor();
+      assert.equal(await day.inputValue(), "0");
     }
   } finally {
     await page.unroute(`**${path}`, render);
@@ -338,27 +350,32 @@ async function inspectDevices(page, button, t, fits) {
       ).json(),
     path,
   );
-  const examples = Array.from({ length: 20 }, () => ({
+  const cursor = crypto.randomUUID();
+  const examples = Array.from({ length: 26 }, () => ({
     device: crypto.randomUUID(),
     label: "Same workstation",
     activity: Date.now(),
   }));
   let count = 0;
-  const sample = (route) =>
-    route.request().postDataJSON().action === "view"
+  const sample = (route) => {
+    const query = route.request().postDataJSON();
+    if (query.action === "devices" && query.after === cursor)
+      return route.fulfill({ json: { devices: examples.slice(20), next: null } });
+    return query.action === "view"
       ? route.fulfill({
           json: {
             ...account,
-            devices: examples.slice(0, count),
-            next: count > 20 ? crypto.randomUUID() : null,
+            devices: examples.slice(0, Math.min(count, 20)),
+            next: count > 20 ? cursor : null,
           },
         })
       : route.fallback();
+  };
   const connections = page.locator(".connections");
   const rows = connections.locator("li");
   await page.route(`**${path}`, sample);
   try {
-    for (count of [1, 3, 4, 6, 21, 0]) {
+    for (count of [1, 3, 4, 6, 26, 0]) {
       const [response] = await Promise.all([
         page.waitForResponse(
           (r) => r.url().endsWith(path) && r.request().postDataJSON().action === "view",
@@ -377,12 +394,27 @@ async function inspectDevices(page, button, t, fits) {
         await button(t("View all devices", "Tüm cihazları görüntüle")).count(),
         count > 3 ? 1 : 0,
       );
-      if (count === 6) {
+      if (count === 6 || count === 26) {
         await button(t("View all devices", "Tüm cihazları görüntüle")).click();
+        if (count === 26) {
+          await button(t("Next", "Sonraki")).click();
+          await button(t("Previous", "Önceki")).waitFor();
+        }
         const search = page.locator(".session-search input");
         await search.fill("unknown");
         assert.equal(await page.locator(".device-list li").count(), 0);
-        await search.fill(examples[2].device.slice(0, 13));
+        const ref = examples[count - 4].device.slice(0, 13);
+        await search.fill(ref);
+        if (count === 26) {
+          await Promise.all([
+            page.waitForResponse(
+              (r) => r.url().endsWith(path) && r.request().postDataJSON().action === "view",
+            ),
+            page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+          ]);
+          await button(t("Previous", "Önceki")).waitFor();
+          assert.equal(await search.inputValue(), ref);
+        }
         assert.equal(await page.locator(".device-list li").count(), 1);
         await search.fill("WORKSTATION");
         assert.equal(await page.locator(".device-list li").count(), 6);
