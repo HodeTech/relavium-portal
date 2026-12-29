@@ -123,6 +123,9 @@ async function planSuite(
   };
   assert(!planTerms.safeParse({ ...terms, peak: 1 }).success);
   assert(!planTerms.safeParse({ ...terms, week: null }).success);
+  const tiny = { ...terms, monthly: 1, annual: 12, week: 1, short: 1 };
+  assert(!planTerms.safeParse(tiny).success);
+  assert(planTerms.safeParse({ ...tiny, short: 2 }).success);
   await run({ kind: "terms", plan }, { error: 403 });
   await run({ kind: "terms", plan }, { resource, actor: "staff", error: 403 });
   const first = await inspect();
@@ -151,6 +154,7 @@ async function planSuite(
       return response?.result;
     };
     assert.equal(await direct(draft, "invalid"), null);
+    assert.deepEqual(await direct({ ...draft, terms: tiny }, "training"), { error: "conflict" });
     assert.deepEqual(await direct({ ...draft, terms: { ...terms, peak: 1 } }, "training"), {
       error: "conflict",
     });

@@ -297,8 +297,12 @@ function validateTerms(d: FormData, asOf: number, tr: boolean) {
   const amount = (key: string) => cents(d, key);
   const monthly = amount("monthly");
   const annual = amount("annual");
-  const week = d.get("week") ? Number(d.get("week")) : null;
-  const short = d.get("short") ? Number(d.get("short")) : null;
+  function optionalShare(key: string) {
+    const value = input(d, key);
+    return value === "" ? null : /^\d{1,3}$/.test(value) ? Number(value) : Number.NaN;
+  }
+  const week = optionalShare("week");
+  const short = optionalShare("short");
   const normal = Number(d.get("normal"));
   const peak = Number(d.get("peak"));
   const effective = Date.parse(`${input(d, "effective")}Z`);
@@ -337,6 +341,12 @@ function validateTerms(d: FormData, asOf: number, tr: boolean) {
       "Beş saatlik sınır için haftalık sınır belirleyin.",
     );
   if (short !== null && !within(short, 100)) errors.short = percent;
+  if (monthly === 1 && week === 1 && short === 1)
+    errors.short = localize(
+      tr,
+      "Increase the share. This five-hour allowance rounds down to zero.",
+      "Payı artırın. Bu değerle beş saatlik kullanım hakkı sıfıra yuvarlanıyor.",
+    );
   const capacity = localize(
     tr,
     "Use a whole number from 1 to 1,000.",
@@ -405,12 +415,14 @@ function Draft({ view, tr, stage }: Readonly<{ view: TermsReview }> & Review) {
             ? { type: "datetime-local", step: "0.001", defaultValue: scheduled }
             : money
               ? { defaultValue: decimal.format(t[key] / 100), inputMode: "decimal" as const }
-              : {
-                  type: "number",
-                  defaultValue: t[key] ?? "",
-                  min: 1,
-                  max: period ? 100 : 1000,
-                })}
+              : period
+                ? { type: "text", inputMode: "numeric" as const, defaultValue: t[key] ?? "" }
+                : {
+                    type: "number",
+                    defaultValue: t[key],
+                    min: 1,
+                    max: 1000,
+                  })}
         />
         {errors[key] && (
           <small className="field-error" id={`invalid-${key}`}>

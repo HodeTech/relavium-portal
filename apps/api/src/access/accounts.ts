@@ -378,7 +378,7 @@ function checkoutFailure(error: unknown, kind: Action<"checkout">["command"]["ki
   if (kind === "return" && ["order", "ineligible"].includes(error.message))
     return refuse("ineligible", 409);
   if (
-    ["stale", "pending", "recipient", "ineligible", "cap", "method", "operation"].includes(
+    ["stale", "price", "pending", "recipient", "ineligible", "cap", "method", "operation"].includes(
       error.message,
     )
   )

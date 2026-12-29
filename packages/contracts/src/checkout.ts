@@ -56,7 +56,7 @@ export const planTerms = z
       t.normal <= t.peak &&
       t.monthly <= t.annual &&
       t.annual <= 12 * t.monthly &&
-      (t.week !== null || t.short === null),
+      (t.short === null || (t.week !== null && t.monthly * t.week * t.short >= 2)),
   );
 export type PlanTerms = z.infer<typeof planTerms>;
 

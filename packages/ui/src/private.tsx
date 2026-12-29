@@ -28,6 +28,10 @@ export function renderWorkspace(view: ReactNode, surface: "workspace" | "custome
   }).render(view);
 }
 const errors = {
+  price: [
+    "Your remaining credit covers the new price. No payment was taken. You can choose this plan for renewal.",
+    "Kalan kullanım hakkınızın değeri yeni fiyatı karşılıyor. Ödeme alınmadı. Bu planı yenileme için seçebilirsiniz.",
+  ],
   stale: [
     "Billing details changed. Review the latest amount and terms before confirming.",
     "Ödeme bilgileri değişti. Onaylamadan önce güncel tutarı ve koşulları inceleyin.",

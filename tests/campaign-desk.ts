@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type postgres from "postgres";
 import { estimate, terms } from "../packages/contracts/src/campaigns.ts";
+import { prices } from "../packages/contracts/src/limits.ts";
 import { type CampaignAction, campaignReply, staffView } from "../packages/contracts/src/staff.ts";
 import { whileBlocked } from "./checkout.ts";
 import { sessionCookie } from "./fixtures/identity.ts";
@@ -163,7 +164,7 @@ export async function campaignDeskSuite(root: postgres.Sql, staff: postgres.Sql)
   const review = action({ kind: "review", ...target });
   assert.deepEqual(await send(review), {
     kind: "review",
-    entry: { id, state: "draft", revision: 1, terms: value },
+    entry: { id, state: "draft", revision: 1, terms: value, monthlyPrices: prices },
   });
   await send(review, 409);
   const publish = {

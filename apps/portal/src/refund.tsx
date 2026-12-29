@@ -18,7 +18,16 @@ function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data:
     .flatMap((plan) =>
       ([1, 12] as const).map((months) => ({ kind: "subscription" as const, plan, months })),
     )
-    .filter((x) => immediate(prior, x));
+    .filter((x) => immediate(prior, x))
+    .map((item) => ({
+      item,
+      due: transfer(
+        basis,
+        charge(item, 0, undefined, data.catalog[item.plan]).principal,
+        data.taxBps,
+      ),
+    }))
+    .filter(({ due }) => due.total > 0 && due.principal > 0);
   return (
     <>
       <p>
@@ -33,18 +42,11 @@ function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data:
               ? "Geri çekme sonrası tahmini yükseltme fiyatları"
               : "Estimated upgrades after withdrawal"}
           </summary>
-          {options.map((x) => {
-            const due = transfer(
-              basis,
-              charge(x, 0, undefined, data.catalog[x.plan]).principal,
-              data.taxBps,
-            ).total;
-            return due > 0 ? (
-              <div className="row between" key={`${x.plan}-${x.months}`}>
-                {itemName(x, tr)} <Price data={data} tr={tr} value={due} />
-              </div>
-            ) : null;
-          })}
+          {options.map(({ item, due }) => (
+            <div className="row between" key={`${item.plan}-${item.months}`}>
+              {itemName(item, tr)} <Price data={data} tr={tr} value={due.total} />
+            </div>
+          ))}
         </details>
       )}
     </>

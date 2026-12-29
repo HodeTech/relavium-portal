@@ -65,11 +65,11 @@ function checkedDiscounts(current: Billing | undefined, codes?: string[]) {
   );
   return discounts?.length ? discounts : undefined;
 }
-function changeKey(current: Billing) {
+function changeKey(current: Billing, includeCatalog = true) {
   // Stamp the terms shown to the payer, excluding transient notice and cursor fields.
   return JSON.stringify([
     current.revision,
-    current.catalog,
+    includeCatalog ? current.catalog : null,
     current.subscription,
     current.renewal,
     current.retryUntil,
@@ -736,6 +736,7 @@ function Checkout({
   const [failure, setFailure] = useState<Failure>();
   const [decision, setDecision] = useState<Billing["request"]>();
   const timerStart = useRef<() => number>(() => 0);
+  const catalogTimer = useRef<() => number>(() => 0);
   const reviewRevision = useRef(revision);
   const poll = useRef(false);
   const request = useCallback(
@@ -759,6 +760,7 @@ function Checkout({
         setStorage(reference);
         if (!saved) return;
       }
+      const catalogRead = viewTimer();
       const result = await refresh(
         { ...base, command },
         command.kind === "redeem" ? "" : message,
@@ -775,6 +777,7 @@ function Checkout({
         setFailure(recheck ? reviewFailure(failure) : failure);
         return;
       }
+      catalogTimer.current = catalogRead;
       setAwaitingBilling(false);
       const confirmed = creditOperation(command, base.operation);
       if (confirmed) {
@@ -853,7 +856,9 @@ function Checkout({
     // once, then avoid polling in a tight loop if the browser clock runs fast.
     const deadline =
       firstExpiry <= now && expiredAt.current === firstExpiry ? now + 15000 : firstExpiry;
-    const releaseDelay = data?.catalogUntil ? data.catalogUntil - data.catalogAsOf + 50 : Infinity;
+    const releaseDelay = data?.catalogUntil
+      ? Math.max(100, data.catalogUntil - data.catalogAsOf - catalogTimer.current() + 50)
+      : Infinity;
     const delay = Math.min(Math.min(deadline, ...bounds) - now + 100, interval, releaseDelay);
     function check() {
       if (firstExpiry <= Date.now()) expiredAt.current = firstExpiry;
@@ -1218,7 +1223,7 @@ function Checkout({
           <BillingControls
             {...props}
             restricted={restricted || usageStale}
-            key={`${changeKey(data)}/${revision}/${verify}/${failure === "refresh"}`}
+            key={`${changeKey(data, false)}/${revision}/${verify}/${failure === "refresh"}`}
             owner={user.email}
             plan={user.plan}
           />

@@ -7,7 +7,7 @@ import {
 } from "@portal/contracts/access";
 import { type Billing, billing } from "@portal/contracts/checkout";
 import { localize } from "@portal/ui/localize";
-import { readBilling } from "@portal/ui/private";
+import { readBilling, viewTimer } from "@portal/ui/private";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { money } from "./limits.tsx";
 import { rechargeStatus, renewalText, Sheet, when } from "./payments.tsx";
@@ -32,6 +32,7 @@ function BillingSnapshot({ user, data, refresh }: Props) {
   }>();
   const checkedExpiry = useRef<number | undefined>(undefined);
   const checkingSession = useRef<number | undefined>(undefined);
+  const catalogElapsed = useRef<() => number>(() => 0);
   const catchingUp = useRef(false);
   const tr = user.language === "tr";
   useEffect(() => {
@@ -52,8 +53,10 @@ function BillingSnapshot({ user, data, refresh }: Props) {
     }
     const read = async () => {
       try {
+        const elapsed = viewTimer();
         const result = billing.parse(await readBilling(user.scope, user.revision));
         if (!live) return;
+        catalogElapsed.current = elapsed;
         checkingSession.current = undefined;
         if (result.sequence === data.sequence) catchingUp.current = false;
         if (result.scope === user.scope && result.sequence > data.sequence && !catchingUp.current) {
@@ -80,6 +83,15 @@ function BillingSnapshot({ user, data, refresh }: Props) {
       window.clearTimeout(retry);
     };
   }, [refresh, user, peer, data.sequence]);
+  useEffect(() => {
+    if (!snapshot?.catalogUntil) return;
+    const ms = snapshot.catalogUntil - snapshot.catalogAsOf - catalogElapsed.current();
+    const timer = window.setTimeout(
+      () => setPeer((n) => n + 1),
+      Math.max(100, Math.min(2147483647, ms + 50)),
+    );
+    return () => window.clearTimeout(timer);
+  }, [snapshot]);
   const cutoff = snapshot?.retryUntil;
   useEffect(() => {
     if (!cutoff) return;
@@ -95,7 +107,11 @@ function BillingSnapshot({ user, data, refresh }: Props) {
     );
     return () => window.clearTimeout(timer);
   }, [cutoff]);
-  if (snapshot === undefined)
+  if (
+    snapshot === undefined ||
+    (snapshot?.catalogUntil &&
+      catalogElapsed.current() >= snapshot.catalogUntil - snapshot.catalogAsOf)
+  )
     return <small>{localize(tr, "Checking billing…", "Ödeme bilgileri kontrol ediliyor…")}</small>;
   if (!snapshot || (cutoff && cutoff <= Date.now()))
     return (

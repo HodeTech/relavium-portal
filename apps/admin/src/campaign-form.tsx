@@ -2,6 +2,7 @@ import { planName } from "@portal/contracts/access";
 import {
   estimates,
   lastCampaignInstant,
+  type MonthlyPrices,
   promotionCode,
   type Terms,
   terms,
@@ -44,7 +45,7 @@ export function usd(value: number, tr: boolean, unit = 100) {
   return new Intl.NumberFormat(tr ? "tr-TR" : "en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: unit === 100 ? 2 : 8,
+    maximumFractionDigits: unit === 100 ? 3 : 8,
   }).format(value / unit);
 }
 function quantity(n: number | null, tr: boolean) {
@@ -278,12 +279,22 @@ export function Changes({
     </>
   ) : null;
 }
-export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr: boolean }) {
+export function Overview({
+  value: v,
+  monthly,
+  tr,
+}: {
+  readonly value: Terms;
+  readonly monthly: MonthlyPrices | undefined;
+  readonly tr: boolean;
+}) {
   const t = (en: string, local: string) => localize(tr, en, local);
   const b = v.benefit;
   const money = (n: number) => usd(n, tr);
-  const rows = estimates(v);
-  const lowest = rows.toSorted((a, b) => a.contribution - b.contribution)[0];
+  const rows = estimates(v, monthly);
+  const lowest = rows
+    .filter((e) => e.net > 0)
+    .toSorted((a, b) => a.contribution - b.contribution)[0];
   return (
     <>
       <p>
@@ -312,6 +323,14 @@ export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr:
           ? t("Combining allowed", "Birleştirilebilir")
           : t("Single code only", "Yalnız tek kod")}
       </p>
+      {b.kind === "discount" && !monthly && (
+        <p className="warn">
+          {t(
+            "This preview uses the original prices. Review the saved draft for current prices before publishing.",
+            "Önizleme ilk fiyatlara göre hesaplandı. Yayınlamadan önce kaydedilen taslaktaki güncel fiyatları inceleyin.",
+          )}
+        </p>
+      )}
       {lowest && (
         <p className={lowest.contribution < 0 ? "error" : "campaign-impact"}>
           <strong>
@@ -320,32 +339,46 @@ export function Overview({ value: v, tr }: { readonly value: Terms; readonly tr:
           </strong>
         </p>
       )}
-      {rows.map((e) => (
-        <div key={e.plan}>
-          <p>
-            <strong>
-              {e.plan} · {t("First month discount", "İlk ay indirimi")} {money(e.price - e.net)}
-            </strong>
-            <br />
-            {t("First charge before tax", "Vergi öncesi ilk tahsilat")} {money(e.net)} ·{" "}
-            {t("Regular renewal", "Normal yenileme")} {money(e.price)}
-            <br />
-            {t("Full usage provider cost ceiling", "Tam kullanımda sağlayıcı maliyeti üst sınırı")}{" "}
-            {money(e.ceiling)} · {t("Simulated payment fee", "Örnek ödeme komisyonu")}{" "}
-            {money(e.fee)}
+      {rows.map((e) =>
+        e.net <= 0 ? (
+          <p key={e.plan} role="alert" className="error">
+            <strong>{e.plan}</strong> ·{" "}
+            {t(
+              "Reduce the discount below the monthly price to publish.",
+              "Yayınlamak için indirimi aylık fiyatın altına düşürün.",
+            )}{" "}
+            {money(e.price)}
           </p>
-          <p className={e.contribution < 0 ? "error" : undefined}>
-            <strong>
+        ) : (
+          <div key={e.plan}>
+            <p>
+              <strong>
+                {e.plan} · {t("First month discount", "İlk ay indirimi")} {money(e.price - e.net)}
+              </strong>
+              <br />
+              {t("First charge before tax", "Vergi öncesi ilk tahsilat")} {money(e.net)} ·{" "}
+              {t("Regular renewal", "Normal yenileme")} {money(e.price)}
+              <br />
               {t(
-                "Estimated first-month contribution at full usage",
-                "Tam kullanımda tahmini ilk ay katkısı",
+                "Full usage provider cost ceiling",
+                "Tam kullanımda sağlayıcı maliyeti üst sınırı",
               )}{" "}
-              · {money(e.contribution)}
-            </strong>
-            {e.contribution < 0 && t(" · Loss expected.", " · Zarar bekleniyor.")}
-          </p>
-        </div>
-      ))}
+              {money(e.ceiling)} · {t("Simulated payment fee", "Örnek ödeme komisyonu")}{" "}
+              {money(e.fee)}
+            </p>
+            <p className={e.contribution < 0 ? "error" : undefined}>
+              <strong>
+                {t(
+                  "Estimated first-month contribution at full usage",
+                  "Tam kullanımda tahmini ilk ay katkısı",
+                )}{" "}
+                · {money(e.contribution)}
+              </strong>
+              {e.contribution < 0 && t(" · Loss expected.", " · Zarar bekleniyor.")}
+            </p>
+          </div>
+        ),
+      )}
     </>
   );
 }
@@ -443,10 +476,12 @@ const errors: Record<string, [string, string]> = {
 
 export function Draft({
   entry,
+  monthly = entry?.monthlyPrices,
   tr,
   save,
 }: {
   readonly entry: CampaignEntry | undefined;
+  readonly monthly?: MonthlyPrices | undefined;
   readonly tr: boolean;
   readonly save: (value: Terms) => void;
 }) {
@@ -721,7 +756,7 @@ export function Draft({
           {entry && (
             <Changes previous={entry.terms} value={preview} revision={entry.revision} tr={tr} />
           )}
-          <Overview value={preview} tr={tr} />
+          <Overview value={preview} monthly={monthly} tr={tr} />
           {entry?.state === "live" && (
             <label className="permission">
               <input

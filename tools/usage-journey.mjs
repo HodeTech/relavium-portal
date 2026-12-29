@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { baselineCatalog } from "../packages/contracts/src/checkout.ts";
 
 const path = "/private/v1/account";
 
@@ -440,6 +441,9 @@ function bill(owner, configured) {
   } = owner;
   return {
     version: "checkout-1",
+    catalog: baselineCatalog(),
+    catalogAsOf: asOf,
+    catalogUntil: null,
     scope,
     revision: configured ? 2 : 1,
     effective: asOf,

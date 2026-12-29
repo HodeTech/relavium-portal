@@ -58,20 +58,23 @@ export const terms = o({
     (t.format === "shared" || t.distribution !== "unlisted"),
 );
 export type Terms = z.infer<typeof terms>;
-function projection(b: z.infer<typeof priceCut>) {
-  const price = prices[b.plan],
+export const monthlyPrices = z.record(paid, positive.max(1000000));
+export type MonthlyPrices = z.infer<typeof monthlyPrices>;
+
+function projection(b: z.infer<typeof priceCut>, monthly: MonthlyPrices) {
+  const price = monthly[b.plan],
     net = price - b.cents,
     ceiling = price / 2,
     fee = campaignFee;
   return { price, net, ceiling, fee, contribution: net - ceiling - fee };
 }
-export function estimates(t: Terms) {
+export function estimates(t: Terms, monthly: MonthlyPrices = prices) {
   const b = t.benefit;
   if (b.kind === "grant") return [];
-  return [b, ...(b.alternatives ?? [])].map((x) => ({ plan: x.plan, ...projection(x) }));
+  return [b, ...(b.alternatives ?? [])].map((x) => ({ plan: x.plan, ...projection(x, monthly) }));
 }
-export function estimate(t: Terms) {
-  const [worst] = estimates(t).sort((a, b) => a.contribution - b.contribution);
+export function estimate(t: Terms, monthly: MonthlyPrices = prices) {
+  const [worst] = estimates(t, monthly).sort((a, b) => a.contribution - b.contribution);
   if (!worst) return null;
   const { price, net, ceiling, fee, contribution } = worst;
   return { price, net, ceiling, fee, contribution };

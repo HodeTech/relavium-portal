@@ -68,7 +68,7 @@
   & .checkout-row button:where(:not(.info)) {
     justify-self: end;
   }
-  & .checkout-row:last-child {
+  & .checkout-row:last-child:where(:not(.tier)) {
     border: 0;
     padding-bottom: 0;
   }

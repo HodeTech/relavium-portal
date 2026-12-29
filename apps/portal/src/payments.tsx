@@ -77,7 +77,9 @@ export function renewalInfo(
       `${localize(tr, "Renewal on hold until account verification", "Hesap doğrulanana kadar yenileme beklemede")}. ${dates}`,
     );
   if (!sub.active || !data.primary || !data.profileEligible || data.dispute || !data.renewal)
-    return status(`${localize(tr, "Renewal on hold", "Yenileme beklemede")}. ${dates}`);
+    return status(
+      `${localize(tr, "Renewal on hold", "Yenileme beklemede")}${sub.next ? ` · ${itemName(sub.next, tr)}` : ""}. ${dates}`,
+    );
   const item = sub.next ?? sub.item;
   return {
     text: data.retryUntil

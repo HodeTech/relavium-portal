@@ -403,12 +403,22 @@ try {
       ["029-campaign-report", "campaigns.redemption", "campaigns.redemption_campaign"],
       ["030-campaign-integrity", "campaigns.redemption", "campaigns.held_payers"],
       ["031-plan-catalog", "workforce.management", "workforce.plan_approvals"],
+      ["032-campaign-pricing", "campaigns.revision", "campaigns.discount_prices"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;
         await assert.rejects(migration(file), { code: "55P03" });
       });
-      assert.equal((await root`select to_regclass(${table}) as relation`)[0]?.relation, null);
+      if (file === "032-campaign-pricing") {
+        assert.equal(
+          (
+            await root`select 1 from pg_attribute where attrelid='campaigns.revision'::regclass
+          and attname='discount_prices' and not attisdropped`
+          ).length,
+          0,
+        );
+      } else
+        assert.equal((await root`select to_regclass(${table}) as relation`)[0]?.relation, null);
       if (file === "030-campaign-integrity") {
         // An earlier 029 rehearsal shared the signature but lacked successor evidence.
         await assert.rejects(

@@ -218,7 +218,9 @@ function Review({
     if (closing) confirmation.current?.focus();
   }, [closing]);
   const t = (en: string, local: string) => localize(tr, en, local);
-  const contribution = estimate(entry.terms)?.contribution ?? null;
+  const projections = estimates(entry.terms, entry.monthlyPrices);
+  const invalidCharge = projections.some((e) => e.net <= 0);
+  const contribution = estimate(entry.terms, entry.monthlyPrices)?.contribution ?? null;
   const loss = contribution !== null && contribution < 0;
   const target = { id: entry.id, expected: entry.revision };
   const publish = rights.includes("campaign.publish");
@@ -239,7 +241,16 @@ function Review({
           tr={tr}
         />
       )}
-      <Overview value={entry.terms} tr={tr} />
+      {entry.pausedPlans && (
+        <p role="status" className="warn">
+          <strong>{entry.pausedPlans.join(", ")}</strong> ·{" "}
+          {t(
+            "Discount paused because the monthly price changed. Save a new draft, review the current prices and publish again.",
+            "Aylık fiyat değiştiği için indirim durduruldu. Yeni taslağı kaydedin, güncel fiyatları inceleyin ve yeniden yayınlayın.",
+          )}
+        </p>
+      )}
+      <Overview value={entry.terms} monthly={entry.monthlyPrices} tr={tr} />
       {editing && editable && (
         <Draft entry={entry} tr={tr} save={(terms) => run({ kind: "draft", ...target, terms })} />
       )}
@@ -256,7 +267,7 @@ function Review({
           </button>
         </div>
       )}
-      {!editing && !closing && entry.state === "draft" && publish && (
+      {!editing && !closing && entry.state === "draft" && publish && !invalidCharge && (
         <>
           {loss && (
             <label className="permission" data-unsaved={ack}>
@@ -266,7 +277,7 @@ function Review({
                 "Tam kullanımda tahmini zararı kabul ediyorum",
               )}{" "}
               ·{" "}
-              {estimates(entry.terms)
+              {projections
                 .filter((e) => e.contribution < 0)
                 .map((e) => `${e.plan} ${usd(e.contribution, tr)}`)
                 .join(", ")}
@@ -534,8 +545,8 @@ function deskError(error: string, tr: boolean) {
       );
     case "conflict":
       return t(
-        "Could not apply. Reload the list and check permissions, terms and limits.",
-        "Uygulanamadı. Listeyi yenileyin, yetkileri, koşulları ve sınırları kontrol edin.",
+        "Could not apply. Reload the list and check permissions, terms, current prices and limits.",
+        "Uygulanamadı. Listeyi yenileyin, yetkileri, koşulları, güncel fiyatları ve sınırları kontrol edin.",
       );
     default:
       return t("Unavailable. Retry the read.", "Bilgi alınamadı. Okumayı yineleyin.");
@@ -761,6 +772,7 @@ export function CampaignDesk({ user, tr, busy, why, pending, remember, refresh }
             {editing && rights.includes("campaign.edit") && (
               <Draft
                 entry={undefined}
+                monthly={value?.kind === "list" ? value.monthlyPrices : undefined}
                 tr={tr}
                 save={(terms) =>
                   run({ kind: "draft", terms, expected: 0, id: crypto.randomUUID() })

@@ -319,6 +319,16 @@ export function Schedule(props: ScheduleProps) {
             <button type="button" disabled={busy} onClick={() => select("cancel")}>
               {cancelLabel(data, tr)}
             </button>
+            {!unverified && !sub.active && !data.retryUntil && next && (
+              <button
+                type="button"
+                disabled={busy || restricted || pause}
+                onClick={() => select(next)}
+              >
+                {localize(tr, "Review scheduled renewal", "Planlanan yenilemeyi incele")} ·{" "}
+                {itemName(next, tr)}
+              </button>
+            )}
             {!data.retryUntil && (next || !sub.active) && (
               <button
                 type="button"

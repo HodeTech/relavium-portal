@@ -268,6 +268,11 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   const preview = area.locator(".annual-preview");
   await preview.getByText(/12 monthly payments.*288.00/).waitFor();
   await preview.getByText(/Annual savings.*48.00.*16.67%/).waitFor();
+  const short = area.getByLabel("5 hours (% of week)");
+  await short.fill("2e");
+  await button("Review draft").click();
+  await area.locator("#terms-short[aria-invalid=true]").waitFor();
+  await short.fill("20");
   await annual.fill("288.01");
   assert.equal(await preview.innerText(), "Check both prices to see savings.");
   await area.getByLabel("Week (% of month)").fill("");
