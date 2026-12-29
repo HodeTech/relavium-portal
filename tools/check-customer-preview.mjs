@@ -9,6 +9,7 @@ export async function checkCustomerPreview(file, measure = false) {
   await withChromium(async (browser) => {
     const page = await browser.newPage({
       offline: true,
+      colorScheme: "light",
       timezoneId: "Europe/Istanbul",
       serviceWorkers: "block",
       hasTouch: true,
@@ -40,6 +41,13 @@ export async function checkCustomerPreview(file, measure = false) {
       await page
         .getByRole("heading", { name: copy("Dashboard", "Genel bakış"), level: 1 })
         .waitFor();
+      await click(copy("Get started", "Başlangıç"));
+      await checkCommandColors(page);
+      await click(copy("Dark theme", "Koyu tema"));
+      await page.locator(".surface.dark").waitFor();
+      await checkCommandColors(page);
+      await click(copy("Light theme", "Açık tema"));
+      await click(copy("Dashboard", "Genel bakış"));
       await click(copy("Open usage report", "Kullanım raporunu aç"));
       await page.getByRole("slider").waitFor();
       await checkDailyReport(page, tr);
@@ -69,6 +77,24 @@ export async function checkCustomerPreview(file, measure = false) {
     await checkLocalHours(browser, url);
   });
   return entries;
+}
+
+async function checkCommandColors(page) {
+  const commands = page.locator(".setup-guide .command");
+  await commands.first().waitFor();
+  const expected = await page.evaluate(() => ({
+    background: getComputedStyle(document.querySelector(".surface")).backgroundColor,
+    text: getComputedStyle(document.querySelector("main h1")).color,
+    icon: getComputedStyle(document.querySelector("nav [aria-current]")).color,
+  }));
+  const rendered = await commands.evaluateAll((rows) =>
+    rows.map((row) => ({
+      background: getComputedStyle(row).backgroundColor,
+      text: getComputedStyle(row.querySelector("code")).color,
+      icon: getComputedStyle(row.querySelector("button svg")).color,
+    })),
+  );
+  assert.deepEqual(rendered, [expected, expected]);
 }
 
 async function checkLocalHours(browser, url) {

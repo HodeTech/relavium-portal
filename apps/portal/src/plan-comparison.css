@@ -101,7 +101,7 @@
     border-radius: 1rem;
     gap: 1rem;
     padding: 1.125rem;
-    box-shadow: 0 2px 5px #112e2306;
+    box-shadow: 0 2px 5px #0b264a06;
   }
   & .tier[data-current="true"] {
     border-color: var(--accent);

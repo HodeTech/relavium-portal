@@ -6,7 +6,7 @@
     isolation: isolate;
     overflow: hidden;
     border-radius: 1.25rem;
-    background: linear-gradient(112deg, #11362e 0%, #14463c 47%, #157458 100%);
+    background: linear-gradient(115deg, #0b264a, #17508b, #146a9a);
     color: #fff;
     padding: clamp(1.3rem, 2.4vw, 2rem);
     & .relief {
@@ -15,7 +15,7 @@
       top: 0;
       width: 57%;
       height: 100%;
-      stroke: #a3f5c7;
+      stroke: var(--sky);
       stroke-width: 1;
       opacity: 0.42;
       mask-image: linear-gradient(to right, transparent, black);
@@ -25,7 +25,7 @@
       display: flex;
       gap: 0.55rem;
       align-items: center;
-      color: #bfe8d8;
+      color: inherit;
       font-size: 0.96rem;
       letter-spacing: 0;
       font-weight: 540;
@@ -40,7 +40,7 @@
       display: block;
       padding: 0.45rem 0 0;
       & :where(small) {
-        color: #e0f2ed;
+        color: #e3f0ff;
         margin-block: 0.28rem 0.4rem;
         font-size: 0.89rem;
       }
@@ -53,18 +53,24 @@
       margin-block: 0.45rem;
     }
     & button.text-button {
-      color: white;
+      color: #f1f7ff;
+      background: color-mix(in srgb, var(--navy) 47%, transparent);
+      border: 1px solid color-mix(in srgb, var(--sky) 54%, transparent);
+      padding-inline: 1rem;
       font-weight: 590;
       text-underline-offset: 0.25rem;
     }
     & :where(button:focus-visible) {
-      outline-color: #feefbc;
+      outline-color: #fff;
     }
     & .plan-actions .text-button:first-child {
       border-radius: 0.65rem;
-      background: #f3fff8;
-      color: #153e32;
-      padding-inline: 1rem;
+      background: var(--sky);
+      color: var(--navy);
+    }
+    & .plan-actions .text-button:hover:enabled {
+      background: #e3f0ff;
+      color: var(--navy);
     }
     & .plan-actions {
       gap: 0.2rem 1.5rem;
@@ -148,7 +154,7 @@
       background: var(--sheet);
       color: var(--accent);
       border-color: var(--border);
-      box-shadow: 0 1px 3px #102d2010;
+      box-shadow: 0 1px 3px #0b264a10;
     }
   }
   & .balance-list {

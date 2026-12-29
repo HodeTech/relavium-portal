@@ -299,7 +299,7 @@
     width: 18rem;
     border: 1px solid var(--control);
     color: var(--ink);
-    box-shadow: 0 0.4rem 1.25rem rgb(10 26 21 / 14%);
+    box-shadow: 0 0.4rem 1.25rem rgb(11 19 36 / 14%);
     background: var(--tint);
     padding: 0.65rem;
     border-radius: 0.4rem;
@@ -356,7 +356,7 @@
     min-height: 2.75rem;
   }
   & .payment-sheet::backdrop {
-    background: rgb(10 26 21 / 0.48);
+    background: rgb(11 19 36 / 0.48);
   }
   & .sum {
     border-top: 1px solid var(--control);
