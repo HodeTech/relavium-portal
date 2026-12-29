@@ -14,6 +14,10 @@ Compare twelve monthly list prices to the annual pre-tax price in integer USD ce
 
 Validate the revision at customer selection, confirmation and unsubmitted handoff. A legacy command without a revision can select only revision zero. Retain the purchased release with the submitted quote, service term and renewal authority. A later price or capacity change requires fresh renewal consent even for the same total. Preserve historical receipts, actual purchase credit, existing service clocks and exact remaining fractions. Queue admission uses trusted term concurrency. Keep unresolved submission outcomes in status lookup.
 
+### Implementation amendment on 29 December 2026
+
+Keep [campaign contribution reviews](../reference/commerce.md#approved-private-prices) bound to the approved monthly amount of each relevant plan. An annual price or limit revision on its own does not change first-month economics. A changed monthly amount blocks the affected discount for new uses until the reviewed amount applies again or an updated offer is published. Preserve half-cent precision when comparing expected cost to revenue. A five-hour allowance must yield at least one whole micro-unit after both percentage windows.
+
 ## Alternatives and consequences
 
 Reading the current price at capture would change a submitted agreement. Copying staff drafts to a browser cache would expose unpublished terms and require invalidation across accounts. Transactional reads add a bounded lookup and publication coordination but allow one comparison of price and rights across views.
