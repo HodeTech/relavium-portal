@@ -189,7 +189,7 @@ function Console({
   pendingCampaign,
   setPendingCampaign,
 }: ConsoleProps & Pending & { readonly area: Task; readonly refreshed: number }) {
-  const [selected, select] = useState(area === "plans" ? (user.planResource ?? "") : "");
+  const [selected, select] = useState("");
   const [order, setOrder] = useState<{ refreshed: number; resource: string; order: string }>();
   const [incidentError, setIncidentError] = useState<{
     refreshed: number;
@@ -205,7 +205,7 @@ function Console({
     (r) => r.id === user.planResource && r.permissions.includes("plan.edit"),
   );
   if (plan && !targets.some((r) => r.id === plan.id)) targets.push(plan);
-  const target = targets.find((r) => r.id === selected);
+  const target = area === "plans" ? plan : targets.find((r) => r.id === selected);
   function choose(id: string) {
     if (id !== selected && !mayLeave(tr)) return false;
     setOrder(undefined);
@@ -285,11 +285,17 @@ function Console({
           </label>
           {why === "training" && (
             <p role="status" className="warn">
-              {localize(
-                tr,
-                "Training is an audit reason. Confirmed changes affect this test account.",
-                "Eğitim bir denetim gerekçesidir. Onayladığınız değişiklikler bu test hesabını etkiler.",
-              )}
+              {target?.id && target.id === user.planResource
+                ? localize(
+                    tr,
+                    "Training records a reason. Approved changes apply across the pilot.",
+                    "Eğitim yalnızca işlem gerekçesidir. Onaylanan değişiklikler tüm pilot için geçerlidir.",
+                  )
+                : localize(
+                    tr,
+                    "Training is an audit reason. Confirmed changes affect this test account.",
+                    "Eğitim bir denetim gerekçesidir. Onayladığınız değişiklikler bu test hesabını etkiler.",
+                  )}
             </p>
           )}
         </div>

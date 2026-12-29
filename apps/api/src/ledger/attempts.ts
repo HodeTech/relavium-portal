@@ -10,7 +10,7 @@ import {
   requireThat,
   units,
 } from "./model.ts";
-import { ceilings, clock, included, shortStart } from "./windows.ts";
+import { clock, included, shortStart, termCeilings } from "./windows.ts";
 
 function peak(rate: Tariff, r: Input<"reserve">) {
   if (r.gateway && r.cache === "on") {
@@ -213,7 +213,7 @@ function sent(b: Book, a: Attempt) {
   if (
     included(a) &&
     (free || a.term === t.id) &&
-    ceilings[a.plan][2] &&
+    termCeilings(t)[2] &&
     shortStart(t, a.service) === undefined
   )
     t.short = a.service;

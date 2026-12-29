@@ -2,7 +2,6 @@ import {
   type Billing,
   charge,
   immediate,
-  prices,
   type ReturnView,
   type Subscription,
   transfer,
@@ -15,7 +14,7 @@ function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data:
   if (!v.basis || v.item.kind !== "subscription") return null;
   const prior = v.item,
     basis = v.basis;
-  const options = (Object.keys(prices) as Subscription["plan"][])
+  const options = (Object.keys(data.catalog) as Subscription["plan"][])
     .flatMap((plan) =>
       ([1, 12] as const).map((months) => ({ kind: "subscription" as const, plan, months })),
     )
@@ -35,7 +34,11 @@ function Estimates({ v, tr, data }: Readonly<{ v: ReturnView; tr: boolean; data:
               : "Estimated upgrades after withdrawal"}
           </summary>
           {options.map((x) => {
-            const due = transfer(basis, charge(x, 0).principal, data.taxBps).total;
+            const due = transfer(
+              basis,
+              charge(x, 0, undefined, data.catalog[x.plan]).principal,
+              data.taxBps,
+            ).total;
             return due > 0 ? (
               <div className="row between" key={`${x.plan}-${x.months}`}>
                 {itemName(x, tr)} <Price data={data} tr={tr} value={due} />

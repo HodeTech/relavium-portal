@@ -1,6 +1,6 @@
 export { localize } from "@portal/ui/localize";
 
-import type { Billing, CheckoutAction, ReturnView } from "@portal/contracts/checkout";
+import type { Billing, CheckoutAction, PlanTerms, ReturnView } from "@portal/contracts/checkout";
 import { concurrency, windowShares } from "@portal/contracts/checkout";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 export type Command = CheckoutAction["command"];
@@ -30,9 +30,9 @@ export function cents(text: string, tr: boolean) {
 export function country(code: string, tr: boolean) {
   return new Intl.DisplayNames(tr ? "tr" : "en", { type: "region" }).of(code) ?? code;
 }
-export function planTerms(plan: keyof typeof windowShares, tr: boolean) {
-  const [week, five] = windowShares[plan];
-  const [normal, peak] = concurrency[plan];
+export function planTerms(plan: keyof typeof windowShares, tr: boolean, terms?: PlanTerms) {
+  const [week, five] = terms ? [terms.week, terms.short] : windowShares[plan];
+  const [normal, peak] = terms ? [terms.normal, terms.peak] : concurrency[plan];
   return (
     <>
       <span>{tr ? "Aylık kullanım hakkı" : "Monthly allowance"}</span>

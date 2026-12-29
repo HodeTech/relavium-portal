@@ -286,6 +286,17 @@ async function permissions() {
       role === "p_account" ? ["available", "capture_offer", "lock", "reserve"] : [],
     );
   }
+  // The checkout roles receive only the approved projection, never staff records.
+  for (const role of ["p_account", "p_receipts", "p_staff", "p_identity", "p_worker"]) {
+    const [permissions] = await root`select
+      has_function_privilege(${role},'checkout.lock_plan_catalog()','EXECUTE') as lock,
+      has_function_privilege(${role},'checkout.plan_catalog(bigint)','EXECUTE') as read,
+      has_column_privilege(${role},'workforce.management','release','SELECT') as raw`;
+    const checkout = role === "p_account" || role === "p_receipts";
+    assert.equal(permissions?.lock, checkout);
+    assert.equal(permissions?.read, checkout);
+    assert.equal(permissions?.raw, false);
+  }
   // Check the three exceptions to the cross-schema denial below, including inherited grants.
   const appendOnly = await root`select c.relname as name from pg_class c
     join pg_namespace n on n.oid=c.relnamespace
@@ -391,6 +402,7 @@ try {
       ["028-campaign-guards", "campaigns.revision", "campaigns.expense_anchor"],
       ["029-campaign-report", "campaigns.redemption", "campaigns.redemption_campaign"],
       ["030-campaign-integrity", "campaigns.redemption", "campaigns.held_payers"],
+      ["031-plan-catalog", "workforce.management", "workforce.plan_approvals"],
     ] as const) {
       await root.begin(async (tx) => {
         await tx`lock table ${tx(lock)} in access exclusive mode`;

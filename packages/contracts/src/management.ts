@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { concurrency, prices, subscription, windowShares } from "./checkout.ts";
+import { baselineCatalog, planTerms, subscription } from "./checkout.ts";
+
+export { type PlanTerms, planTerms } from "./checkout.ts";
 
 export { planTransfer } from "./transfer.ts";
 
@@ -7,24 +9,6 @@ const id = z.uuid().toLowerCase();
 const count = z.int().nonnegative();
 const positive = z.int().positive();
 const plan = subscription.shape.plan;
-const share = positive.max(100).nullable();
-export const planTerms = z
-  .strictObject({
-    monthly: positive.max(1000000),
-    annual: positive.max(12000000),
-    week: share,
-    short: share,
-    normal: positive.max(1000),
-    peak: positive.max(1000),
-  })
-  .refine(
-    (t) =>
-      t.normal <= t.peak &&
-      t.monthly <= t.annual &&
-      t.annual <= 12 * t.monthly &&
-      (t.week !== null || t.short === null),
-  );
-export type PlanTerms = z.infer<typeof planTerms>;
 const change = { plan, effective: positive.max(8640000000000000), terms: planTerms };
 const version = { member: positive, billing: count };
 export const manage = z.strictObject({
@@ -83,15 +67,7 @@ export type ManageReply = z.infer<typeof manageReply>;
 
 export type TermsReview = Extract<ManageReply, { kind: "terms" }>;
 export function baseline(plan: PlanRelease["plan"]): PlanRelease {
-  const [week, short] = windowShares[plan];
-  const [normal, peak] = concurrency[plan];
-  const monthly = prices[plan];
-  return {
-    plan,
-    number: 0,
-    effective: 0,
-    terms: { monthly, annual: monthly * 10, week, short, normal, peak },
-  };
+  return baselineCatalog()[plan];
 }
 // A review projects a single current/scheduled pair. It cannot reconstruct history.
 export function termsAt(review: TermsReview, at: number): PlanRelease {
@@ -104,8 +80,13 @@ export function termsAt(review: TermsReview, at: number): PlanRelease {
 export function planNotice(release: PlanRelease, language: "en" | "tr") {
   const { terms, plan } = release;
   const date = `${new Intl.DateTimeFormat(language === "tr" ? "tr-TR" : "en-US", {
-    dateStyle: "long",
-    timeStyle: "medium",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    ...(release.effective % 1000 ? { fractionalSecondDigits: 3 as const } : {}),
     timeZone: "UTC",
   }).format(release.effective)} UTC`;
   const usd = new Intl.NumberFormat(language, {

@@ -1,0 +1,287 @@
+.customer .commerce {
+  & .billing-hub {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    padding: 0;
+    container: billing / inline-size;
+  }
+  & .billing-balance,
+  & .billing-plan {
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    padding: clamp(1rem, 2.5vw, 1.75rem);
+    gap: 0.45rem;
+  }
+  & .billing-balance {
+    border-radius: 1.1rem 0 0;
+    background:
+      linear-gradient(115deg, var(--selected) 45%, transparent),
+      repeating-radial-gradient(
+        ellipse at 108% 150%,
+        transparent 0 8px,
+        color-mix(in srgb, var(--accent) 13%, transparent) 8px 9px
+      ),
+      var(--selected);
+  }
+  & .billing-balance .section-heading {
+    font-weight: 620;
+    font-size: 0.91rem;
+    color: var(--accent);
+  }
+  & .billing-balance h2 {
+    font-size: clamp(1.75rem, 3vw, 2.3rem);
+    letter-spacing: -0.045em;
+    line-height: 1.16;
+  }
+  & .billing-balance small {
+    color: var(--text);
+  }
+  & .billing-renewal {
+    font-size: 0.87rem;
+  }
+  & .billing-shortcuts {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.3rem;
+    padding: 0.5rem;
+    border-top: 1px solid var(--border);
+  }
+  & .billing-shortcuts button {
+    padding-inline: 0.4rem;
+    font-size: 0.83rem;
+    background: transparent;
+    border-color: transparent;
+    color: var(--accent);
+  }
+  & .billing-shortcuts button:where(:hover, :focus-visible) {
+    background: var(--selected);
+  }
+  & .billing-settings {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: var(--gap);
+  }
+  & .billing-profile .profile-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  }
+  & .profile-fields button,
+  & .billing-automatic button[type="submit"] {
+    color: var(--accent);
+    border-color: currentColor;
+  }
+  & .no-methods,
+  & .billing-history .history-empty {
+    display: grid;
+    justify-items: center;
+    gap: 0.4rem;
+    padding: 1.25rem;
+    text-align: center;
+    color: var(--muted);
+    background: var(--tint);
+    border-radius: 0.8rem;
+  }
+  & .no-methods svg,
+  & .billing-history .tile {
+    color: var(--accent);
+  }
+  & .billing-methods .saved-methods li {
+    display: grid;
+    gap: 0.75rem;
+  }
+  & .billing-methods .saved-methods li:last-child {
+    padding-bottom: 0;
+  }
+  & .method-label {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+    font-size: 0.9rem;
+  }
+  & .method-label svg {
+    color: var(--accent);
+  }
+  & .method-label small {
+    background: var(--selected);
+    border-radius: 1rem;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.78rem;
+  }
+  & .method-actions {
+    gap: 0.45rem;
+  }
+  & .method-label small:empty,
+  & .method-actions:empty {
+    display: none;
+  }
+  & .method-actions button {
+    font-size: 0.82rem;
+    padding-inline: 0.6rem;
+  }
+  & .method-actions .remove-method {
+    color: var(--danger);
+    border-color: transparent;
+  }
+  & .funding {
+    container: top-up / inline-size;
+  }
+  & .funding .options {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  & .funding .options button {
+    border-color: var(--border);
+    font-weight: 650;
+    border-radius: 0.75rem;
+  }
+  & .funding .options button[aria-pressed="true"] {
+    border-color: var(--accent);
+  }
+  & .top-up-review {
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+  }
+  & .top-up-review label {
+    flex: 0 1 16rem;
+    font-size: 0.85rem;
+  }
+  & .top-up-review input {
+    font-size: 1.06rem;
+    font-weight: 590;
+  }
+  & .top-up-review .top-up-estimate,
+  & .top-up-review #amount-error {
+    flex: 1 1 12rem;
+  }
+  & .top-up-estimate .money strong {
+    font-size: 1.08rem;
+    letter-spacing: -0.025em;
+  }
+  & .top-up-estimate .money {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.8rem;
+    align-items: center;
+  }
+  & .billing-automatic .recharge-status[data-active="true"] {
+    background: var(--selected);
+    color: var(--accent);
+  }
+  & .recharge-actions {
+    grid-column: 1 / -1;
+  }
+  & .auto-usage {
+    display: grid;
+    gap: 0.8rem;
+  }
+  & .auto-limit {
+    display: flex;
+    height: 0.45rem;
+    border-radius: 1rem;
+    overflow: hidden;
+    background: var(--tint);
+  }
+  & .auto-limit span {
+    flex-shrink: 0;
+    background: var(--accent);
+  }
+  & .auto-limit span + span {
+    background: var(--rust);
+  }
+  & .auto-requirements {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    background: var(--tint);
+    padding: 0.9rem;
+    border-radius: 0.75rem;
+  }
+  & .payment-filter label {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 0.8rem;
+    align-items: center;
+  }
+  & .payment-filter,
+  & .payment-filter select {
+    font-size: 0.88rem;
+  }
+  & .payment-filter label select {
+    margin-top: 0;
+  }
+  & .payment-filter output {
+    color: var(--muted);
+  }
+  & .payment-kind {
+    display: flex;
+    gap: 0.7rem;
+    align-items: start;
+  }
+  & .payment-kind .tile {
+    border-radius: 0.7rem;
+  }
+  & .payment-reference {
+    font-size: 0.76rem;
+  }
+  & .billing-history .payment-result:is([data-state="declined"], [data-state="cancelled"]) {
+    color: var(--danger);
+  }
+  @container billing (width < 51rem) {
+    & .billing-shortcuts button {
+      flex-direction: column;
+    }
+  }
+  @container billing (width < 40rem) {
+    & .billing-balance {
+      border-top-right-radius: 1.1rem;
+    }
+    & .billing-shortcuts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    & .billing-shortcuts button:last-child {
+      flex-direction: row;
+      grid-column: 1 / -1;
+    }
+  }
+  @container billing (width < 16rem) {
+    & .billing-shortcuts {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    & .billing-shortcuts button {
+      flex-direction: row;
+      justify-content: start;
+    }
+  }
+  @container top-up (width < 47rem) {
+    & .funding .options {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @container top-up (width < 23rem) {
+    & .funding .options {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    & .top-up-review > * {
+      flex-basis: 100%;
+    }
+  }
+  @container top-up (width < 15rem) {
+    & .funding .options {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 42rem) {
+    & .recharge-actions button {
+      flex: 1 1 100%;
+    }
+    & .payment-kind .tile {
+      display: none;
+    }
+    & .payment-filter label,
+    & .payment-filter label select {
+      width: 100%;
+      font-size: 1rem;
+    }
+  }
+}

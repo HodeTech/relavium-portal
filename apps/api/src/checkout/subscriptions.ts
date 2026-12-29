@@ -5,6 +5,7 @@ import {
   type Quote,
   quote,
   type Subscription,
+  selectedRelease,
   transfer,
 } from "@portal/contracts/checkout";
 import { sql } from "drizzle-orm";
@@ -12,8 +13,18 @@ import { type Book, current, day, requireThat } from "../ledger/model.ts";
 import { append } from "../ledger/store.ts";
 import { anniversary, clock, monthStart, valid, windows } from "../ledger/windows.ts";
 import { lifecycle, ready } from "./policy.ts";
-import type { Context, Order } from "./store.ts";
+import { type Context, currentRenewal, type Order } from "./store.ts";
 
+// Preserve the exact share without exposing provider rates or amounts.
+function share(remaining: number, limit: number) {
+  const scaled = BigInt(remaining) * 100000000n;
+  const usage = Number(scaled / BigInt(limit));
+  if (scaled % BigInt(limit) === 0n) return { usage };
+  let a = limit,
+    b = remaining;
+  while (b) [a, b] = [b, a % b];
+  return { usage, fraction: { numerator: remaining / a, denominator: limit / a } };
+}
 export function remaining(book: Book, at: number, value: number, months: 1 | 12) {
   const term = current(book);
   requireThat(term.plan !== "Free" && valid(term, at));
@@ -28,7 +39,7 @@ export function remaining(book: Book, at: number, value: number, months: 1 | 12)
     future: term.months - month - 1,
     seconds: (end - t) / 1000,
     duration: (end - start) / 1000,
-    usage: w.remaining * (100000000 / w.limit),
+    ...share(w.remaining, w.limit),
   };
 }
 function paid(ctx: Context) {
@@ -50,9 +61,10 @@ export function upgrade(ctx: Context, item: Subscription): Quote {
     "change",
   );
   const basis = remaining(book, now, c.value, c.item.months);
+  const release = selectedRelease(ctx.catalog, item);
   const { credit, total, principal, adjustment, divisor } = transfer(
     basis,
-    charge(item, 0).principal,
+    charge(item, 0, undefined, release).principal,
     taxBps,
   );
   requireThat(total > 0 && principal > 0, "price");
@@ -66,6 +78,7 @@ export function upgrade(ctx: Context, item: Subscription): Quote {
       version: "lifecycle-1",
       source: c.order,
       prior: c.item,
+      ...(c.release ? { priorRelease: c.release } : {}),
       ...(c.discount ? { priorDiscount: c.discount } : {}),
       end,
       basis,
@@ -73,6 +86,7 @@ export function upgrade(ctx: Context, item: Subscription): Quote {
       adjustment,
       divisor,
     },
+    ...(release ? { release } : {}),
     term: c.term,
     method: s.primary,
     item,
@@ -100,6 +114,8 @@ export function reprice(ctx: Context, q: Quote) {
       fresh.cycle.credit === q.cycle.credit &&
       fresh.cycle.basis.value === q.cycle.basis.value &&
       fresh.cycle.basis.usage === q.cycle.basis.usage &&
+      fresh.cycle.basis.fraction?.numerator === q.cycle.basis.fraction?.numerator &&
+      fresh.cycle.basis.fraction?.denominator === q.cycle.basis.fraction?.denominator &&
       fresh.cycle.basis.future === q.cycle.basis.future,
     "stale",
   );
@@ -151,7 +167,14 @@ export function scheduleChange(
     );
     c.next = op.item;
   }
-  requireThat(op.total === charge(c.next ?? c.item, ctx.prices.taxBps).total, "stale");
+  const target = c.next ?? c.item;
+  const release = ctx.catalog[target.plan];
+  requireThat(
+    (op.edition ?? 0) === release.number &&
+      op.total === charge(target, ctx.prices.taxBps, undefined, release).total,
+    "stale",
+  );
+  c.approvedEdition = release.number;
   c.reminders = [];
   c.tax = ctx.prices.taxBps;
   c.epoch = ctx.member.epoch;
@@ -167,6 +190,7 @@ export function activated(ctx: Context, r: Order) {
     order: q.id,
     term: current(ctx.history.book).id,
     item: q.item,
+    ...(q.release ? { release: q.release, approvedEdition: q.release.number } : {}),
     next: null,
     tax:
       s.mandate?.order === q.id &&
@@ -178,7 +202,8 @@ export function activated(ctx: Context, r: Order) {
         : null,
     epoch: ctx.member.epoch,
     // Only the first paid service period carries the actual acquisition discount.
-    value: q.cycle.kind === "change" ? charge(q.item, 0).principal : q.principal,
+    value:
+      q.cycle.kind === "change" ? charge(q.item, 0, undefined, q.release).principal : q.principal,
     discount: q.benefits?.find((b) => b.kind === "discount"),
     eligible: q.cycle.kind !== "change",
     reminders: [],
@@ -222,6 +247,7 @@ export function mayRenew(ctx: Context) {
     !ctx.history.book.paused &&
     s.claims[c.order]?.state !== "filed" &&
     c.epoch === member.epoch &&
+    currentRenewal(ctx) &&
     c.tax === ctx.prices.taxBps &&
     c.term === s.paidTerm?.id
   );
@@ -308,7 +334,8 @@ export async function renewal(ctx: Context) {
     created: now,
     expires: now + 300000,
     currency: "USD",
-    ...charge(item, ctx.prices.taxBps),
+    release: selectedRelease(ctx.catalog, item),
+    ...charge(item, ctx.prices.taxBps, undefined, ctx.catalog[item.plan]),
   });
 }
 
@@ -333,7 +360,11 @@ export function remind(ctx: Context, recheck = false) {
     language: ctx.member.language,
     purpose: "renewal-reminder" as const,
     expires: end - (offset - 1) * day,
-    renewal: { plan: item.plan, date: end, totalUSD: charge(item, ctx.prices.taxBps).total },
+    renewal: {
+      plan: item.plan,
+      date: end,
+      totalUSD: charge(item, ctx.prices.taxBps, undefined, ctx.catalog[item.plan]).total,
+    },
     link: "https://portal.invalid/account#subscription",
   };
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { visitStaff } from "./staff-navigation.mjs";
 
 async function verifyDiscardPrompt(page, action, discard = false) {
   let prompt;
@@ -181,7 +182,7 @@ async function exerciseSubscription(page, area, button, confirm, prepare) {
   await button("Review subscription").click();
   await suggested.selectOption("Pro");
   await propose.click();
-  await area.getByText(/Pro · Monthly · .*50.00 before tax/).waitFor();
+  await area.getByText(/Pro · Monthly · .*current price/).waitFor();
   await confirm();
   await button("Review subscription").click();
   await area.getByText(/Awaiting customer consent · Pro/).waitFor();
@@ -264,7 +265,11 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
     .getByLabel("Effective from (UTC)")
     .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
   const annual = area.getByLabel("Annual USD");
+  const preview = area.locator(".annual-preview");
+  await preview.getByText(/12 monthly payments.*288.00/).waitFor();
+  await preview.getByText(/Annual savings.*48.00.*16.67%/).waitFor();
   await annual.fill("288.01");
+  assert.equal(await preview.innerText(), "Check both prices to see savings.");
   await area.getByLabel("Week (% of month)").fill("");
   await area.getByLabel("5 hours (% of week)").fill("50");
   await area.getByLabel("Normal concurrency").fill("10");
@@ -287,6 +292,7 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   await annual.fill("24.00");
   assert.equal(await annual.getAttribute("aria-invalid"), "false");
   await annual.fill("288.00");
+  await preview.getByText(/No annual discount/).waitFor();
   assert.equal(await area.locator('[aria-invalid="true"]').count(), 3);
   await area.getByLabel("Week (% of month)").fill("50");
   await area.getByLabel("Peak concurrency").fill("10");
@@ -314,6 +320,20 @@ export async function verifyManagement({ page, button, fits, delivery }, prepare
   await area.getByText(/Planlandı · Plus/).waitFor();
   await fits();
   await button("English").click();
+  await page.setViewportSize({ width: 1180, height: 850 });
+
+  // The portfolio editor has its own destination, with no customer lookup.
+  await visitStaff(page, "plans");
+  assert.equal(await target.count(), 0);
+  assert(await button("Compare terms").isDisabled());
+  await page.getByLabel("Reason for action").selectOption("case-review");
+  await button("Compare terms").click();
+  await area.getByText(/Scheduled · Plus/).waitFor();
+  await plan.selectOption("Pro");
+  await button("Compare terms").click();
+  await monthly.waitFor();
+  await page.setViewportSize({ width: 320, height: 850 });
+  await fits();
   await page.setViewportSize({ width: 1180, height: 850 });
   return order;
 }

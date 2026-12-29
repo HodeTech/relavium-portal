@@ -3137,6 +3137,12 @@ async function checkoutBrowser(browser, width, routed, tr) {
       await page.route(accountPath, pages);
       try {
         await waitForBillingRead(refreshBilling);
+        const filter = page.locator("#billing-history-filter");
+        const payments = page.locator(".billing-history li.checkout-row");
+        await filter.selectOption("subscription");
+        assert.equal(await payments.count(), 0);
+        await filter.selectOption("manual");
+        assert.equal(await payments.count(), 8);
         await waitForBillingRead(() => button(t("Older payments", "Önceki işlemler")).click());
         assert.equal(reads.at(-1), 9);
         const target = page.locator(`#return-${id}`);
@@ -3239,6 +3245,12 @@ async function checkoutBrowser(browser, width, routed, tr) {
     await campaignJourney(page, tr, delivery, offers, reload, rates, id);
     await button(t("Annual", "Yıllık")).tap();
     await button(offers.annual).click();
+    const plusTier = page
+      .locator(".comparison article")
+      .filter({ has: page.locator("#option-Plus") });
+    assert.match(await plusTier.locator(".annual-saving").innerText(), /16[,.]67/);
+    assert.match(await plusTier.locator(".annual-total").innerText(), /40[,.]00/);
+    assert.match(await plusTier.locator(".annual-price s").innerText(), /240[,.]00/);
     const windowFilter = page.locator("#plan-window-filter");
     const options = page.locator(".comparison [id^='option-']");
     await windowFilter.selectOption("week");

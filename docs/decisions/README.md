@@ -29,6 +29,7 @@ Portal ADRs use a repository-local sequence. [Product ADRs](../../../Relavium/do
 | Portal ADR-0021 | [Read personal history and operate the isolated pilot](0021-isolated-operations.md) | Accepted · isolated P08 only |
 | Portal ADR-0022 | [Keep campaign promises with the private purchase](0022-isolated-campaigns.md) | Accepted · isolated P09 only |
 | Portal ADR-0023 | [Separate a financial receipt from a retry](0023-private-decision-recovery.md) | Accepted · isolated P07 and P08 only |
+| Portal ADR-0024 | [Bind private checkout to approved plan terms](0024-private-plan-catalog.md) | Accepted · isolated P06 and P08 only |
 
 ## Approved product amendments
 

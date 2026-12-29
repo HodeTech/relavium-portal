@@ -47,7 +47,7 @@ const row = z.object({
   benefit: z.object({
     kind: z.enum(["discount", "grant"]),
     cents: z.int(),
-    plan: z.string().optional(),
+    plan: z.enum(["One", "Plus", "Pro", "Ultra", "Max"]).optional(),
     days: z.int().optional(),
   }),
   ends: z.coerce.number(),
@@ -73,7 +73,11 @@ async function available(ctx: Context, now: number, listing = false) {
   for (const raw of rows) {
     const { distribution, benefit: b, ...shared } = row.parse(raw);
     if (listing && distribution === "unlisted") continue;
-    if (b.kind === "discount" && suspended) continue;
+    if (
+      b.kind === "discount" &&
+      (!b.plan || suspended || b.cents >= ctx.catalog[b.plan].terms.monthly)
+    )
+      continue;
     offers.push(offer.parse({ ...shared, ...b, days: b.days ?? null, plan: b.plan ?? null }));
   }
   return offers;

@@ -4,6 +4,7 @@ import {
   charge,
   checkoutAction,
   quote,
+  selectedRelease,
 } from "@portal/contracts/checkout";
 import { sql } from "drizzle-orm";
 import type postgres from "postgres";
@@ -40,6 +41,7 @@ import {
   eligible,
   exposure,
   find,
+  matchesRelease,
   profileEligible,
   reserve,
   save,
@@ -83,20 +85,28 @@ async function preparePurchase(
     requireThat(!filing(s) && !lifecycle(book, s, now).retryUntil, "pending");
 
   if (op.kind === "preview") {
-    const next = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps);
+    const release =
+      op.item.kind === "subscription" ? selectedRelease(ctx.catalog, op.item) : undefined;
+    requireThat((op.edition ?? 0) === (release?.number ?? 0), "stale");
+    const next = preview(s, book, ctx.scope, now, op.item, ctx.prices.taxBps, release);
     if (!ctx.merchant && op.item.kind === "subscription")
       next.cycle = { kind: "start", version: "lifecycle-1" };
     if (op.codes) {
       requireThat(!ctx.merchant && op.item.kind === "subscription", "ineligible");
       const benefits = await select(ctx, op.codes, op.item);
       const discount = benefits.find((b) => b.kind === "discount");
-      s.preview = quote.parse({ ...next, benefits, ...charge(op.item, next.taxBps, discount) });
+      s.preview = quote.parse({
+        ...next,
+        benefits,
+        ...charge(op.item, next.taxBps, discount, release),
+      });
     } else s.preview = next;
     return;
   }
   const q = s.preview;
   requireThat(
     q?.id === op.order &&
+      matchesRelease(ctx, q) &&
       q.revision === s.revision &&
       q.expires > now &&
       q.term === current(book).id &&
@@ -116,7 +126,9 @@ async function preparePurchase(
         // A price or window can change while waiting for campaign capacity.
         // Reject inside the savepoint so neither hold survives a stale quote.
         requireThat(
-          q.taxBps === ctx.readPrices().taxBps && ready(book, locked.now, q.item),
+          matchesRelease(locked, q) &&
+            q.taxBps === ctx.readPrices().taxBps &&
+            ready(book, locked.now, q.item),
           "stale",
         );
       } finally {
@@ -207,8 +219,10 @@ async function changePlan(
   const { inFlight, dispute } = await exposure(ctx);
   requireThat(op.kind === "cancel" || (!filing(s) && !inFlight && !dispute), "pending");
   s.preview = null;
-  if (op.kind === "change") s.preview = upgrade(ctx, op.item);
-  else scheduleChange(ctx, op);
+  if (op.kind === "change") {
+    requireThat((op.edition ?? 0) === ctx.catalog[op.item.plan].number, "stale");
+    s.preview = upgrade(ctx, op.item);
+  } else scheduleChange(ctx, op);
 }
 
 function checkUpdate({ member, s }: Context, c: CheckoutAction) {

@@ -5,6 +5,8 @@ import {
   type CheckoutAction,
   caseState,
   charge,
+  type PlanRelease,
+  planRelease,
   profile,
   type Quote,
   quote,
@@ -61,6 +63,8 @@ export const settings = z.strictObject({
       order: id,
       term: z.string(),
       item: subscription,
+      release: planRelease.optional(),
+      approvedEdition: z.int().nonnegative().optional(),
       next: subscription.nullable(),
       proposal: subscription.optional(),
       tax: quote.shape.taxBps.nullable(),
@@ -120,6 +124,7 @@ export function preview(
   now: number,
   item: Quote["item"],
   tax: number,
+  release?: PlanRelease,
 ): Quote {
   requireThat(s.profile && s.primary && ready(book, now, item));
   return quote.parse({
@@ -134,7 +139,8 @@ export function preview(
     created: now,
     expires: now + 300000,
     currency: "USD",
-    ...charge(item, tax),
+    ...(release ? { release } : {}),
+    ...charge(item, tax, undefined, release),
   });
 }
 export function lifecycle(book: Book, s: Settings, now: number) {

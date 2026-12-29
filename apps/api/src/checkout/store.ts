@@ -6,6 +6,7 @@ import {
   countries,
   currency,
   historyLine,
+  type PlanCatalog,
   quote,
   status,
 } from "@portal/contracts/checkout";
@@ -18,6 +19,7 @@ import { current, day, requireThat, time } from "../ledger/model.ts";
 import { instant, readBook } from "../ledger/store.ts";
 import { anniversary } from "../ledger/windows.ts";
 import { campaignReady, listed } from "./campaigns.ts";
+import { lockCatalog, readCatalog } from "./catalog.ts";
 import { binding, type Merchant, pin } from "./merchant.ts";
 import {
   above,
@@ -73,6 +75,9 @@ export type Context = {
   history: Awaited<ReturnType<typeof readBook>>;
   s: Settings;
   readonly lockedRevision: number;
+  catalog: PlanCatalog;
+  catalogUntil: number | null;
+  catalogAsOf: number;
   prices: Schedule;
   readPrices: () => Schedule;
   merchant: Merchant | undefined;
@@ -185,6 +190,7 @@ export function transactions(
     return await pools[action].transaction(async (db) => {
       await db.execute(sql`set local lock_timeout='2s'`);
       await db.execute(sql`set local statement_timeout='3s'`);
+      await lockCatalog(db);
       const [auth] = await db.execute(
         sql`select ${campaignReady} as ready, session_user as actor,metering.authorize(${scope},null,${action}) as allowed`,
       );
@@ -206,6 +212,7 @@ export function transactions(
       );
       const history = await readBook(db, scope);
       const now = fixture ? time.parse(fixture()) : await instant(db);
+      const { catalog, next: catalogUntil } = await readCatalog(db, now);
       const s = row?.body ? settings.parse(row.body) : initial(now);
       const { book } = history;
       requireThat(book.individual && now >= book.at && now >= s.effective, "clock");
@@ -227,6 +234,9 @@ export function transactions(
         lockedRevision: s.revision,
         actor: String(auth.actor),
         history,
+        catalog,
+        catalogUntil,
+        catalogAsOf: now,
         prices: prices(),
         readPrices: prices,
         merchant,
@@ -384,12 +394,16 @@ function subscriptionView(ctx: Context) {
     ? {
         subscription: {
           item: s.contract.item,
+          release: s.contract.release,
           ...(s.contract.proposal ? { proposal: s.contract.proposal } : {}),
           next: s.contract.next,
           end: s.paidTerm.end,
           cancelled: s.cancelled === s.contract.term,
           active:
-            !!s.primary && s.contract.tax === ctx.prices.taxBps && s.contract.epoch === s.epoch,
+            !!s.primary &&
+            currentRenewal(ctx) &&
+            s.contract.tax === ctx.prices.taxBps &&
+            s.contract.epoch === s.epoch,
         },
       }
     : {};
@@ -477,6 +491,9 @@ export async function view(
     ...(hosted ? { hosted } : {}),
     ...(continuation ? { continuation } : {}),
     version: "checkout-1",
+    catalog: ctx.catalog,
+    catalogAsOf: ctx.catalogAsOf,
+    catalogUntil: ctx.catalogUntil,
     canAddMethod:
       methods.length < 8 &&
       (ctx.merchant?.methodCapacity === undefined || Number(used?.n) < ctx.merchant.methodCapacity),
@@ -517,6 +534,18 @@ export async function reserve(ctx: Context, q: Order["quote"], c?: CheckoutActio
   if (ctx.merchant) await pin(ctx, ctx.merchant, q);
   return q.id;
 }
+export function matchesRelease(ctx: Context, q: Order["quote"]) {
+  if (q.item.kind !== "subscription") return true;
+  const active = ctx.catalog[q.item.plan];
+  return (
+    (q.release?.number ?? 0) === active.number &&
+    (ctx.catalogUntil === null || ctx.now < ctx.catalogUntil)
+  );
+}
+export function currentRenewal(ctx: Context) {
+  const c = ctx.s.contract;
+  return !!c && (c.approvedEdition ?? 0) === ctx.catalog[(c.next ?? c.item).plan].number;
+}
 export function eligible(ctx: Context, r: Order) {
   const {
       s,
@@ -531,6 +560,7 @@ export function eligible(ctx: Context, r: Order) {
     s.revision ===
       q.revision + (q.item.kind === "automatic" || q.cycle?.kind === "renewal" ? 0 : 1) &&
     (q.cycle?.kind === "renewal" ? renewalMatches(ctx, q) : s.primary === q.method) &&
+    matchesRelease(ctx, q) &&
     q.expires > now &&
     current(book).id === q.term &&
     q.taxBps === ctx.prices.taxBps &&

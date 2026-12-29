@@ -59,6 +59,7 @@ async function post(ctx: Context, r: Order, captured: number) {
           term: key,
           ...termStart(ctx, r, captured),
           plan: item.plan,
+          ...(r.quote.release ? { release: r.quote.release } : {}),
           months: item.months,
           calendar: "utc-clamp-fixture",
         }

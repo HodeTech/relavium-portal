@@ -1,7 +1,7 @@
 import { charge, immediate, type Subscription } from "@portal/contracts/checkout";
 import { useRef, useState } from "react";
 import { Icon } from "./art.tsx";
-import { type Actions, type Command, localize, Price } from "./checkout-ui.tsx";
+import { type Actions, type Command, localize, Price, planTerms } from "./checkout-ui.tsx";
 import { itemName, renewalInfo, retryDates, Sheet, when } from "./payments.tsx";
 
 type Decision = "cancel" | "resume" | Subscription | null;
@@ -39,6 +39,22 @@ export function Choices({
     );
   if (paid.item.plan === item.plan && paid.item.months === item.months) {
     if (data.retryUntil || data.termPaused) return null;
+    if ((paid.release?.number ?? 0) !== data.catalog[item.plan].number) {
+      return !paid.active && !paid.cancelled && !paid.next ? (
+        <button
+          type="button"
+          aria-describedby={`terms-${item.plan}`}
+          disabled={blocked || busy}
+          onClick={() => select(null)}
+        >
+          {localize(tr, "Review new terms", "Yeni koşulları incele")}
+        </button>
+      ) : (
+        <strong className="current-choice">
+          {localize(tr, "Updated terms", "Güncellenen koşullar")}
+        </strong>
+      );
+    }
     return (
       <strong className="current-choice">
         <Icon name="check" size={16} />
@@ -133,7 +149,7 @@ function RenewalConfirmation({
   Readonly<{ sub: NonNullable<Actions["data"]["subscription"]>; decision: Decision }>) {
   const { item, next, end } = sub;
   const target = typeof decision === "object" ? (decision ?? item) : (next ?? item);
-  const total = charge(target, data.taxBps).total;
+  const total = charge(target, data.taxBps, undefined, data.catalog[target.plan]).total;
   const cancelling = decision === "cancel";
   async function confirm() {
     if (await run(scheduleCommand(decision, total, end))) close();
@@ -189,6 +205,9 @@ function RenewalConfirmation({
             )}
           </p>
           <strong>{itemName(target, tr)}</strong>
+          <small className="plan-terms">
+            {planTerms(target.plan, tr, data.catalog[target.plan].terms)}
+          </small>
           <Price tr={tr} data={data} value={total} />
           {next && (
             <small>
@@ -251,6 +270,18 @@ export function Schedule(props: ScheduleProps) {
               " Ret sonrası yedek yöntem kullanılabilir.",
             )}
         </p>
+      )}
+      {(sub.release?.number ?? 0) !== data.catalog[item.plan].number && !data.retryUntil && (
+        <div className="stack">
+          <p>
+            {localize(
+              tr,
+              "This plan has changed. You keep your purchased limits until the current term ends.",
+              "Bu planın koşulları değişti. Mevcut dönem sonuna kadar satın aldığınız limitler geçerli.",
+            )}
+          </p>
+          <small className="plan-terms">{planTerms(item.plan, tr, sub.release?.terms)}</small>
+        </div>
       )}
       <p>{renewal.text}</p>
       {renewal.charge && (

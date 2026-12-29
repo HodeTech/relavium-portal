@@ -1,41 +1,31 @@
 import { type AccountView, type Language, workspaceError } from "@portal/contracts/access";
-import {
-  type Billing,
-  billing,
-  countries,
-  currency,
-  prices,
-  shortcuts,
-  windowShares,
-} from "@portal/contracts/checkout";
+import { type Billing, billing, countries, currency } from "@portal/contracts/checkout";
 import { notice, viewTimer } from "@portal/ui/private";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./art.tsx";
+import { BillingOverview, Funding } from "./billing-overview.tsx";
 import {
   type Actions,
   type Command,
-  cents,
   country,
   localize,
-  Price,
-  planTerms,
   refundStatus,
   usd,
 } from "./checkout-ui.tsx";
-import { money, VerifyUsage } from "./limits.tsx";
+import { VerifyUsage } from "./limits.tsx";
 import { BillingControls, Document, History, itemName, Review } from "./payments.tsx";
+import { PlanComparison } from "./plan-comparison.tsx";
 import type { Area, Workspace } from "./portal.tsx";
 import {
   type CodeDraft,
   Consent,
   clearCredit,
-  Promotions,
   readCredit,
   reserveCredit,
   useCodes,
 } from "./promotions.tsx";
 import { Refund } from "./refund.tsx";
-import { Choices, Schedule, useSchedule } from "./subscription.tsx";
+import { Schedule, useSchedule } from "./subscription.tsx";
 import "./commerce.css";
 
 type Props = Readonly<{
@@ -79,6 +69,7 @@ function changeKey(current: Billing) {
   // Stamp the terms shown to the payer, excluding transient notice and cursor fields.
   return JSON.stringify([
     current.revision,
+    current.catalog,
     current.subscription,
     current.renewal,
     current.retryUntil,
@@ -145,30 +136,6 @@ function focusSection(id: string) {
   title?.focus({ preventScroll: true });
   title?.scrollIntoView({ block: "start" });
 }
-function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
-  const labels = {
-    fund: ["download", tr ? "Bakiye yükle" : "Add funds"],
-    profile: ["account", tr ? "Fatura profili" : "Billing profile"],
-    methods: ["billing", tr ? "Ödeme yöntemleri" : "Payment methods"],
-    auto: ["refresh", tr ? "Otomatik yükleme" : "Auto-recharge"],
-    history: ["receipt", tr ? "Ödeme geçmişi" : "Payment history"],
-  } as const;
-  return (
-    <nav className="shortcuts" aria-label={tr ? "Faturalandırma bölümleri" : "Billing sections"}>
-      {Object.entries(labels).map(([id, [icon, label]]) => (
-        <button
-          key={id}
-          aria-controls={`billing-${id}`}
-          type="button"
-          onClick={() => focusSection(`billing-${id}`)}
-        >
-          <Icon name={icon} />
-          {label}
-        </button>
-      ))}
-    </nav>
-  );
-}
 type PlanActions = Actions & {
   blocked: boolean;
   revealOffers: boolean;
@@ -181,221 +148,22 @@ type PlanDraft = CodeDraft & {
   filter: string;
   setFilter: (filter: string) => void;
 };
-const paidPlans = Object.keys(prices) as (keyof typeof prices)[];
-function Plans(
-  props: PlanActions & {
-    owner: string;
-    plan: string;
-    values: ReturnType<typeof useCodes>;
-    period: PlanDraft;
-  },
-) {
-  const { data, tr, blocked } = props;
+type Comparison = PlanActions & {
+  owner: string;
+  plan: string;
+  values: ReturnType<typeof useCodes>;
+  period: PlanDraft;
+};
+export type PlanComparisonProps = Comparison & { select: ReturnType<typeof useSchedule>["select"] };
+function Plans(props: Comparison) {
+  const { data, blocked } = props;
   const options = useSchedule(changeKey(data));
-  const { values } = props;
-  const codesBlocked =
-    values.invalid ||
-    values.duplicate ||
-    values.incompatible ||
-    (values.codes.length > 0 && (!!props.pending || !!data.subscription));
-  const { annual, setAnnual, filter, setFilter } = props.period;
-  const plans = paidPlans.filter((plan) => {
-    const [weekly, five] = windowShares[plan];
-    if (filter === "five") return five === null;
-    if (filter === "week") return weekly === null;
-    return true;
-  });
   return (
     <>
       <Schedule {...props} restricted={blocked} {...options} />
-      <section className="panel stack comparison surface-card">
-        <div className="row between">
-          <h2 tabIndex={-1} id="compare-plans">
-            {localize(tr, "Individual plans", "Bireysel planlar")}
-          </h2>
-          <fieldset className="period-switch" aria-label={tr ? "Ödeme dönemi" : "Billing period"}>
-            {[false, true].map((y) => (
-              <button
-                type="button"
-                key={String(y)}
-                disabled={props.busy}
-                aria-pressed={y === annual}
-                onClick={() => setAnnual(y)}
-              >
-                {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
-              </button>
-            ))}
-          </fieldset>
-        </div>
-        <p>
-          {localize(
-            tr,
-            "All paid plans include the same models. Usage limits apply across your devices. Burst capacity depends on availability. Prices exclude tax.",
-            "Tüm ücretli planlarda aynı modelleri kullanabilirsiniz. Limitler tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
-          )}
-        </p>
-        {annual && (
-          <small className="annual-note">
-            {localize(
-              tr,
-              "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
-              "10 aylık tutarı peşin ödeyin. Kullanım hakkı 12 ay boyunca her ay yenilenir.",
-            )}
-          </small>
-        )}
-        {data.campaigns && <Promotions {...props} campaigns={data.campaigns} />}
-        {annual && values.plans.length > 0 && (
-          <small>
-            {tr
-              ? "İlk ay indirimi için Aylık seçeneğine geçin veya kodları temizleyin."
-              : "Choose Monthly for a first-month discount or clear the codes."}
-          </small>
-        )}
-        <div className="row between plan-filter">
-          <label>
-            {tr ? "Kullanım sınırları" : "Usage limits"}
-            <select
-              id="plan-window-filter"
-              value={filter}
-              disabled={props.busy}
-              onChange={(event) => setFilter(event.target.value)}
-            >
-              <option value="all">{tr ? "Tüm planlar" : "All plans"}</option>
-              <option value="five">{tr ? "5 saatlik sınır yok" : "No 5-hour cap"}</option>
-              <option value="week">{tr ? "Haftalık sınır yok" : "No weekly cap"}</option>
-            </select>
-          </label>
-          <output htmlFor="plan-window-filter">
-            {tr
-              ? `${plans.length} / ${paidPlans.length} plan`
-              : `${plans.length} of ${paidPlans.length} plans`}
-          </output>
-        </div>
-        {values.plans.length > 0 && !plans.some((plan) => values.plans.includes(plan)) && (
-          <p role="status">
-            {tr
-              ? "Kodun geçerli olduğu planları görmek için Tüm planlar seçeneğine dönün."
-              : "Choose All plans to see the plans this code applies to."}
-          </p>
-        )}
-        <div className="plan-list">
-          {plans.map((plan) => {
-            const value = prices[plan] * (annual ? 10 : 1);
-            const applicable =
-              !codesBlocked &&
-              !data.subscription &&
-              (!values.plans.length || (!annual && values.plans.includes(plan)));
-            const offers = applicable ? values.known : [];
-            const discount = offers.find((o) => o.kind === "discount" && o.plan === plan);
-            const credit = offers.find((o) => o.kind === "grant");
-            return (
-              <article className="checkout-row" key={plan} aria-labelledby={`option-${plan}`}>
-                <div>
-                  <h3 id={`option-${plan}`}>{plan}</h3>
-                  <small className="plan-terms" id={`terms-${plan}`}>
-                    {planTerms(plan, tr)}
-                  </small>
-                </div>
-                <div className="plan-price">
-                  {discount && (
-                    <div className="plan-saving">
-                      <small>{localize(tr, "First month", "İlk ay")}</small>
-                      <Price data={data} tr={tr} value={value - discount.cents} />
-                      <small>
-                        {localize(tr, "Discount", "İndirim")} · {usd(discount.cents, tr)}
-                      </small>
-                      <small>{localize(tr, "Then each month", "Sonraki aylar")}</small>
-                    </div>
-                  )}
-                  <Price data={data} tr={tr} value={value} />
-                  <small>
-                    {annual
-                      ? localize(tr, "Per year", "Yıllık")
-                      : localize(tr, "Per month", "Aylık")}
-                  </small>
-                  {credit && (
-                    <small className="plan-credit">
-                      {localize(tr, "Credit after payment", "Ödeme sonrası kredi")} ·{" "}
-                      {usd(credit.cents, tr)} · {credit.days}{" "}
-                      {tr ? "gün" : credit.days === 1 ? "day" : "days"}
-                    </small>
-                  )}
-                </div>
-                <Choices
-                  {...props}
-                  codes={values.codes}
-                  blocked={blocked || codesBlocked || (values.plans.length > 0 && !applicable)}
-                  item={{ kind: "subscription", plan, months: annual ? 12 : 1 }}
-                  select={options.select}
-                />
-              </article>
-            );
-          })}
-        </div>
-      </section>
+      <PlanComparison {...props} select={options.select} />
       {data.campaigns && <Consent {...props} optedIn={data.campaigns.optedIn} />}
     </>
-  );
-}
-function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean }) {
-  const [amount, setAmount] = useState("10");
-  const value = cents(amount, tr);
-  const valid = value >= 500 && value <= 20000;
-  return (
-    <section className="panel stack surface-card funding">
-      <h2 className="section-heading" id="billing-fund" tabIndex={-1}>
-        <Icon name="download" />
-        {tr ? "Bakiye yükle" : "Add funds"}
-      </h2>
-      <p>
-        {tr
-          ? "Tutarlara vergi dahil değildir. Bakiyeniz Free planında da korunur. Bakiye yüklemek Ek Kullanım veya otomatik yükleme ayarlarınızı değiştirmez."
-          : "Amounts exclude tax. Funds stay available on Free. Adding funds leaves Extra Usage and auto-recharge unchanged."}
-      </p>
-      <fieldset className="options" aria-labelledby="billing-fund">
-        {shortcuts.map((n) => (
-          <button
-            key={n}
-            type="button"
-            aria-pressed={n === value}
-            onClick={() => setAmount(String(n / 100))}
-          >
-            <span>{usd(n, tr)}</span>
-            {n === 1000 && <small>{tr ? "Önerilen" : "Suggested"}</small>}
-          </button>
-        ))}
-      </fieldset>
-      <div className="row between">
-        <label>
-          {tr ? "Yükleme tutarı" : "Top-up amount"} (5–200 USD)
-          <input
-            inputMode="decimal"
-            maxLength={6}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            aria-invalid={!valid}
-            aria-describedby={!valid ? "amount-error" : undefined}
-          />
-        </label>
-        {valid ? (
-          <Price data={data} tr={tr} value={value} />
-        ) : (
-          <span role="alert" id="amount-error">
-            {tr
-              ? "5 ile 200 USD arasında bir tutar girin. Ondalık ayırıcı virgüldür."
-              : "Enter 5 to 200 USD. Use a decimal point."}
-          </span>
-        )}
-        <button
-          type="button"
-          className="primary"
-          disabled={blocked || busy || !valid}
-          onClick={() => void run({ kind: "preview", item: { kind: "manual", cents: value } })}
-        >
-          {tr ? "Yüklemeyi incele" : "Review top-up"}
-        </button>
-      </div>
-    </section>
   );
 }
 type Failure =
@@ -1085,7 +853,8 @@ function Checkout({
     // once, then avoid polling in a tight loop if the browser clock runs fast.
     const deadline =
       firstExpiry <= now && expiredAt.current === firstExpiry ? now + 15000 : firstExpiry;
-    const delay = Math.min(Math.min(deadline, ...bounds) - now + 100, interval);
+    const releaseDelay = data?.catalogUntil ? data.catalogUntil - data.catalogAsOf + 50 : Infinity;
+    const delay = Math.min(Math.min(deadline, ...bounds) - now + 100, interval, releaseDelay);
     function check() {
       if (firstExpiry <= Date.now()) expiredAt.current = firstExpiry;
       poll.current = !!data?.inFlight;
@@ -1247,6 +1016,21 @@ function Checkout({
     )
       return;
     if (command.kind === "status" || command.kind === "read") setAwaitingBilling(true);
+    if (
+      data &&
+      (command.kind === "preview" ||
+        command.kind === "change" ||
+        command.kind === "schedule" ||
+        command.kind === "resume")
+    ) {
+      const paid = data.subscription;
+      const choice =
+        command.kind === "resume" ? (paid?.next ?? paid?.item) : (command.item ?? paid?.item);
+      if (choice?.kind === "subscription") {
+        const edition = data.catalog[choice.plan].number;
+        if (edition) command = { ...command, edition };
+      }
+    }
     beginCommand(command);
     const confirmingOffer =
       command.kind === "confirm" && data?.preview?.id === command.order && !!data.preview.benefits;
@@ -1423,25 +1207,13 @@ function Checkout({
         />
       ) : (
         <>
-          <div className="row between commerce-overview surface-card">
-            <div>
-              <small>
-                {localize(tr, "Available purchased funds", "Yüklediğiniz bakiyeden kalan tutar")}
-              </small>
-              <h2>
-                {usageStale
-                  ? localize(tr, "Unverified", "Doğrulanamadı")
-                  : stale || !user.usage
-                    ? localize(tr, "Refreshing…", "Güncelleniyor…")
-                    : money(user.usage.balances.purchased, tr)}
-              </h2>
-            </div>
-            <button type="button" disabled={busy} onClick={() => jump("compare-plans")}>
-              {localize(tr, "Explore plans", "Planları incele")}
-              <Icon name="arrow" size={16} />
-            </button>
-          </div>
-          <Shortcuts tr={tr} />
+          <BillingOverview
+            {...props}
+            user={user}
+            usageStale={usageStale}
+            stale={!!stale}
+            explore={() => jump("compare-plans")}
+          />
           {!missing && <Funding key="funding" {...props} blocked={blocked} />}
           <BillingControls
             {...props}

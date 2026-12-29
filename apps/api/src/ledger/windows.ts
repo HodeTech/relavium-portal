@@ -19,6 +19,19 @@ export const ceilings: Record<Plan, [number, number | null, number | null]> = {
   Ultra: [50000000, 25000000, null],
   Max: [100000000, null, null],
 };
+// Half the monthly list price in whole provider micro-USD. Never admit a
+// fractional unit above the approved share, including on a very small plan.
+export function termCeilings(t: Term): [number, number | null, number | null] {
+  if (!t.release) return ceilings[t.plan];
+  const { monthly, week, short } = t.release.terms;
+  const month = monthly * 5000;
+  const weekly = week === null ? null : (month * week) / 100;
+  return [
+    month,
+    weekly,
+    weekly === null || short === null ? null : Math.floor((weekly * short) / 100),
+  ];
+}
 // Pin precision to the term, never to a late callback that sets its first
 // short interval. New clocks use UTC seconds. Keep raw dispatch times for proof.
 export function clock(b: Book, at: number, term?: Term) {
@@ -54,7 +67,7 @@ export function windows(b: Book, now: number, except?: Attempt) {
   const t = current(b),
     at = now - t.paused;
   requireThat(valid(t, now), "term");
-  const [month, week, short] = ceilings[t.plan];
+  const [month, week, short] = termCeilings(t);
   const m = monthStart(t, at);
   const w = t.anchor + Math.floor((at - t.anchor) / (7 * day)) * 7 * day;
   const h = shortStart(t, at);
@@ -91,7 +104,7 @@ export function windows(b: Book, now: number, except?: Attempt) {
   const monthly = window(month, anniversary(t.anchor, m), anniversary(t.anchor, m + 1));
   const weekly = week ? window(week, w, w + 7 * day) : null;
   const shortEnd = h === undefined ? undefined : h + shortMs;
-  const five = short ? window(short, h, shortEnd) : null;
+  const five = short !== null ? window(short, h, shortEnd) : null;
   const applicable = [monthly, weekly, five].filter((x) => x !== null);
   return {
     monthly,
