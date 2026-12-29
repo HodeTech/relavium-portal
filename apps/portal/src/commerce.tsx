@@ -1220,7 +1220,8 @@ function Checkout({
           <BillingControls
             {...props}
             restricted={restricted || usageStale}
-            key={`${changeKey(data, false)}/${revision}/${verify}/${failure === "refresh"}`}
+            key={`${changeKey(data, false)}/${verify}/${failure === "refresh"}`}
+            memberRevision={revision}
             owner={user.email}
             plan={user.plan}
           />

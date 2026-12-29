@@ -1344,10 +1344,20 @@ export function RenewalSummary({
   );
 }
 
-export function BillingControls(props: Actions & { owner: string; plan: string }) {
+export function BillingControls(
+  props: Actions & { owner: string; plan: string; memberRevision: number },
+) {
   const { tr, data, busy, run, restricted } = props;
-  const [pending, setPending] = useState<{ command: ConsentCommand; message: string }>();
-  const ask: Ask = (command, message) => setPending({ command, message });
+  // Language and display currency also advance the member revision. Keep
+  // unsaved text, but never carry a consent dialog into the new revision.
+  const [decision, setPending] = useState<{
+    command: ConsentCommand;
+    message: string;
+    revision: number;
+  }>();
+  const pending = decision?.revision === props.memberRevision ? decision : undefined;
+  const ask: Ask = (command, message) =>
+    setPending({ command, message, revision: props.memberRevision });
   const confirm = async () => {
     if (!pending || restricted || busy) return;
     if (await run(pending.command, pending.message)) setPending(undefined);
