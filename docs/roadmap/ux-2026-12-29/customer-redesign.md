@@ -45,3 +45,17 @@ The executable revision is `f13d809`. Local macOS arm64 runs used repository too
 Review `d4e8b05..f13d809` against the [register](../tracking.md#p08). In particular, follow a pending request into setup, then return from spending to a filtered model list. Check that no shortcut grants consent. The first request, saved preferences, device revocation and payment commands keep their existing owners. The customer changes need no data migration. Rebuild the prior revision as a unit for rollback.
 
 The existing implementation and review workflow fits this change. Timing and navigation regressions belong in the [account journey](../../../tools/accounts.mjs) and [usage journey](../../../tools/usage-journey.mjs). No skill, shared contract, ADR or external handoff changed. P08 remains in progress.
+
+## Midnight Blue and light theme
+
+**29 December 2026 · P08-01 and P08-05 · Isolated follow-up to `79faacf`**
+
+The owner selected the [blue palette](../../standards/customer-portal-design.md#customer-colors-after-owner-selection). In `acaf6c3` the setup commands adopted the surface colors, text and icons from the active theme. Both modes share the blue dashboard banner. The first two reviewers found a fixed green keyboard shortcut and reduced contrast during chart selection. In `8a8e8cc` the shortcut adopted the customer colors with staff fallbacks. The report keeps adjacent bars visible and outlines the selected bar. Two fresh reviewers found no further defects. The existing UI review workflow applies. The [offline regression](../../../tools/check-customer-preview.mjs) now checks command text, background, copy icons and the focused skip control in both modes.
+
+| Check and environment | Observation | Verdict |
+| --- | --- | --- |
+| Local `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm run check:preview` and `node tools/customer-preview.mjs --check` | Matched builds, offline preview, keyboard and browser checks in English and Turkish. | PASS |
+| Authenticated local `pnpm test:accounts` | Staff access, four EN/TR customer and device journeys at 320 and 1180 CSS pixels, four checkout and document journeys, two hosted simulations, seed and restore. | PASS |
+| Chromium and WebKit with synthetic data | 560 document-width checks across ten destinations, two languages and both themes. No horizontal page overflow at 320, 390, 768, 1024 and 1440 CSS pixels or 640 and 1280 with 200% root text. Tested keyboard copy, simulated clipboard rejection, touch and report selection. | PASS |
+| Computed command colors · light / dark | Text on its background measured 14.50 / 17.20. Icons on the hover fill measured 5.65 / 5.79. See [other color pairs](design.md#solid-color-spot-checks). | PASS |
+| Physical devices, screen readers, Firefox and live environments | Keep the existing [release conditions](../tracking.md#p00). These checks are outside this local styling pass. | NOT RUN |

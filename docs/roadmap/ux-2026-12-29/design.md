@@ -64,14 +64,14 @@ The [current console](../../../apps/admin/src/staff.tsx) renders separate desks 
 
 ### Solid color spot checks
 
-Calculated relative luminance from the defined sRGB values. These are contrast ratios for the named pairs, without opacity, gradients or overlays. They guide refinement and do not certify accessibility.
+Updated the customer pairs after the [Midnight Blue selection](customer-redesign.md#midnight-blue-and-light-theme). Calculated relative luminance from the defined sRGB values. These are contrast ratios for the named pairs, without opacity, gradients or overlays. They guide refinement and do not certify accessibility.
 
 | Source | Pair | Ratio |
 | --- | --- | ---: |
-| [Customer](../../../apps/portal/src/customer.css) | Muted on paper · light / dark | 5.89 / 8.72 |
-| Customer | Focus on paper · light / dark | 4.79 / 9.36 |
-| Customer | Accent on selected · light | 5.58 |
-| Customer | Control outline on light paper / dark sheet | 3.53 / 3.98 |
+| [Customer](../../../apps/portal/src/customer.css) | Muted on paper · light / dark | 5.74 / 9.18 |
+| Customer | Focus on paper · light / dark | 4.75 / 11.67 |
+| Customer | Accent on selected · light / dark | 5.65 / 5.79 |
+| Customer | Control outline on light paper / dark sheet | 3.82 / 3.96 |
 | [Admin](../../../packages/ui/src/private.css) | Body on white / secondary green on white | 14.14 / 7.01 |
 | Admin | Focus on white / control outline on white | 6.15 / 3.02 |
 

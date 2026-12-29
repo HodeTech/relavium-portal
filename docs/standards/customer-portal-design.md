@@ -56,13 +56,20 @@ The [site stylesheet](../../../Relavium/site/styles.css) pairs warm paper with p
 
 The first draft used a landscape, repeated plan labels and boxes. The next version removed those elements but used a large editorial title and a full-width toolbar. The current workspace has one full-height navigation rail on wide displays. Language, theme and sign-out sit at the foot of that rail. The header and menu dialog take over below 61 rem. Current account and plan stay by the title. Device management remains one click away and its summary follows the report.
 
+### Customer colors after owner selection
+
+On 29 December 2026 the owner chose Midnight Blue and a matching light palette for the individual portal. The [customer theme](../../apps/portal/src/customer.css) governs the installation commands, copy controls, skip button and selection as well as the shell. The [dashboard](../../apps/portal/src/dashboard.css) uses a navy to blue gradient in both modes. Keep alert and brand accents distinguishable. Device preferences and the existing page-level theme switch still determine the active mode.
+
 | Element | Light role | Dark role | Reason |
 | --- | --- | --- | --- |
-| Canvas and primary ink | `#fdfefc` and `#172b25` | `#121917` and `#f9f7ef` | Retain a subtle warm tint and give dense rows a quiet background. |
-| Text and dividers | `#586760` and `#dfe5e1` | `#a9b9b2` and `#303d37` | Separate controls and data with thin rules. |
-| Active item | `#17694f` on `#e0efe8` | `#84d5b5` on `#324b3b` | Mark the current page with weight, fill and an explicit accessible state. |
-| Rust accent | `#b74b25` | `#fa996b` | Identify the diagonal of the mark and the environment indicator. |
-| Keyboard focus | `#4475a5` | `#90c0f3` | Keep focus separate from the active navigation state. |
+| Canvas and primary ink | `#f3f7fc` and `#10243f` | `#0b1324` and `#f1f7ff` | Use the canvas inside command boxes on raised cards. |
+| Cards and rail | `#ffffff` | `#121f35` and `#0e192d` | Distinguish content and navigation from the page. |
+| Secondary text and dividers | `#4c6380` and `#d8e3f1` | `#a4b8d5` and `#283c59` | Keep explanatory text legible. |
+| Active item | `#095d9e` on `#dcebfd` | `#70c5ff` on `#163f62` | Pair the accent with weight, fill and an explicit accessible state. |
+| Warm accent | `#a6441a` | `#ffbd80` | Identify the mark and the environment indicator. |
+| Keyboard focus | `#136fc5` | `#94d5ff` | Keep focus separate from selection. Use white on the dashboard banner. |
+
+See the [verification record](../roadmap/ux-2026-12-29/customer-redesign.md#midnight-blue-and-light-theme) for tested views and limitations.
 
 ### The Portal mark
 
