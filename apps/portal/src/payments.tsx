@@ -1,5 +1,6 @@
 import { type Billing, charge, profile, type Quote, recharge } from "@portal/contracts/checkout";
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./art.tsx";
 import {
   type Actions,
   type Command,
@@ -527,9 +528,10 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
     cancelled: tr ? "İptal" : "Cancelled",
   };
   return (
-    <section className="panel stack" data-return-id="billing-history">
+    <section className="panel stack surface-card" data-return-id="billing-history">
       <div className="row between">
-        <h2 id="billing-history" tabIndex={-1}>
+        <h2 className="section-heading" id="billing-history" tabIndex={-1}>
+          <Icon name="receipt" />
           {tr ? "Ödeme geçmişi" : "Payment history"}
         </h2>
         <button type="button" disabled={busy} onClick={() => void run({ kind: "read" })}>
@@ -537,7 +539,14 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
         </button>
       </div>
       {data.history.length === 0 ? (
-        <p>{tr ? "Henüz ödeme yok." : "No payments yet."}</p>
+        <div className="history-empty">
+          <strong>{tr ? "Henüz ödeme yok." : "No payments yet."}</strong>
+          <small>
+            {tr
+              ? "Ödeme sonrasında faturalarınızı ve makbuzlarınızı burada bulabilirsiniz."
+              : "After a payment, look here for your invoices and receipts."}
+          </small>
+        </div>
       ) : (
         <ul>
           {data.history.map((r) => (
@@ -558,7 +567,7 @@ export function History({ tr, data, busy, run, restricted }: Actions) {
               </div>
               <div className="payment-state">
                 <strong>{usd(r.total, tr)}</strong>
-                <small>
+                <small className="payment-result" data-state={r.status}>
                   {states[r.status]}
                   {r.claim &&
                     r.claim.state !== "available" &&
@@ -763,13 +772,14 @@ function Changes({
 function Profile({ tr, busy, data, ask, restricted }: Controls) {
   const [error, setError] = useState(false);
   return (
-    <section className="panel stack" data-return-id="billing-profile">
-      <h2 id="billing-profile" tabIndex={-1}>
+    <section className="panel stack surface-card" data-return-id="billing-profile">
+      <h2 className="section-heading" id="billing-profile" tabIndex={-1}>
+        <Icon name="account" />
         {tr ? "Fatura profili" : "Billing profile"}
       </h2>
       <p>
         {tr
-          ? "Sadece örnek bilgi girin. İşletme adına fatura almak hesabınızı bireysel olarak bırakır."
+          ? "Yalnızca örnek bilgiler girin. İşletme adına fatura alsanız da hesabınız bireysel kalır."
           : "Use sample details only. Business invoicing keeps your account individual."}
       </p>
       <form
@@ -778,11 +788,14 @@ function Profile({ tr, busy, data, ask, restricted }: Controls) {
           e.preventDefault();
           const result = profile.safeParse(Object.fromEntries(new FormData(e.currentTarget)));
           setError(!result.success);
-          if (result.success)
-            ask(
-              { kind: "profile", profile: result.data },
-              tr ? "Profil kaydedildi." : "Profile saved.",
-            );
+          if (!result.success) {
+            e.currentTarget.querySelector<HTMLInputElement>('input[name="recipient"]')?.focus();
+            return;
+          }
+          ask(
+            { kind: "profile", profile: result.data },
+            tr ? "Profil kaydedildi." : "Profile saved.",
+          );
         }}
       >
         <label>
@@ -820,7 +833,9 @@ function Profile({ tr, busy, data, ask, restricted }: Controls) {
       </form>
       {error && (
         <p id="recipient-error" role="alert">
-          {tr ? "Geçerli bir ad girin." : "Enter a valid name."}
+          {tr
+            ? "Ad veya şirket adını girin. Harf, rakam, boşluk ve şu işaretleri kullanabilirsiniz . , ' & ( ) -"
+            : "Enter a name or business using letters, numbers, spaces or these symbols . , ' & ( ) -"}
         </p>
       )}
     </section>
@@ -896,12 +911,13 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
         ),
   };
   return (
-    <section className="panel stack" data-return-id="billing-auto">
+    <section className="panel stack surface-card" data-return-id="billing-auto">
       <div className="row between">
-        <h2 id="billing-auto" tabIndex={-1}>
+        <h2 className="section-heading" id="billing-auto" tabIndex={-1}>
+          <Icon name="refresh" />
           {localize(tr, "Auto-recharge", "Otomatik yükleme")}
         </h2>
-        <b>
+        <b className="recharge-status">
           {unverified
             ? localize(
                 tr,
@@ -915,22 +931,25 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
         {localize(
           tr,
           "When purchased funds fall to or below the threshold, charge the default method. Tax counts toward the monthly cap.",
-          "Bakiyeniz eşik değerine veya altına düştüğünde varsayılan yöntemle yükleme yapılır. Aylık limite vergi dahildir.",
+          "Satın aldığınız bakiye eşiğe veya altına düştüğünde varsayılan ödeme yöntemiyle yükleme yapılır. Aylık limite vergi dahildir.",
         )}
       </p>
-      <div className="row between">
-        <span>
-          {localize(tr, "This month", "Bu ay")} · {usd(data.committed, tr)}
-        </span>
-        <span>
-          {localize(tr, "Pending", "Bekleyen")} · {usd(data.pending, tr)}
-        </span>
+      <dl className="recharge-summary">
+        <div>
+          <dt>{localize(tr, "This month", "Bu ay")}</dt>
+          <dd>{usd(data.committed, tr)}</dd>
+        </div>
+        <div>
+          <dt>{localize(tr, "Pending", "Bekleyen")}</dt>
+          <dd>{usd(data.pending, tr)}</dd>
+        </div>
         {data.remaining !== null && (
-          <b>
-            {localize(tr, "Remaining", "Kalan")} · {usd(data.remaining, tr)}
-          </b>
+          <div>
+            <dt>{localize(tr, "Remaining", "Kalan")}</dt>
+            <dd>{usd(data.remaining, tr)}</dd>
+          </div>
         )}
-      </div>
+      </dl>
       <small>
         {localize(tr, "Cap resets", "Limit yenileme")} · {when(data.reset, tr)}
       </small>
@@ -1031,9 +1050,10 @@ function Automatic({ tr, busy, data, run, ask, restricted, unverified }: Control
 function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
   const done = localize(tr, "Payment methods updated.", "Ödeme yöntemleri güncellendi.");
   return (
-    <section className="panel stack" data-return-id="billing-methods">
+    <section className="panel stack surface-card" data-return-id="billing-methods">
       <div className="row between">
-        <h2 id="billing-methods" tabIndex={-1}>
+        <h2 className="section-heading" id="billing-methods" tabIndex={-1}>
+          <Icon name="billing" />
           {localize(tr, "Payment methods", "Ödeme yöntemleri")}
         </h2>
         <button
@@ -1078,7 +1098,7 @@ function PaymentMethods({ data, tr, busy, restricted, run, ask }: Controls) {
           )}
         </small>
       )}
-      <ul>
+      <ul className="saved-methods">
         {data.methods.map((id) => {
           const primary = id === data.primary;
           return (
@@ -1166,9 +1186,10 @@ function RenewalSummary({
           </p>
         )}
       {(data.renewal || data.subscription || data.termPaused) && (
-        <section className="row between">
+        <div className="row renewal-summary">
+          <Icon name="calendar" />
           <b>{renewalText(data, tr, unverified, verificationHold)}</b>
-        </section>
+        </div>
       )}
     </>
   );
@@ -1194,11 +1215,17 @@ export function BillingControls(props: Actions & { owner: string; plan: string }
       <Profile {...props} ask={ask} />
       <PaymentMethods {...props} ask={ask} />
       {hosted && !data.recharge ? (
-        <p id="billing-auto" tabIndex={-1}>
-          {tr
-            ? "Otomatik yükleme için kayıtlı bir yöntem seçin."
-            : "Select a saved method for auto-recharge."}
-        </p>
+        <section className="panel stack surface-card">
+          <h2 className="section-heading" id="billing-auto" tabIndex={-1}>
+            <Icon name="refresh" />
+            {localize(tr, "Auto-recharge", "Otomatik yükleme")}
+          </h2>
+          <p>
+            {tr
+              ? "Otomatik yükleme için kayıtlı bir yöntem seçin."
+              : "Select a saved method for auto-recharge."}
+          </p>
+        </section>
       ) : (
         <Automatic {...props} ask={ask} />
       )}

@@ -9,6 +9,7 @@ import {
 } from "@portal/contracts/support";
 import { localize } from "@portal/ui/localize";
 import { type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./art.tsx";
 import { when } from "./payments.tsx";
 import type { Workspace } from "./portal.tsx";
 import "./support.css";
@@ -221,7 +222,7 @@ function NewRequest({
   return (
     <form
       data-unsaved={!submitted && (!!link || !!body || subject !== topic.options[0])}
-      className="panel stack"
+      className="panel stack surface-card new-request"
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
@@ -249,7 +250,9 @@ function NewRequest({
         send(task);
       }}
     >
-      <h2>{localize(tr, "New request", "Yeni talep")}</h2>
+      <h2 id="new-request" tabIndex={-1}>
+        <Icon name="mail" /> {localize(tr, "New request", "Yeni talep")}
+      </h2>
       <div className="columns">
         <label>
           {localize(tr, "Topic", "Konu")}
@@ -327,6 +330,7 @@ function NewRequest({
       <div>
         <button type="submit" disabled={busy} className="primary">
           {localize(tr, "Send request", "Talep gönder")}
+          <Icon name="arrow" size={16} />
         </button>
       </div>
     </form>
@@ -367,7 +371,7 @@ function Conversation({
     email: localize(tr, "You · email", "Siz · e-posta"),
   };
   return (
-    <section className="panel stack support-thread">
+    <section className="panel stack support-thread surface-card">
       <h2 ref={heading} tabIndex={-1}>
         {title(ticket, tr)}
       </h2>
@@ -402,7 +406,7 @@ function Conversation({
         </button>
       </div>
       {view.messages.map((m) => (
-        <article key={m.ordinal}>
+        <article key={m.ordinal} data-author={m.source}>
           <strong>{labels[m.source]}</strong> · <small>{when(m.at, tr)}</small>
           <p dir="auto">{m.body}</p>
           {m.source === "staff" &&
@@ -476,7 +480,7 @@ function Conversation({
             }}
           />
           <div>
-            <button type="submit" disabled={busy || changed}>
+            <button type="submit" disabled={busy || changed} className="primary">
               {localize(tr, "Send reply", "Yanıt gönder")}
             </button>
           </div>
@@ -645,137 +649,183 @@ export function Support({ user, busy, refresh, submitted, setRetry, reviewRefund
       {retry && retry.task.kind !== "read" && !busy && (
         <PendingMessage task={retry.task} tr={tr} resend={() => void invoke(retry)} />
       )}
+      <div className="support-links">
+        <div className="row">
+          {!retry && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => document.getElementById("new-request")?.focus()}
+            >
+              <Icon name="mail" size={16} /> {localize(tr, "Write a request", "Talep yaz")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => document.getElementById("common-questions")?.focus()}
+          >
+            <Icon name="support" size={16} />
+            {localize(tr, "Go to common questions", "Sık sorulan sorulara git")}
+          </button>
+        </div>
+      </div>
       <p id="safe-support">
-        {localize(
-          tr,
-          "Local rehearsal only. Messages stay here. Never include keys, codes, prompts, responses or payment details.",
-          "Yalnızca yerel deneme. Mesajlar burada kalır. Anahtar, kod, istem, model yanıtı veya ödeme bilgisi paylaşmayın.",
-        )}{" "}
-        {localize(
-          tr,
-          "Up to 1,200 characters and 3,600 UTF-8 bytes.",
-          "En fazla 1.200 karakter ve 3.600 UTF-8 bayt.",
-        )}
+        <Icon name="lock" size={16} />
+        <span>
+          {localize(
+            tr,
+            "Local rehearsal only. Messages stay here. Never include keys, codes, prompts, responses or payment details.",
+            "Yalnızca yerel deneme. Mesajlar burada kalır. Anahtar, kod, istem, model yanıtı veya ödeme bilgisi paylaşmayın.",
+          )}{" "}
+          {localize(
+            tr,
+            "Up to 1,200 characters and 3,600 UTF-8 bytes.",
+            "En fazla 1.200 karakter ve 3.600 UTF-8 bayt.",
+          )}
+        </span>
       </p>
-      <div>
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => document.getElementById("common-questions")?.focus()}
-        >
-          {localize(tr, "Go to common questions", "Sık sorulan sorulara git")}
-        </button>
-      </div>
-      <div className="panel stack">
-        <div className="row between">
-          <h2>{localize(tr, "Your requests", "Talepleriniz")}</h2>
-          <button type="button" disabled={locked} onClick={() => send({ kind: "read" })}>
-            {localize(tr, "Load requests", "Talepleri yükle")}
-          </button>
-        </div>
-        {view && (
-          <div className="stack support-cases">
-            {!view.tickets.length && <p>{localize(tr, "No requests yet.", "Henüz talep yok.")}</p>}
-            {view.tickets.map((ticket) => (
-              <button
-                type="button"
-                key={ticket.id}
-                disabled={locked}
-                aria-pressed={ticket.id === view.selected?.id}
-                onClick={() => send({ kind: "read", ticket: ticket.id })}
-              >
-                {title(ticket, tr)} <small>{when(ticket.updated, tr)}</small>
-              </button>
-            ))}
-            <div className="row">
-              {offset > 0 && (
-                <button
-                  type="button"
-                  disabled={locked}
-                  onClick={() => send({ kind: "read", offset: offset - 10 })}
-                >
-                  {localize(tr, "Newer requests", "Daha yeni talepler")}
-                </button>
-              )}
-              {view.more && (
-                <button
-                  type="button"
-                  disabled={locked}
-                  onClick={() => send({ kind: "read", offset: offset + 10 })}
-                >
-                  {localize(tr, "Older requests", "Daha eski talepler")}
-                </button>
-              )}
-            </div>
+      <div className="support-desk">
+        <section className="panel stack surface-card request-list">
+          <div className="row between">
+            <h2>
+              <Icon name="clock" /> {localize(tr, "Your requests", "Talepleriniz")}
+            </h2>
           </div>
-        )}
-      </div>
-      {error && (
-        <p role="alert">
-          {error === "load"
-            ? localize(
+          {!view && !error && !failedRead && (
+            <p>
+              {localize(
                 tr,
-                "Requests changed or access expired. Reload requests.",
-                "Talepler değişti veya erişim süresi doldu. Talepleri yeniden yükleyin.",
-              )
-            : error === "invalid"
-              ? localize(
-                  tr,
-                  "Review the message and try again.",
-                  "Mesajı inceleyip yeniden deneyin.",
-                )
-              : localize(
-                  tr,
-                  "Reload requests and check the linked record before sending.",
-                  "Göndermeden önce talepleri yenileyip bağlı kaydı kontrol edin.",
+                "Check the status of a request or reply to a conversation.",
+                "Bir talebin durumunu kontrol edin veya yazışmaya yanıt verin.",
+              )}
+            </p>
+          )}
+          <div>
+            <button type="button" disabled={locked} onClick={() => send({ kind: "read" })}>
+              <Icon name="refresh" size={16} />
+              {localize(tr, "Load requests", "Talepleri yükle")}
+            </button>
+          </div>
+          {view && (
+            <div className="stack support-cases">
+              {!view.tickets.length && (
+                <p>{localize(tr, "No requests yet.", "Henüz talep yok.")}</p>
+              )}
+              {view.tickets.map((ticket) => (
+                <button
+                  type="button"
+                  key={ticket.id}
+                  disabled={locked}
+                  aria-pressed={ticket.id === view.selected?.id}
+                  onClick={() => send({ kind: "read", ticket: ticket.id })}
+                >
+                  <strong>{topics[ticket.topic][tr ? 1 : 0]}</strong>
+                  <span className="ticket-state" data-state={ticket.state}>
+                    {states[ticket.state][tr ? 1 : 0]}
+                  </span>
+                  <small>
+                    {ticket.id.slice(0, 8)} · {when(ticket.updated, tr)}
+                  </small>
+                  {drafts.has(ticket.id) && retry?.task.kind !== "reply" && (
+                    <small className="draft">
+                      {localize(tr, "Unsent reply", "Gönderilmemiş yanıt")}
+                    </small>
+                  )}
+                </button>
+              ))}
+              <div className="row">
+                {offset > 0 && (
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => send({ kind: "read", offset: offset - 10 })}
+                  >
+                    {localize(tr, "Newer requests", "Daha yeni talepler")}
+                  </button>
                 )}
-        </p>
-      )}
-      {failedRead && (
-        <div>
-          <p role="alert">
-            {localize(
-              tr,
-              "Could not refresh requests. Any messages shown may be out of date.",
-              "Talepler yenilenemedi. Görünen mesajlar güncel olmayabilir.",
-            )}
-          </p>
-          <button type="button" disabled={locked} onClick={() => void invoke(failedRead)}>
-            {localize(tr, "Retry loading", "Yeniden yükle")}
-          </button>
+                {view.more && (
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => send({ kind: "read", offset: offset + 10 })}
+                  >
+                    {localize(tr, "Older requests", "Daha eski talepler")}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+        <div className="support-compose">
+          {error && (
+            <p role="alert">
+              {error === "load"
+                ? localize(
+                    tr,
+                    "Requests changed or access expired. Reload requests.",
+                    "Talepler değişti veya erişim süresi doldu. Talepleri yeniden yükleyin.",
+                  )
+                : error === "invalid"
+                  ? localize(
+                      tr,
+                      "Review the message and try again.",
+                      "Mesajı inceleyip yeniden deneyin.",
+                    )
+                  : localize(
+                      tr,
+                      "Reload requests and check the linked record before sending.",
+                      "Göndermeden önce talepleri yenileyip bağlı kaydı kontrol edin.",
+                    )}
+            </p>
+          )}
+          {failedRead && (
+            <div>
+              <p role="alert">
+                {localize(
+                  tr,
+                  "Could not refresh requests. Any messages shown may be out of date.",
+                  "Talepler yenilenemedi. Görünen mesajlar güncel olmayabilir.",
+                )}
+              </p>
+              <button type="button" disabled={locked} onClick={() => void invoke(failedRead)}>
+                {localize(tr, "Retry loading", "Yeniden yükle")}
+              </button>
+            </div>
+          )}
+          {saved && <output>{localize(tr, "Message saved.", "Mesaj kaydedildi.")}</output>}
+          {view?.selected && (
+            <Conversation
+              key={view.selected.id}
+              checkout={!!user.checkoutEnabled}
+              reviewRefund={reviewRefund}
+              draft={drafts.get(view.selected.id)?.body ?? ""}
+              changed={
+                drafts.has(view.selected.id) &&
+                drafts.get(view.selected.id)?.version !== view.selected.version
+              }
+              edit={(value) => {
+                if (view.selected) edit(view.selected.id, value, view.selected.version);
+              }}
+              ticket={view.selected}
+              view={view}
+              send={send}
+              tr={tr}
+              busy={locked}
+            />
+          )}
+          <div hidden={!!retry}>
+            <NewRequest
+              initial={retry?.task.kind === "open" ? retry.task : undefined}
+              submitted={retry?.task.kind === "open"}
+              records={records}
+              key={formKey}
+              send={send}
+              tr={tr}
+              busy={locked}
+            />
+          </div>
         </div>
-      )}
-      {saved && <output>{localize(tr, "Message saved.", "Mesaj kaydedildi.")}</output>}
-      {view?.selected && (
-        <Conversation
-          key={view.selected.id}
-          checkout={!!user.checkoutEnabled}
-          reviewRefund={reviewRefund}
-          draft={drafts.get(view.selected.id)?.body ?? ""}
-          changed={
-            drafts.has(view.selected.id) &&
-            drafts.get(view.selected.id)?.version !== view.selected.version
-          }
-          edit={(value) => {
-            if (view.selected) edit(view.selected.id, value, view.selected.version);
-          }}
-          ticket={view.selected}
-          view={view}
-          send={send}
-          tr={tr}
-          busy={locked}
-        />
-      )}
-      <div hidden={!!retry}>
-        <NewRequest
-          initial={retry?.task.kind === "open" ? retry.task : undefined}
-          submitted={retry?.task.kind === "open"}
-          records={records}
-          key={formKey}
-          send={send}
-          tr={tr}
-          busy={locked}
-        />
       </div>
     </div>
   );

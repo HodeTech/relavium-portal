@@ -12,23 +12,23 @@ import {
   useState,
 } from "react";
 import { Account, SignIn } from "./account.tsx";
-import { ActivityPanel } from "./activity.tsx";
 import { Brand, Icon } from "./art.tsx";
 import { Commerce } from "./commerce.tsx";
+import { Dashboard, Usage } from "./dashboard.tsx";
 import { Devices, Warning } from "./devices.tsx";
-import { Allowances, Spending } from "./limits.tsx";
 import { Models } from "./models.tsx";
-import { Guide, Info, Usage } from "./pages.tsx";
+import { Guide, Info } from "./pages.tsx";
 import { clearCreditCache, readCredit } from "./promotions.tsx";
 import { Support } from "./support.tsx";
 import "./customer.css";
 
 const titles = {
+  dashboard: ["Dashboard", "Genel bakış"],
   setup: ["Get started", "Başlangıç"],
   models: ["Models", "Modeller"],
   usage: ["Usage", "Kullanım"],
   account: ["Account", "Hesap"],
-  devices: ["CLI devices", "CLI cihazları"],
+  devices: ["Connected devices", "Bağlı cihazlar"],
   plans: ["Plans", "Planlar"],
   billing: ["Billing", "Faturalandırma"],
   privacy: ["Privacy", "Gizlilik"],
@@ -36,7 +36,7 @@ const titles = {
 } as const;
 export type Area = keyof typeof titles;
 const groups = [
-  ["usage", "models", "devices", "setup"],
+  ["dashboard", "usage", "models", "devices", "setup"],
   ["plans", "billing"],
   ["account", "privacy", "support"],
 ] as const;
@@ -63,7 +63,7 @@ function selectedArea(
       return "billing";
   }
   if (location.pathname === "/device") return "devices";
-  return user?.success ? "usage" : "setup";
+  return user?.success ? "dashboard" : "setup";
 }
 function displayChoice(code?: string) {
   if (code === undefined) return "keep";
@@ -594,46 +594,23 @@ export function Customer({ state, sample, supportRecovery }: CustomerProps) {
                       skip={() => navigate("usage")}
                     />
                   )}
-                  {area === "usage" && (
-                    <Usage
+                  {area === "dashboard" && (
+                    <Dashboard
                       {...controls}
                       usageStale={usageStale}
-                      navigate={(id) => navigate(id, id === "billing" ? "#billing-auto" : "")}
-                      summary={
-                        sample?.summary ??
-                        (user.usage && (
-                          <Allowances
-                            user={user}
-                            data={user.usage}
-                            busy={busy}
-                            refresh={refresh}
-                            usageStale={usageStale}
-                          />
-                        ))
-                      }
-                      activity={
-                        sample?.activity ??
-                        (user.usage && (
-                          <>
-                            <ActivityPanel
-                              key={user.scope}
-                              user={user}
-                              data={user.usage}
-                              busy={busy}
-                              refresh={refresh}
-                            />
-                            <Spending
-                              elapsed={state.elapsed}
-                              key={`${user.scope}-${user.usage.term}-${user.usage.revision}-${user.revision}-${usageStale}`}
-                              usageStale={usageStale}
-                              user={user}
-                              data={user.usage}
-                              busy={busy}
-                              refresh={refresh}
-                            />
-                          </>
-                        ))
-                      }
+                      navigate={navigate}
+                      sample={sample}
+                    />
+                  )}
+                  {area === "usage" && (
+                    <Usage
+                      key={user.scope}
+                      {...controls}
+                      elapsed={state.elapsed}
+                      usageStale={usageStale}
+                      navigate={navigate}
+                      spending={link === "#spending"}
+                      sample={sample}
                     />
                   )}
                   {area === "support" && !sample && supportRecovery && (

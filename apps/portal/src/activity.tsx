@@ -11,7 +11,7 @@ import { readBilling } from "@portal/ui/private";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { money } from "./limits.tsx";
 import { rechargeStatus, renewalText, Sheet, when } from "./payments.tsx";
-import type { Area, Workspace } from "./portal.tsx";
+import type { Workspace } from "./portal.tsx";
 import "./activity.css";
 
 type Props = Readonly<{
@@ -121,10 +121,8 @@ function BillingSnapshot({ user, data, refresh }: Props) {
   );
 }
 
-export function PlanOverview(
-  props: Props & Readonly<{ navigate: (id: Area) => void; usageStale: boolean }>,
-) {
-  const { user, busy, navigate, usageStale } = props;
+export function PlanOverview(props: Props & Readonly<{ usageStale: boolean }>) {
+  const { user, usageStale } = props;
   const tr = user.language === "tr";
   return (
     <div className="row between plan-overview">
@@ -151,16 +149,6 @@ export function PlanOverview(
         )}
         {user.checkoutEnabled && !usageStale && <BillingSnapshot {...props} />}
       </div>
-      {user.checkoutEnabled && (
-        <button
-          type="button"
-          className="text-button"
-          disabled={busy}
-          onClick={() => navigate("billing")}
-        >
-          {localize(tr, "Manage auto-recharge", "Otomatik yüklemeyi yönet")}
-        </button>
-      )}
     </div>
   );
 }
@@ -281,6 +269,8 @@ function Trends({ view, tr }: Readonly<{ view: Activity; tr: boolean }>) {
   const fmt = new Intl.DateTimeFormat(tr ? "tr" : "en", { day: "numeric", month: "short" });
   const max = Math.max(1, ...view.days.map((d) => d.requests));
   const peak = view.days.find((d) => d.requests === max);
+  const [selectedAt, setSelectedAt] = useState<number>();
+  const day = view.days.find((d) => d.at === selectedAt) ?? peak ?? view.days[0];
   const first = view.days[0],
     last = view.days.at(-1);
   function jump(id: string) {
@@ -302,9 +292,6 @@ function Trends({ view, tr }: Readonly<{ view: Activity; tr: boolean }>) {
         <button type="button" onClick={() => jump("model-breakdown")}>
           {localize(tr, "Models in this period", "Dönemdeki modeller")}
         </button>
-        <button type="button" onClick={() => jump("spending")}>
-          {localize(tr, "Spending settings", "Harcama ayarları")}
-        </button>
       </div>
       <div className="columns">
         <div>
@@ -320,6 +307,7 @@ function Trends({ view, tr }: Readonly<{ view: Activity; tr: boolean }>) {
             {view.days.map((d) => (
               <div
                 key={d.at}
+                data-selected={day === d}
                 title={`${fmt.format(d.at)} · ${d.requests}`}
                 style={{ height: `${(100 * d.requests) / max}%` }}
               />
@@ -334,6 +322,26 @@ function Trends({ view, tr }: Readonly<{ view: Activity; tr: boolean }>) {
             )}
             <small>{last && fmt.format(last.at)}</small>
           </div>
+          {day && view.days.length > 1 && (
+            <label className="day-picker">
+              <span className="row between">
+                {localize(tr, "Inspect day", "Günü incele")}
+                <strong>
+                  {fmt.format(day.at)} · {localize(tr, "Requests", "İstekler")}{" "}
+                  {day.requests.toLocaleString(tr ? "tr" : "en")}
+                </strong>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={view.days.length - 1}
+                value={view.days.indexOf(day)}
+                aria-label={localize(tr, "Inspect day", "Günü incele")}
+                aria-valuetext={`${fmt.format(day.at)} · ${localize(tr, "Requests", "İstekler")} ${day.requests.toLocaleString(tr ? "tr" : "en")}`}
+                onChange={(e) => setSelectedAt(view.days[e.target.valueAsNumber]?.at)}
+              />
+            </label>
+          )}
           <details>
             <summary id="daily-breakdown">
               {localize(tr, "Daily breakdown", "Günlük döküm")}
@@ -542,7 +550,6 @@ function List({
                 {localize(tr, "Request", "İstek")} · {reference(r, rows)} ·{" "}
                 {localize(tr, "Attempt", "Deneme")} {r.index}
               </small>
-              <br />
               <small>{when(r.at, tr)}</small>
             </span>
             <span>
@@ -691,7 +698,7 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
   return (
-    <section className="panel stack activity" aria-busy={loading}>
+    <section className="surface-card stack activity" aria-busy={loading}>
       <div className="row between">
         <h2 tabIndex={-1} id="report-title">
           {localize(tr, "Usage report", "Kullanım raporu")}
@@ -710,6 +717,18 @@ export function ActivityPanel({ user, data, refresh, busy }: Props) {
           ))}
         </div>
       </div>
+      {!report && !loading && (
+        <p className="section-lead">
+          {localize(
+            tr,
+            "Choose a period to see requests, model usage and charges by balance.",
+            "İstekleri, model kullanımını ve her bakiyeden düşülen tutarı görmek için bir dönem seçin.",
+          )}
+        </p>
+      )}
+      {loading && (
+        <small role="status">{localize(tr, "Loading report…", "Rapor yükleniyor…")}</small>
+      )}
       {failed && report && (
         <div className="row between">
           <p role="alert" id="report-failure">

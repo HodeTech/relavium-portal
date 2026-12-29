@@ -38,13 +38,38 @@ function date(ms: number, tr: boolean) {
     timeZoneName: "short",
   });
 }
-function resetTime(ms: number, asOf: number, tr: boolean) {
+function resetTime(ms: number, asOf: number, tr: boolean, compact = false) {
   const minutes = Math.ceil((ms - asOf) / 60000);
   const hours = Math.floor(minutes / 60);
   const duration =
     hours >= 24
       ? `${Math.floor(hours / 24)} ${localize(tr, "d", "g")} ${hours % 24} ${localize(tr, "h", "sa")}`
       : `${hours} ${localize(tr, "h", "sa")} ${minutes % 60} ${localize(tr, "min", "dk")}`;
+  if (compact) {
+    const short = new Intl.DateTimeFormat(tr ? "tr-TR" : "en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const remaining = hours >= 24 ? [Math.floor(hours / 24), hours % 24] : [hours, minutes % 60];
+    const units =
+      hours >= 24 ? (tr ? ["gün", "sa"] : ["d", "h"]) : tr ? ["sa", "dk"] : ["h", "min"];
+    const text = remaining
+      .map((n, i) => (n ? `${n} ${units[i]}` : ""))
+      .filter(Boolean)
+      .join(" ");
+    return (
+      <>
+        <span>
+          {localize(tr, "Left at last check", "Son kontrolde kalan")} ≈ {text}
+        </span>
+        <time title={date(ms, tr)} dateTime={new Date(ms).toISOString()}>
+          {localize(tr, "Resets", "Sıfırlama")} · {short.format(ms)}
+        </time>
+      </>
+    );
+  }
   return (
     <>
       <time dateTime={new Date(ms).toISOString()}>{date(ms, tr)}</time> ·{" "}
@@ -174,6 +199,25 @@ export function VerifyUsage({
     </div>
   );
 }
+export function Balances({ data, tr }: Readonly<{ data: Limits; tr: boolean }>) {
+  return (
+    <dl className="balance-list">
+      {(["purchased", "goodwill", "promotion"] as const).map((key, i) => (
+        <div key={key}>
+          <dt>
+            {
+              (tr
+                ? ["Satın alınan", "Hediye", "Promosyon"]
+                : ["Purchased", "Goodwill", "Promotional"])[i]
+            }
+          </dt>
+          <dd>{money(data.balances[key], tr)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function Allowances({ user, data, busy, refresh, usageStale }: Readonly<Props>) {
   const tr = user.language === "tr";
   if (usageStale)
@@ -196,7 +240,7 @@ export function Allowances({ user, data, busy, refresh, usageStale }: Readonly<P
     : { five: "5 hours", weekly: "Weekly", monthly: "Monthly" };
   return (
     <div className="limits">
-      <p>
+      <p className={user.success ? "success-note" : undefined}>
         {user.success
           ? localize(tr, "First request completed", "İlk istek tamamlandı")
           : localize(tr, "No successful requests yet", "Henüz başarılı istek yok")}
@@ -212,64 +256,59 @@ export function Allowances({ user, data, busy, refresh, usageStale }: Readonly<P
           </output>
         </p>
       )}
-      {(["five", "weekly", "monthly"] as const).map((key) => {
-        const w = data.windows[key];
-        if (!w) return null;
-        const percent =
-          w.usedBps === null
-            ? null
-            : new Intl.NumberFormat(user.language, {
-                style: "percent",
-                maximumFractionDigits: 2,
-              }).format(w.usedBps / 10000);
-        return (
-          <div key={key} className="limit-reading">
-            <div className="row">
-              <strong>{labels[key]}</strong>
-              {percent && <span>{localize(tr, `${percent} used`, `${percent} kullanıldı`)}</span>}
-            </div>
-            {w.usedBps !== null && (
-              <meter
-                aria-label={labels[key]}
-                aria-valuetext={percent ?? undefined}
-                max={10000}
-                value={w.usedBps}
-              />
-            )}
-            <small>
-              {w.reset ? (
-                <>
-                  {localize(tr, "Resets · ", "Sıfırlama · ")}
-                  {resetTime(w.reset, data.asOf, tr)}
-                </>
-              ) : (
-                idleWindow(w.state, tr)
+      <div className="windows">
+        {(["five", "weekly", "monthly"] as const).map((key) => {
+          const w = data.windows[key];
+          if (!w) return null;
+          const percent =
+            w.usedBps === null
+              ? null
+              : new Intl.NumberFormat(user.language, {
+                  style: "percent",
+                  maximumFractionDigits: 2,
+                }).format(w.usedBps / 10000);
+          return (
+            <div key={key} className="limit-reading" data-notice={w.notice ?? undefined}>
+              <div className="row between">
+                <strong>{labels[key]}</strong>
+                {percent && <span>{localize(tr, `${percent} used`, `${percent} kullanıldı`)}</span>}
+              </div>
+              {w.usedBps !== null && (
+                <meter
+                  aria-label={labels[key]}
+                  aria-valuetext={percent ?? undefined}
+                  max={10000}
+                  value={w.usedBps}
+                />
               )}
-            </small>
-            {w.pending && w.state !== "uncertain" && (
-              <small>{localize(tr, " · Pending usage", " · Bekleyen kullanım var")}</small>
-            )}
-            {w.notice && (
-              <p>
-                <output>
-                  {w.notice === 80
-                    ? localize(
-                        tr,
-                        `${labels[key]} usage reached the 80% warning threshold.`,
-                        `${labels[key]} kullanımınız %80 uyarı eşiğine ulaştı.`,
-                      )
-                    : localize(
-                        tr,
-                        `${labels[key]} allowance exhausted. Wait for a reset or check spending settings below.`,
-                        `${labels[key]} kullanım hakkınız tükendi. Yenilenmeyi bekleyin veya aşağıdaki harcama ayarlarını kontrol edin.`,
-                      )}
-                </output>
-              </p>
-            )}
-          </div>
-        );
-      })}
-      <div className="row">
+              <small>
+                {w.reset ? resetTime(w.reset, data.asOf, tr, true) : idleWindow(w.state, tr)}
+              </small>
+              {w.pending && w.state !== "uncertain" && (
+                <small>{localize(tr, " · Pending usage", " · Bekleyen kullanım var")}</small>
+              )}
+              {w.notice && (
+                <p>
+                  <output>
+                    {w.notice === 80
+                      ? localize(
+                          tr,
+                          `${labels[key]} usage reached the 80% warning threshold.`,
+                          `${labels[key]} kullanımınız %80 uyarı eşiğine ulaştı.`,
+                        )
+                      : localize(
+                          tr,
+                          `${labels[key]} allowance exhausted. Wait for a reset or check spending settings.`,
+                          `${labels[key]} kullanım hakkınız tükendi. Yenilenmeyi bekleyin veya harcama ayarını kontrol edin.`,
+                        )}
+                  </output>
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="row between funding-source">
         <span>
           {localize(tr, "Minimum eligible request", "En küçük uygun istek")} ·{" "}
           <strong>{nextRequest(data, tr)}</strong>
@@ -388,7 +427,8 @@ export function Spending({
   refresh,
   usageStale,
   elapsed,
-}: Readonly<Props & { elapsed: () => number }>) {
+  visible,
+}: Readonly<Props & { visible: boolean; elapsed: () => number }>) {
   const tr = user.language === "tr";
   const [daily, setDaily] = useState(decimal(data.daily.limitUSD ?? "", tr));
   const [monthly, setMonthly] = useState(decimal(data.monthly.limitUSD ?? "", tr));
@@ -412,6 +452,10 @@ export function Spending({
   const previous = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!intent) return;
+    if (!visible) {
+      setIntent(undefined);
+      return;
+    }
     confirm.current?.focus();
     const timer = window.setTimeout(
       () => setExpired(true),
@@ -428,7 +472,7 @@ export function Spending({
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onEscape);
     };
-  }, [intent]);
+  }, [intent, visible]);
   async function review(change: Change, trigger: HTMLButtonElement) {
     if (usageStale && requiresFreshUsage(change)) return;
     const parsed = preference.safeParse(change);
@@ -565,12 +609,7 @@ export function Spending({
   }
   const controls = !usageStale && (
     <>
-      <p>
-        {localize(tr, "Available balances · Purchased", "Kullanılabilir bakiye · Satın alınan")}{" "}
-        {money(data.balances.purchased, tr)} · {localize(tr, "Goodwill", "Hediye")}{" "}
-        {money(data.balances.goodwill, tr)} · {localize(tr, "Promotional", "Promosyon")}{" "}
-        {money(data.balances.promotion, tr)}
-      </p>
+      <Balances data={data} tr={tr} />
       <fieldset disabled={busy || !!intent}>
         <legend>
           {extra} · {data.extra ? on : off}
@@ -679,7 +718,12 @@ export function Spending({
     </>
   );
   return (
-    <section className="panel spending" id="spending" data-return-id="spending" tabIndex={-1}>
+    <section
+      className="surface-card spending"
+      id="spending"
+      data-return-id="spending"
+      tabIndex={-1}
+    >
       <h2>{localize(tr, "Spending preferences", "Harcama ayarları")}</h2>
       {usageStale && (
         <>

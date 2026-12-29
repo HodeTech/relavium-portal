@@ -153,7 +153,7 @@ export function Devices({
     await refresh({ action: "decide", ...owned, challenge: pending.challenge, approve }, message);
   }
   return (
-    <div className="stack">
+    <div className="stack device-workspace">
       {expired && (
         <p role="alert" id="expired-device">
           {localize(
@@ -163,12 +163,14 @@ export function Devices({
           )}
         </p>
       )}
-      <section className="panel pairing">
+      <section className="panel pairing surface-card">
         {pending ? (
           <fieldset>
             <legend>{localize(tr, "Connection request", "Bağlantı isteği")}</legend>
             <div id="request-details">
-              <strong>{pending.label}</strong>
+              <strong>
+                <Icon name="devices" /> {pending.label}
+              </strong>
               <p>
                 {user.email} · {user.plan}
               </p>
@@ -224,9 +226,18 @@ export function Devices({
               void inspect(new FormData(e.currentTarget).get("code"));
             }}
           >
-            <h2>
-              <Icon name="devices" /> {localize(tr, "Connect a device", "Yeni cihaz bağla")}
-            </h2>
+            <div className="pairing-guide">
+              <h2>
+                <Icon name="devices" /> {localize(tr, "Connect a device", "Yeni cihaz bağla")}
+              </h2>
+              <p>
+                {localize(
+                  tr,
+                  "Start in the CLI on the device you want to connect. Review its name and your account here before approving.",
+                  "Bağlamak istediğiniz cihazda CLI üzerinden giriş başlatın. Onaylamadan önce burada cihaz adını ve hesabınızı kontrol edin.",
+                )}
+              </p>
+            </div>
             {user.sharing === "verify" && (
               <p className="warning">
                 {localize(
@@ -236,46 +247,49 @@ export function Devices({
                 )}
               </p>
             )}
-            <label>
-              {localize(tr, "CLI device code", "CLI cihaz kodu")}
-              <input
-                id="cli-device-code"
-                name="code"
-                autoCapitalize="characters"
-                autoCorrect="off"
-                ref={input}
-                disabled={busy || offline}
-                required
-                minLength={8}
-                maxLength={9}
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={expired || (issue && ["device", "invalid"].includes(error))}
-                aria-describedby={
-                  issue ? "hint account-error" : expired ? "hint expired-device" : "hint"
-                }
-                onChange={() => {
-                  setFailed(false);
-                  setExpired(false);
-                }}
-              />
-            </label>
-            <p id="hint">
-              {offline
-                ? localize(
-                    tr,
-                    "Device codes are disabled in the offline preview.",
-                    "Çevrimdışı önizlemede cihaz kodu girilemez.",
-                  )
-                : localize(
-                    tr,
-                    "Enter the 8 characters from your terminal. Your email sign-in code is separate.",
-                    "Terminalinizde görünen 8 karakteri girin. E-posta giriş kodunu burada kullanmayın.",
-                  )}
-            </p>
-            <button disabled={busy || offline} type="submit" className="primary">
-              {localize(tr, "Review device", "Cihazı incele")}
-            </button>
+            <div className="pairing-controls">
+              <label>
+                {localize(tr, "CLI device code", "CLI cihaz kodu")}
+                <input
+                  id="cli-device-code"
+                  name="code"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  ref={input}
+                  disabled={busy || offline}
+                  required
+                  minLength={8}
+                  maxLength={9}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={expired || (issue && ["device", "invalid"].includes(error))}
+                  aria-describedby={
+                    issue ? "hint account-error" : expired ? "hint expired-device" : "hint"
+                  }
+                  onChange={() => {
+                    setFailed(false);
+                    setExpired(false);
+                  }}
+                />
+              </label>
+              <button disabled={busy || offline} type="submit" className="primary">
+                {localize(tr, "Review device", "Cihazı incele")}
+                <Icon name="arrow" size={16} />
+              </button>
+              <p id="hint">
+                {offline
+                  ? localize(
+                      tr,
+                      "Device codes are disabled in the offline preview.",
+                      "Çevrimdışı önizlemede cihaz kodu girilemez.",
+                    )
+                  : localize(
+                      tr,
+                      "Enter the 8 characters from your terminal. Your email sign-in code is separate.",
+                      "Terminalinizde görünen 8 karakteri girin. E-posta giriş kodunu burada kullanmayın.",
+                    )}
+              </p>
+            </div>
           </form>
         )}
       </section>
@@ -298,6 +312,10 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   }>();
   const current = page?.source === user ? page : undefined;
   const { devices, next } = current?.data ?? user;
+  const paged = !!current || !!next;
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const canSearch = devices.length > 4;
   const owned = { scope: user.scope, revision: user.revision };
   const format = useMemo(
     () => new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "long" }),
@@ -305,6 +323,10 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   );
   const describe = (item: AccountView["devices"][number]) =>
     `${item.label} · ${reference(item.device)}`;
+  const visible =
+    canSearch && query
+      ? devices.filter((device) => describe(device).toLowerCase().includes(query))
+      : devices;
   const last = (item: AccountView["devices"][number]) =>
     `${localize(tr, "Last active", "Son etkinlik")} · ${format.format(item.activity)}`;
   const selected = devices.find((item) => item.device === revoke);
@@ -322,6 +344,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   }
   async function navigate(cursors: string[]) {
     setConfirmation(undefined);
+    setSearch("");
     const after = cursors.at(-1);
     if (!after) setPage(undefined);
     else {
@@ -335,6 +358,7 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
   async function disconnect() {
     if (!revoke) return;
     if (all) clear();
+    setSearch("");
     afterDisconnect.current = true;
     await refresh(
       { action: "revoke", device: revoke, ...owned },
@@ -343,16 +367,18 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
     setConfirmation(undefined);
   }
   return (
-    <section className="panel sessions">
+    <section className="panel sessions surface-card">
       <div className="row between">
         <h2 id="connected-devices" tabIndex={-1} ref={title}>
-          {localize(tr, "Connected devices", "Bağlı cihazlar")}
+          {localize(tr, "CLI sessions", "CLI oturumları")}
+          {!paged && <span className="session-count">{devices.length}</span>}
         </h2>
         <button
           type="button"
           disabled={busy}
           onClick={() => {
             setConfirmation(undefined);
+            setSearch("");
             void refresh();
           }}
         >
@@ -363,31 +389,58 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
       <p>
         {localize(
           tr,
-          "All devices share one account allowance.",
-          "Tüm cihazlar aynı kullanım limitini paylaşır.",
+          "Your devices share the same account limits. Check the reference and last activity before disconnecting a device.",
+          "Tüm cihazlar aynı hesap limitlerini paylaşır. Bağlantıyı kesmeden önce cihaz kimliğini ve son etkinliği kontrol edin.",
         )}
       </p>
-      {!devices.length && (
-        <p>
-          {localize(
-            tr,
-            "Disconnect all also cancels pending approvals.",
-            "Tüm bağlantıları keserek bekleyen onayları da iptal edebilirsiniz.",
-          )}
-        </p>
+      {canSearch && (
+        <div className="session-search">
+          <label>
+            {paged
+              ? localize(tr, "Find a device on this page", "Bu sayfada cihaz ara")
+              : localize(tr, "Find a device", "Cihaz ara")}
+            <input
+              type="search"
+              value={search}
+              autoComplete="off"
+              disabled={busy}
+              placeholder={localize(tr, "Name or reference", "Cihaz adı veya kimliği")}
+              onChange={(e) => {
+                setConfirmation(undefined);
+                setSearch(e.target.value);
+              }}
+            />
+          </label>
+          <output>
+            {localize(tr, "Showing", "Gösterilen")} · {visible.length} / {devices.length}
+          </output>
+        </div>
       )}
-      {devices.length === 0 ? (
-        <p>{localize(tr, "No connected devices.", "Bağlı cihaz yok.")}</p>
+      {visible.length === 0 ? (
+        <div className="no-sessions">
+          <Icon name="devices" size={26} />
+          <p>
+            {!devices.length && !paged
+              ? localize(tr, "No connected devices.", "Bağlı cihaz yok.")
+              : paged
+                ? localize(tr, "No matching devices on this page.", "Bu sayfada eşleşen cihaz yok.")
+                : localize(tr, "No matching devices.", "Eşleşen cihaz yok.")}
+          </p>
+        </div>
       ) : (
         <ul className="device-list">
-          {devices.map((item) => (
-            <li key={item.device}>
+          {visible.map((item) => (
+            <li key={item.device} data-reviewing={item.device === revoke}>
               <span className="tile">
                 <Icon name="terminal" />
               </span>
               <div>
-                <strong>{describe(item)}</strong>
-                <p>{last(item)}</p>
+                <strong>
+                  {item.label} · <span>{reference(item.device)}</span>
+                </strong>
+                <p>
+                  <Icon name="clock" size={14} /> {last(item)}
+                </p>
               </div>
               <button
                 type="button"
@@ -420,7 +473,26 @@ function Connections({ user, busy, refresh, clear }: Props & { clear: () => void
             {localize(tr, "Next", "Sonraki")}
           </button>
         )}
-        <button type="button" disabled={busy} onClick={(e) => ask("all", e.currentTarget)}>
+        {paged && (
+          <small>
+            {localize(tr, "Page", "Sayfa")} {(current?.cursors.length ?? 0) + 1}
+          </small>
+        )}
+      </div>
+      <div className="row between session-reset">
+        <p id="disconnect-impact">
+          {localize(
+            tr,
+            "Disconnect all ends every CLI session and cancels pending approvals.",
+            "Tüm bağlantıları kesmek bütün CLI oturumlarını kapatır ve bekleyen onayları iptal eder.",
+          )}
+        </p>
+        <button
+          type="button"
+          disabled={busy}
+          aria-describedby="disconnect-impact"
+          onClick={(e) => ask("all", e.currentTarget)}
+        >
           {localize(tr, "Disconnect all", "Tüm bağlantıları kes")}
         </button>
       </div>

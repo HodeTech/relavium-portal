@@ -5,6 +5,7 @@ import { StatusLink } from "@portal/ui/status";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./art.tsx";
 import type { Workspace } from "./portal.tsx";
+import "./care.css";
 
 const methods = { github: "GitHub", google: "Google" };
 export const recoveryEffects = [
@@ -275,23 +276,29 @@ export function Account({
   const tr = lang === "tr";
   const intent = { scope: user.scope, revision: user.revision };
   return (
-    <div className="stack">
-      <section className="panel row profile">
+    <div className="account-workspace">
+      <section className="panel row profile surface-card">
         <span aria-hidden="true" className="avatar">
           {user.email[0]?.toUpperCase()}
         </span>
         <div>
           <h2>{user.email}</h2>
-          <p>
-            {localize(tr, "Personal account", "Bireysel hesap")} · {user.plan}
-          </p>
+          <p>{localize(tr, "Personal account", "Bireysel hesap")}</p>
         </div>
+        <span className="linked">
+          <Icon name="plans" size={16} /> {user.plan}
+        </span>
       </section>
-      <section className="panel settings">
-        <h2>{localize(tr, "Preferences", "Tercihler")}</h2>
+      <section className="panel settings surface-card">
+        <h2>
+          <Icon name="language" /> {localize(tr, "Preferences", "Tercihler")}
+        </h2>
         <div className="row between">
           <div>
-            <b>{localize(tr, "Language", "Dil")}</b>
+            <b>
+              {localize(tr, "Language", "Dil")} ·{" "}
+              <span lang={lang}>{tr ? "Türkçe" : "English"}</span>
+            </b>
             <p>
               {localize(
                 tr,
@@ -301,7 +308,6 @@ export function Account({
             </p>
           </div>
           <button type="button" disabled={busy} onClick={() => preferences(tr ? "en" : "tr")}>
-            <Icon name="language" />
             {localize(tr, "Switch to Turkish", "İngilizceye geç")}
           </button>
         </div>
@@ -310,7 +316,7 @@ export function Account({
             <label htmlFor="currency">
               {localize(tr, "Display currency", "Gösterim para birimi")}
             </label>
-            <p>
+            <p id="currency-hint">
               {localize(
                 tr,
                 "For estimates only. Charges are in USD.",
@@ -320,6 +326,7 @@ export function Account({
           </div>
           <select
             id="currency"
+            aria-describedby="currency-hint"
             disabled={busy}
             value={user.followCountry ? "" : user.currency}
             onChange={(e) => preferences(lang, e.target.value)}
@@ -333,8 +340,10 @@ export function Account({
           </select>
         </div>
       </section>
-      <section className="panel">
-        <h2>{localize(tr, "Sign-in methods", "Giriş yöntemleri")}</h2>
+      <section className="panel sign-in-options surface-card">
+        <h2>
+          <Icon name="lock" /> {localize(tr, "Sign-in methods", "Giriş yöntemleri")}
+        </h2>
         <p>
           {localize(
             tr,
@@ -342,37 +351,59 @@ export function Account({
             "Yalnızca aynı doğrulanmış e-posta adresine ait yöntemleri bağlayın.",
           )}
         </p>
-        <div className="actions">
-          {issuer.options.map((provider) =>
-            user.linked.includes(provider) ? (
-              <span className="linked" key={provider}>
-                <Icon name="check" />
-                {methods[provider]} · {localize(tr, "Linked", "Bağlı")}
-              </span>
-            ) : (
-              <button
-                type="button"
-                disabled={busy}
-                key={provider}
-                onClick={() =>
-                  void refresh(
-                    { action: "link", ...intent, issuer: provider },
-                    localize(tr, "Account linked.", "Hesap bağlandı."),
-                  )
-                }
-              >
-                {tr ? `${methods[provider]} bağla` : `Link ${methods[provider]}`}
-              </button>
-            ),
-          )}
-        </div>
+        <ul>
+          <li>
+            <b>{localize(tr, "Email", "E-posta")}</b>
+            <small>{localize(tr, "One-time code", "Tek kullanımlık kod")}</small>
+          </li>
+          {issuer.options.map((provider) => (
+            <li key={provider}>
+              <b>{methods[provider]}</b>
+              {user.linked.includes(provider) ? (
+                <span className="linked">
+                  <Icon name="check" />
+                  {localize(tr, "Linked", "Bağlı")}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void refresh(
+                      { action: "link", ...intent, issuer: provider },
+                      localize(tr, "Account linked.", "Hesap bağlandı."),
+                    )
+                  }
+                >
+                  {tr ? `${methods[provider]} bağla` : `Link ${methods[provider]}`}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        <details>
+          <summary>
+            {localize(tr, "How account recovery works", "Hesap kurtarma nasıl çalışır?")}
+          </summary>
+          <p>
+            {localize(
+              tr,
+              "Sign out, choose Recover account and verify by email.",
+              "Çıkış yapın, Hesabı kurtar seçeneğini seçin ve e-postayla doğrulayın.",
+            )}
+          </p>
+          <p>{recoveryEffects[tr ? 1 : 0]}</p>
+          <p>{reconnect[tr ? 1 : 0]}</p>
+        </details>
       </section>
-      <MailSummary
-        key={`${user.scope}/${user.revision}`}
-        busy={busy}
-        tr={tr}
-        read={() => refresh({ action: "notices", ...intent }, "", false)}
-      />
+      <div className="mail-check surface-card">
+        <MailSummary
+          key={`${user.scope}/${user.revision}`}
+          busy={busy}
+          tr={tr}
+          read={() => refresh({ action: "notices", ...intent }, "", false)}
+        />
+      </div>
     </div>
   );
 }

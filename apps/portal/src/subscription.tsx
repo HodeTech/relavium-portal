@@ -1,5 +1,6 @@
 import { charge, immediate, type Subscription } from "@portal/contracts/checkout";
 import { useRef, useState } from "react";
+import { Icon } from "./art.tsx";
 import { type Actions, type Command, localize, Price } from "./checkout-ui.tsx";
 import { itemName, renewalInfo, retryDates, Sheet, when } from "./payments.tsx";
 
@@ -38,7 +39,12 @@ export function Choices({
     );
   if (paid.item.plan === item.plan && paid.item.months === item.months) {
     if (data.retryUntil || data.termPaused) return null;
-    return <strong>{localize(tr, "Current plan", "Mevcut plan")}</strong>;
+    return (
+      <strong className="current-choice">
+        <Icon name="check" size={16} />
+        {localize(tr, "Current plan", "Mevcut plan")}
+      </strong>
+    );
   }
   return (
     <div className="order-actions">
@@ -225,8 +231,11 @@ export function Schedule(props: ScheduleProps) {
   const { item, next, cancelled, proposal } = sub;
   const pause = data.termPaused;
   return (
-    <section className="panel stack">
-      <h2>{itemName(item, tr)}</h2>
+    <section className="panel stack surface-card">
+      <h2 className="section-heading">
+        <Icon name="calendar" />
+        {itemName(item, tr)}
+      </h2>
       {!unverified && data.retryUntil && (
         <p>
           {localize(

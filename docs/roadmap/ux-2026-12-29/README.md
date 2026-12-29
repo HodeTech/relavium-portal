@@ -2,7 +2,7 @@
 
 **29 December 2026 · Individual pilot · Original review at c46f205 · [Implementation and retests](delivery.md)**
 
-[Delivery and verification](delivery.md) · [Action plan](actions.md) · [Proposed menus and visual system](design.md) · [Evidence and repeat procedure](evidence.md) · [Measurements](measurements.csv) · [Prior UAT](../uat-2026-12-28/follow-up.md)
+[Customer dashboard and redesign](customer-redesign.md) · [Delivery and verification](delivery.md) · [Action plan](actions.md) · [Proposed menus and visual system](design.md) · [Evidence and repeat procedure](evidence.md) · [Measurements](measurements.csv) · [Prior UAT](../uat-2026-12-28/follow-up.md)
 
 > This document, the domain studies and the source line numbers describe the original build. Use the [delivery record](delivery.md) for the subsequent changes, browser results and remaining checks.
 

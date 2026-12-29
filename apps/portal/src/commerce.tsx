@@ -6,9 +6,11 @@ import {
   currency,
   prices,
   shortcuts,
+  windowShares,
 } from "@portal/contracts/checkout";
 import { notice, viewTimer } from "@portal/ui/private";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./art.tsx";
 import {
   type Actions,
   type Command,
@@ -145,25 +147,22 @@ function focusSection(id: string) {
 }
 function Shortcuts({ tr }: Readonly<{ tr: boolean }>) {
   const labels = {
-    fund: tr ? "Bakiye" : "Balance",
-    profile: tr ? "Profil" : "Profile",
-    methods: tr ? "Yöntemler" : "Methods",
-    auto: tr ? "Otomatik yükleme" : "Recharge",
-    history: tr ? "Geçmiş" : "History",
-  };
+    fund: ["download", tr ? "Bakiye yükle" : "Add funds"],
+    profile: ["account", tr ? "Fatura profili" : "Billing profile"],
+    methods: ["billing", tr ? "Ödeme yöntemleri" : "Payment methods"],
+    auto: ["refresh", tr ? "Otomatik yükleme" : "Auto-recharge"],
+    history: ["receipt", tr ? "Ödeme geçmişi" : "Payment history"],
+  } as const;
   return (
-    <nav
-      className="row shortcuts"
-      aria-label={tr ? "Faturalandırma bölümleri" : "Billing sections"}
-    >
-      {Object.entries(labels).map(([id, label]) => (
+    <nav className="shortcuts" aria-label={tr ? "Faturalandırma bölümleri" : "Billing sections"}>
+      {Object.entries(labels).map(([id, [icon, label]]) => (
         <button
           key={id}
-          className="text-button"
           aria-controls={`billing-${id}`}
           type="button"
           onClick={() => focusSection(`billing-${id}`)}
         >
+          <Icon name={icon} />
           {label}
         </button>
       ))}
@@ -177,6 +176,7 @@ type PlanActions = Actions & {
   closeReview: (codes?: string[]) => void;
 };
 type PlanDraft = CodeDraft & { annual: boolean; setAnnual: (annual: boolean) => void };
+const paidPlans = Object.keys(prices) as (keyof typeof prices)[];
 function Plans(
   props: PlanActions & {
     owner: string;
@@ -194,15 +194,22 @@ function Plans(
     values.incompatible ||
     (values.codes.length > 0 && (!!props.pending || !!data.subscription));
   const { annual, setAnnual } = props.period;
+  const [filter, setFilter] = useState("all");
+  const plans = paidPlans.filter((plan) => {
+    const [weekly, five] = windowShares[plan];
+    if (filter === "five") return five === null;
+    if (filter === "week") return weekly === null;
+    return true;
+  });
   return (
     <>
       <Schedule {...props} restricted={blocked} {...options} />
-      <section className="panel stack comparison">
+      <section className="panel stack comparison surface-card">
         <div className="row between">
           <h2 tabIndex={-1} id="compare-plans">
             {localize(tr, "Individual plans", "Bireysel planlar")}
           </h2>
-          <div className="row">
+          <fieldset className="period-switch" aria-label={tr ? "Ödeme dönemi" : "Billing period"}>
             {[false, true].map((y) => (
               <button
                 type="button"
@@ -214,18 +221,17 @@ function Plans(
                 {y ? localize(tr, "Annual", "Yıllık") : localize(tr, "Monthly", "Aylık")}
               </button>
             ))}
-          </div>
+          </fieldset>
         </div>
-        {data.campaigns && <Promotions {...props} campaigns={data.campaigns} />}
-        <small>
+        <p>
           {localize(
             tr,
-            "All paid plans include the same models. Usage limits are shared across devices. Burst capacity depends on availability. Prices exclude tax.",
-            "Tüm ücretli planlarda aynı modeller sunulur. Kullanım sınırları tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
+            "All paid plans include the same models. Usage limits apply across your devices. Burst capacity depends on availability. Prices exclude tax.",
+            "Tüm ücretli planlarda aynı modelleri kullanabilirsiniz. Limitler tüm cihazlarınızda ortaktır. Yoğun kullanım kapasiteye bağlıdır. Fiyatlara vergi dahil değildir.",
           )}
-        </small>
+        </p>
         {annual && (
-          <small>
+          <small className="annual-note">
             {localize(
               tr,
               "Pay for 10 months upfront. Allowances refresh each month for 12 months.",
@@ -233,6 +239,7 @@ function Plans(
             )}
           </small>
         )}
+        {data.campaigns && <Promotions {...props} campaigns={data.campaigns} />}
         {annual && values.plans.length > 0 && (
           <small>
             {tr
@@ -240,8 +247,35 @@ function Plans(
               : "Choose Monthly for a first-month discount or clear the codes."}
           </small>
         )}
-        <div>
-          {(Object.keys(prices) as (keyof typeof prices)[]).map((plan) => {
+        <div className="row between plan-filter">
+          <label>
+            {tr ? "Kullanım sınırları" : "Usage limits"}
+            <select
+              id="plan-window-filter"
+              value={filter}
+              disabled={props.busy}
+              onChange={(event) => setFilter(event.target.value)}
+            >
+              <option value="all">{tr ? "Tüm planlar" : "All plans"}</option>
+              <option value="five">{tr ? "5 saatlik sınır yok" : "No 5-hour cap"}</option>
+              <option value="week">{tr ? "Haftalık sınır yok" : "No weekly cap"}</option>
+            </select>
+          </label>
+          <output htmlFor="plan-window-filter">
+            {tr
+              ? `${plans.length} / ${paidPlans.length} plan`
+              : `${plans.length} of ${paidPlans.length} plans`}
+          </output>
+        </div>
+        {values.plans.length > 0 && !plans.some((plan) => values.plans.includes(plan)) && (
+          <p role="status">
+            {tr
+              ? "Kodun geçerli olduğu planları görmek için Tüm planlar seçeneğine dönün."
+              : "Choose All plans to see the plans this code applies to."}
+          </p>
+        )}
+        <div className="plan-list">
+          {plans.map((plan) => {
             const value = prices[plan] * (annual ? 10 : 1);
             const applicable =
               !codesBlocked &&
@@ -251,14 +285,14 @@ function Plans(
             const discount = offers.find((o) => o.kind === "discount" && o.plan === plan);
             const credit = offers.find((o) => o.kind === "grant");
             return (
-              <div className="checkout-row" key={plan}>
+              <article className="checkout-row" key={plan} aria-labelledby={`option-${plan}`}>
                 <div>
                   <h3 id={`option-${plan}`}>{plan}</h3>
                   <small className="plan-terms" id={`terms-${plan}`}>
                     {planTerms(plan, tr)}
                   </small>
                 </div>
-                <div>
+                <div className="plan-price">
                   {discount && (
                     <div className="plan-saving">
                       <small>{localize(tr, "First month", "İlk ay")}</small>
@@ -290,7 +324,7 @@ function Plans(
                   item={{ kind: "subscription", plan, months: annual ? 12 : 1 }}
                   select={options.select}
                 />
-              </div>
+              </article>
             );
           })}
         </div>
@@ -304,16 +338,17 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
   const value = cents(amount, tr);
   const valid = value >= 500 && value <= 20000;
   return (
-    <section className="panel stack">
-      <h2 id="billing-fund" tabIndex={-1}>
+    <section className="panel stack surface-card funding">
+      <h2 className="section-heading" id="billing-fund" tabIndex={-1}>
+        <Icon name="download" />
         {tr ? "Bakiye yükle" : "Add funds"}
       </h2>
       <p>
         {tr
-          ? "Vergi hariç bakiye, Free planında da kalır. Yükleme, Ek Kullanımı veya otomatik yüklemeyi açmaz."
+          ? "Tutarlara vergi dahil değildir. Bakiyeniz Free planında da korunur. Bakiye yüklemek Ek Kullanım veya otomatik yükleme ayarlarınızı değiştirmez."
           : "Amounts exclude tax. Funds stay available on Free. Adding funds leaves Extra Usage and auto-recharge unchanged."}
       </p>
-      <div className="row options">
+      <fieldset className="options" aria-labelledby="billing-fund">
         {shortcuts.map((n) => (
           <button
             key={n}
@@ -325,7 +360,7 @@ function Funding({ data, tr, busy, run, blocked }: Actions & { blocked: boolean 
             {n === 1000 && <small>{tr ? "Önerilen" : "Suggested"}</small>}
           </button>
         ))}
-      </div>
+      </fieldset>
       <div className="row between">
         <label>
           {tr ? "Yükleme tutarı" : "Top-up amount"} (5–200 USD)
@@ -478,7 +513,7 @@ function PendingPayment({
         )}
       </output>
       {data.inFlight && (
-        <section className="panel stack">
+        <section className="panel stack surface-card">
           <h2>
             {data.inFlight.status === "review"
               ? localize(tr, "Payment under review", "Ödeme incelemede")
@@ -640,10 +675,26 @@ function CurrencySelector({
   Readonly<{ data: Billing; lang: Language; disabled: boolean }>) {
   const tr = lang === "tr";
   return (
-    <div className="row between">
-      <span className="simulation">
-        {tr ? "Deneme ödemesi · Gerçek tahsilat yapılmaz" : "Test checkout · No real charge"}
-      </span>
+    <div className="row between checkout-currency">
+      <div>
+        <span className="simulation">
+          <Icon name="lock" size={16} />
+          {tr ? "Deneme ödemesi · Gerçek tahsilat yapılmaz" : "Test checkout · No real charge"}
+        </span>
+        <small id="currency-hint">
+          {data.profile && (
+            <>
+              {localize(tr, "Billing country", "Fatura ülkesi")} ·{" "}
+              {country(data.profile.country, tr)}.{" "}
+            </>
+          )}
+          {localize(
+            tr,
+            "Local estimates only. Payments are in USD.",
+            "Yerel tutarlar yaklaşık değerdir. Ödemeler USD olarak alınır.",
+          )}
+        </small>
+      </div>
       <label>
         {tr ? "Gösterim para birimi" : "Display currency"}{" "}
         <select
@@ -661,19 +712,6 @@ function CurrencySelector({
           ))}
         </select>
       </label>
-      <small id="currency-hint">
-        {data.profile && (
-          <>
-            {localize(tr, "Billing country", "Fatura ülkesi")} · {country(data.profile.country, tr)}
-            .{" "}
-          </>
-        )}
-        {localize(
-          tr,
-          "Local estimates only. Payments are in USD.",
-          "Yerel tutarlar yaklaşık değerdir. Ödemeler USD olarak alınır.",
-        )}
-      </small>
     </div>
   );
 }
@@ -692,12 +730,14 @@ function PlanOptions({
   const verify = user.sharing === "verify";
   return (
     <>
-      <div className="row between">
-        <b>
-          {localize(tr, "Current plan", "Mevcut plan")} · {user.plan}
-        </b>
+      <div className="row between commerce-overview surface-card">
+        <div>
+          <small>{localize(tr, "Current plan", "Mevcut plan")}</small>
+          <h2>{user.plan}</h2>
+        </div>
         <button type="button" disabled={props.busy} onClick={() => navigate("billing")}>
           {localize(tr, "Manage billing", "Ödemeleri yönet")}
+          <Icon name="arrow" size={16} />
         </button>
       </div>
       {unavailable && (
@@ -1340,11 +1380,13 @@ function Checkout({
           <div className="row">
             {!data.profile && (
               <button type="button" disabled={busy} onClick={() => jump("billing-profile")}>
+                <Icon name="account" size={16} />
                 {localize(tr, "Complete billing profile", "Fatura profilini tamamla")}
               </button>
             )}
             {!data.primary && (
               <button type="button" disabled={busy} onClick={() => jump("billing-methods")}>
+                <Icon name="billing" size={16} />
                 {localize(tr, "Choose a payment method", "Ödeme yöntemi seç")}
               </button>
             )}
@@ -1375,10 +1417,10 @@ function Checkout({
         />
       ) : (
         <>
-          <div className="row between">
+          <div className="row between commerce-overview surface-card">
             <div>
               <small>
-                {localize(tr, "Available purchased funds", "Kullanılabilir satın alınmış bakiye")}
+                {localize(tr, "Available purchased funds", "Yüklediğiniz bakiyeden kalan tutar")}
               </small>
               <h2>
                 {usageStale
@@ -1390,6 +1432,7 @@ function Checkout({
             </div>
             <button type="button" disabled={busy} onClick={() => jump("compare-plans")}>
               {localize(tr, "Explore plans", "Planları incele")}
+              <Icon name="arrow" size={16} />
             </button>
           </div>
           <Shortcuts tr={tr} />

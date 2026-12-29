@@ -1,12 +1,11 @@
-import { type AccountView, reference } from "@portal/contracts/access";
+import type { AccountView } from "@portal/contracts/access";
 import { localize } from "@portal/ui/localize";
 import { Status, StatusLink } from "@portal/ui/status";
-import { type ReactNode, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { reconnect, recoveryEffects } from "./account.tsx";
-import { PlanOverview } from "./activity.tsx";
 import { Icon } from "./art.tsx";
 import { notices } from "./fonts.ts";
-import type { Area, Workspace } from "./portal.tsx";
+import type { Area } from "./portal.tsx";
 
 type Actions = Readonly<{ busy: boolean; navigate: (page: Area) => void }>;
 type Page = Actions & { tr: boolean; plan: AccountView["plan"]; active: boolean };
@@ -62,7 +61,7 @@ export function Guide({
   browseIncluded,
 }: Page & { catalogEnabled: boolean; browseIncluded: () => void }) {
   return (
-    <div className="stack">
+    <div className="stack setup-guide">
       <p className="intro">
         {localize(
           tr,
@@ -71,7 +70,7 @@ export function Guide({
         )}
       </p>
       <div className="columns">
-        <ol className="panel steps">
+        <ol className="panel steps surface-card">
           <li>
             <h2>{localize(tr, "Install the CLI", "CLI aracını yükleyin")}</h2>
             <p>
@@ -136,8 +135,8 @@ export function Guide({
               <p>
                 {localize(
                   tr,
-                  "Send a request to the selected model from the CLI. After your first successful Relavium Access request, new visits open on Usage. The allowance clock starts with your first included request.",
-                  "CLI üzerinden seçtiğiniz modele istek gönderin. Relavium Access ile ilk başarılı isteğinizden sonra yeni ziyaretlerde Kullanım açılır. Limit süresi plana dahil ilk istekle başlar.",
+                  "Send a request from the CLI. After your first successful Relavium Access request, new visits open on the dashboard. The allowance clock starts with your first included request.",
+                  "CLI üzerinden bir istek gönderin. Relavium Access ile ilk başarılı isteğinizden sonra Genel bakış sayfası açılış ekranınız olur. Limit süresi plana dahil ilk istekle başlar.",
                 )}
               </p>
             </li>
@@ -151,7 +150,7 @@ export function Guide({
           )}
         </ol>
         <div className="stack">
-          <section className="panel">
+          <section className="panel surface-card">
             <Icon name="lock" size={22} />
             <h2>{localize(tr, "You stay in control", "Kontrol sizde")}</h2>
             <p>
@@ -178,146 +177,6 @@ export function Guide({
   );
 }
 
-export function Usage({
-  user,
-  usageStale,
-  busy,
-  navigate,
-  refresh,
-  summary,
-  activity,
-}: Actions & {
-  user: AccountView;
-  usageStale: boolean;
-  refresh: Workspace["refresh"];
-  summary: ReactNode;
-  activity: ReactNode;
-}) {
-  const tr = user.language === "tr";
-  const moreDevices = user.devices.length > 3 || !!user.next;
-  const date = new Intl.DateTimeFormat(user.language, { dateStyle: "medium", timeStyle: "short" });
-  return (
-    <div className="stack dashboard">
-      <section className="allowance">
-        <div className="plan-line">
-          <h2>{localize(tr, "Plan limits", "Plan limitleri")}</h2>
-          <button
-            type="button"
-            className="text-button"
-            disabled={busy}
-            onClick={() => navigate("plans")}
-          >
-            {localize(tr, "View plan", "Planı incele")}
-            <Icon name="arrow" size={16} />
-          </button>
-        </div>
-        {user.usage && (
-          <PlanOverview
-            key={`${user.scope}/${user.revision}/${user.usage.sequence}`}
-            usageStale={usageStale}
-            user={user}
-            data={user.usage}
-            busy={busy}
-            refresh={refresh}
-            navigate={navigate}
-          />
-        )}
-        {summary ?? (
-          <>
-            <h3>
-              {user.success
-                ? localize(tr, "First request succeeded", "İlk istek başarılı")
-                : localize(tr, "No successful requests yet", "Henüz başarılı istek yok")}
-            </h3>
-            <p>
-              {localize(
-                tr,
-                "Usage percentages and reset times are unavailable in this rehearsal.",
-                "Bu denemede kullanım oranları ve sıfırlama zamanları mevcut değil.",
-              )}
-            </p>
-            <button type="button" disabled={busy} onClick={() => void refresh()}>
-              <Icon name="refresh" />
-              {localize(tr, "Refresh", "Yenile")}
-            </button>
-          </>
-        )}
-      </section>
-      {activity}
-      <div className={activity ? "report-footer" : "columns"}>
-        {!activity && (
-          <section className="panel">
-            <h2>{localize(tr, "Request history", "İstek geçmişi")}</h2>
-            <p>
-              {user.success
-                ? localize(
-                    tr,
-                    "Detailed usage reports are unavailable in this rehearsal.",
-                    "Bu denemede ayrıntılı kullanım raporları sunulmuyor.",
-                  )
-                : localize(
-                    tr,
-                    "Connect a device and choose a model in the CLI for your first request.",
-                    "İlk isteğiniz için cihazınızı bağlayın ve CLI üzerinden bir model seçin.",
-                  )}
-            </p>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => navigate(user.success ? "support" : "setup")}
-            >
-              {user.success
-                ? localize(tr, "Get help", "Yardım al")
-                : localize(tr, "Open setup", "Kuruluma git")}
-              <Icon name="arrow" />
-            </button>
-          </section>
-        )}
-        <section className="panel connections">
-          <div className="row">
-            <h2>{localize(tr, "Connected devices", "Bağlı cihazlar")}</h2>
-          </div>
-          {user.devices.length === 0 ? (
-            <p>
-              {localize(tr, "No CLI devices connected yet.", "Henüz bir CLI cihazı bağlamadınız.")}
-            </p>
-          ) : (
-            <ul>
-              {user.devices.slice(0, 3).map((device) => (
-                <li key={device.device}>
-                  <span className="tile">
-                    <Icon name="terminal" />
-                  </span>
-                  <div>
-                    <b>
-                      {device.label} · {reference(device.device)}
-                    </b>
-                    <small>{date.format(device.activity)}</small>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-          {moreDevices && (
-            <small>{localize(tr, "Showing the first 3 devices", "İlk 3 cihaz gösteriliyor")}</small>
-          )}
-          <button
-            className="text-button"
-            disabled={busy}
-            type="button"
-            onClick={() => navigate("devices")}
-          >
-            {moreDevices
-              ? localize(tr, "View all devices", "Tüm cihazları görüntüle")
-              : localize(tr, "Manage devices", "Cihazları yönet")}
-            <Icon name="arrow" size={16} />
-          </button>
-        </section>
-      </div>
-      <Status tr={tr} />
-    </div>
-  );
-}
 function PersonalPlan({ tr, busy, navigate, plan, active }: Page) {
   const rows = [
     [
@@ -385,27 +244,72 @@ function PersonalPlan({ tr, busy, navigate, plan, active }: Page) {
     </section>
   );
 }
-const topics = {
-  billing: [
-    ["No invoices yet", "Henüz fatura yok"],
-    ["Payment collection is disabled in this rehearsal.", "Bu denemede ödeme işlemleri kapalı."],
-    [
-      "Display currency only affects estimates. Charges are in USD.",
-      "Gösterim para birimi yalnızca tahminleri etkiler. Ödemeler USD olarak yapılır.",
-    ],
-  ],
-  privacy: [
-    ["What stays on your device", "Cihazınızda kalanlar"],
-    [
-      "Your files, workflow history and personal provider keys stay on your device. Disconnecting the CLI preserves them.",
-      "Dosyalarınız, iş akışı geçmişiniz ve kişisel sağlayıcı anahtarlarınız cihazınızda kalır. CLI bağlantısını kesmek bunları silmez.",
-    ],
-    [
-      "A request to a Relavium model you select can include context. Check what you share before sending.",
-      "Seçtiğiniz Relavium modeline gönderilen bir istek bağlam içerebilir. Göndermeden önce paylaştığınız bilgileri kontrol edin.",
-    ],
-  ],
-} as const;
+function Privacy({ tr, busy, navigate }: Actions & { tr: boolean }) {
+  return (
+    <div className="privacy-guide">
+      <section className="panel surface-card">
+        <span className="tile">
+          <Icon name="lock" size={23} />
+        </span>
+        <h2>{localize(tr, "What stays on your device", "Cihazınızda kalanlar")}</h2>
+        <p>
+          {localize(
+            tr,
+            "Your files, workflow history and personal provider keys stay on your device. Disconnecting it ends CLI access to this account and preserves your local work.",
+            "Dosyalarınız, iş akışı geçmişiniz ve kişisel sağlayıcı anahtarlarınız cihazınızda kalır. Bağlantıyı kesmek cihazın bu hesaba CLI erişimini sonlandırır. Yerel çalışmalarınız korunur.",
+          )}
+        </p>
+        <button
+          disabled={busy}
+          className="text-button"
+          type="button"
+          onClick={() => navigate("devices")}
+        >
+          {localize(tr, "Manage devices", "Cihazları yönet")} <Icon name="arrow" />
+        </button>
+      </section>
+      <section className="panel surface-card">
+        <span className="tile">
+          <Icon name="terminal" size={23} />
+        </span>
+        <h2>{localize(tr, "What a model receives", "Modele iletilenler")}</h2>
+        <p>
+          {localize(
+            tr,
+            "When you select a Relavium model, your request can include context from your work. Check the selected model and remove sensitive information before sending.",
+            "Relavium modeline gönderdiğiniz istekte çalışmanızla ilgili bilgiler de yer alabilir. Göndermeden önce seçtiğiniz modeli ve paylaşılacak içeriği kontrol edin. Hassas bilgileri çıkarın.",
+          )}
+        </p>
+        <button
+          disabled={busy}
+          className="text-button"
+          type="button"
+          onClick={() => navigate("setup")}
+        >
+          {localize(tr, "Review setup", "Kurulumu incele")} <Icon name="arrow" />
+        </button>
+      </section>
+      <section className="panel surface-card privacy-support">
+        <div>
+          <h2>
+            <Icon name="privacy" />{" "}
+            {localize(tr, "Sharing with support", "Destek ekibiyle paylaşım")}
+          </h2>
+          <p>
+            {localize(
+              tr,
+              "Link a payment or usage record to your request when needed. Keep codes, keys, payment details, prompts and model responses out of messages.",
+              "Gerektiğinde talebinize bir ödeme veya kullanım kaydı bağlayın. Mesajlarınıza kod, anahtar, ödeme bilgisi, istem veya model yanıtı eklemeyin.",
+            )}
+          </p>
+        </div>
+        <button disabled={busy} type="button" onClick={() => navigate("support")}>
+          {localize(tr, "Get help", "Yardım al")} <Icon name="arrow" />
+        </button>
+      </section>
+    </div>
+  );
+}
 const questions = [
   [
     "How do I connect the CLI?",
@@ -416,8 +320,8 @@ const questions = [
   [
     "I don’t recognize a device",
     "Tanımadığım bir cihaz var",
-    "Open CLI devices and disconnect the device. If you suspect account sharing, sign out and recover by email.",
-    "CLI cihazları bölümünden cihazın bağlantısını kesin. Hesabınızı başkasının kullandığından şüpheleniyorsanız çıkış yapın ve hesabınızı e-postayla kurtarın.",
+    "Open Connected devices and disconnect the device. If you suspect account sharing, sign out and recover by email.",
+    "Bağlı cihazlar bölümünden cihazın bağlantısını kesin. Hesabınızı başkasının kullandığından şüpheleniyorsanız çıkış yapın ve hesabınızı e-postayla kurtarın.",
   ],
   [
     "How do I recover my account?",
@@ -440,19 +344,29 @@ export function Info({
   tr,
   busy,
   navigate,
-}: Page & { sample: boolean; area: keyof typeof topics | "plans" | "support" }) {
+}: Page & { sample: boolean; area: "privacy" | "billing" | "plans" | "support" }) {
   const i = tr ? 1 : 0;
   if (area === "plans") return <PersonalPlan {...{ tr, busy, navigate, plan, active }} />;
+  if (area === "privacy") return <Privacy {...{ tr, busy, navigate }} />;
   if (area === "support")
     return (
-      <section className="panel faq">
-        <h2 id="common-questions" tabIndex={-1}>
-          {localize(tr, "Frequently asked questions", "Sık sorulan sorular")}
-        </h2>
+      <section className="panel faq surface-card">
+        <div className="row between">
+          <h2 id="common-questions" tabIndex={-1}>
+            <Icon name="support" />{" "}
+            {localize(tr, "Frequently asked questions", "Sık sorulan sorular")}
+          </h2>
+          <StatusLink tr={tr} />
+        </div>
         {questions.map((q) => (
           <details key={q[0]}>
             <summary>{q[i]}</summary>
             <p>{q[tr ? 3 : 2]}</p>
+            {q === questions[0] && (
+              <button type="button" disabled={busy} onClick={() => navigate("setup")}>
+                {localize(tr, "Open setup", "Kuruluma git")} <Icon name="arrow" />
+              </button>
+            )}
             {q === questions[1] && (
               <button
                 type="button"
@@ -477,7 +391,6 @@ export function Info({
             </pre>
           ))}
         </details>
-        <StatusLink tr={tr} />
         {sample && (
           <p>
             {localize(
@@ -489,22 +402,28 @@ export function Info({
         )}
       </section>
     );
-  const [title, body, note] = topics[area];
-  const links = {
-    billing: ["account", "Open preferences", "Tercihleri aç"],
-    privacy: ["devices", "Manage devices", "Cihazları yönet"],
-  } as const;
-  const [to, en, turkish] = links[area];
   return (
-    <section className="panel info">
+    <section className="panel info surface-card">
       <span className="tile">
-        <Icon name={area === "billing" ? "receipt" : area} size={24} />
+        <Icon name="receipt" size={24} />
       </span>
-      <h2>{title[i]}</h2>
-      <p>{body[i]}</p>
-      <p>{note[i]}</p>
-      <button disabled={busy} type="button" onClick={() => navigate(to)}>
-        {tr ? turkish : en}
+      <h2>{localize(tr, "No invoices yet", "Henüz fatura yok")}</h2>
+      <p>
+        {localize(
+          tr,
+          "Payment collection is disabled in this rehearsal.",
+          "Bu denemede ödeme işlemleri kapalı.",
+        )}
+      </p>
+      <p>
+        {localize(
+          tr,
+          "Display currency only affects estimates. Charges are in USD.",
+          "Gösterim para birimi yalnızca tahminleri etkiler. Ödemeler USD olarak yapılır.",
+        )}
+      </p>
+      <button disabled={busy} type="button" onClick={() => navigate("account")}>
+        {localize(tr, "Open preferences", "Tercihleri aç")}
         <Icon name="arrow" />
       </button>
     </section>

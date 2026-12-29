@@ -157,7 +157,7 @@ async function funding(page, t) {
   }
 }
 
-export async function usageJourney({ page, button, t, fits }) {
+export async function usageJourney({ page, button, t, fits, openMenu }) {
   const empty = await emptyReport(page, button, t);
   await fits();
   let loseDetail = false;
@@ -184,12 +184,22 @@ export async function usageJourney({ page, button, t, fits }) {
     await periods(page, button, t, 30);
     const row = page.locator(".activity-line").first();
     await row.waitFor();
+    const day = page.getByRole("slider", { name: t("Inspect day", "Günü incele") });
+    await day.press("Home");
+    const start = await day.getAttribute("aria-valuetext");
+    await day.press("End");
+    assert.notEqual(await day.getAttribute("aria-valuetext"), start);
+    assert.equal(await day.inputValue(), "29");
     await funding(page, t);
     assert.equal(new Set(await page.locator(".activity-line").allTextContents()).size, 8);
     await button(t("Models in this period", "Dönemdeki modeller")).press("Enter");
     await page.locator("#model-breakdown:focus").waitFor();
     await button(t("Spending settings", "Harcama ayarları")).tap();
     await page.locator("#spending:focus").waitFor();
+    assert.equal(await row.isVisible(), false);
+    await page.goBack();
+    await row.waitFor();
+    assert.equal(await day.inputValue(), "29");
     await button(t("History", "Geçmiş")).press("Enter");
     await page.locator("#request-history:focus").waitFor();
     assert.equal(await page.locator(".activity-bars > div").count(), 30);
@@ -240,6 +250,7 @@ export async function usageJourney({ page, button, t, fits }) {
 
     // Delay the automatic activity read beyond the spending panel’s focus restoration.
     for (const fail of [false, true]) {
+      await button(t("Spending settings", "Harcama ayarları")).click();
       await page
         .getByLabel(t("Monthly fallback limit (USD)", "Aylık otomatik geçiş limiti (USD)"))
         .fill(fail ? "4" : "5");
@@ -257,8 +268,9 @@ export async function usageJourney({ page, button, t, fits }) {
         hold.release.resolve();
         hold = undefined;
       }
-      await page.locator('.activity[aria-busy="false"]').waitFor();
+      await page.locator('.activity[aria-busy="false"]').waitFor({ state: "attached" });
       assert(await page.locator("#spending").evaluate((el) => el === document.activeElement));
+      await button(t("Reports", "Raporlar")).press("Enter");
       if (fail) {
         await button(t("Retry report", "Raporu yeniden yükle")).press("Enter");
         await page.locator("#request-history:focus").waitFor();
@@ -268,7 +280,10 @@ export async function usageJourney({ page, button, t, fits }) {
     await page.unroute(`**${path}`, render);
   }
   await billingRefresh(page, button, t);
+  await openMenu(page);
+  await button(t("Dashboard", "Genel bakış")).click();
   await inspectDevices(page, button, t, fits);
+  await button(t("Open usage report", "Kullanım raporunu aç")).click();
 }
 
 async function inspectDevices(page, button, t, fits) {
@@ -322,6 +337,18 @@ async function inspectDevices(page, button, t, fits) {
         await button(t("View all devices", "Tüm cihazları görüntüle")).count(),
         count > 3 ? 1 : 0,
       );
+      if (count === 6) {
+        await button(t("View all devices", "Tüm cihazları görüntüle")).click();
+        const search = page.locator(".session-search input");
+        await search.fill("unknown");
+        assert.equal(await page.locator(".device-list li").count(), 0);
+        await search.fill(examples[2].device.slice(0, 13));
+        assert.equal(await page.locator(".device-list li").count(), 1);
+        await search.fill("WORKSTATION");
+        assert.equal(await page.locator(".device-list li").count(), 6);
+        await page.goBack();
+        await connections.waitFor();
+      }
       await fits();
     }
   } finally {

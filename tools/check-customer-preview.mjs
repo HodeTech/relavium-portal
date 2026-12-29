@@ -28,7 +28,7 @@ export async function checkCustomerPreview(file, measure = false) {
     if (measure) await page.coverage.startJSCoverage();
     await page.goto(url);
     const click = (name) => page.getByRole("button", { name, exact: true }).click();
-    await page.getByRole("slider").waitFor();
+    await page.locator(".overview").waitFor();
     for (const tr of [true, false]) {
       const copy = (english, turkish) => (tr ? turkish : english);
 
@@ -37,6 +37,11 @@ export async function checkCustomerPreview(file, measure = false) {
         (locale) => document.documentElement.lang === locale,
         copy("en", "tr"),
       );
+      await page
+        .getByRole("heading", { name: copy("Dashboard", "Genel bakış"), level: 1 })
+        .waitFor();
+      await click(copy("Open usage report", "Kullanım raporunu aç"));
+      await page.getByRole("slider").waitFor();
       await checkDailyReport(page, tr);
       await click(copy("View plan", "Planı incele"));
       assert.equal(await page.locator(".personal-plan .row").count(), 3);
@@ -77,6 +82,7 @@ async function checkLocalHours(browser, url) {
     page.setDefaultTimeout(3500);
     await page.clock.setFixedTime(new Date(snapshot));
     await page.goto(url);
+    await page.locator('nav:visible [data-area="usage"]').click();
     await page.locator(".filters > button[aria-haspopup]").click();
     const dialog = page.getByRole("dialog");
     await dialog.locator("input").first().fill(date);

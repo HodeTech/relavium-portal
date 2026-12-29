@@ -43,6 +43,7 @@ export async function modelSpending({
   const viewUsage = async () => {
     await button(copy("Go to Usage", "Kullanıma git")).click();
     await heading(usage);
+    await button(copy("Spending settings", "Harcama ayarları")).click();
   };
   const refresh = page.locator(".limits").getByRole("button", {
     name: copy("Refresh spending details", "Harcama bilgilerini yenile"),

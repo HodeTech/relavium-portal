@@ -530,14 +530,15 @@ async function checkAccountMessages(name, page, button, copy) {
     await verifyMailReadback(page, button, copy);
   }
 }
-async function signOutBoth({ page, peer, button, heading, copy, email, tr, usage, delivery }) {
+async function signOutBoth({ page, peer, button, heading, copy, email, tr, dashboard, delivery }) {
   const exit = button(copy("Sign out", "Çıkış yap"));
   if (tr) {
     delivery.signout = "before";
     await exit.tap();
     await page.getByRole("alert").waitFor();
-    await heading(usage);
-    await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
+    // Both tabs clear the selected task before re-reading the still valid account.
+    await heading(dashboard);
+    await peer.getByRole("heading", { name: dashboard, level: 1 }).waitFor();
     delivery.signout = "after";
   }
   for (const tab of [page, peer])
@@ -567,6 +568,9 @@ async function customer(browser, tr, width) {
   const email = `${key}@example.invalid`;
   const setup = copy("Get started", "Başlangıç");
   const usage = copy("Usage", "Kullanım");
+  const dashboard = copy("Dashboard", "Genel bakış");
+  const openReport = button(copy("Open usage report", "Kullanım raporunu aç"));
+  const settings = button(copy("Spending settings", "Harcama ayarları"));
   await page.goto(`${portal}/account${copy("", "?lang=tr")}`);
   await heading(copy("Sign in or register", "Giriş yap veya kaydol"));
   await checkStatusLink(page, tr);
@@ -697,7 +701,7 @@ async function customer(browser, tr, width) {
   await button(copy("Copy · relavium login", "Kopyala · relavium login")).tap();
   await page.getByText(copy("Copied", "Kopyalandı"), { exact: true }).waitFor();
   await button(copy("Enter device code", "Cihaz kodu gir")).tap();
-  await heading(copy("CLI devices", "CLI cihazları"));
+  await heading(copy("Connected devices", "Bağlı cihazlar"));
   const deviceInput = page.getByLabel(copy("CLI device code", "CLI cihaz kodu"));
   await deviceInput.waitFor();
   await fillProof(deviceInput, "00000000");
@@ -801,6 +805,15 @@ async function customer(browser, tr, width) {
     await button(copy("Included only", "Yalnızca plana dahil")).getAttribute("aria-pressed"),
     "false",
   );
+  const capability = page.getByRole("combobox", {
+    name: copy("Capability", "Özellik"),
+    exact: true,
+  });
+  await capability.selectOption("media");
+  await page.getByText(copy("No matching models.", "Eşleşen model yok.")).waitFor();
+  await button(copy("Clear filters", "Filtreleri temizle")).press("Enter");
+  assert(await focused(search));
+  assert.equal(await capability.inputValue(), "");
   await search.fill("   OpUs   ");
   await page.locator(".model-list summary").waitFor();
   await page.evaluate(() => {
@@ -838,6 +851,8 @@ async function customer(browser, tr, width) {
     .waitFor();
   await page.getByText(copy(/Try a smaller request/, /İsteği küçültebilir/)).waitFor();
   await fits();
+  await settings.click();
+  await page.locator("#spending:focus").waitFor();
   const confirmSpend = () => button(copy("Confirm change", "Değişikliği onayla")).click();
   const allow = button(copy("Enable Extra Usage", "Ek Kullanımı aç"));
   await allow.focus();
@@ -969,9 +984,19 @@ async function customer(browser, tr, width) {
       expected,
     );
   await navigate(page, `${portal}/account`);
-  await heading(usage);
+  await heading(dashboard);
+  assert.equal(await page.locator(".funds dd").count(), 3);
+  assert.equal(await page.locator("meter").count(), 3);
+  assert.equal(await page.locator(".activity, .spending").count(), 0);
+  await fits();
   await statusJourney(page, tr);
-  await usageJourney({ page, button, t: copy, fits });
+  await settings.press("Enter");
+  await page.locator("#spending:focus").waitFor();
+  await page.goBack();
+  await heading(dashboard);
+  await openReport.click();
+  await heading(usage);
+  await usageJourney({ page, button, t: copy, fits, openMenu });
   await supportJourney({
     page,
     button,
@@ -984,9 +1009,11 @@ async function customer(browser, tr, width) {
     .getByText(copy("First request completed", "İlk istek tamamlandı"), { exact: true })
     .waitFor();
   assert.equal(await page.getByRole("slider").count(), 0);
+  await settings.click();
   await button(copy("Update monthly limit", "Aylık limiti değiştir")).waitFor();
   assert.equal(await page.locator("meter").count(), 3);
   await fits();
+  await button(copy("Reports", "Raporlar")).click();
   await checkUsageStates();
   async function checkUsageStates() {
     for (const [example, expected] of [
@@ -1014,9 +1041,11 @@ async function customer(browser, tr, width) {
         await heading(usage);
         await page.locator("#spending:focus").waitFor();
         await openMenu(page);
-        await button(copy("CLI devices", "CLI cihazları")).click();
-        await heading(copy("CLI devices", "CLI cihazları"));
+        await button(copy("Connected devices", "Bağlı cihazlar")).click();
+        await heading(copy("Connected devices", "Bağlı cihazlar"));
         await navigate(page, `${portal}/account`);
+        await heading(dashboard);
+        await openReport.click();
         await heading(usage);
       }
       await fits();
@@ -1026,6 +1055,7 @@ async function customer(browser, tr, width) {
     await reload(page);
     await heading(usage);
     assert.equal(await page.locator("meter").count(), 1);
+    await settings.click();
     await button(
       copy("Disable fallback and remove limit", "Geçişi kapat ve limiti kaldır"),
     ).waitFor();
@@ -1038,13 +1068,15 @@ async function customer(browser, tr, width) {
     await fits();
     delivery.paid = false;
     await navigate(page, `${portal}/account`);
+    await heading(dashboard);
+    await openReport.click();
     await heading(usage);
   }
   await peer.goto(`${portal}/account`);
-  await peer.getByRole("heading", { name: usage, level: 1 }).waitFor();
+  await peer.getByRole("heading", { name: dashboard, level: 1 }).waitFor();
   await openMenu(peer);
   await peer.getByRole("button", { name: usage, exact: true }).click();
-  await signOutBoth({ page, peer, button, heading, copy, email, tr, usage, delivery });
+  await signOutBoth({ page, peer, button, heading, copy, email, tr, dashboard, delivery });
   // A successful login changes the shared cookie even if only the initiating tab loses its view.
   const failedView = tr && width === 320;
   const accountPath = `${portal}/private/v1/account`;
@@ -1108,7 +1140,7 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
   const deny = button(copy("Deny", "Reddet"));
   const refresh = button(copy("Refresh", "Yenile"));
   const code = page.getByLabel(copy("CLI device code", "CLI cihaz kodu"));
-  const ready = copy("CLI devices", "CLI cihazları");
+  const ready = copy("Connected devices", "Bağlı cihazlar");
   const [{ scope }] =
     await db`select scope from identity.member join identity.principal on id=principal where email=${email}`;
   const report = () =>
@@ -1143,7 +1175,7 @@ async function deviceBrowser({ page, button, heading, fits, delivery }, tr, emai
   }
   async function switchDuringGrant(challenge) {
     await button(copy("Türkçe", "English")).click();
-    await heading(copy("CLI cihazları", "CLI devices"));
+    await heading(copy("Bağlı cihazlar", "Connected devices"));
     await button(copy("Reddet", "Deny")).waitFor();
     await button(copy("English", "Türkçe")).click();
     await heading(ready);
@@ -2353,6 +2385,7 @@ async function verifyRenewalLabels({ page, button, t, width, refreshBilling, wai
     if (width === 320) await button(t("Menu", "Menü")).click();
     await button(t("Usage", "Kullanım")).click();
     await page.locator(".plan-overview").getByText(ends).waitFor();
+    await button(t("Spending settings", "Harcama ayarları")).click();
     await button(t("Enable Extra Usage", "Ek Kullanımı aç")).click();
     const confirm = button(t("Confirm change", "Değişikliği onayla"));
     await confirm.waitFor();
@@ -3220,6 +3253,14 @@ async function checkoutBrowser(browser, width, routed, tr) {
     assert.equal(await offerCode.inputValue(), "");
     await page.getByText(t(/Next renewal ·/, /Sonraki yenileme ·/)).waitFor();
     assert.equal(await annual.getAttribute("aria-pressed"), "false");
+    const windowFilter = page.locator("#plan-window-filter");
+    const options = page.locator(".comparison [id^='option-']");
+    await windowFilter.selectOption("five");
+    assert.deepEqual(await options.allTextContents(), ["Ultra", "Max"]);
+    await windowFilter.selectOption("week");
+    assert.deepEqual(await options.allTextContents(), ["Max"]);
+    await windowFilter.selectOption("all");
+    assert.equal(await options.count(), 5);
     const upgrade = button(t("Review upgrade · Pro · Annual", "Yükseltmeyi incele · Pro · Yıllık"));
     await button(t("Annual", "Yıllık")).tap();
     const waitPreview = Promise.withResolvers();

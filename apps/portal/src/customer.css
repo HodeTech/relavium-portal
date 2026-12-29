@@ -8,7 +8,7 @@ body:where(:has(.customer dialog[open])) {
 }
 .customer,
 body:has(> .usage-preview) {
-  --paper: #fdfefc;
+  --paper: #f5f7f6;
   --sheet: #ffffff;
   --ink: #172b25;
   --text: #34433e;
@@ -25,9 +25,9 @@ body:has(> .usage-preview) {
   --focus: #4475a5;
   --serif: "Portal Serif", Georgia, serif;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --gap: 1.65rem;
-  --gutter: clamp(1.65rem, 4.4vw, 5.5rem);
-  --rail: #f6f8f5;
+  --gap: 1.35rem;
+  --gutter: clamp(1.5rem, 3.55vw, 4.5rem);
+  --rail: #ffffff;
   color-scheme: light;
   font:
     400 0.9375rem / 1.55 "Portal Sans",
@@ -252,6 +252,29 @@ body:has(> .usage-preview) {
     grid-template-columns: minmax(0, 1fr) minmax(15rem, 29%);
     gap: clamp(1.75rem, 4vw, 3.5rem);
   }
+  & .surface-card,
+  & .panel.surface-card {
+    background: var(--sheet);
+    padding: clamp(1rem, 2vw, 1.5rem);
+    border: 1px solid var(--border);
+    border-radius: 1.125rem;
+    box-shadow: 0 2px 5px #112e2306;
+  }
+  & .section-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    line-height: 1.4;
+    & svg {
+      color: var(--accent);
+    }
+  }
+  & .section-lead {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.92rem;
+    max-width: 70ch;
+  }
   & .panel,
   & fieldset {
     min-inline-size: 0;
@@ -353,12 +376,12 @@ body:has(> .usage-preview) {
   }
   & .shell {
     display: grid;
-    grid-template-columns: 15.2rem minmax(0, 1fr);
+    grid-template-columns: 15.8rem minmax(0, 1fr);
   }
   & .shell .body {
     width: min(calc(100% - 2 * var(--gutter)), 69rem);
     margin-inline: auto;
-    padding: 2.6rem 0 4rem;
+    padding: 2.15rem 0 4rem;
   }
   & .rail {
     display: flex;
@@ -471,9 +494,7 @@ body:has(> .usage-preview) {
   & .warning :is(h2, p) {
     color: inherit;
   }
-  & .allowance {
-    padding: 0;
-  }
+
   & .plan-line {
     gap: 0.5rem;
     margin-bottom: 0.5rem;
@@ -595,11 +616,6 @@ body:has(> .usage-preview) {
     margin: 0;
     font-size: 0.85rem;
   }
-  & .sessions,
-  & .settings + .panel {
-    border-top: 1px solid var(--border);
-    padding-top: 1.7rem;
-  }
   & pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -637,25 +653,6 @@ body:has(> .usage-preview) {
     flex: 1;
   }
 
-  & .pairing form {
-    display: grid;
-    grid-template-columns: minmax(13rem, 24rem) auto;
-    align-items: end;
-    justify-content: start;
-    gap: 0.85rem 1rem;
-  }
-  & .pairing :is(h2, p) {
-    grid-column: 1 / -1;
-    margin: 0;
-  }
-  & .pairing p {
-    font-size: 0.9rem;
-  }
-  & .pairing :where(form) button {
-    grid-row: 2;
-    grid-column: 2;
-    min-height: 2.72rem;
-  }
   & .pairing input {
     letter-spacing: 0.15em;
     font-family: ui-monospace, monospace;
@@ -722,28 +719,6 @@ body:has(> .usage-preview) {
     color: var(--ink);
     font-weight: 540;
   }
-  & .report-footer {
-    border-top: 1px solid var(--border);
-    padding-top: 1rem;
-  }
-  & .report-footer .connections {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    border: 0;
-    padding: 0;
-  }
-  & .report-footer .connections :is(ul, p) {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    gap: 0.75rem;
-  }
-  & .report-footer .connections :where(li) {
-    border: none;
-    padding-block: 0.35rem;
-  }
   & summary::marker {
     color: var(--accent);
   }
@@ -802,15 +777,6 @@ body:has(> .usage-preview) {
     & .page-title {
       margin-bottom: 1.4rem;
     }
-    & .connections {
-      border-top: 1px solid var(--border);
-      padding-top: 1rem;
-    }
-    & .pairing form {
-      display: flex;
-      flex-direction: column;
-      align-items: stretch;
-    }
     & .sessions li {
       flex-wrap: wrap;
     }
@@ -844,10 +810,6 @@ body:has(> .usage-preview) {
       justify-content: center;
       margin: 0;
       font-size: 0.73rem;
-    }
-    & .report-footer .connections {
-      display: flex;
-      align-items: flex-start;
     }
     & .mast .wordmark {
       margin-right: auto;
